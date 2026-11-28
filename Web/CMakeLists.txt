@@ -39,7 +39,7 @@ set_source_files_properties(${TC_ASTC} PROPERTIES COMPILE_DEFINITIONS "ASTCENC_N
 # Current wasm-tools Clang promotes unused function templates in the HarfBuzz
 # unity build to errors. Keep that diagnostic from failing the Web archive.
 set_source_files_properties("${TC_VENDOR}/harfbuzz/src/harfbuzz.cc" PROPERTIES
-  COMPILE_OPTIONS "-Wno-error=unused-template")
+  COMPILE_OPTIONS "-Wno-unused-template")
 add_library(tc_player_core STATIC ${TC_SOURCES} ${gl_sources} ${TC_ASTC} ${TC_ETC}
   "${TC_VENDOR}/harfbuzz/src/harfbuzz.cc"
   "${TC_VENDOR}/stb_image/stb_image.cpp"
