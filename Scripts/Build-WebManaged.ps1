@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+Set-Location -LiteralPath $repositoryRoot
 if (-not $BuildDirectory) {
     $BuildDirectory = Join-Path $repositoryRoot 'build\web-managed-native'
 }
@@ -38,14 +39,22 @@ $dotnet = Get-Command $DotNetPath -ErrorAction SilentlyContinue
 if (-not $dotnet) {
     throw "The .NET SDK executable was not found: $DotNetPath"
 }
+$sdkListOutput = @(& $dotnet.Source --list-sdks 2>&1)
+$sdkListSucceeded = $?
+$sdkListExitCode = $LASTEXITCODE
+$installedSdkVersions = @($sdkListOutput | ForEach-Object {
+    if ($_ -match '^\s*([^\s]+)\s+\[') { $Matches[1] }
+})
+$dotNet10Versions = @($installedSdkVersions | Where-Object { $_ -match '^10\.' })
 $sdkVersionOutput = @(& $dotnet.Source --version 2>&1)
 $sdkVersionSucceeded = $?
 $sdkVersionExitCode = $LASTEXITCODE
 $sdkVersion = ($sdkVersionOutput | Select-Object -First 1).Trim()
-if (-not $sdkVersionSucceeded -or
-    ($null -ne $sdkVersionExitCode -and $sdkVersionExitCode -ne 0) -or
-    $sdkVersion -notmatch '^10\.') {
-    throw "TomCat Web requires a .NET 10 SDK; resolved version was '$sdkVersion'."
+if (-not $sdkListSucceeded -or ($null -ne $sdkListExitCode -and $sdkListExitCode -ne 0) -or
+    -not $sdkVersionSucceeded -or ($null -ne $sdkVersionExitCode -and $sdkVersionExitCode -ne 0) -or
+    $dotNet10Versions.Count -eq 0 -or $sdkVersion -notmatch '^10\.') {
+    $installedText = if ($installedSdkVersions.Count -eq 0) { 'none' } else { $installedSdkVersions -join ', ' }
+    throw "TomCat Web requires a .NET 10 SDK selected by global.json. Resolved version was '$sdkVersion'. Installed SDKs: $installedText."
 }
 $workloads = @(& $dotnet.Source workload list 2>&1)
 $workloadListSucceeded = $?
