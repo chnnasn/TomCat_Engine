@@ -39,7 +39,7 @@
 
 ## 当前主线
 
-产品版本为 **0.6.0**。Windows 默认优先 Vulkan 1.2，不支持时自动回退 OpenGL 4.6。`TC_RENDERER=auto` 与未设置相同；`vulkan` / `opengl` 则强制指定后端。新的桌面烘焙包包含两个后端的预编译 Shader，Player 可独立选择；旧单后端包需匹配原后端或重新烘焙。浏览器仍使用 WebGL2，主线已包含 .NET browser-wasm C# 宿主、Project 编辑与场景持久化。
+产品版本为 **0.7.0**。Windows 默认优先 Vulkan 1.2，不支持时自动回退 OpenGL 4.6；没有 OpenGL 4.6 的驱动回退到 OpenGL 4.5。`TC_RENDERER=auto` 与未设置相同；`vulkan` / `opengl` 则强制指定后端。新的桌面烘焙包包含两个后端的预编译 Shader，Player 可独立选择；旧单后端包需匹配原后端或重新烘焙。浏览器仍使用 WebGL2，主线已包含 .NET browser-wasm C# 宿主、Project 编辑与场景持久化。
 
 Linux 初步支持于 `9a9a303a` 合入主线：Ubuntu 24.04 x86_64、X11/XWayland、OpenGL 4.5+、C#/.NET 10、OpenAL Soft 与 ELF 游戏导出。Linux 使用 `TC_RENDERER=opengl`；Vulkan 探测、完整 Editor 发行包和真实桌面/硬件验收仍有边界，见 [Linux 指南](LINUX.zh-CN.md)。发布 tag 的祖先关系和对象指向在本次合并中保持不变。
 
@@ -55,7 +55,7 @@ Profiler 与物理播放控制，另有 3 张截图。[capture.json](portfolio/2
 ## 版本依据
 
 产品和格式版本以 [Version.h](../TomCat/src/TomCat/Core/Version.h) 为准。
-当前产品版本为 `0.6.0`，项目写入 v4、场景写入 v11、Prefab 写入 v1、TCPAK 写入 v8；
+当前产品版本为 `0.7.0`，项目写入 v4、场景写入 v11、Prefab 写入 v1、TCPAK 写入 v8；
 只接受各自当前格式，不读取旧版或未来版本；Native API 为 v1、Managed API 为 v6、Module ABI 为 v2、脚本清单为 v1。
 TCPAK v6 引入 BootManifest，v7 在索引中增加逐条目 SHA-256 摘要，v8 增加原生模块发布载荷。
 

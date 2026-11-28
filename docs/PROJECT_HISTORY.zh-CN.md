@@ -68,7 +68,7 @@ git show <original-commit>
 
 ## 发布标签
 
-`v0.1.0` 至 `v0.6.0` 已重新关联到 `main` 可达的发布节点。每个目标的 Git tree 与原标签完全一致；现有 Release 的名称、说明和二进制附件保持原样，不把最新版源码重新标记为旧版本。
+`v0.1.0` 至 `v0.6.0` 已重新关联到 `main` 可达的发布节点。每个目标的 Git tree 与原标签完全一致；这些 Release 的名称、说明和二进制附件保持原样，不把更新的源码重新标记为旧版本。`v0.7.0` 是当前产品版本，指向包含本节发布说明的 `main` 提交。
 
 | 标签 | 主线可达提交 | 发布内容概要 |
 | --- | --- | --- |
@@ -77,14 +77,48 @@ git show <original-commit>
 | `v0.3.0` | `b6759bf2` | 2D 制作能力、编辑器交互、Hub 状态隔离与 Windows 扩展路径 |
 | `v0.4.0` | `8071d64d` | 托管工具链、Web 脚本与编辑器服务拆分 |
 | `v0.5.0` | `0cf7db30` | 资源拖放与场景性能修复 |
-| `v0.6.0` | `454f13b5` | 0.6.0 发布基线；后续 Vulkan、音频及资源修复继续记录在主线 |
+| `v0.6.0` | `454f13b5` | 0.6.0 发布基线；编辑器图片场景卡顿与面板开销 |
+| `v0.7.0` | 本记录所在提交 | 0.6.0 之后的播放、像素风、Linux、Vulkan 与静态 3D；见下方发布说明 |
+
+## v0.7.0 发布说明
+
+TomCat v0.7.0
+
+本版把 0.6.0 之后进入主线的桌面播放、像素风、Linux、Vulkan 和静态 3D 收成同一产品版本。版本常量以 `TomCat/src/TomCat/Core/Version.h` 为准。
+
+### 改进与修复
+
+- Windows Player 支持四种窗口模式和原生或固定分辨率，并把所选纹理嵌为游戏图标。
+- 像素风相机按输出分辨率整数对齐；像素运动可在输出分辨率上吸附；信箱合成盖过场景深度和后处理。
+- Windows 游戏导出播放可替换的启动影片，画面居中，再淡入已准备好的场景。
+- 2D 场景支持逐刚体重力和旋转光圈转场。
+- 内置 Noto Sans SC 作为 CJK 回退字体；音频增加 MP3 导入。
+- 脚本增加类型化 World.Find、可分离协程、向量运算符，以及显示模式、测试参数和模拟按键。
+- 没有被场景引用的资源可用 AlwaysPackage 打进包；Player 构建报告包成员和纳入路径。
+- Inspector 和 Cook 校验带类型的场景引用。
+- 没有 OpenGL 4.6 的 Windows 驱动回退到 OpenGL 4.5。
+- 发行打包选择钉住的 .NET 10 SDK，而不是机器上更新的 SDK。
+
+### 验证与边界
+
+[Regressions #258](https://github.com/chnnasn/TomCat_Engine/actions/runs/46102956183) 在 `c529239` 通过。该提交是本发布说明的父提交，覆盖的是说明写入之前的代码。
+
+[Protected Release #39](https://github.com/chnnasn/TomCat_Engine/actions/runs/46105062694) 在同一代码上完成 Enigma 打包，`dist\TomCat.exe` 为 294.1 MB，SDK 收尾通过。随后打包版 Editor 用相对路径构建 PhysicsPlayground 的自检失败，诊断为 TCSP0015：现场编译的候选程序集没有 `TomCat.Generated.ScriptManifest`。工作流日志只有这句诊断，没有编译器当时的警告。
+
+因此这次 Release 不附带新的 `TomCat.exe` 与 `TomCatHub.exe`。需要可下载的编辑器时继续使用 v0.6.0 的附件。原生模块需针对 TomCat-0.7.0 重新编译。仅支持当前格式，升级前备份项目。
+
+### 下载与升级
+
+本标签发布源码。二进制、校验和第三方声明会在打包自检通过后随新的发布补上。
+
+## 历史发布节点
 
 `v0.3.0` 的原发布快照未出现在首次整理的第一父链中，因此补回独立发布节点，并将其作为原 2D 制作能力集成节点的第二父提交。主线已有节点的文件快照均未改变；这一处集成关系保留版本来源，第一父链仍按功能集成顺序阅读。
 
 [标签映射](history/release-tags.tsv)记录原标签对象、原提交、新提交、树对象及备份标签。原标签对象保存在 `archive/releases/v0.x.0-before-cleanup`；补回发布关系前的主线保存在 `archive/main-before-release-tags-2026-10-22`。原始发布附件和旧 CI 中嵌入的提交号仍对应原源码，不能当作新 SHA 的回归结果。
 
 ```powershell
-# 六个版本均应列出；按版本号排序
+# 已发布版本均应列出；按版本号排序
 git tag --merged main --list 'v*' --sort=version:refname
 git describe --tags --match 'v[0-9]*' main
 ```

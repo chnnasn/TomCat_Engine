@@ -20,7 +20,7 @@ Initial Linux x86_64 support is part of `main` as of [9a9a303a](https://github.c
 
 **main — Feature integration baseline**
 
-`main` integrates Windows desktop development, initial Linux support and the experimental Web target. Published tags remain fixed release snapshots; the current mainline contains additional changes beyond `v0.6.0`.
+`main` integrates Windows desktop development, initial Linux support and the experimental Web target. The current published tag is `v0.7.0`; `v0.6.0` remains the fixed snapshot from 2026-10-03.
 
 Branch roles reviewed on **2026-11-13**. Build/toolchain, managed Web, Vulkan, Linux support and static 3D have been integrated into `main`. The table lists retained development branches. See [project status](docs/PROJECT_STATUS.zh-CN.md) for their integration boundaries.
 
@@ -34,7 +34,7 @@ Branch roles reviewed on **2026-11-13**. Build/toolchain, managed Web, Vulkan, L
 
 **Branch maintenance.** Review specialist branches against `main` regularly and integrate independently verifiable changes. Create a recoverable archive reference before removing an inactive development branch. Next branch review: **2026-12-21**.
 
-Records reconciled with source, Git history and remote CI on **2026-10-22**. Product version: **0.6.0**.
+Records reconciled with source, Git history and remote CI on **2026-10-22**, and published as **0.7.0** on **2026-11-28**. Product version: **0.7.0**.
 See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md) for delivery and validation boundaries, [project evolution](docs/PROJECT_HISTORY.zh-CN.md) for feature updates and Git history, and the [documentation index](docs/README.md) for all guides.
 
 ---
@@ -310,7 +310,7 @@ Authoring audio playback uses validated imported DDC artifacts; cooked Players r
 
 ## Format policy
 
-Formats: current versions only; old/future versions are rejected. No project/scene/component migrations or CLI `--migrate`. Native module SDK and corruption recovery remain supported. [Version.h](TomCat/src/TomCat/Core/Version.h) defines product 0.6.0, Project v4, Scene v11, Prefab v1, TCPAK v8, Native API v1, Managed API v6 and Module ABI v2; see [the project system](PROJECT_SYSTEM.md).
+Formats: current versions only; old/future versions are rejected. No project/scene/component migrations or CLI `--migrate`. Native module SDK and corruption recovery remain supported. [Version.h](TomCat/src/TomCat/Core/Version.h) defines product 0.7.0, Project v4, Scene v11, Prefab v1, TCPAK v8, Native API v1, Managed API v6 and Module ABI v2; see [the project system](PROJECT_SYSTEM.md).
 
 ## AI automation
 

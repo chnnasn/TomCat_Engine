@@ -1,12 +1,12 @@
 # 项目状态与验收
 
-记录核对于 2026-11-13。本文汇总当前交付、分支边界和验收状态。操作细节由专题指南维护，历史方案和原始验收保留在各自文档中。
+记录核对于 2026-11-13；0.7.0 发布记录补于 2026-11-28。本文汇总当前交付、分支边界和验收状态。操作细节由专题指南维护，历史方案和原始验收保留在各自文档中。
 
 ## 当前基线
 
 - 产品版本 **0.7.0**，版本常量以 [Version.h](../TomCat/src/TomCat/Core/Version.h) 为准。
 - `main` 是功能集成主线。历史整理前代码基线为 `b04d81d8`，恢复发布关联后对应 `17b11340`（首次整理为 `65f38cfb`）；这些节点的 Git tree 完全相同。记录与发布关联整理完成于 `dc684bc8`，随后 [9a9a303a](https://github.com/chnnasn/TomCat_Engine/commit/9a9a303a56893d50eb02a6280603324a6741f9cc) 合入 Linux 初步支持，已包含源码增量。
-- 六个发布标签已重新关联到主线可达的等价发布快照，源码树与原版本一致，Release 附件保留。不能用版本号相同推断当前 `main` 与 `v0.6.0` 内容相同。提交映射、标签目标与同步方式见[项目演进](PROJECT_HISTORY.zh-CN.md#发布标签)。
+- `v0.1.0` 至 `v0.6.0` 已重新关联到主线可达的等价发布快照，源码树与原版本一致，Release 附件保留。`v0.7.0` 是当前产品标签，指向包含[发布说明](PROJECT_HISTORY.zh-CN.md#v070-发布说明)的 `main` 提交。不能用 `v0.6.0` 推断当前主线内容。提交映射、标签目标与同步方式见[项目演进](PROJECT_HISTORY.zh-CN.md#发布标签)。
 - Windows x64 使用 Vulkan 1.2 优先、OpenGL 4.6 回退。Linux x86_64 支持 Ubuntu 24.04、X11/XWayland 下的 Vulkan 1.2 和 OpenGL 4.5+。WebGL2/.NET browser-wasm 是实验目标。主线使用 Box2D 和 EnTT，专项分支能力单独记录。
 
 ## 已交付能力
@@ -30,6 +30,8 @@
 
 | 对象与基线 | 结果 | 证据与适用范围 |
 | --- | --- | --- |
+| `c529239`，2026-11-28 Windows CI | Regressions 通过 | [Regressions #258](https://github.com/chnnasn/TomCat_Engine/actions/runs/46102956183)。这是 v0.7.0 发布说明的父提交，不包含说明文本本身 |
+| 同一代码，Protected Release #39 | Enigma 打包完成，打包版 Editor 自检失败 | [Protected Release #39](https://github.com/chnnasn/TomCat_Engine/actions/runs/46105062694)。`dist\TomCat.exe` 294.1 MB 已生成，SDK 收尾通过；相对路径构建 PhysicsPlayground 失败，TCSP0015，候选程序集缺少 `TomCat.Generated.ScriptManifest`。本次 GitHub Release 因此不附带新的 Editor/Hub 二进制 |
 | 静态 3D 集成 `fc1b1e6e`，2026-11-13 Windows CI | 完整 Release 回归通过 | [Regressions #43499423353](https://github.com/chnnasn/TomCat_Engine/actions/runs/43499423353)。包含原生与托管回归、软件 OpenGL 3D、应用构建、Player、模块发布和编辑器自动化 |
 | 同一集成基线，Ubuntu 24.04 | Debug / Release 各 17/17 项 CTest 通过 | [Linux native #43499425293](https://github.com/chnnasn/TomCat_Engine/actions/runs/43499425293)。包含 Mesa OpenGL 3D、Vulkan 验证层、中文模型路径、外部 buffer 变更、模型包离线加载和携带私有 .NET 的导出游戏 |
 | 同一集成基线，Managed Web | 编译与浏览器回归通过 | [Managed Web #43499422981](https://github.com/chnnasn/TomCat_Engine/actions/runs/43499422981)。覆盖 Web 编译发布、浏览器脚本生命周期与音频输出 |

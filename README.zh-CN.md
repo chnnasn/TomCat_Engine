@@ -18,7 +18,7 @@ Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.
 
 **main — 功能集成主线**
 
-`main` 集成 Windows 桌面开发、Linux 初步支持和实验性 Web 目标。发布标签仍对应固定版本快照；当前主线包含 `v0.6.0` 发布后的增量。
+`main` 集成 Windows 桌面开发、Linux 初步支持和实验性 Web 目标。当前发布标签是 `v0.7.0`，`v0.6.0` 仍是 2026-10-03 的固定快照。
 
 分支定位核对于 **2026-11-13**。构建工具链、托管 Web、Vulkan、Linux 支持和静态 3D 已集成到 `main`。下表列出保留的开发分支，专项能力的集成状态见[项目状态](docs/PROJECT_STATUS.zh-CN.md)。
 
@@ -32,7 +32,7 @@ Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.
 
 **分支维护。** 专项分支定期核对与 `main` 的差异，将可独立验证的功能合入主线。停止维护的分支先建立可恢复的归档引用，再移除开发分支。下次分支核对：**2026-12-21**。
 
-记录于 **2026-10-22** 对照源码、Git 历史和远端 CI 整理，当前产品版本为 **0.6.0**。
+记录于 **2026-10-22** 对照源码、Git 历史和远端 CI 整理，并于 **2026-11-28** 发布 **0.7.0**。当前产品版本为 **0.7.0**。
 [项目状态与验收](docs/PROJECT_STATUS.zh-CN.md)汇总当前交付和待验证项；[项目演进](docs/PROJECT_HISTORY.zh-CN.md)说明功能更新、Git 主线与发布标签的关系。全部指南见[文档索引](docs/README.md)。
 
 ---
@@ -285,7 +285,7 @@ Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的
 
 ## 格式策略
 
-格式策略：只支持当前格式，拒绝旧版和未来版本；已移除项目、场景、组件迁移及 CLI `--migrate`。原生模块 SDK 与损坏恢复继续保留。[Version.h](TomCat/src/TomCat/Core/Version.h) 定义产品 0.6.0、Project v4、Scene v11、Prefab v1、TCPAK v8、Native API v1、Managed API v6 与 Module ABI v2，详见[项目系统](PROJECT_SYSTEM.md)。
+格式策略：只支持当前格式，拒绝旧版和未来版本；已移除项目、场景、组件迁移及 CLI `--migrate`。原生模块 SDK 与损坏恢复继续保留。[Version.h](TomCat/src/TomCat/Core/Version.h) 定义产品 0.7.0、Project v4、Scene v11、Prefab v1、TCPAK v8、Native API v1、Managed API v6 与 Module ABI v2，详见[项目系统](PROJECT_SYSTEM.md)。
 
 ## AI 自动化
 
