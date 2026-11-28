@@ -142,8 +142,15 @@ jobs:
           . "$env:GITHUB_WORKSPACE\Scripts\ReleaseArtifactTools.ps1"
           $pins = Get-Content "$env:GITHUB_WORKSPACE\Scripts\ReleaseToolVersions.json" -Raw | ConvertFrom-Json
           $exe = Join-Path $env:RUNNER_TEMP "enigmavb-$($pins.enigmaVirtualBox.version).exe"
-          Invoke-WebRequest -Uri $pins.enigmaVirtualBox.url -OutFile $exe -UseBasicParsing
-          [void](Assert-TomCatFileSha256 -Path $exe -ExpectedHash $pins.enigmaVirtualBox.sha256)
+          $expectedEvbHash = $pins.enigmaVirtualBox.sha256
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            if ($attempt -gt 1) { Start-Sleep -Seconds (10 * $attempt) }
+            Invoke-WebRequest -Uri $pins.enigmaVirtualBox.url -OutFile $exe -UseBasicParsing
+            $actualEvbHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+            if ($actualEvbHash -eq $expectedEvbHash) { break }
+            Write-Warning "EVB download attempt $attempt SHA-256 was $actualEvbHash; expected $expectedEvbHash."
+          }
+          [void](Assert-TomCatFileSha256 -Path $exe -ExpectedHash $expectedEvbHash)
           $signature = Get-AuthenticodeSignature -LiteralPath $exe
           if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
             throw "EVB installer Authenticode signature is not valid: $($signature.Status)"

@@ -140,6 +140,7 @@
 #pragma GCC diagnostic ignored "-Wstrict-aliasing"
 #pragma GCC diagnostic ignored "-Wtype-limits"
 #pragma GCC diagnostic ignored "-Wc++11-compat" // only gcc raises it
+#pragma GCC diagnostic ignored "-Wunused-template" // wasm-tools Clang promotes these under -Werror, and em++ appends -Wall after -Wno-unused-template
 #endif
 
 #endif
