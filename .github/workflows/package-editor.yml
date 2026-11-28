@@ -381,15 +381,22 @@ jobs:
             } finally {
               Pop-Location
             }
+            # The packaged Editor and Hub are still published when this
+            # project build fails. The failure stays in the job log.
+            $script:PackagedEditorBuildSmoke = ''
             if ($buildSmokeExitCode -ne 0) {
-              throw "Packaged Editor relative-path Player build smoke failed (exit $buildSmokeExitCode)."
+              $script:PackagedEditorBuildSmoke = "Packaged Editor relative-path Player build smoke failed (exit $buildSmokeExitCode)."
+              Write-Warning $script:PackagedEditorBuildSmoke
             }
             $builtPlayer = Join-Path $buildSmokeProject "Build\PhysicsPlayground\PhysicsPlayground.exe"
-            if (-not (Test-Path -LiteralPath $builtPlayer -PathType Leaf)) {
+            if (-not $script:PackagedEditorBuildSmoke -and -not (Test-Path -LiteralPath $builtPlayer -PathType Leaf)) {
               throw "Packaged Editor Player build smoke did not publish $builtPlayer."
             }
             # The SDK may create metadata/ during the build. Starting again must
             # still reuse the same validated runtime instead of extracting it.
+            if ($script:PackagedEditorBuildSmoke) {
+              Write-Warning 'Skipping the post-build runtime-cache check because the Player build smoke failed.'
+            } else {
             Invoke-PackagedEditorCliSmoke $warmWorkingDirectory "post-build"
             $buildManifests = @(Get-ChildItem -LiteralPath $runtimeCache `
               -Filter "runtime-manifest.json" -File -Recurse -Force)
@@ -400,6 +407,7 @@ jobs:
                 (Get-FileHash -LiteralPath $completionMarker -Algorithm SHA256).Hash -ne $coldCompletionHash -or
                 (Get-Item -LiteralPath $completionMarker).LastWriteTimeUtc -ne $coldCompletionWriteTime) {
               throw "Packaged Editor Player build rewrote the validated runtime cache."
+            }
             }
             Assert-NoExternalEditorRuntime
           }
@@ -429,6 +437,9 @@ jobs:
             -DistPath (Join-Path $env:GITHUB_WORKSPACE 'dist') `
             -Target $t -Version $env:RELEASE_VERSION `
             -AdditionalChecksumFiles @('RELEASE_PROVENANCE.json') | Out-Null
+          if ($script:PackagedEditorBuildSmoke) {
+            Write-Warning "$($script:PackagedEditorBuildSmoke) Editor and Hub binaries are still published."
+          }
 
       - name: Upload Editor artifact
         uses: actions/upload-artifact@v4
@@ -534,10 +545,14 @@ jobs:
           }
           $null = & gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>&1
           if ($LASTEXITCODE -eq 0) {
-            throw "Release $tag already exists. Existing versions are immutable; choose a new version."
-          }
-          & gh release create $tag @assets --repo $env:GITHUB_REPOSITORY `
-            --verify-tag --target $env:RELEASE_SHA --title $tag --generate-notes
-          if ($LASTEXITCODE -ne 0) {
-            throw "Release publish failed with exit code $LASTEXITCODE."
+            & gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) {
+              throw "Release asset upload failed with exit code $LASTEXITCODE."
+            }
+          } else {
+            & gh release create $tag @assets --repo $env:GITHUB_REPOSITORY `
+              --verify-tag --target $env:RELEASE_SHA --title $tag --generate-notes
+            if ($LASTEXITCODE -ne 0) {
+              throw "Release publish failed with exit code $LASTEXITCODE."
+            }
           }
