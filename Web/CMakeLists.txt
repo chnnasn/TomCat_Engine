@@ -36,6 +36,10 @@ list(REMOVE_ITEM TC_SOURCES "${TC_SRC}/TomCat/Renderer/GraphicsContext.cpp")
 file(GLOB TC_ASTC "${TC_VENDOR}/astcenc/Source/astcenc_*.cpp")
 file(GLOB_RECURSE TC_ETC "${TC_VENDOR}/etc2comp/EtcLib/*.cpp")
 set_source_files_properties(${TC_ASTC} PROPERTIES COMPILE_DEFINITIONS "ASTCENC_NEON=0;ASTCENC_SVE=0;ASTCENC_SSE=0;ASTCENC_AVX=0;ASTCENC_POPCNT=0;ASTCENC_F16C=0")
+# Current wasm-tools Clang promotes unused function templates in the HarfBuzz
+# unity build to errors. Keep that diagnostic from failing the Web archive.
+set_source_files_properties("${TC_VENDOR}/harfbuzz/src/harfbuzz.cc" PROPERTIES
+  COMPILE_OPTIONS "-Wno-error=unused-template")
 add_library(tc_player_core STATIC ${TC_SOURCES} ${gl_sources} ${TC_ASTC} ${TC_ETC}
   "${TC_VENDOR}/harfbuzz/src/harfbuzz.cc"
   "${TC_VENDOR}/stb_image/stb_image.cpp"
