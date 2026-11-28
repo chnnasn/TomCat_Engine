@@ -86,44 +86,34 @@ if (-not $ninja) {
     throw 'Ninja was not found on PATH or in the latest Visual Studio installation.'
 }
 
-$emcmake = Get-Command 'emcmake' -ErrorAction SilentlyContinue
-$emcmakeExecutable = if ($emcmake) { $emcmake.Source } else { '' }
-if (-not $emcmake) {
-    $dotnetRoot = Split-Path -Parent $dotnet.Source
-    $sdkPackRoot = Join-Path $dotnetRoot 'packs\Microsoft.NET.Runtime.Emscripten.*.Sdk.win-x64'
-    $sdkPack = Get-ChildItem -Path $sdkPackRoot -Directory -ErrorAction SilentlyContinue |
-        Sort-Object Name -Descending | Select-Object -First 1
-    if (-not $sdkPack) {
-        throw 'The wasm-tools workload did not expose an Emscripten SDK pack.'
-    }
-    $sdkVersionRoot = Get-ChildItem -LiteralPath $sdkPack.FullName -Directory |
-        Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
-    $tools = Join-Path $sdkVersionRoot.FullName 'tools'
-    $nodePack = Get-ChildItem -Path (Join-Path $dotnetRoot 'packs\Microsoft.NET.Runtime.Emscripten.*.Node.win-x64') -Directory |
-        Sort-Object Name -Descending | Select-Object -First 1
-    $pythonPack = Get-ChildItem -Path (Join-Path $dotnetRoot 'packs\Microsoft.NET.Runtime.Emscripten.*.Python.win-x64') -Directory |
-        Sort-Object Name -Descending | Select-Object -First 1
-    $cachePack = Get-ChildItem -Path (Join-Path $dotnetRoot 'packs\Microsoft.NET.Runtime.Emscripten.*.Cache.win-x64') -Directory |
-        Sort-Object Name -Descending | Select-Object -First 1
-    $nodeVersion = Get-ChildItem -LiteralPath $nodePack.FullName -Directory |
-        Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
-    $pythonVersion = Get-ChildItem -LiteralPath $pythonPack.FullName -Directory |
-        Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
-    $cacheVersion = Get-ChildItem -LiteralPath $cachePack.FullName -Directory |
-        Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
-    $env:EMSDK_PATH = $tools.TrimEnd('\') + '\'
-    $env:EMSDK_PYTHON = Join-Path $pythonVersion.FullName 'tools\python.exe'
-    $env:DOTNET_EMSCRIPTEN_LLVM_ROOT = Join-Path $tools 'bin'
-    $env:DOTNET_EMSCRIPTEN_NODE_JS = Join-Path $nodeVersion.FullName 'tools\bin\node.exe'
-    $env:DOTNET_EMSCRIPTEN_BINARYEN_ROOT = $tools
-    $env:EM_CACHE = Join-Path $cacheVersion.FullName 'tools\emscripten\cache'
-    $env:FROZEN_CACHE = 'true'
-    $emcmakePath = Join-Path $tools 'emscripten\emcmake.bat'
-    if (-not (Test-Path -LiteralPath $emcmakePath -PathType Leaf)) {
-        throw "The wasm-tools Emscripten launcher is missing: $emcmakePath"
-    }
-    $emcmakeExecutable = $emcmakePath
+# Resolve the same workload packs that dotnet publish uses. Picking the newest
+# pack on disk (or emcmake on PATH) can mix .NET 10 objects with a .NET 11 linker.
+$project = Join-Path $repositoryRoot 'Managed\TomCat.WebHost\TomCat.WebHost.csproj'
+$toolchainOutput = @(& $dotnet.Source msbuild $project -nologo -p:EMSDK_PATH= `
+    '-getProperty:EmscriptenSdkToolsPath,EmscriptenNodeToolsPath,EmscriptenPythonToolsPath,EmscriptenCacheSdkCacheDir')
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not resolve the .NET $sdkVersion Web toolchain: $($toolchainOutput -join [Environment]::NewLine)"
 }
+$toolchain = ($toolchainOutput -join [Environment]::NewLine | ConvertFrom-Json).Properties
+foreach ($property in @('EmscriptenSdkToolsPath', 'EmscriptenNodeToolsPath',
+        'EmscriptenPythonToolsPath', 'EmscriptenCacheSdkCacheDir')) {
+    if (-not $toolchain.$property -or -not (Test-Path -LiteralPath $toolchain.$property -PathType Container)) {
+        throw "The selected wasm-tools workload has no valid ${property}: $($toolchain.$property)"
+    }
+}
+$tools = [System.IO.Path]::GetFullPath($toolchain.EmscriptenSdkToolsPath)
+$env:EMSDK_PATH = $tools.TrimEnd('\', '/') + '\'
+$env:EMSDK_PYTHON = Join-Path $toolchain.EmscriptenPythonToolsPath 'python.exe'
+$env:DOTNET_EMSCRIPTEN_LLVM_ROOT = Join-Path $tools 'bin'
+$env:DOTNET_EMSCRIPTEN_NODE_JS = Join-Path $toolchain.EmscriptenNodeToolsPath 'bin\node.exe'
+$env:DOTNET_EMSCRIPTEN_BINARYEN_ROOT = $tools
+$env:EM_CACHE = $toolchain.EmscriptenCacheSdkCacheDir
+$env:FROZEN_CACHE = 'true'
+$emcmakeExecutable = Join-Path $tools 'emscripten\emcmake.bat'
+if (-not (Test-Path -LiteralPath $emcmakeExecutable -PathType Leaf)) {
+    throw "The wasm-tools Emscripten launcher is missing: $emcmakeExecutable"
+}
+Write-Host "Using .NET $sdkVersion Web toolchain: $tools"
 
 New-Item -ItemType Directory -Path $BuildDirectory -Force | Out-Null
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
@@ -151,7 +141,6 @@ foreach ($archiveName in $requiredArchives) {
     [void]$archives.Add($matches[0].FullName.Replace('\', '/'))
 }
 
-$project = Join-Path $repositoryRoot 'Managed\TomCat.WebHost\TomCat.WebHost.csproj'
 $rootForEmcc = $repositoryRoot.Replace('\', '/')
 $outputForMsbuild = $OutputDirectory.Replace('\', '/')
 Invoke-Checked $dotnet.Source @(

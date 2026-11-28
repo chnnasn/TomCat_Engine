@@ -28,7 +28,13 @@ jobs:
         run: dotnet workload install wasm-tools
       - name: Publish managed Web
         shell: pwsh
-        run: ./Scripts/Build-WebManaged.ps1 *> web-build.log
+        run: |
+          try {
+            ./Scripts/Build-WebManaged.ps1 *> web-build.log
+          } catch {
+            Get-Content web-build.log -Tail 100
+            throw
+          }
       - name: Install browser test dependencies
         shell: pwsh
         run: |

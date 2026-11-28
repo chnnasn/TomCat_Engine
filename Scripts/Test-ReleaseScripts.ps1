@@ -334,6 +334,29 @@ if ($setupScript -notmatch 'ReleaseToolVersions\.json' -or $setupScript -notmatc
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('TomCatReleaseScriptTests-' + [guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $tempRoot)
 try {
+    # Execute the workflow's actual gate: a stale output must never turn a
+    # failing Player build into a successful release, nor may a missing output.
+    $playerGateText = [regex]::Match($buildJob,
+        '(?ms)^\s*if \(\$buildSmokeExitCode -ne 0\).*?(?=^\s*# The SDK)').Value
+    if (-not $playerGateText) { throw 'Packaged Player release gate is missing.' }
+    $playerGate = [scriptblock]::Create($playerGateText)
+    $buildSmokeProject = Join-Path $tempRoot 'PlayerSmoke'
+    $playerFixture = Join-Path $buildSmokeProject 'Build\PhysicsPlayground\PhysicsPlayground.exe'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $playerFixture) -Force | Out-Null
+    foreach ($case in @(
+        @{ ExitCode = 8; HasOutput = $true; MustReject = $true },
+        @{ ExitCode = 0; HasOutput = $false; MustReject = $true },
+        @{ ExitCode = 0; HasOutput = $true; MustReject = $false }
+    )) {
+        if ($case.HasOutput) { [System.IO.File]::WriteAllText($playerFixture, 'fixture') }
+        elseif (Test-Path -LiteralPath $playerFixture) { Remove-Item -LiteralPath $playerFixture }
+        $buildSmokeExitCode = $case.ExitCode
+        $rejected = $false
+        try { & $playerGate } catch { $rejected = $true }
+        if ($rejected -ne $case.MustReject) {
+            throw "Player release gate returned the wrong result for exit $($case.ExitCode), output $($case.HasOutput)."
+        }
+    }
     $fixture = Join-Path $tempRoot 'fixture.bin'
     [System.IO.File]::WriteAllText($fixture, 'abc', (New-Object System.Text.UTF8Encoding($false)))
     $expectedFixtureHash = 'BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD'

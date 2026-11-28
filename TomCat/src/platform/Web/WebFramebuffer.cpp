@@ -65,6 +65,16 @@ bool OpenGLFramebuffer::Invalidate() {
 }
 void OpenGLFramebuffer::Bind() { glBindFramebuffer(GL_FRAMEBUFFER, m_RendererID); glViewport(0, 0, m_Specification.Width, m_Specification.Height); }
 void OpenGLFramebuffer::Unbind() { glBindFramebuffer(GL_FRAMEBUFFER, 0); }
+void OpenGLFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+  const GLfloat black[4] = {0, 0, 0, 1};
+  glClearBufferfv(GL_COLOR, 0, black);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, m_RendererID);
+  glReadBuffer(GL_COLOR_ATTACHMENT0);
+  glBlitFramebuffer(0, 0, m_Specification.Width, m_Specification.Height,
+      x, y, x + width, y + height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+}
 void OpenGLFramebuffer::BindDepthAttachment(uint32_t slot) const {
   if (!m_DepthAttachment) throw std::logic_error("Framebuffer has no depth attachment");
   glActiveTexture(GL_TEXTURE0 + slot);
