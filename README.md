@@ -117,7 +117,7 @@ Still images: [Hub](docs/portfolio/2026-09-20/hub-templates.png),
 - **Prefabs**: LocalID subtrees and reference remapping, linked editor updates, overrides, Apply/Revert, nested Prefabs and variants; runtime C# `Instantiate` retains snapshot semantics. See the [Prefab workflow](docs/PREFAB_WORKFLOW.zh-CN.md).
 - **Input**: action maps, keyboard/mouse/gamepad bindings, contexts, and runtime rebinding
 - **Runtime text and UI**: TTF/OTF/TTC fonts, deterministic on-demand glyph atlases, strict UTF-8 with explicit primary/CJK/emoji fallback chains and a final replacement glyph, world text, and Canvas/RectTransform/Image/Text/Button/EventSystem/LayoutGroup components with DPI-aware layout, clipping, raycast targeting, navigation, and per-interaction gameplay-input capture
-- **Audio**: in-memory WAV clips, bounded PCM WAV streaming, 2D spatial audio, AudioSource/AudioListener, Null, Windows XAudio2 and Linux OpenAL Soft backends, device-loss fallback, and Master/Music/SFX buses
+- **Audio**: WAV, OGG/Vorbis and MP3 import, in-memory clips, bounded PCM WAV streaming, 2D spatial audio, AudioSource/AudioListener, Null, Windows XAudio2 and Linux OpenAL Soft backends, device-loss fallback, and Master/Music/SFX buses
 - **Editor**: dockable Scene/Game/Hierarchy/Inspector/Project/Console/Profiler panels, saved layouts, tab context menus (Maximize / Close Tab / Add Tab), non-collapsible window headers, Hierarchy Scene visibility, resource Inspector with import Apply/Revert, real image thumbnails, original package icons, searchable diagnostics, Undo/Redo, autosave/recovery, project locking, and user settings
 - **Standalone Player**: path-free `.tcpak` v8 packages with per-entry SHA-256 and v8-only Player loading, an independent non-Editor executable, versioned PlayerSettings/BootManifest data, hashed win-x64 and linux-x64 Player Templates, and a bundled private .NET runtime
 - **Hub**: project creation and discovery, identity-based Editor installation scanning and version selection, exact executable-path launching, and per-user recent-project state
@@ -128,7 +128,7 @@ Still images: [Hub](docs/portfolio/2026-09-20/hub-templates.png),
 ## Current Scope
 
 - Development platforms: **Windows x64** and initial **Linux x86_64** support targeting Ubuntu 24.04; Linux desktop interaction and physical devices still require acceptance testing.
-- Windows rendering: **Vulkan 1.2** by default when supported, with automatic **OpenGL 4.6** fallback; see [RHI and Vulkan setup and limitations](docs/RHI_VULKAN.zh-CN.md). Linux supports **Vulkan 1.2** and **OpenGL 4.5+** on X11/XWayland. Native Wayland remains future work.
+- Windows rendering: **Vulkan 1.2** by default when supported, with automatic **OpenGL 4.6** fallback (or OpenGL 4.5 if 4.6 is unavailable); see [RHI and Vulkan setup and limitations](docs/RHI_VULKAN.zh-CN.md). Linux supports **Vulkan 1.2** and **OpenGL 4.5+** on X11/XWayland. Native Wayland remains future work.
 - Experimental browser target: **WebGL2 + SharedArrayBuffer/Workers**; see [Web setup and limitations](Web/README.md). Managed C# runs through the .NET browser-wasm host, and resident audio uses WebAudio. Streaming audio, custom cooked SPIR-V shaders and multisample framebuffers remain unsupported. Browser autoplay policy may require a click or key press; audio signal regressions do not verify physical speaker output.
 - Engine scope includes **2D and static 3D**. Physics uses Box2D, and skeletal animation remains future work.
 - Static 3D rendering supports six primitives, OBJ/FBX/glTF/GLB models, editable lights, directional shadows, HDR skies and metallic/roughness PBR through OpenGL and Vulkan. See the [3D guide](docs/OPENGL_3D.zh-CN.md).
@@ -149,7 +149,7 @@ The following instructions cover Windows. For Linux, install the dependencies in
 
 ### Dependencies
 
-- Windows x64 with a Vulkan 1.2-capable GPU/driver, or OpenGL 4.6 for fallback; the full native regression suite explicitly uses OpenGL
+- Windows x64 with a Vulkan 1.2-capable GPU/driver, or OpenGL 4.5+ for fallback (4.6 preferred); the full native regression suite explicitly uses OpenGL
 - Visual Studio 2022+
 - .NET 10 SDK (required to compile project C# scripts in the Editor)
 - Python 3 with `pip` (used by the setup helper)
@@ -238,6 +238,8 @@ vendor/            premake and third-party dependencies
 
 ## Editor and Hub Packaging
 
+The [v0.7.0 release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.0) includes Editor and Hub binaries. An earlier packaged Editor self-check failed while building PhysicsPlayground (TCSP0015); the later release workflow no longer blocks uploading on that self-check. A successful upload does not establish that the underlying issue was fixed. See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md#验收记录).
+
 - Local: `Scripts\Package-Editor.ps1` / `Scripts\Package-Hub.ps1`
 - CI: push and pull requests run the unified Release regressions; the packaging workflow can publish Editor / Hub / both
 - The official Editor download is one EVB-compressed `TomCat.exe`. Editor resources stay in its virtual `Packages` tree; the embedded manifest, Managed toolchain, headless CLI, and win-x64 Player Template are extracted only when the Editor runtime is needed, then verified and atomically cached below `%LOCALAPPDATA%\TomCat\Editor\Runtime` for reuse.
@@ -284,9 +286,9 @@ vendor/            premake and third-party dependencies
 
 - [x] Input Actions, keyboard/mouse/gamepad bindings, contexts, and rebinding
 - [x] WAV playback and bounded PCM WAV streaming, 2D spatial audio, device-loss fallback, AudioSource/AudioListener, Null/XAudio2/OpenAL Soft backends, and Master/Music/SFX buses
-- [x] OGG/Vorbis import through bundled stb_vorbis, converted to PCM WAV artifacts; custom acyclic gain bus routing (without DSP effects)
+- [x] OGG/Vorbis and MP3 import through bundled decoders, converted to PCM WAV artifacts; custom acyclic gain bus routing (without DSP effects)
 
-Authoring audio playback uses validated imported DDC artifacts; cooked Players read validated TCPAK ranges. Vorbis is decoded during import, so streaming currently reads PCM rather than compressed Vorbis.
+Authoring audio playback uses validated imported DDC artifacts; cooked Players read validated TCPAK ranges. Vorbis and MP3 are decoded during import, so streaming currently reads PCM rather than compressed audio.
 
 - [x] Undo/Redo, autosave/recovery, and project locking
 - [x] Editor Console with severity counts/filtering, duplicate collapsing, Clear-on-Play, and structured script/runtime diagnostics

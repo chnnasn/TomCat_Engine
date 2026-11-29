@@ -330,7 +330,7 @@ public sealed class Player : MonoBehaviour
 旧脚本 DLL 必须重编译。错误的生命周期签名会产生 TCG011 编译诊断。
 
 这是常用脚本写法对齐，不是 UnityEngine 二进制兼容层。现有 PascalCase 数据 API 仍可使用。
-当前仍在实例创建时对未激活对象执行 Awake，尚不支持 timeScale 或完整 Quaternion API。
+当前仍在实例创建时对未激活对象执行 Awake，尚不支持完整 Quaternion API。时间缩放的范围与限制见下文。
 迭代器协程使用 `StartCoroutine` / `StopCoroutine` 和共享的 `Tasks` 作用域，支持不可变的
 `Yield.Frames` / `Seconds` / `Until` / `While` / `FixedStep` 等待指令，见[TomCat 协程](COROUTINES.zh-CN.md)。
 GetComponent/AddComponent 当前面向引擎注册组件，不支持任意脚本类型；GetComponent 缺失组件时仍抛出异常。

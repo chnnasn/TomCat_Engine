@@ -344,7 +344,8 @@ Recompile old script DLLs; replace TomCatBehaviour with MonoBehaviour, OnCreate
 with Awake, and parameterized OnUpdate/OnFixedUpdate/OnLateUpdate with parameterless
 Update/FixedUpdate/LateUpdate. See the Chinese guide for an example and scope.
 This is not UnityEngine binary compatibility: inactive objects still receive Awake
-on instantiation; timeScale and full Quaternion APIs are not implemented.
+on instantiation; the full Quaternion API is not implemented. See the time-scale
+limitations below.
 Iterator coroutines are available through StartCoroutine/StopCoroutine and the shared
 Tasks scope, with immutable Yield.Frames/Seconds/Until/While/FixedStep instructions.
 See the [coroutine guide](COROUTINES.zh-CN.md) for timing, cancellation and ownership rules.

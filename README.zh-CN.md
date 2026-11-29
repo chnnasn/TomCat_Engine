@@ -106,7 +106,7 @@ Stop 恢复原有位置和旋转。物理片段保持原速。
 - **Prefab**：LocalID 实体子树和引用重映射、编辑器关联更新、Override、Apply/Revert、嵌套和变体；运行时 C# `Instantiate` 保持快照语义，详见 [Prefab 工作流](docs/PREFAB_WORKFLOW.zh-CN.md)
 - **输入**：Action Map、键盘/鼠标/手柄绑定、输入上下文与运行时重绑定
 - **运行时文字与 UI**：TTF/OTF/TTC 字体、确定性按需字形图集、严格 UTF-8、显式主字体/CJK/Emoji 回退链与最终替代字形、世界空间文字，以及具备 DPI 感知布局、裁剪、射线目标、导航和逐次交互 Gameplay 输入消费的 Canvas/RectTransform/Image/Text/Button/EventSystem/LayoutGroup 组件
-- **音频**：内存 WAV Clip、有界 PCM WAV 流式播放、2D 空间音频、AudioSource/AudioListener、Null、Windows XAudio2 与 Linux OpenAL Soft 后端、设备丢失降级，以及 Master/Music/SFX Bus
+- **音频**：WAV、OGG/Vorbis 和 MP3 导入、内存 Clip、有界 PCM WAV 流式播放、2D 空间音频、AudioSource/AudioListener、Null、Windows XAudio2 与 Linux OpenAL Soft 后端、设备丢失降级，以及 Master/Music/SFX Bus
 - **编辑器**：可停靠的 Scene / Game / Hierarchy / Inspector / Project / Console / Profiler 面板、布局持久化、标签栏右键 Maximize / Close Tab / Add Tab、不可折叠的窗口标题、Hierarchy 场景可见性、带导入 Apply/Revert 的资源 Inspector、真实图片缩略图、原有 Packages 图标、可搜索诊断、Undo/Redo、自动保存/恢复、项目锁与用户设置
 - **独立 Player**：按 Handle 寻址且无作者路径的 `.tcpak` v8，包含逐条目 SHA-256（Player 只读取 v8）、与 Editor 分离的运行程序、版本化 PlayerSettings/BootManifest、固定 Hash 白名单 win-x64 / linux-x64 Player Template 与私有 .NET Runtime
 - **Hub 项目管理器**：项目创建与发现、基于产品身份扫描 Editor 安装、版本选择、按准确可执行文件路径启动和用户级最近项目状态
@@ -117,7 +117,7 @@ Stop 恢复原有位置和旋转。物理片段保持原速。
 ## 当前范围
 
 - 开发平台：**Windows x64**，以及以 Ubuntu 24.04 为目标的 **Linux x86_64 初步支持**；Linux 桌面交互与真实设备仍需验收。
-- Windows 渲染后端：默认优先 **Vulkan 1.2**，不支持时自动回退 **OpenGL 4.6**；配置和限制见 [RHI 与 Vulkan](docs/RHI_VULKAN.zh-CN.md)。
+- Windows 渲染后端：默认优先 **Vulkan 1.2**，不支持时自动回退 **OpenGL 4.6**（不可用时再尝试 OpenGL 4.5）；配置和限制见 [RHI 与 Vulkan](docs/RHI_VULKAN.zh-CN.md)。
 - 实验性浏览器目标需要 **WebGL2 + SharedArrayBuffer/Workers**，详见 [Web 构建与限制](Web/README.zh-CN.md)。托管 C# 通过 .NET browser-wasm 宿主运行；常驻音频通过 WebAudio 输出，流式音频、自定义 Cooked SPIR-V Shader 和多重采样 Framebuffer 尚不支持。浏览器自动播放策略仍可能要求用户先点击或按键；音频信号回归不等于物理扬声器验收。
 - 当前引擎主范围：**2D**
 - 静态 3D 渲染支持六种图元、OBJ/FBX/glTF/GLB 模型、灯光、方向光阴影、HDR 天空和金属度/粗糙度 PBR，使用 OpenGL/Vulkan 共用 RHI，见 [3D 使用说明](docs/OPENGL_3D.zh-CN.md)。
@@ -135,7 +135,7 @@ Stop 恢复原有位置和旋转。物理片段保持原速。
 
 ### 依赖
 
-- Windows x64；需要支持 Vulkan 1.2 的显卡与驱动，或支持 OpenGL 4.6 以使用回退后端；完整原生回归套件显式使用 OpenGL
+- Windows x64；需要支持 Vulkan 1.2 的显卡与驱动，或支持 OpenGL 4.5+ 以使用回退后端（优先 4.6）；完整原生回归套件显式使用 OpenGL
 - Visual Studio 2022+
 - .NET 10 SDK（Editor 编译项目 C# 脚本必需）
 - Python 3 与 `pip`（供 Setup 辅助脚本使用）
@@ -212,6 +212,8 @@ vendor/            premake 与第三方依赖
 
 ## Editor 与 Hub 打包
 
+[v0.7.0 Release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.0) 已提供 Editor 和 Hub 二进制。此前打包版 Editor 构建 PhysicsPlayground 的自检失败（TCSP0015）；后续发布流程不再因该自检阻止上传。上传成功不代表底层问题已修复，详见[状态与验收](docs/PROJECT_STATUS.zh-CN.md#验收记录)。
+
 - 本地打包：Scripts\Package-Editor.ps1 / Scripts\Package-Hub.ps1
 - Push 与 Pull Request 会自动运行统一 Release 回归；打包 Workflow 仍可选择发布 Editor / Hub / 两者
 - 官方 Editor 下载物是经 EVB 压缩的单个 `TomCat.exe`。Editor 资源保留在虚拟 `Packages` 树中；内嵌清单、Managed 工具链、无界面 CLI 和 win-x64 Player Template 只在 Editor 运行时需要时释放，并在校验后原子缓存到 `%LOCALAPPDATA%\TomCat\Editor\Runtime` 供后续复用
@@ -259,9 +261,9 @@ vendor/            premake 与第三方依赖
 - [x] Input Actions、键盘/鼠标/手柄绑定、输入上下文和重绑定
 - [x] WAV 播放与有界 PCM 流式播放
 - [x] Windows XAudio2、Linux OpenAL Soft 和设备不可用时的 Null 降级
-- [x] 内置 stb_vorbis 的 OGG/Vorbis 导入，转为 PCM WAV 产物；支持自定义无环增益音频总线图（不含 DSP 效果）
+- [x] 使用内置解码器导入 OGG/Vorbis 与 MP3，转为 PCM WAV 产物；支持自定义无环增益音频总线图（不含 DSP 效果）
 
-Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的 TCPAK 区间。Vorbis 在导入时解码，当前流式播放读取 PCM，而非运行时压缩 Vorbis。
+Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的 TCPAK 区间。Vorbis 与 MP3 在导入时解码，当前流式播放读取 PCM，而非运行时压缩音频。
 
 - [x] Undo/Redo、自动保存/恢复与项目锁
 - [x] Editor Console：严重级别计数/过滤、重复日志折叠、Play 时清空与结构化脚本/运行时诊断

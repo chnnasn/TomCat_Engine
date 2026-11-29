@@ -50,7 +50,8 @@ for the separately verified GPU, Editor, Player and Web workflows.
 
 ## Desktop renderer
 
-OpenGL remains the default. To open the sample with Vulkan, launch Editor from
+Desktop processes prefer Vulkan automatically when supported and fall back to OpenGL.
+To force Vulkan for this sample, launch Editor from
 the repository root, then open `Samples/CoinRunner/Project.tcproj`:
 
 ```powershell
@@ -59,8 +60,9 @@ $env:TC_RENDERER = 'vulkan'
 ```
 
 Vulkan requires a Vulkan 1.2 driver. Set `TC_RENDERER` before starting Editor,
-CLI or Player; a process cannot switch renderers in place. Cook and run a
-packaged game with the same renderer, and recook after changing it. Use
+CLI or Player; a process cannot switch renderers in place. New desktop cook/build
+outputs include both backend shader variants, so the Player selects independently.
+Older single-backend packages require their original backend or a recook. Use
 `$env:TC_RENDERER = 'opengl'` for subsequent OpenGL launches. The headless
 CoinRunner smoke verifies gameplay and saves; use the [RHI regression commands](../../docs/RHI_VULKAN.zh-CN.md#启动与构建)
 to verify GPU rendering.
