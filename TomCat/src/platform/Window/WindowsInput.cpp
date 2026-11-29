@@ -44,6 +44,11 @@ namespace TomCat {
 		// of BeginFrame boundaries left before the automatic release.
 		std::array<bool, InputEventQueue::KeyCount> s_InjectedKeys{};
 		std::array<uint32_t, InputEventQueue::KeyCount> s_InjectedTapFrames{};
+		std::array<bool, InputEventQueue::MouseButtonCount> s_InjectedMouseButtons{};
+		std::array<uint32_t, InputEventQueue::MouseButtonCount> s_InjectedMouseTapFrames{};
+		bool s_MousePositionInjected = false;
+		float s_InjectedMouseX = 0.0f;
+		float s_InjectedMouseY = 0.0f;
 
 		double InjectionTimestamp()
 		{
@@ -202,6 +207,60 @@ namespace TomCat {
 		return key < InputEventQueue::KeyCount && s_InjectedKeys[key];
 	}
 
+	bool Input::InjectMouseButton(uint32_t button, bool pressed)
+	{
+		if (button >= InputEventQueue::MouseButtonCount)
+			return false;
+		s_InjectedMouseTapFrames[button] = 0;
+		if (s_InjectedMouseButtons[button] == pressed)
+			return true;
+		s_InjectedMouseButtons[button] = pressed;
+		return s_EventQueue.Push(InputEventQueue::Device::Mouse, button,
+			pressed ? InputEventQueue::Action::Pressed
+				: InputEventQueue::Action::Released, InjectionTimestamp());
+	}
+
+	bool Input::InjectMouseButtonTap(uint32_t button, uint32_t holdFrames)
+	{
+		if (button >= InputEventQueue::MouseButtonCount || holdFrames == 0
+			|| holdFrames > 3600)
+			return false;
+		if (!InjectMouseButton(button, true))
+			return false;
+		s_InjectedMouseTapFrames[button] = holdFrames;
+		return true;
+	}
+
+	bool Input::InjectMousePosition(float x, float y)
+	{
+		if (!std::isfinite(x) || !std::isfinite(y))
+			return false;
+		s_MousePositionInjected = true;
+		s_InjectedMouseX = x;
+		s_InjectedMouseY = y;
+		return true;
+	}
+
+	void Input::ReleaseInjectedMouse()
+	{
+		for (uint32_t button = 0; button < InputEventQueue::MouseButtonCount; ++button)
+		{
+			if (s_InjectedMouseButtons[button])
+				(void)InjectMouseButton(button, false);
+		}
+		s_MousePositionInjected = false;
+	}
+
+	bool Input::HasInjectedPointer()
+	{
+		if (s_MousePositionInjected)
+			return true;
+		for (bool held : s_InjectedMouseButtons)
+			if (held)
+				return true;
+		return false;
+	}
+
 	void Input::BeginFrame()
 	{
 #ifdef TC_PLATFORM_WEB
@@ -252,13 +311,22 @@ namespace TomCat {
 			else
 				--s_InjectedTapFrames[key];
 		}
+		for (uint32_t button = 0; button < InputEventQueue::MouseButtonCount; ++button)
+		{
+			if (s_InjectedMouseTapFrames[button] == 0)
+				continue;
+			if (s_InjectedMouseTapFrames[button] == 1)
+				(void)InjectMouseButton(button, false);
+			else
+				--s_InjectedMouseTapFrames[button];
+		}
 		s_FrameGamepads = std::move(nextGamepads);
 		s_FrameScrollX = s_PendingScrollX;
 		s_FrameScrollY = s_PendingScrollY;
 		s_PendingScrollX = 0.0f;
 		s_PendingScrollY = 0.0f;
-		s_FrameMouseX = s_LiveMouseX;
-		s_FrameMouseY = s_LiveMouseY;
+		s_FrameMouseX = s_MousePositionInjected ? s_InjectedMouseX : s_LiveMouseX;
+		s_FrameMouseY = s_MousePositionInjected ? s_InjectedMouseY : s_LiveMouseY;
 		s_FrameWindowFocused = s_LiveWindowFocused;
 		s_FrameTextInput = s_LiveWindowFocused ? std::move(s_PendingTextInput) : std::string{};
 		s_PendingTextInput.clear();
@@ -300,6 +368,9 @@ namespace TomCat {
 		s_ReportedGamepadConnections.fill(false);
 		s_InjectedKeys.fill(false);
 		s_InjectedTapFrames.fill(0);
+		s_InjectedMouseButtons.fill(false);
+		s_InjectedMouseTapFrames.fill(0);
+		s_MousePositionInjected = false;
 	}
 
 	void Input::NotifyKey(uint32_t key, InputEventQueue::Action action,
@@ -414,7 +485,8 @@ namespace TomCat {
 		{
 			s_PendingTextInput.clear();
 			s_FrameTextInput.clear();
-			s_EventQueue.ReleaseAll(timestamp, &s_InjectedKeys);
+			s_EventQueue.ReleaseAll(timestamp, &s_InjectedKeys,
+				&s_InjectedMouseButtons);
 			s_PendingScrollX = 0.0f;
 			s_PendingScrollY = 0.0f;
 		}

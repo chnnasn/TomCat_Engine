@@ -134,10 +134,12 @@ namespace TomCat {
 
 		// Focus loss must not leave a held key/button latched. Synthetic releases
 		// retain normal sequence ordering and the focus callback's timestamp.
-		// keepKeys marks keys held by synthetic input (Input::InjectKey); they
-		// are independent of window focus and stay held.
+		// keepKeys / keepMouseButtons mark controls held by synthetic input
+		// (Input::InjectKey / InjectMouseButton); they are independent of window
+		// focus and stay held.
 		void ReleaseAll(double timestamp,
-			const std::array<bool, KeyCount>* keepKeys = nullptr)
+			const std::array<bool, KeyCount>* keepKeys = nullptr,
+			const std::array<bool, MouseButtonCount>* keepMouseButtons = nullptr)
 		{
 			if (!std::isfinite(timestamp))
 				return;
@@ -148,7 +150,8 @@ namespace TomCat {
 			}
 			for (uint32_t button = 0; button < MouseButtonCount; ++button)
 			{
-				if (m_LiveMouseButtonsHeld[button])
+				if (m_LiveMouseButtonsHeld[button]
+					&& !(keepMouseButtons && (*keepMouseButtons)[button]))
 					Push(Device::Mouse, button, Action::Released, timestamp);
 			}
 		}

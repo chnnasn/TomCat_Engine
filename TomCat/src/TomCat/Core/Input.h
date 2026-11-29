@@ -63,6 +63,21 @@ namespace TomCat {
 		static void ReleaseInjectedKeys();
 		static bool IsKeyInjected(uint32_t key);
 
+		// Synthetic mouse input with the same contract as InjectKey: accepted
+		// without focus, kept across focus loss, visible from the next
+		// BeginFrame. InjectMousePosition overrides the physical cursor (window
+		// coordinates, the same space GetMousePosition reports) until
+		// ReleaseInjectedMouse; real cursor motion is ignored meanwhile.
+		static bool InjectMouseButton(uint32_t button, bool pressed);
+		static bool InjectMouseButtonTap(uint32_t button, uint32_t holdFrames = 1);
+		static bool InjectMousePosition(float x, float y);
+		// Releases injected buttons and returns the cursor to the physical one.
+		static void ReleaseInjectedMouse();
+		// True while the cursor position or any button is synthetic. Runtime UI
+		// treats such a pointer as focused so automation can click buttons in
+		// an unfocused or headless Player.
+		static bool HasInjectedPointer();
+
 		// Platform callbacks append ordered transitions while PollEvents runs.
 		static void NotifyKey(uint32_t key, InputEventQueue::Action action,
 			double timestamp);

@@ -1464,7 +1464,7 @@ namespace TomCat {
 		RuntimeUIInputFrame input;
 		input.PointerPosition = MapPointerToViewport({ mouse.X, mouse.Y },
 			viewportOrigin, screenToFramebufferScale);
-		input.WindowFocused = source.IsWindowFocused();
+		input.WindowFocused = source.IsWindowFocused() || Input::HasInjectedPointer();
 		input.MousePressed = source.WasMouseButtonPressed(0);
 		input.MouseHeld = source.IsMouseButtonHeld(0);
 		input.MouseReleased = source.WasMouseButtonReleased(0);
@@ -1568,7 +1568,7 @@ namespace TomCat {
 		RuntimeUIInputFrame input;
 		input.PointerPosition = MapPointerToViewport({ mouse.X, mouse.Y },
 			viewportOrigin, screenToFramebufferScale);
-		input.WindowFocused = source.IsWindowFocused();
+		input.WindowFocused = source.IsWindowFocused() || Input::HasInjectedPointer();
 		input.MousePressed = source.WasMouseButtonPressed(0);
 		input.MouseHeld = source.IsMouseButtonHeld(0);
 		input.MouseReleased = source.WasMouseButtonReleased(0);

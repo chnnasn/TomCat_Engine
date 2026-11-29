@@ -857,6 +857,59 @@ static void TestAutomationInputIsolation()
 		TomCat::Input::ClearState();
 	}
 
+	void TestSyntheticMouseSurvivesFocusLoss()
+	{
+		using Queue = TomCat::InputEventQueue;
+		TomCat::Input::ClearState();
+		constexpr uint32_t left = 0;
+
+		// Position override: visible from the next frame and immune to real motion.
+		TomCat::Input::NotifyMousePosition(5.0f, 6.0f);
+		TomCat::Input::BeginFrame();
+		Require(TomCat::Input::GetMouseX() == 5.0f, "physical cursor not sampled");
+		Require(TomCat::Input::InjectMousePosition(120.0f, 48.0f),
+			"InjectMousePosition rejected a finite point");
+		Require(TomCat::Input::HasInjectedPointer(), "injected pointer not reported");
+		TomCat::Input::NotifyMousePosition(7.0f, 8.0f);
+		TomCat::Input::BeginFrame();
+		Require(TomCat::Input::GetMouseX() == 120.0f && TomCat::Input::GetMouseY() == 48.0f,
+			"synthetic cursor must override physical motion");
+
+		// Click while unfocused: press is visible and focus loss keeps it held.
+		TomCat::Input::NotifyWindowFocus(false, 1.0);
+		Require(TomCat::Input::InjectMouseButtonTap(left, 2), "InjectMouseButtonTap rejected 2 frames");
+		TomCat::Input::BeginFrame();
+		const auto& first = TomCat::Input::GetFrameSnapshot();
+		Require(first.WasPressed(Queue::Device::Mouse, left)
+			&& first.IsHeld(Queue::Device::Mouse, left),
+			"synthetic click must arrive while unfocused");
+		TomCat::Input::NotifyWindowFocus(true, 2.0);
+		TomCat::Input::NotifyWindowFocus(false, 2.5);
+		TomCat::Input::BeginFrame();
+		const auto& second = TomCat::Input::GetFrameSnapshot();
+		Require(second.IsHeld(Queue::Device::Mouse, left)
+			&& !second.WasReleased(Queue::Device::Mouse, left),
+			"focus loss must not release a synthetic button");
+		TomCat::Input::BeginFrame();
+		const auto& third = TomCat::Input::GetFrameSnapshot();
+		Require(third.WasReleased(Queue::Device::Mouse, left)
+			&& !third.IsHeld(Queue::Device::Mouse, left),
+			"synthetic click must release after its hold frames");
+
+		// Release returns control of the cursor to the platform.
+		TomCat::Input::ReleaseInjectedMouse();
+		Require(!TomCat::Input::HasInjectedPointer(), "ReleaseInjectedMouse left state behind");
+		TomCat::Input::BeginFrame();
+		Require(TomCat::Input::GetMouseX() == 7.0f, "physical cursor did not resume");
+
+		Require(!TomCat::Input::InjectMouseButton(Queue::MouseButtonCount, true)
+			&& !TomCat::Input::InjectMouseButtonTap(left, 0)
+			&& !TomCat::Input::InjectMouseButtonTap(left, 3601)
+			&& !TomCat::Input::InjectMousePosition(std::numeric_limits<float>::quiet_NaN(), 0.0f),
+			"invalid synthetic mouse arguments must be rejected");
+		TomCat::Input::ClearState();
+	}
+
 int main()
 {
 	try
@@ -865,6 +918,7 @@ int main()
 		TestOrderedQueuePreservesFastTap();
 		TestFocusLossSynthesizesOrderedReleases();
 		TestSyntheticKeysSurviveFocusLoss();
+		TestSyntheticMouseSurvivesFocusLoss();
 		TestBoundedQueuePreservesDroppedEdgeSummary();
 		TestGamepadHotPlugEntryPointPreservesOrderedEdges();
 		TestManagedUpdateAndFixedConsumption();
