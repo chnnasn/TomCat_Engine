@@ -299,6 +299,17 @@ namespace TomCat {
 					AssetType::Texture2D, SerializedAssetReferenceKind::Sprite,
 					false, visitor, errorMessage)))
 					return false;
+				// NormalMap and Material were added to the SpriteRenderer archive
+				// later; their absence stays valid, but a present handle must reach
+				// the cook closure or packaged sprites silently lose it.
+				if (sprite && sprite["NormalMap"] && !VisitHandle(sprite, "NormalMap",
+					entityPath + ".SpriteRenderer", AssetType::Texture2D,
+					SerializedAssetReferenceKind::Sprite, false, visitor, errorMessage))
+					return false;
+				if (sprite && sprite["Material"] && !VisitHandle(sprite, "Material",
+					entityPath + ".SpriteRenderer", AssetType::Material,
+					SerializedAssetReferenceKind::Material, false, visitor, errorMessage))
+					return false;
 
 				const YAML::Node animator = entity["SpriteAnimator"];
 				if (animator)
