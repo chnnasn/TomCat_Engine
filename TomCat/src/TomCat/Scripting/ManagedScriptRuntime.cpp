@@ -3,7 +3,9 @@
 
 #include "ManagedRuntimeFactory.h"
 
+#include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Core/Log.h"
+#include "TomCat/Scene/Scene.h"
 #include "TomCat/Utils/PathUtils.h"
 
 #include <atomic>
@@ -298,6 +300,10 @@ namespace TomCat::Scripting {
 			return status;
 		}
 		m_DomainId = domain;
+		// A fresh Play Domain starts with fresh managed Time state; keep the
+		// native gameplay time scale in step with it.
+		Scene::SetRuntimeTimeScale(1.0f);
+		AssetManager::Get().ClearMaterialOverrides();
 		return ScriptStatus::Success;
 	}
 

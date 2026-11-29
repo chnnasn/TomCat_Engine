@@ -876,6 +876,9 @@ namespace TomCat {
 		m_AllowSceneActivation = true;
 		m_Stopping = false;
 		DeactivateRuntime();
+		// Runtime-only gameplay state must not leak into Edit mode.
+		Scene::SetRuntimeTimeScale(1.0f);
+		AssetManager::Get().ClearMaterialOverrides();
 	}
 
 }

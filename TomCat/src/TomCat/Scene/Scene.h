@@ -202,6 +202,22 @@ namespace TomCat {
 		void SetRuntimeUIViewportMetrics(const glm::vec2& screenOrigin,
 			float dpiScale,
 			const glm::vec2& screenToFramebufferScale = glm::vec2(1.0f));
+		// View-projection the runtime render path uses for cameraEntity at the
+		// current viewport size, including PixelPerfectCamera2D zoom/letterbox.
+		bool GetRuntimeCameraViewProjection(Entity cameraEntity,
+			glm::mat4& viewProjection);
+		// Screen points use window coordinates with a top-left origin, the same
+		// space as Input mouse position, mapped through the runtime UI viewport
+		// metrics. ScreenToWorld returns the hit on the world z = 0 plane.
+		bool ScreenToWorld(Entity cameraEntity, const glm::vec2& screen,
+			glm::vec3& world);
+		bool WorldToScreen(Entity cameraEntity, const glm::vec3& world,
+			glm::vec2& screen);
+		// Gameplay time scale shared by every runtime scene. It scales particle
+		// stepping; managed Time applies it to DeltaTime and Yield.Seconds.
+		// Physics, FixedUpdate and audio stay on real time.
+		static void SetRuntimeTimeScale(float scale);
+		static float GetRuntimeTimeScale();
 		bool IsRuntimeRunning() const { return m_RuntimeRunning; }
 		// Prefab commits enqueue a complete UUID batch. Delivery occurs only after
 		// managed callbacks / Box2D locked regions have returned to a Scene safe
@@ -295,6 +311,9 @@ namespace TomCat {
 		void SynchronizeRuntimeTransforms();
 		bool DispatchPendingCollisionEvents();
 		void RenderRuntimeScene();
+		struct PixelPerfectFrame ResolveRuntimeCameraFrame(Entity cameraEntity,
+			glm::mat4& projection, glm::mat4& cameraTransform);
+		glm::vec2 MapScreenToFramebuffer(const glm::vec2& screen) const;
 		template<typename T>
 		void OnComponentAdded(Entity entity, T& component);
 		// Internal bulk-copy path: caller has validated UUID uniqueness and owns

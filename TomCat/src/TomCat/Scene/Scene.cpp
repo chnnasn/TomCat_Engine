@@ -4486,7 +4486,8 @@ namespace TomCat {
 			return false;
 		UpdateSpriteAnimations(*this, m_Registry,
 			static_cast<double>(FixedRuntimeTimestep));
-		UpdateParticleSystems(*this, m_Registry, FixedRuntimeTimestep);
+		UpdateParticleSystems(*this, m_Registry,
+			FixedRuntimeTimestep * GetRuntimeTimeScale());
 		return m_RuntimeRunning && m_PhysicsWorld;
 	}
 
@@ -4650,6 +4651,112 @@ namespace TomCat {
 			m_Registry.get<Transform>(entityIt->second));
 	}
 
+	namespace {
+		float s_RuntimeTimeScale = 1.0f;
+	}
+
+	void Scene::SetRuntimeTimeScale(float scale)
+	{
+		s_RuntimeTimeScale = std::isfinite(scale) ? std::clamp(scale, 0.0f, 100.0f) : 1.0f;
+	}
+
+	float Scene::GetRuntimeTimeScale()
+	{
+		return s_RuntimeTimeScale;
+	}
+
+	PixelPerfectFrame Scene::ResolveRuntimeCameraFrame(Entity cameraEntity,
+		glm::mat4& projection, glm::mat4& cameraTransform)
+	{
+		auto& camera = cameraEntity.GetComponent<C_Camera>();
+		cameraTransform = GetRuntimeCameraTransform(cameraEntity.GetUUID());
+		projection = camera._Camera.GetProjection();
+		PixelPerfectFrame pixelFrame;
+		if (cameraEntity.HasComponent<PixelPerfectCamera2D>()
+			&& camera._Camera.GetProjectionType()
+				== SceneCamera::ProjectionType::Orthographic)
+		{
+			const PixelPerfectCamera2D& pixel =
+				cameraEntity.GetComponent<PixelPerfectCamera2D>();
+			if (pixel.Enabled)
+				pixelFrame = ComputePixelPerfectFrame(m_ViewportWidth,
+					m_ViewportHeight, pixel.ReferenceWidth, pixel.ReferenceHeight,
+					pixel.PixelsPerUnit, cameraTransform,
+					camera._Camera.GetOrthographicNearClip(),
+					camera._Camera.GetOrthographicFarClip(), pixel.SnapToScreenPixels);
+			if (pixelFrame.Valid)
+			{
+				projection = pixelFrame.Projection;
+				cameraTransform = pixelFrame.CameraTransform;
+			}
+		}
+		return pixelFrame;
+	}
+
+	bool Scene::GetRuntimeCameraViewProjection(Entity cameraEntity,
+		glm::mat4& viewProjection)
+	{
+		if (!cameraEntity || !cameraEntity.HasComponent<C_Camera>()
+			|| m_ViewportWidth == 0 || m_ViewportHeight == 0)
+			return false;
+		glm::mat4 projection(1.0f), cameraTransform(1.0f);
+		(void)ResolveRuntimeCameraFrame(cameraEntity, projection, cameraTransform);
+		viewProjection = projection * glm::inverse(cameraTransform);
+		return true;
+	}
+
+	glm::vec2 Scene::MapScreenToFramebuffer(const glm::vec2& screen) const
+	{
+		return (screen - m_RuntimeUIViewportOrigin)
+			* m_RuntimeUIScreenToFramebufferScale;
+	}
+
+	bool Scene::ScreenToWorld(Entity cameraEntity, const glm::vec2& screen,
+		glm::vec3& world)
+	{
+		glm::mat4 viewProjection(1.0f);
+		if (!std::isfinite(screen.x) || !std::isfinite(screen.y)
+			|| !GetRuntimeCameraViewProjection(cameraEntity, viewProjection))
+			return false;
+		// Same mapping as runtime UI pointer input: window coordinates (top-left
+		// origin) -> framebuffer pixels -> NDC. The projection already carries
+		// any PixelPerfectCamera2D zoom and letterbox, so this matches what is
+		// drawn rather than the camera's authored OrthographicSize.
+		const glm::vec2 pixel = MapScreenToFramebuffer(screen);
+		const float ndcX = pixel.x / static_cast<float>(m_ViewportWidth) * 2.0f - 1.0f;
+		const float ndcY = 1.0f - pixel.y / static_cast<float>(m_ViewportHeight) * 2.0f;
+		const glm::mat4 inverse = glm::inverse(viewProjection);
+		glm::vec4 nearPoint = inverse * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
+		glm::vec4 farPoint = inverse * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+		if (std::abs(nearPoint.w) < 1e-12f || std::abs(farPoint.w) < 1e-12f)
+			return false;
+		const glm::vec3 a = glm::vec3(nearPoint) / nearPoint.w;
+		const glm::vec3 b = glm::vec3(farPoint) / farPoint.w;
+		// Intersect the pick ray with the z = 0 world plane that 2D content uses.
+		const float dz = b.z - a.z;
+		world = std::abs(dz) > 1e-12f ? a + (b - a) * (-a.z / dz)
+			: glm::vec3(a.x, a.y, 0.0f);
+		return std::isfinite(world.x) && std::isfinite(world.y)
+			&& std::isfinite(world.z);
+	}
+
+	bool Scene::WorldToScreen(Entity cameraEntity, const glm::vec3& world,
+		glm::vec2& screen)
+	{
+		glm::mat4 viewProjection(1.0f);
+		if (!std::isfinite(world.x) || !std::isfinite(world.y) || !std::isfinite(world.z)
+			|| !GetRuntimeCameraViewProjection(cameraEntity, viewProjection))
+			return false;
+		const glm::vec4 clip = viewProjection * glm::vec4(world, 1.0f);
+		if (std::abs(clip.w) < 1e-12f)
+			return false;
+		const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+		const glm::vec2 pixel((ndc.x + 1.0f) * 0.5f * static_cast<float>(m_ViewportWidth),
+			(1.0f - ndc.y) * 0.5f * static_cast<float>(m_ViewportHeight));
+		screen = pixel / m_RuntimeUIScreenToFramebufferScale + m_RuntimeUIViewportOrigin;
+		return std::isfinite(screen.x) && std::isfinite(screen.y);
+	}
+
 	void Scene::RenderRuntimeScene()
 	{
 		TC_PROFILE_SCOPE("Scene Runtime Render");
@@ -4657,28 +4764,10 @@ namespace TomCat {
 		if (mainCameraEntity)
 		{
 			auto& camera = mainCameraEntity.GetComponent<C_Camera>();
-			glm::mat4 cameraTransform = GetRuntimeCameraTransform(
-				mainCameraEntity.GetUUID());
-			glm::mat4 projection = camera._Camera.GetProjection();
-			PixelPerfectFrame pixelFrame;
-			if (mainCameraEntity.HasComponent<PixelPerfectCamera2D>()
-				&& camera._Camera.GetProjectionType()
-					== SceneCamera::ProjectionType::Orthographic)
-			{
-				const PixelPerfectCamera2D& pixel =
-					mainCameraEntity.GetComponent<PixelPerfectCamera2D>();
-				if (pixel.Enabled)
-					pixelFrame = ComputePixelPerfectFrame(m_ViewportWidth,
-						m_ViewportHeight, pixel.ReferenceWidth, pixel.ReferenceHeight,
-						pixel.PixelsPerUnit, cameraTransform,
-						camera._Camera.GetOrthographicNearClip(),
-						camera._Camera.GetOrthographicFarClip(), pixel.SnapToScreenPixels);
-				if (pixelFrame.Valid)
-				{
-					projection = pixelFrame.Projection;
-					cameraTransform = pixelFrame.CameraTransform;
-				}
-			}
+			glm::mat4 cameraTransform(1.0f);
+			glm::mat4 projection(1.0f);
+			const PixelPerfectFrame pixelFrame = ResolveRuntimeCameraFrame(
+				mainCameraEntity, projection, cameraTransform);
 			const glm::mat4 viewProjection = projection * glm::inverse(cameraTransform);
 			const RenderCameraView view{ viewProjection, glm::vec3(cameraTransform[3]) };
 			RenderCommand::SetClearColor(pixelFrame.Valid

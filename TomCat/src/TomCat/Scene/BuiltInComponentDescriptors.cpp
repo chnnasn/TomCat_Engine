@@ -2431,6 +2431,9 @@ namespace TomCat {
 				ComponentIds::ParticleSystem2D, "TomCat.ParticleSystem2D",
 				"Particle System 2D");
 			descriptor.UseGenericInspector = true;
+			// Script-accessible so gameplay can tune emitters through the
+			// generated managed proxy and drive Play/Stop.
+			descriptor.ScriptAccessible = true;
 			auto sprite = AssetProperty(ComponentIds::ParticleSystem2DProperties::Sprite,
 				"Sprite", AssetType::Texture2D, [](Entity entity) -> AssetHandle&
 				{ return entity.GetComponent<ParticleSystem2D>().SpriteHandle; });
