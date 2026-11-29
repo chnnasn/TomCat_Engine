@@ -190,6 +190,7 @@ internal static unsafe partial class NativeBridge
 			}
 			if (hasBusCandidate && !s_busBound) { s_busApi=busCandidate;Volatile.Write(ref s_busBound,true); }
             if (hasMixerCandidate && !s_mixerBound) { s_mixerApi = mixerCandidate; Volatile.Write(ref s_mixerBound, true); }
+            PublishRuntimeServiceCapabilities(api);
             if (hasAudioCandidate && !s_audioBound)
 			{
 				s_audioApi = audioCandidate;

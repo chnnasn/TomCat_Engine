@@ -344,6 +344,12 @@ GetComponent/AddComponent 当前面向引擎注册组件，不支持任意脚本
 ## 自动化、窗口与脚本便利 API
 
 - `Input.SimulateKey(key, pressed)` / `SimulateKeyTap(key, holdFrames)` / `ReleaseSimulatedKeys()`：合成键盘输入，不依赖窗口焦点，失焦也不会被释放，下一帧可见。
+- `Input.SimulateMousePosition(point)` / `SimulateMouseButton(button, pressed)` / `SimulateMouseClick(point, button, holdFrames)` / `ReleaseSimulatedMouse()`：合成鼠标输入，规则与键盘相同。坐标与 `Input.MousePosition` 一致；释放前合成光标覆盖物理光标，运行时 UI 按钮在窗口无焦点时也会响应。
+- `Camera.ScreenToWorldPoint(screen)` / `WorldToScreenPoint(world)`：在 `Input.MousePosition` 坐标与世界 z = 0 平面之间换算，使用渲染器实际绘制的投影，已包含 `PixelPerfectCamera2D` 的缩放与黑边。不要用 `OrthographicSize` 推算点击位置。`Application.ViewportWidth` / `ViewportHeight` 返回渲染目标的像素尺寸。
+- `Time.timeScale`（0-100，默认 1）缩放显示帧的 `Time.deltaTime`、`Time.time`、`Yield.Seconds` 和粒子步进；`FixedUpdate`、物理与音频保持真实时间，`Time.unscaledDeltaTime` 不受影响。Play 开始或停止时重置为 1。
+- `ParticleSystem2D` 可在脚本中访问：全部编辑属性，以及 `Play(restart)`、`Stop(clear)`、`IsPlaying`、`ParticleCount`。
+- `MaterialAssets.SetFloat/SetInt/SetBool/SetVector/SetColor/SetTexture(material, name, value)` 与 `ClearOverrides()`：运行时覆盖材质参数。材质是共享的：使用同一句柄的所有精灵一起变化。需要逐精灵的值时使用不同材质，或用 `SpriteRenderer.Color`（即 shader 的顶点色）。已有参数不能改类型。Play 开始或停止时清除覆盖。
+- 自定义精灵材质：材质的 shader 不是 `BuiltinSprite2D` 时，`SpriteRenderer` 改用该 shader 绘制。shader 读取 Renderer2D 的四边形顶点布局（`a_Position` 位置 0、`a_Color` 位置 1、`a_TexCoord` 位置 2）和 binding 0 的 `Camera` 块，以 `u_MainTex` 采样精灵纹理（须声明为第一个 sampler），材质参数以同名 uniform 传入，材质纹理从纹理单元 1 开始，输出 `o_Color` 和位置 1 的 `o_EntityID`。连续且材质与精灵纹理相同的精灵合并为一次 draw call。这类精灵不参与内置 2D 光照。
 - `Application.GetTestArgument(key)` / `HasTestArgument(key)`：读取 Player 的 `--test-arg key=value`。
 - `Application.DisplayMode` / `TrySetDisplayMode(mode)`：运行时在 `Windowed`、`Borderless`、`ExclusiveFullscreen` 间切换；退出全屏恢复原窗口位置与大小。
 - `World.Find(name, tag, within)`、`World.FindAll(...)`、`World.FindWithTag(tag)`、`World.Find<T>(...)`、`World.FindAll<T>(...)`：按名称、Gameplay Tag 与子树查找，泛型版本直接返回组件。都是全场景扫描，请在 `Start` 中缓存。

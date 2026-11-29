@@ -606,6 +606,33 @@
       ]
     },
     {
+      "managedType": "ParticleSystem2D",
+      "stableName": "TomCat.ParticleSystem2D",
+      "typeId": "0x9f00000000000012",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "1100", "kind": "Bool" },
+        { "name": "PlayOnStart", "propertyId": "1101", "kind": "Bool" },
+        { "name": "Loop", "propertyId": "1102", "kind": "Bool" },
+        { "name": "Duration", "propertyId": "1103", "kind": "Float" },
+        { "name": "EmissionRate", "propertyId": "1104", "kind": "Float", "summary": "Particles per second, zero or more." },
+        { "name": "MaxParticles", "propertyId": "1105", "kind": "Int32", "summary": "Live particle cap (0-100000)." },
+        { "name": "StartLifetime", "propertyId": "1106", "kind": "Float" },
+        { "name": "StartSpeed", "propertyId": "1107", "kind": "Float" },
+        { "name": "StartSize", "propertyId": "1108", "kind": "Float" },
+        { "name": "EndSize", "propertyId": "1109", "kind": "Float" },
+        { "name": "GravityScale", "propertyId": "1110", "kind": "Float" },
+        { "name": "Direction", "propertyId": "1111", "kind": "Vector2", "summary": "Emission direction in local space; authored forward is +X." },
+        { "name": "SpreadDegrees", "propertyId": "1112", "kind": "Float" },
+        { "name": "StartColor", "propertyId": "1113", "kind": "Color" },
+        { "name": "EndColor", "propertyId": "1114", "kind": "Color" },
+        { "name": "Sprite", "propertyId": "1115", "kind": "UInt64", "conversion": "AssetRef", "managedType": "AssetRef<Texture2DAsset>" },
+        { "name": "SortingLayer", "propertyId": "1116", "kind": "Int32" },
+        { "name": "OrderInLayer", "propertyId": "1117", "kind": "Int32" },
+        { "name": "Seed", "propertyId": "1118", "kind": "UInt32" }
+      ]
+    },
+    {
       "managedType": "PixelPerfectCamera2D",
       "stableName": "TomCat.PixelPerfectCamera2D",
       "typeId": "0x9f0000000000001b",

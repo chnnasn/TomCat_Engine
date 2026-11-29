@@ -16,12 +16,15 @@
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/SceneManager.h"
+#include "TomCat/Scene/Advanced2D.h"
 #include "TomCat/Scene/SpriteAnimation.h"
 #include "TomCat/Runtime/RuntimeUI.h"
 #include "TomCat/Save/SaveDataStore.h"
 #include "TomCat/Utils/PathUtils.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -1968,6 +1971,241 @@ namespace TomCat::Scripting {
 			});
 		}
 
+		NativeMouseInjectionApiV1 BuildMouseInjectionApiV1()
+		{
+			NativeMouseInjectionApiV1 api;
+			api.InjectButton = +[](uint32_t button, int32_t pressed) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!IsBool(pressed)) return Code(ScriptStatus::InvalidArgument);
+					return Input::InjectMouseButton(button, pressed != 0)
+						? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+				});
+			};
+			api.InjectButtonTap = +[](uint32_t button, uint32_t holdFrames) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					return Input::InjectMouseButtonTap(button, holdFrames)
+						? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+				});
+			};
+			api.InjectPosition = +[](NativeVector2 position) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					return Input::InjectMousePosition(position.X, position.Y)
+						? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+				});
+			};
+			api.ReleaseInjected = +[]() noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					Input::ReleaseInjectedMouse();
+					return Code(ScriptStatus::Success);
+				});
+			};
+			return api;
+		}
+
+		ParticleSystem2D* ResolveParticleSystem(EntityHandleV1 handle)
+		{
+			Entity entity = Resolve(handle);
+			return entity && entity.HasComponent<ParticleSystem2D>()
+				? &entity.GetComponent<ParticleSystem2D>() : nullptr;
+		}
+
+		NativeRuntimeServicesApiV1 BuildRuntimeServicesApiV1()
+		{
+			NativeRuntimeServicesApiV1 api;
+			api.GetViewportSize = +[](EntityHandleV1 context, uint32_t* width,
+				uint32_t* height) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!width || !height) return Code(ScriptStatus::InvalidArgument);
+					Scene* scene = ResolveScene(context);
+					if (!scene) return Code(ScriptStatus::NotFound);
+					*width = scene->GetViewportWidth();
+					*height = scene->GetViewportHeight();
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.ScreenToWorld = +[](EntityHandleV1 camera, NativeVector2 screen,
+				NativeVector3* world) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!world) return Code(ScriptStatus::InvalidArgument);
+					Entity entity = Resolve(camera);
+					Scene* scene = ResolveScene(camera);
+					if (!entity || !scene || !entity.HasComponent<C_Camera>())
+						return Code(ScriptStatus::NotFound);
+					glm::vec3 result(0.0f);
+					if (!scene->ScreenToWorld(entity, ToGlm(screen), result))
+						return Code(ScriptStatus::InvalidState);
+					*world = ToNative(result);
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.WorldToScreen = +[](EntityHandleV1 camera, NativeVector3 world,
+				NativeVector2* screen) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!screen) return Code(ScriptStatus::InvalidArgument);
+					Entity entity = Resolve(camera);
+					Scene* scene = ResolveScene(camera);
+					if (!entity || !scene || !entity.HasComponent<C_Camera>())
+						return Code(ScriptStatus::NotFound);
+					glm::vec2 result(0.0f);
+					if (!scene->WorldToScreen(entity, ToGlm(world), result))
+						return Code(ScriptStatus::InvalidState);
+					*screen = ToNative(result);
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.ParticlePlay = +[](EntityHandleV1 entity, int32_t restart) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!IsBool(restart)) return Code(ScriptStatus::InvalidArgument);
+					ParticleSystem2D* system = ResolveParticleSystem(entity);
+					if (!system) return Code(ScriptStatus::NotFound);
+					ParticleSystem2DRuntime::Play(*system, restart != 0);
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.ParticleStop = +[](EntityHandleV1 entity, int32_t clear) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!IsBool(clear)) return Code(ScriptStatus::InvalidArgument);
+					ParticleSystem2D* system = ResolveParticleSystem(entity);
+					if (!system) return Code(ScriptStatus::NotFound);
+					ParticleSystem2DRuntime::Stop(*system, clear != 0);
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.ParticleGetState = +[](EntityHandleV1 entity, int32_t* playing,
+				uint32_t* aliveCount) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!playing || !aliveCount) return Code(ScriptStatus::InvalidArgument);
+					ParticleSystem2D* system = ResolveParticleSystem(entity);
+					if (!system) return Code(ScriptStatus::NotFound);
+					*playing = system->RuntimePlaying ? 1 : 0;
+					*aliveCount = static_cast<uint32_t>(std::min<size_t>(
+						system->RuntimeParticles.size(),
+						std::numeric_limits<uint32_t>::max()));
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.GetTimeScale = +[](float* scale) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!scale) return Code(ScriptStatus::InvalidArgument);
+					*scale = Scene::GetRuntimeTimeScale();
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.SetTimeScale = +[](float scale) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!std::isfinite(scale) || scale < 0.0f || scale > 100.0f)
+						return Code(ScriptStatus::InvalidArgument);
+					Scene::SetRuntimeTimeScale(scale);
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.MaterialSetParameter = +[](uint64_t material, NativeUtf8View nameView,
+				uint32_t type, NativeVector4 value) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					std::string name;
+					if (material == 0 || !ReadUtf8(nameView, name) || name.empty()
+						|| type < static_cast<uint32_t>(MaterialParameterType::Bool)
+						|| type > static_cast<uint32_t>(MaterialParameterType::Float4))
+						return Code(ScriptStatus::InvalidArgument);
+					const auto parameterType = static_cast<MaterialParameterType>(type);
+					std::array<uint32_t, 4> raw{};
+					if (parameterType == MaterialParameterType::Bool)
+						raw[0] = value.X != 0.0f ? 1u : 0u;
+					else if (parameterType == MaterialParameterType::Int)
+					{
+						if (!std::isfinite(value.X)) return Code(ScriptStatus::InvalidArgument);
+						raw[0] = std::bit_cast<uint32_t>(static_cast<int32_t>(value.X));
+					}
+					else
+					{
+						const float components[4] = { value.X, value.Y, value.Z, value.W };
+						for (size_t index = 0; index < 4; ++index)
+						{
+							if (!std::isfinite(components[index]))
+								return Code(ScriptStatus::InvalidArgument);
+							raw[index] = std::bit_cast<uint32_t>(components[index]);
+						}
+					}
+					std::string error;
+					if (!AssetManager::Get().SetMaterialParameterOverride(AssetHandle(material),
+						name, parameterType, raw, error))
+					{
+						TC_Core_Warn("Material parameter override rejected: {0}", error);
+						return Code(ScriptStatus::InvalidArgument);
+					}
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.MaterialSetTexture = +[](uint64_t material, NativeUtf8View nameView,
+				uint64_t texture) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					std::string name;
+					if (material == 0 || !ReadUtf8(nameView, name) || name.empty())
+						return Code(ScriptStatus::InvalidArgument);
+					std::string error;
+					if (!AssetManager::Get().SetMaterialTextureOverride(AssetHandle(material),
+						name, AssetHandle(texture), error))
+					{
+						TC_Core_Warn("Material texture override rejected: {0}", error);
+						return Code(ScriptStatus::InvalidArgument);
+					}
+					return Code(ScriptStatus::Success);
+				});
+			};
+			api.MaterialClearOverrides = +[]() noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					AssetManager::Get().ClearMaterialOverrides();
+					return Code(ScriptStatus::Success);
+				});
+			};
+			return api;
+		}
+
 		NativeRuntimeUIApiV1 BuildRuntimeUIApiV1()
 		{
 			NativeRuntimeUIApiV1 api;
@@ -3380,6 +3618,28 @@ namespace TomCat::Scripting {
 					std::memcpy(output, &api, sizeof(api));
 					return Code(ScriptStatus::Success);
 #endif
+				}
+				if (capability == MouseInjectionCapabilityName)
+				{
+					const NativeMouseInjectionApiV1 api = BuildMouseInjectionApiV1();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version)
+						return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api))
+						return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
+				if (capability == RuntimeServicesCapabilityName)
+				{
+					const NativeRuntimeServicesApiV1 api = BuildRuntimeServicesApiV1();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version)
+						return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api))
+						return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
 				}
                 if (capability == "TomCat.AudioBusApiV1") {
                     const auto api=BuildAudioBusApiV1(); *required=sizeof(api);

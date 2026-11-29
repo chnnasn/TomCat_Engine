@@ -1,0 +1,233 @@
+using System.Text;
+using TomCat.Interop;
+
+namespace TomCat;
+
+// Optional TomCat.MouseInjectionApiV1 and TomCat.RuntimeServicesApiV1
+// capabilities: synthetic mouse input, camera/viewport mapping, particle
+// playback, gameplay time scale and runtime material overrides.
+internal static unsafe partial class NativeBridge
+{
+	private static NativeMouseInjectionApiV1 s_mouseInjectionApi;
+	private static bool s_mouseInjectionBound;
+	private static NativeRuntimeServicesApiV1 s_runtimeServicesApi;
+	private static bool s_runtimeServicesBound;
+
+	private static bool TryQueryCapability<T>(NativeApiV1* api, string capability,
+		out T result) where T : unmanaged
+	{
+		result = default;
+		if (api->Size < (uint)sizeof(NativeApiV2))
+			return false;
+		NativeApiV2* envelope = (NativeApiV2*)api;
+		if (envelope->QueryCapability == null)
+			return false;
+		byte[] name = Encoding.UTF8.GetBytes(capability);
+		T candidate = default;
+		fixed (byte* namePointer = name)
+		{
+			uint required = 0;
+			if (envelope->QueryCapability(new NativeUtf8View(namePointer, (ulong)name.Length),
+				1, &candidate, (uint)sizeof(T), &required) != 0 || required > (uint)sizeof(T))
+				return false;
+		}
+		result = candidate;
+		return true;
+	}
+
+	private static bool TryReadMouseInjectionCapability(NativeApiV1* api,
+		out NativeMouseInjectionApiV1 result)
+	{
+		if (!TryQueryCapability(api, "TomCat.MouseInjectionApiV1", out result))
+			return false;
+		return result.Version >= 1 && result.Size >= (uint)sizeof(NativeMouseInjectionApiV1)
+			&& result.InjectButton != null && result.InjectButtonTap != null
+			&& result.InjectPosition != null && result.ReleaseInjected != null;
+	}
+
+	private static bool TryReadRuntimeServicesCapability(NativeApiV1* api,
+		out NativeRuntimeServicesApiV1 result)
+	{
+		if (!TryQueryCapability(api, "TomCat.RuntimeServicesApiV1", out result))
+			return false;
+		return result.Version >= 1 && result.Size >= (uint)sizeof(NativeRuntimeServicesApiV1)
+			&& result.GetViewportSize != null && result.ScreenToWorld != null
+			&& result.WorldToScreen != null && result.ParticlePlay != null
+			&& result.ParticleStop != null && result.ParticleGetState != null
+			&& result.GetTimeScale != null && result.SetTimeScale != null
+			&& result.MaterialSetParameter != null && result.MaterialSetTexture != null
+			&& result.MaterialClearOverrides != null;
+	}
+
+	// Called from Bind under s_bindGate.
+	private static void PublishRuntimeServiceCapabilities(NativeApiV1* api)
+	{
+		if (!s_mouseInjectionBound && TryReadMouseInjectionCapability(api, out var mouse))
+		{
+			s_mouseInjectionApi = mouse;
+			Volatile.Write(ref s_mouseInjectionBound, true);
+		}
+		if (!s_runtimeServicesBound && TryReadRuntimeServicesCapability(api, out var services))
+		{
+			s_runtimeServicesApi = services;
+			Volatile.Write(ref s_runtimeServicesBound, true);
+		}
+	}
+
+	private static void RequireMouseInjection(string operation)
+	{
+		EnsureMainThread();
+		if (!Volatile.Read(ref s_mouseInjectionBound))
+			throw new TomCatException(
+				$"{operation} requires the optional TomCat.MouseInjectionApiV1 capability.");
+	}
+
+	private static void RequireRuntimeServices(string operation)
+	{
+		EnsureMainThread();
+		if (!Volatile.Read(ref s_runtimeServicesBound))
+			throw new TomCatException(
+				$"{operation} requires the optional TomCat.RuntimeServicesApiV1 capability.");
+	}
+
+	// ---- Mouse injection ----
+
+	internal static void InputInjectMouseButton(MouseButton button, bool pressed)
+	{
+		const string operation = "Input.SimulateMouseButton";
+		RequireMouseInjection(operation);
+		Check(s_mouseInjectionApi.InjectButton((uint)button, pressed ? 1 : 0), operation);
+	}
+
+	internal static void InputInjectMouseButtonTap(MouseButton button, uint holdFrames)
+	{
+		const string operation = "Input.SimulateMouseClick";
+		RequireMouseInjection(operation);
+		Check(s_mouseInjectionApi.InjectButtonTap((uint)button, holdFrames), operation);
+	}
+
+	internal static void InputInjectMousePosition(Vector2 position)
+	{
+		const string operation = "Input.SimulateMousePosition";
+		RequireMouseInjection(operation);
+		Check(s_mouseInjectionApi.InjectPosition(new NativeVector2 { X = position.X, Y = position.Y }),
+			operation);
+	}
+
+	internal static void InputReleaseInjectedMouse()
+	{
+		const string operation = "Input.ReleaseSimulatedMouse";
+		RequireMouseInjection(operation);
+		Check(s_mouseInjectionApi.ReleaseInjected(), operation);
+	}
+
+	// ---- Viewport and camera mapping ----
+
+	internal static (uint Width, uint Height) GetViewportSize(Entity context)
+	{
+		const string operation = "Application.ViewportSize";
+		RequireRuntimeServices(operation);
+		uint width = 0, height = 0;
+		Check(s_runtimeServicesApi.GetViewportSize(ToNative(context), &width, &height), operation);
+		return (width, height);
+	}
+
+	internal static Vector3 CameraScreenToWorld(Entity camera, Vector2 screen)
+	{
+		const string operation = "Camera.ScreenToWorldPoint";
+		RequireRuntimeServices(operation);
+		NativeVector3 world = default;
+		Check(s_runtimeServicesApi.ScreenToWorld(ToNative(camera),
+			new NativeVector2 { X = screen.X, Y = screen.Y }, &world), operation);
+		return new Vector3(world.X, world.Y, world.Z);
+	}
+
+	internal static Vector2 CameraWorldToScreen(Entity camera, Vector3 world)
+	{
+		const string operation = "Camera.WorldToScreenPoint";
+		RequireRuntimeServices(operation);
+		NativeVector2 screen = default;
+		Check(s_runtimeServicesApi.WorldToScreen(ToNative(camera),
+			new NativeVector3 { X = world.X, Y = world.Y, Z = world.Z }, &screen), operation);
+		return new Vector2(screen.X, screen.Y);
+	}
+
+	// ---- Particles ----
+
+	internal static void ParticlePlay(Entity entity, bool restart)
+	{
+		const string operation = "ParticleSystem2D.Play";
+		RequireRuntimeServices(operation);
+		Check(s_runtimeServicesApi.ParticlePlay(ToNative(entity), restart ? 1 : 0), operation);
+	}
+
+	internal static void ParticleStop(Entity entity, bool clear)
+	{
+		const string operation = "ParticleSystem2D.Stop";
+		RequireRuntimeServices(operation);
+		Check(s_runtimeServicesApi.ParticleStop(ToNative(entity), clear ? 1 : 0), operation);
+	}
+
+	internal static (bool Playing, uint AliveCount) ParticleGetState(Entity entity)
+	{
+		const string operation = "ParticleSystem2D.State";
+		RequireRuntimeServices(operation);
+		int playing = 0;
+		uint alive = 0;
+		Check(s_runtimeServicesApi.ParticleGetState(ToNative(entity), &playing, &alive), operation);
+		return (playing != 0, alive);
+	}
+
+	// ---- Time scale ----
+
+	internal static bool TryGetNativeTimeScale(out float scale)
+	{
+		scale = 1.0f;
+		if (!Volatile.Read(ref s_runtimeServicesBound))
+			return false;
+		float value = 1.0f;
+		if (s_runtimeServicesApi.GetTimeScale(&value) != 0)
+			return false;
+		scale = value;
+		return true;
+	}
+
+	internal static bool TrySetNativeTimeScale(float scale)
+	{
+		if (!Volatile.Read(ref s_runtimeServicesBound))
+			return false;
+		Check(s_runtimeServicesApi.SetTimeScale(scale), "Time.timeScale");
+		return true;
+	}
+
+	// ---- Material overrides ----
+
+	internal static void MaterialSetParameter(ulong material, string name, uint type,
+		NativeVector4 value, string operation)
+	{
+		RequireRuntimeServices(operation);
+		ArgumentException.ThrowIfNullOrEmpty(name);
+		byte[] bytes = s_strictUtf8.GetBytes(name);
+		fixed (byte* pointer = bytes)
+			Check(s_runtimeServicesApi.MaterialSetParameter(material,
+				new NativeUtf8View(pointer, (ulong)bytes.Length), type, value), operation);
+	}
+
+	internal static void MaterialSetTexture(ulong material, string name, ulong texture)
+	{
+		const string operation = "MaterialAssets.SetTexture";
+		RequireRuntimeServices(operation);
+		ArgumentException.ThrowIfNullOrEmpty(name);
+		byte[] bytes = s_strictUtf8.GetBytes(name);
+		fixed (byte* pointer = bytes)
+			Check(s_runtimeServicesApi.MaterialSetTexture(material,
+				new NativeUtf8View(pointer, (ulong)bytes.Length), texture), operation);
+	}
+
+	internal static void MaterialClearOverrides()
+	{
+		const string operation = "MaterialAssets.ClearOverrides";
+		RequireRuntimeServices(operation);
+		Check(s_runtimeServicesApi.MaterialClearOverrides(), operation);
+	}
+}

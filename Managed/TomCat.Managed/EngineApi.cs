@@ -214,6 +214,36 @@ public static unsafe class Input
 
 	/// <summary>Releases every key held by <see cref="SimulateKey"/>.</summary>
 	public static void ReleaseSimulatedKeys() => NativeBridge.InputReleaseInjectedKeys();
+
+	/// <summary>
+	/// Overrides the cursor with a synthetic position in the same window
+	/// coordinates as <see cref="MousePosition"/> (top-left origin), visible from
+	/// the next frame. Physical cursor motion is ignored until
+	/// <see cref="ReleaseSimulatedMouse"/>. Use
+	/// <see cref="Camera.WorldToScreenPoint"/> to aim at a world position.
+	/// </summary>
+	public static void SimulateMousePosition(Vector2 position) =>
+		NativeBridge.InputInjectMousePosition(position);
+
+	/// <summary>Synthetic mouse button press or release; same rules as <see cref="SimulateKey"/>.</summary>
+	public static void SimulateMouseButton(MouseButton button, bool pressed) =>
+		NativeBridge.InputInjectMouseButton(button, pressed);
+
+	/// <summary>
+	/// Moves the synthetic cursor to <paramref name="position"/> and clicks:
+	/// the button reads pressed on the next frame and is released after
+	/// <paramref name="holdFrames"/> frames (1-3600). Runtime UI buttons react
+	/// to it even when the window has no focus.
+	/// </summary>
+	public static void SimulateMouseClick(Vector2 position,
+		MouseButton button = MouseButton.Left, uint holdFrames = 1)
+	{
+		NativeBridge.InputInjectMousePosition(position);
+		NativeBridge.InputInjectMouseButtonTap(button, holdFrames);
+	}
+
+	/// <summary>Releases simulated buttons and returns to the physical cursor.</summary>
+	public static void ReleaseSimulatedMouse() => NativeBridge.InputReleaseInjectedMouse();
     public static bool GetKeyDown(KeyCode key) => WasKeyPressed(key);
     public static bool GetKeyUp(KeyCode key) => WasKeyReleased(key);
     public const uint MaximumGamepads = 16;
@@ -333,6 +363,18 @@ public static class Application
         NativeBridge.ApplicationRequestExit(exitCode);
 
     public static bool HasWindow => NativeBridge.ApplicationHasWindow;
+
+    /// <summary>Width in framebuffer pixels of the render target the active scene draws into.</summary>
+    public static int ViewportWidth => (int)CurrentViewport().Width;
+
+    /// <summary>Height in framebuffer pixels of the render target the active scene draws into.</summary>
+    public static int ViewportHeight => (int)CurrentViewport().Height;
+
+    private static (uint Width, uint Height) CurrentViewport()
+    {
+        NativeBridge.EnsureMainThread();
+        return NativeBridge.GetViewportSize(ScriptExecutionContext.CurrentEntity);
+    }
 
     /// <summary>
     /// The window's display mode. Setting it switches at runtime on the

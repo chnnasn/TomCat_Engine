@@ -321,6 +321,35 @@ public unsafe struct NativeApplicationApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeMouseInjectionApiV1
+{
+	public uint Version;
+	public uint Size;
+	public delegate* unmanaged[Cdecl]<uint, int, int> InjectButton;
+	public delegate* unmanaged[Cdecl]<uint, uint, int> InjectButtonTap;
+	public delegate* unmanaged[Cdecl]<NativeVector2, int> InjectPosition;
+	public delegate* unmanaged[Cdecl]<int> ReleaseInjected;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeRuntimeServicesApiV1
+{
+	public uint Version;
+	public uint Size;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, uint*, uint*, int> GetViewportSize;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector2, NativeVector3*, int> ScreenToWorld;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector2*, int> WorldToScreen;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> ParticlePlay;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> ParticleStop;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int*, uint*, int> ParticleGetState;
+	public delegate* unmanaged[Cdecl]<float*, int> GetTimeScale;
+	public delegate* unmanaged[Cdecl]<float, int> SetTimeScale;
+	public delegate* unmanaged[Cdecl]<ulong, NativeUtf8View, uint, NativeVector4, int> MaterialSetParameter;
+	public delegate* unmanaged[Cdecl]<ulong, NativeUtf8View, ulong, int> MaterialSetTexture;
+	public delegate* unmanaged[Cdecl]<int> MaterialClearOverrides;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeSaveDataSlotSummaryV1
 {
 	public const int MaximumSlotUtf8Bytes = 64;

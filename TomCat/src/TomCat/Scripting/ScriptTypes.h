@@ -560,6 +560,59 @@ namespace TomCat::Scripting {
 		int32_t(TC_SCRIPT_CALL* IsGameplayInputCaptured)() = nullptr;
 	};
 
+	// Synthetic mouse input for automation, mirroring the keyboard injection in
+	// NativeApplicationApiV1. Positions use the Input mouse-position space.
+	inline constexpr std::string_view MouseInjectionCapabilityName =
+		"TomCat.MouseInjectionApiV1";
+	struct NativeMouseInjectionApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativeMouseInjectionApiV1);
+		int32_t(TC_SCRIPT_CALL* InjectButton)(uint32_t button, int32_t pressed) = nullptr;
+		int32_t(TC_SCRIPT_CALL* InjectButtonTap)(uint32_t button,
+			uint32_t holdFrames) = nullptr;
+		int32_t(TC_SCRIPT_CALL* InjectPosition)(NativeVector2 position) = nullptr;
+		int32_t(TC_SCRIPT_CALL* ReleaseInjected)() = nullptr;
+	};
+
+	// Gameplay runtime services added after the frozen tables: camera/viewport
+	// mapping, particle playback, time scale and runtime material overrides.
+	inline constexpr std::string_view RuntimeServicesCapabilityName =
+		"TomCat.RuntimeServicesApiV1";
+	struct NativeRuntimeServicesApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativeRuntimeServicesApiV1);
+
+		// Framebuffer pixels of the scene that owns context.
+		int32_t(TC_SCRIPT_CALL* GetViewportSize)(EntityHandleV1 context,
+			uint32_t* width, uint32_t* height) = nullptr;
+		// camera must carry a Camera component. Uses the rendered projection,
+		// including PixelPerfectCamera2D.
+		int32_t(TC_SCRIPT_CALL* ScreenToWorld)(EntityHandleV1 camera,
+			NativeVector2 screen, NativeVector3* world) = nullptr;
+		int32_t(TC_SCRIPT_CALL* WorldToScreen)(EntityHandleV1 camera,
+			NativeVector3 world, NativeVector2* screen) = nullptr;
+
+		int32_t(TC_SCRIPT_CALL* ParticlePlay)(EntityHandleV1 entity,
+			int32_t restart) = nullptr;
+		int32_t(TC_SCRIPT_CALL* ParticleStop)(EntityHandleV1 entity,
+			int32_t clear) = nullptr;
+		int32_t(TC_SCRIPT_CALL* ParticleGetState)(EntityHandleV1 entity,
+			int32_t* playing, uint32_t* aliveCount) = nullptr;
+
+		int32_t(TC_SCRIPT_CALL* GetTimeScale)(float* scale) = nullptr;
+		int32_t(TC_SCRIPT_CALL* SetTimeScale)(float scale) = nullptr;
+
+		// type is a MaterialParameterType value; value components beyond the
+		// type's width are ignored.
+		int32_t(TC_SCRIPT_CALL* MaterialSetParameter)(uint64_t material,
+			NativeUtf8View name, uint32_t type, NativeVector4 value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* MaterialSetTexture)(uint64_t material,
+			NativeUtf8View name, uint64_t texture) = nullptr;
+		int32_t(TC_SCRIPT_CALL* MaterialClearOverrides)() = nullptr;
+	};
+
 	enum class NativePropertyKindV1 : uint32_t
 	{
 		Bool = 1,
