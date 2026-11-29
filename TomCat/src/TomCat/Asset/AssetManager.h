@@ -184,6 +184,17 @@ namespace TomCat {
 				});
 		}
 		Ref<const MaterialArtifact> GetRuntimeMaterial(AssetHandle handle);
+		// Runtime material overrides (main thread). They edit the shared cached
+		// material, so every renderer using the handle changes together. A
+		// missing parameter or texture slot is added; an existing parameter must
+		// keep its type. ClearMaterialOverrides drops every overridden material
+		// so the next lookup reloads the authored values.
+		bool SetMaterialParameterOverride(AssetHandle handle, std::string_view name,
+			MaterialParameterType type, const std::array<uint32_t, 4>& rawValue,
+			std::string& error);
+		bool SetMaterialTextureOverride(AssetHandle handle, std::string_view name,
+			AssetHandle texture, std::string& error);
+		void ClearMaterialOverrides();
         DecodedMaterialLoadResult LoadMaterial(AssetHandle handle,
 			AssetLoadOptions options = {});
 		std::future<DecodedMaterialLoadResult> LoadMaterialAsync(AssetHandle handle,
@@ -365,6 +376,7 @@ namespace TomCat {
 		std::unordered_map<AssetHandle, Ref<Texture2D>> m_TextureCache;
 		std::unordered_map<AssetHandle, Ref<Shader>> m_ShaderCache;
         std::unordered_map<AssetHandle, Ref<const MaterialArtifact>> m_MaterialCache;
+		std::unordered_set<AssetHandle> m_OverriddenMaterials;
 		mutable std::unordered_map<AssetHandle, ResolvedSpriteAsset> m_SpriteDescriptorCache;
 		Ref<Texture2D> m_MissingTexture;
 		mutable std::mutex m_TextureStreamingMutex;

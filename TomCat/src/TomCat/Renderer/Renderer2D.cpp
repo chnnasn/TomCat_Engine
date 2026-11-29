@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <atomic>
 #include <mutex>
+#include <unordered_set>
 #include <vector>
 
 namespace TomCat {
@@ -151,6 +152,18 @@ namespace TomCat {
 		CameraData CameraBuffer;
 		Ref<UniformBuffer> CameraUniformBuffer;
 		bool SceneActive = false;
+
+		// Custom-material quad batch. While BatchMaterial is set, every queued
+		// quad samples MaterialMainTexture at unit 0 and Flush draws with
+		// BatchShader instead of QuadShader. A different material (pointer) or
+		// main texture starts a new batch; anything else keeps merging.
+		Ref<const MaterialArtifact> BatchMaterial;
+		Ref<Shader> BatchShader;
+		Ref<Texture2D> MaterialMainTexture;
+		// Requested by DrawSprite for its own submission only.
+		Ref<const MaterialArtifact> PendingMaterial;
+		Ref<Shader> PendingShader;
+		std::unordered_set<uint64_t> FailedMaterialShaders;
 	};
 
 	static Renderer2DData s_Data;
@@ -483,6 +496,82 @@ void main()
 }
 )";
 
+	// Uploads the batch material to its shader. Parameters are set by name as
+	// plain uniforms (loose GLSL uniforms on OpenGL, the generated named block
+	// on Vulkan). Unit 0 is the sprite texture (declare it first, for example
+	// u_MainTex); material textures follow at units 1.. in material order.
+	static void BindMaterialBatch()
+	{
+		const MaterialArtifact& material = *s_Data.BatchMaterial;
+		Shader& shader = *s_Data.BatchShader;
+		shader.Bind();
+		const Ref<Texture2D>& mainTexture = s_Data.MaterialMainTexture
+			? s_Data.MaterialMainTexture : s_Data.WhiteTexture;
+		mainTexture->Bind(0);
+		shader.SetInt("u_MainTex", 0);
+		uint32_t unit = 1;
+		for (const MaterialTextureBinding& binding : material.Textures)
+		{
+			if (unit >= Renderer2DData::MaxTextureSlots)
+				break;
+			Ref<Texture2D> texture = static_cast<uint64_t>(binding.Texture) != 0
+				? AssetManager::Get().LoadTexture(binding.Texture) : nullptr;
+			if (!texture || !texture->IsLoaded())
+				texture = s_Data.WhiteTexture;
+			texture->Bind(unit);
+			shader.SetInt(binding.Name, static_cast<int>(unit));
+			++unit;
+		}
+		for (const MaterialParameter& parameter : material.Parameters)
+		{
+			switch (parameter.Type)
+			{
+				case MaterialParameterType::Bool:
+					shader.SetInt(parameter.Name, parameter.AsBool() ? 1 : 0); break;
+				case MaterialParameterType::Int:
+					shader.SetInt(parameter.Name, parameter.AsInt()); break;
+				case MaterialParameterType::Float:
+					shader.SetFloat(parameter.Name, parameter.AsFloat(0)); break;
+				case MaterialParameterType::Float2:
+					shader.SetFloat2(parameter.Name,
+						{ parameter.AsFloat(0), parameter.AsFloat(1) }); break;
+				case MaterialParameterType::Float3:
+					shader.SetFloat3(parameter.Name, { parameter.AsFloat(0),
+						parameter.AsFloat(1), parameter.AsFloat(2) }); break;
+				case MaterialParameterType::Float4:
+					shader.SetFloat4(parameter.Name, { parameter.AsFloat(0),
+						parameter.AsFloat(1), parameter.AsFloat(2),
+						parameter.AsFloat(3) }); break;
+			}
+		}
+	}
+
+	// Called by every quad emitter before it writes vertices. Returns the
+	// texture index the quad must use while a material batch is active
+	// (always 0), or -1 for the built-in multi-texture batch.
+	static float SyncQuadMaterial(const Ref<Texture2D>& texture)
+	{
+		const bool materialChanged = s_Data.PendingMaterial != s_Data.BatchMaterial;
+		const bool textureChanged = s_Data.PendingMaterial
+			&& s_Data.MaterialMainTexture != texture;
+		if ((materialChanged || textureChanged) && s_Data.QuadIndexCount > 0)
+		{
+			Renderer2D::Flush();
+			for (uint32_t slot = 1; slot < Renderer2DData::MaxTextureSlots; ++slot)
+				s_Data.TextureSlots[slot].reset();
+			s_Data.TextureSlotIndex = 1;
+		}
+		s_Data.BatchMaterial = s_Data.PendingMaterial;
+		s_Data.BatchShader = s_Data.PendingShader;
+		if (!s_Data.BatchMaterial)
+		{
+			s_Data.MaterialMainTexture.reset();
+			return -1.0f;
+		}
+		s_Data.MaterialMainTexture = texture;
+		return 0.0f;
+	}
+
 	void Renderer2D::Init()
 	{
 		TC_PROFILE_FUNCTION();
@@ -601,6 +690,12 @@ void main()
 		s_Data.SceneActive = false;
 		s_Data.TextureSlotIndex = 1;
 		s_Data.TextureSlots.fill(nullptr);
+		s_Data.BatchMaterial.reset();
+		s_Data.BatchShader.reset();
+		s_Data.MaterialMainTexture.reset();
+		s_Data.PendingMaterial.reset();
+		s_Data.PendingShader.reset();
+		s_Data.FailedMaterialShaders.clear();
 		s_Data.AmbientLight = glm::vec3(1.0f);
 		s_Data.PointLights.clear();
         s_Data.LightingBuffer.reset(); s_Data.SpriteNormal.reset();
@@ -674,6 +769,9 @@ void main()
 
 		Flush();
 		s_Data.SceneActive = false;
+		s_Data.BatchMaterial.reset();
+		s_Data.BatchShader.reset();
+		s_Data.MaterialMainTexture.reset();
 	}
 
 	void Renderer2D::StartBatch()
@@ -699,10 +797,14 @@ void main()
 				reinterpret_cast<uint8_t*>(s_Data.QuadVertexBufferBase));
 			s_Data.QuadVertexBuffer->SetData(s_Data.QuadVertexBufferBase, dataSize);
 
-			for (uint32_t i = 0; i < s_Data.TextureSlotIndex; i++)
-				s_Data.TextureSlots[i]->Bind(i);
-
-			s_Data.QuadShader->Bind();
+			if (s_Data.BatchMaterial && s_Data.BatchShader)
+				BindMaterialBatch();
+			else
+			{
+				for (uint32_t i = 0; i < s_Data.TextureSlotIndex; i++)
+					s_Data.TextureSlots[i]->Bind(i);
+				s_Data.QuadShader->Bind();
+			}
 			RenderCommand::DrawIndexed(s_Data.QuadVertexArray, s_Data.QuadIndexCount);
 			s_Data.Stats.DrawCalls++;
 		}
@@ -788,6 +890,7 @@ void main()
 		constexpr glm::vec2 textureCoords[] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
 		const float tilingFactor = 1.0f;
 
+		(void)SyncQuadMaterial(s_Data.WhiteTexture);
 		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= Renderer2DData::MaxTextureSlots))
 			NextBatch();
 
@@ -835,11 +938,13 @@ void main()
 		constexpr glm::vec2 textureCoords[] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
 		const Ref<Texture2D>& resolvedTexture = texture && texture->IsLoaded() ? texture : s_Data.WhiteTexture;
 
+		const float materialTextureIndex = SyncQuadMaterial(resolvedTexture);
 		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= Renderer2DData::MaxTextureSlots))
 			NextBatch();
 
 		float textureIndex = 0.0f;
-		const bool usesWhiteTexture = *resolvedTexture == *s_Data.WhiteTexture;
+		const bool usesWhiteTexture = materialTextureIndex >= 0.0f
+			|| *resolvedTexture == *s_Data.WhiteTexture;
 		for (uint32_t i = 1; !usesWhiteTexture && i < s_Data.TextureSlotIndex; i++)
 		{
 			if (*s_Data.TextureSlots[i] == *resolvedTexture)
@@ -908,11 +1013,13 @@ void main()
 		TC_PROFILE_FUNCTION();
 		const Ref<Texture2D>& resolvedTexture = texture && texture->IsLoaded()
 			? texture : s_Data.WhiteTexture;
+		const float materialTextureIndex = SyncQuadMaterial(resolvedTexture);
 		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= Renderer2DData::MaxTextureSlots))
 			NextBatch();
 
 		float textureIndex = 0.0f;
-		const bool usesWhiteTexture = *resolvedTexture == *s_Data.WhiteTexture;
+		const bool usesWhiteTexture = materialTextureIndex >= 0.0f
+			|| *resolvedTexture == *s_Data.WhiteTexture;
 		for (uint32_t index = 1; !usesWhiteTexture
 			&& index < s_Data.TextureSlotIndex; ++index)
 		{
@@ -1088,12 +1195,31 @@ void main()
 
 	void Renderer2D::DrawSprite(const glm::mat4& transform, SpriteRenderer& src, int entityID)
     {
-        struct ResetNormal { ~ResetNormal() { s_Data.SpriteNormal.reset(); } } reset;
+        struct ResetNormal { ~ResetNormal() {
+            s_Data.SpriteNormal.reset();
+            s_Data.PendingMaterial.reset();
+            s_Data.PendingShader.reset();
+        } } reset;
         AssetHandle normal = src.NormalMap;
         glm::vec4 tint = src._Color;
         bool lit = true;
         if (const auto material=AssetManager::Get().GetRuntimeMaterial(src.MaterialHandle)) {
-            if (static_cast<uint64_t>(material->Shader)==BuiltinSprite2DShader) {
+            const uint64_t shaderHandle = static_cast<uint64_t>(material->Shader);
+            if (shaderHandle != BuiltinSprite2DShader && shaderHandle != 0
+                && !s_Data.FailedMaterialShaders.contains(shaderHandle)) {
+                // Custom 2D material: the shader consumes the built-in quad
+                // vertex layout and Camera block, and does its own lighting.
+                if (Ref<Shader> shader = AssetManager::Get().LoadShader(material->Shader)) {
+                    s_Data.PendingMaterial = material;
+                    s_Data.PendingShader = std::move(shader);
+                    lit = false;
+                    normal = AssetHandle(0);
+                } else {
+                    s_Data.FailedMaterialShaders.insert(shaderHandle);
+                    TC_Core_Warn("Sprite material shader {0} is unavailable; using the built-in sprite shader", shaderHandle);
+                }
+            }
+            if (shaderHandle==BuiltinSprite2DShader) {
                 for (const auto& binding : material->Textures) if (binding.Name=="NormalMap" && static_cast<uint64_t>(normal)==0) normal=binding.Texture;
                 for (const auto& parameter : material->Parameters) {
                     if (parameter.Name=="Tint" && parameter.Type==MaterialParameterType::Float4) tint*=glm::vec4(parameter.AsFloat(0),parameter.AsFloat(1),parameter.AsFloat(2),parameter.AsFloat(3));

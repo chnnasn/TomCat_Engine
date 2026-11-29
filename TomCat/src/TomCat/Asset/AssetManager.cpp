@@ -2283,6 +2283,84 @@ namespace TomCat {
         m_MaterialCache[handle]=material; return material;
     }
 
+	bool AssetManager::SetMaterialParameterOverride(AssetHandle handle,
+		std::string_view name, MaterialParameterType type,
+		const std::array<uint32_t, 4>& rawValue, std::string& error)
+	{
+		if (name.empty() || name.size() > 256)
+		{
+			error = "material parameter name must be 1-256 bytes";
+			return false;
+		}
+		if (type < MaterialParameterType::Bool || type > MaterialParameterType::Float4)
+		{
+			error = "material parameter type is invalid";
+			return false;
+		}
+		const Ref<const MaterialArtifact> current = GetRuntimeMaterial(handle);
+		if (!current)
+		{
+			error = "material could not be loaded";
+			return false;
+		}
+		// Copy-on-write: a frame that already captured the previous Ref keeps
+		// drawing with consistent values, and the new pointer starts a new batch.
+		auto updated = std::make_shared<MaterialArtifact>(*current);
+		auto found = std::find_if(updated->Parameters.begin(), updated->Parameters.end(),
+			[&](const MaterialParameter& parameter) { return parameter.Name == name; });
+		if (found == updated->Parameters.end())
+		{
+			MaterialParameter parameter;
+			parameter.Name = std::string(name);
+			parameter.Type = type;
+			updated->Parameters.push_back(std::move(parameter));
+			found = std::prev(updated->Parameters.end());
+		}
+		else if (found->Type != type)
+		{
+			error = "material parameter '" + std::string(name)
+				+ "' has a different type";
+			return false;
+		}
+		found->RawValue = rawValue;
+		m_MaterialCache[handle] = std::move(updated);
+		m_OverriddenMaterials.insert(handle);
+		return true;
+	}
+
+	bool AssetManager::SetMaterialTextureOverride(AssetHandle handle,
+		std::string_view name, AssetHandle texture, std::string& error)
+	{
+		if (name.empty() || name.size() > 256)
+		{
+			error = "material texture name must be 1-256 bytes";
+			return false;
+		}
+		const Ref<const MaterialArtifact> current = GetRuntimeMaterial(handle);
+		if (!current)
+		{
+			error = "material could not be loaded";
+			return false;
+		}
+		auto updated = std::make_shared<MaterialArtifact>(*current);
+		auto found = std::find_if(updated->Textures.begin(), updated->Textures.end(),
+			[&](const MaterialTextureBinding& binding) { return binding.Name == name; });
+		if (found == updated->Textures.end())
+			updated->Textures.push_back({ std::string(name), texture });
+		else
+			found->Texture = texture;
+		m_MaterialCache[handle] = std::move(updated);
+		m_OverriddenMaterials.insert(handle);
+		return true;
+	}
+
+	void AssetManager::ClearMaterialOverrides()
+	{
+		for (const AssetHandle handle : m_OverriddenMaterials)
+			m_MaterialCache.erase(handle);
+		m_OverriddenMaterials.clear();
+	}
+
 	DecodedMaterialLoadResult AssetManager::LoadMaterial(AssetHandle handle,
 		AssetLoadOptions options)
 	{
