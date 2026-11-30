@@ -81,6 +81,9 @@ Sprite.tile_0_0.Border: 0,0,0,0
 - Font：ttf/otf/ttc 直接导入。引擎内置 **Noto Sans SC (CJK Fallback)**：在
   TextRenderer/UIText 的 FallbackFont 里选它，或点 UIText 检查器里的
   "Use built-in CJK fallback"。只有被场景引用时才进包（约 8 MB）。
+- FallbackFont 留空时，引擎自动把内置 Latin 字体（OpenSans）接到字体链上，
+  主字体缺的 `( ) | ·` 等 ASCII/Latin-1 符号不再显示成 `?`；中文缺字仍需
+  选上面的 CJK Fallback。
 - 音频句柄 `AudioSource.Clip = AssetRef<AudioAsset>(handle)`；全局没有
   "播放一次" 的静态 API，见 §6.5 的池化模式。
 
@@ -226,6 +229,17 @@ Tilemap2D:
 
 源文件放 `Assets/**/*.cs`，cook 时整体编译成 `Assembly-CSharp.dll` 并做
 "TCG 规则"静态校验（输出号 TCSP1000）。
+
+编译选项可选写在 `ProjectSettings/ScriptCompiler.json`（不存在时用默认值）：
+
+```json
+{ "nullable": "enable", "noWarn": ["CS8632"], "warningsAsErrors": [] }
+```
+
+`nullable` 取 `enable` / `disable` / `annotations` / `warnings`。默认屏蔽
+CS8632（`#nullable disable` 文件里写 `?` 注解的提示，不影响编译结果）；
+写了 `noWarn` 就以它为准，替换默认列表。文件内的 `#nullable` 指令仍优先于
+项目级设置。
 
 ### 6.1 硬性规则（违反直接编不过）
 
