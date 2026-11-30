@@ -174,7 +174,9 @@
         { "name": "OrderInLayer", "propertyId": "205", "kind": "Int32" },
         { "name": "NormalMap", "propertyId": "206", "kind": "UInt64", "conversion": "AssetRef", "managedType": "AssetRef<Texture2DAsset>" },
         { "name": "CastShadows", "propertyId": "207", "kind": "Bool" },
-        { "name": "Material", "propertyId": "208", "kind": "UInt64", "conversion": "AssetRef", "managedType": "AssetRef<MaterialAsset>" }
+        { "name": "Material", "propertyId": "208", "kind": "UInt64", "conversion": "AssetRef", "managedType": "AssetRef<MaterialAsset>" },
+        { "name": "FlipX", "propertyId": "209", "kind": "Bool" },
+        { "name": "FlipY", "propertyId": "210", "kind": "Bool" }
       ]
     },
     {

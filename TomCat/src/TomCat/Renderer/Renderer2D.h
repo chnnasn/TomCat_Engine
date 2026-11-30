@@ -170,6 +170,10 @@ namespace TomCat {
 
 		// Resolves the SpriteRenderer handle and draws its sprite through the textured-quad path.
 		static void DrawSprite(const glm::mat4& transform, SpriteRenderer& src, int entityID);
+		// Mirrors a sprite by swapping its texture-region bounds per axis. The
+		// quad geometry, winding order and pixel snapping stay untouched, so
+		// flipping never changes culling bounds or propagates to child entities.
+		static void ApplySpriteFlip(bool flipX, bool flipY, glm::vec2& uvMin, glm::vec2& uvMax);
 		// Quad transform of a sprite relative to its entity transform. Identity
 		// for legacy whole textures; pixel-sized and pivot-offset for Sprite
 		// slices and textures imported with SpriteSize=PixelsPerUnit. Use it for

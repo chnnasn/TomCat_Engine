@@ -291,6 +291,27 @@ namespace TomCat {
                     compatible = true;
                     return true;
                 }
+                if (version == 2 && descriptor.SchemaVersion == 3
+                    && static_cast<uint64_t>(descriptor.TypeId) == ComponentIds::SpriteRenderer)
+                {
+                    // Schema 3 added the render-time FlipX/FlipY mirror flags.
+                    // Records saved before them decode with the component's
+                    // off-by-default mirroring, so old scenes stay unchanged.
+                    prepared = YAML::Clone(source);
+                    prepared["SchemaVersion"] = 3;
+                    for (const auto& [propertyId, stableName] :
+                        { std::pair{ ComponentIds::SpriteRendererProperties::FlipX, "FlipX" },
+                          std::pair{ ComponentIds::SpriteRendererProperties::FlipY, "FlipY" } })
+                    {
+                        YAML::Node added;
+                        added["PropertyId"] = propertyId;
+                        added["StableName"] = stableName;
+                        added["Value"] = false;
+                        prepared["Properties"].push_back(added);
+                    }
+                    compatible = true;
+                    return true;
+                }
                 if (version != descriptor.SchemaVersion)
                 {
                     error = descriptor.StableName + " SchemaVersion must be "

@@ -1286,14 +1286,14 @@ namespace TomCat {
 				"TomCat.SpriteRenderer", "Sprite Renderer");
 			descriptor.PreservesEntityNames = true;
 			descriptor.ScriptAccessible = true;
-            descriptor.SchemaVersion=2;
+            descriptor.SchemaVersion=3;
 
 
 			descriptor.EncodeLegacyFields = LegacyFlatMap("SpriteRenderer",
 				{ { "Sprite", "SpriteHandle" } });
 			descriptor.DecodeLegacyFields = LegacyFlatDecode("SpriteRenderer", false,
 				{ { "Sprite", "SpriteHandle" } },
-				{ "SortingLayer", "OrderInLayer", "NormalMap", "CastShadows", "Material" });
+				{ "SortingLayer", "OrderInLayer", "NormalMap", "CastShadows", "Material", "FlipX", "FlipY" });
 			auto sprite = AssetProperty(ComponentIds::SpriteRendererProperties::Sprite,
 				"Sprite", AssetType::Texture2D,
 				[](Entity entity) -> AssetHandle& { return entity.GetComponent<SpriteRenderer>().SpriteHandle; });
@@ -1322,7 +1322,11 @@ namespace TomCat {
                     [](Entity entity) -> AssetHandle& { return entity.GetComponent<SpriteRenderer>().NormalMap; }),
                 BoolProperty<SpriteRenderer>(ComponentIds::SpriteRendererProperties::CastShadows, "CastShadows", &SpriteRenderer::CastShadows),
                 AssetProperty(ComponentIds::SpriteRendererProperties::Material,"Material",AssetType::Material,
-                    [](Entity entity) -> AssetHandle& { return entity.GetComponent<SpriteRenderer>().MaterialHandle; })
+                    [](Entity entity) -> AssetHandle& { return entity.GetComponent<SpriteRenderer>().MaterialHandle; }),
+                BoolProperty<SpriteRenderer>(ComponentIds::SpriteRendererProperties::FlipX,
+					"FlipX", &SpriteRenderer::FlipX),
+                BoolProperty<SpriteRenderer>(ComponentIds::SpriteRendererProperties::FlipY,
+					"FlipY", &SpriteRenderer::FlipY)
 			};
 			return descriptor;
 		}

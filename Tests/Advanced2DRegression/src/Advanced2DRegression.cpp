@@ -8,6 +8,7 @@
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Serialization/AssetReferenceVisitor.h"
 #include "TomCat/Scene/Serialization/SceneArchiveCodec.h"
+#include "TomCat/Renderer/Renderer2D.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -462,6 +463,92 @@ namespace {
 				.CollisionLayer == collider.CollisionLayer
 			&& clonedEntity.GetComponent<TomCat::PostProcess2D>().MaskEnabled,
 			"Scene clone dropped tilemap collision or post-process data");
+	}
+
+	void TestSpriteRendererFlipPersistence()
+	{
+		using namespace TomCat;
+		// The UV mirror helper swaps one axis at a time and never both ranges.
+		glm::vec2 uvMin(0.25f, 0.5f), uvMax(0.75f, 0.9f);
+		Renderer2D::ApplySpriteFlip(true, false, uvMin, uvMax);
+		Require(uvMin == glm::vec2(0.75f, 0.5f) && uvMax == glm::vec2(0.25f, 0.9f),
+			"FlipX must swap only the U range");
+		Renderer2D::ApplySpriteFlip(false, true, uvMin, uvMax);
+		Require(uvMin == glm::vec2(0.75f, 0.9f) && uvMax == glm::vec2(0.25f, 0.5f),
+			"FlipY must swap only the V range");
+
+		auto scene = CreateRef<Scene>();
+		Entity entity = scene->CreateEntity("Sprite flip");
+		auto& renderer = entity.AddComponent<SpriteRenderer>();
+		renderer.FlipX = true;
+		renderer.FlipY = true;
+		std::string document;
+		std::string error;
+		Require(SceneArchiveCodec::Encode(scene, document, error),
+			"sprite flip scene serialization failed");
+		Require(document.find("FlipX") != std::string::npos
+			&& document.find("FlipY") != std::string::npos,
+			"sprite flip keys are missing from the archive");
+
+		auto decoded = CreateRef<Scene>();
+		const std::vector<uint8_t> bytes(document.begin(), document.end());
+		Require(SceneArchiveCodec::Decode(bytes, decoded, "SpriteFlip.tomcat",
+			false), "sprite flip scene deserialization failed");
+		Entity loaded = decoded->FindEntityByUUID(entity.GetUUID());
+		Require(loaded && loaded.GetComponent<SpriteRenderer>().FlipX
+			&& loaded.GetComponent<SpriteRenderer>().FlipY,
+			"sprite flip flags did not round-trip");
+
+		const Ref<Scene> cloned = Scene::Copy(decoded);
+		Entity clonedEntity = cloned
+			? cloned->FindEntityByUUID(entity.GetUUID()) : Entity{};
+		Require(clonedEntity && clonedEntity.GetComponent<SpriteRenderer>().FlipX
+			&& clonedEntity.GetComponent<SpriteRenderer>().FlipY,
+			"Scene clone dropped the sprite flip flags");
+
+		// Records saved before schema 3 carry no FlipX/FlipY entries; the
+		// registry upgrade must decode them with mirroring off.
+		YAML::Node root = YAML::Load(document);
+		bool downgraded = false;
+		for (const YAML::Node& entityNode : root["Entities"])
+		{
+			// Scene 11 mirrors every component as a legacy flat map next to
+			// the registry payload; a pre-schema-3 record has neither key.
+			if (YAML::Node legacy = entityNode["SpriteRenderer"])
+			{
+				legacy.remove("FlipX");
+				legacy.remove("FlipY");
+			}
+			for (YAML::Node record : entityNode["Components"])
+			{
+				if (record["StableName"].as<std::string>()
+					!= "TomCat.SpriteRenderer")
+					continue;
+				YAML::Node kept(YAML::NodeType::Sequence);
+				for (const YAML::Node& property : record["Properties"])
+				{
+					const std::string name =
+						property["StableName"].as<std::string>();
+					if (name != "FlipX" && name != "FlipY")
+						kept.push_back(property);
+				}
+				record["Properties"] = kept;
+				record["SchemaVersion"] = 2;
+				downgraded = true;
+			}
+		}
+		Require(downgraded, "downgrade fixture lost the SpriteRenderer record");
+		const std::string legacyDocument = YAML::Dump(root);
+		const std::vector<uint8_t> legacyBytes(legacyDocument.begin(),
+			legacyDocument.end());
+		auto legacyDecoded = CreateRef<Scene>();
+		Require(SceneArchiveCodec::Decode(legacyBytes, legacyDecoded,
+			"SpriteFlipLegacy.tomcat", false),
+			"schema-2 sprite renderer record without flip keys failed to decode");
+		Entity legacy = legacyDecoded->FindEntityByUUID(entity.GetUUID());
+		Require(legacy && !legacy.GetComponent<SpriteRenderer>().FlipX
+			&& !legacy.GetComponent<SpriteRenderer>().FlipY,
+			"schema-2 upgrade must default the flip flags to false");
 	}
 
 	TomCat::ParticleSystem2D MakeParticleFixture()
@@ -979,6 +1066,7 @@ int main()
 		TestTilemapEditingAndTransform();
 		TestTilemapCollisionMerge();
 		TestTilemapCollisionAndPostProcessPersistence();
+		TestSpriteRendererFlipPersistence();
 		TestDeterministicParticleRuntime();
 		TestLightAttenuation();
 		TestRegistrySceneRoundTripAndReferences();

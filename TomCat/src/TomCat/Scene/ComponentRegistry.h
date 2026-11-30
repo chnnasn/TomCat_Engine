@@ -98,6 +98,8 @@ namespace TomCat {
             inline constexpr uint64_t NormalMap = 206;
             inline constexpr uint64_t CastShadows = 207;
             inline constexpr uint64_t Material = 208;
+            inline constexpr uint64_t FlipX = 209;
+            inline constexpr uint64_t FlipY = 210;
 		}
 		namespace CameraProperties {
 			inline constexpr uint64_t Primary = 300;

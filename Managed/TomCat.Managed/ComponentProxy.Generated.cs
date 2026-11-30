@@ -281,6 +281,20 @@ public sealed partial class SpriteRenderer : IEntityComponent
         set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
             0x00000000000000d0UL, value.Handle);
     }
+
+    public bool FlipX
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000000d1UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000000d1UL, value);
+    }
+
+    public bool FlipY
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000000d2UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000000d2UL, value);
+    }
 }
 
 [RegisteredComponent(0x9f00000000000007UL)]

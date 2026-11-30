@@ -1245,8 +1245,17 @@ void main()
 		bool usesGeometry = false;
 		if (!assets.ResolveSpriteAsset(spriteHandle, resolved))
 		{
-			DrawQuad(transform, src.Sprite, src.TilingFactor, tint, entityID,
-				lit);
+			if (!src.FlipX && !src.FlipY)
+			{
+				DrawQuad(transform, src.Sprite, src.TilingFactor, tint, entityID,
+					lit);
+				return;
+			}
+			glm::vec2 uvMin(0.0f);
+			glm::vec2 uvMax(src.TilingFactor, src.TilingFactor);
+			ApplySpriteFlip(src.FlipX, src.FlipY, uvMin, uvMax);
+			DrawTexturedQuadRegion(transform, src.Sprite, uvMin, uvMax, tint,
+				entityID, lit);
 			return;
 		}
 		if (!ResolveSpriteGeometry(resolved, src.Sprite->GetWidth(),
@@ -1263,8 +1272,17 @@ void main()
 			}
 			else
 			{
-				DrawQuad(transform, src.Sprite, src.TilingFactor, tint, entityID,
-					lit);
+				if (!src.FlipX && !src.FlipY)
+				{
+					DrawQuad(transform, src.Sprite, src.TilingFactor, tint,
+						entityID, lit);
+					return;
+				}
+				glm::vec2 uvMin(0.0f);
+				glm::vec2 uvMax(src.TilingFactor, src.TilingFactor);
+				ApplySpriteFlip(src.FlipX, src.FlipY, uvMin, uvMax);
+				DrawTexturedQuadRegion(transform, src.Sprite, uvMin, uvMax, tint,
+					entityID, lit);
 				return;
 			}
 		}
@@ -1285,7 +1303,19 @@ void main()
 			uvMin += inset;
 			uvMax -= inset;
 		}
+		// Flip after the inset: the inset is symmetric around the region, so
+		// swapping the bounds keeps the same shrunk coverage.
+		ApplySpriteFlip(src.FlipX, src.FlipY, uvMin, uvMax);
 		DrawTexturedQuadRegion(quad, src.Sprite, uvMin, uvMax, tint, entityID, lit);
+	}
+
+	void Renderer2D::ApplySpriteFlip(bool flipX, bool flipY, glm::vec2& uvMin,
+		glm::vec2& uvMax)
+	{
+		if (flipX)
+			std::swap(uvMin.x, uvMax.x);
+		if (flipY)
+			std::swap(uvMin.y, uvMax.y);
 	}
 
 	void Renderer2D::SetPixelSnap(float unitsPerPixel)

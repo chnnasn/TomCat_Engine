@@ -2567,6 +2567,14 @@ namespace TomCat {
 				m_Shared.SpritePickerEntity = UUID(0);
 			ImGui::Columns(1);
 
+			DrawProperty("Flip", columnWidth);
+			if (ImGui::Checkbox("X##FlipX", &component.FlipX))
+				m_Shared.MarkModified();
+			ImGui::SameLine();
+			if (ImGui::Checkbox("Y##FlipY", &component.FlipY))
+				m_Shared.MarkModified();
+			ImGui::Columns(1);
+
 			DrawProperty("Tiling Factor", columnWidth);
 			float tilingFactor = component.TilingFactor;
 			if (ImGui::DragFloat("##TilingFactor", &tilingFactor, 0.1f, 0.0f, 100.0f,

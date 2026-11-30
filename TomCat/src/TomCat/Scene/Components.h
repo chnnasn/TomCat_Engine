@@ -156,6 +156,11 @@ namespace TomCat {
 		bool RuntimeSpriteOverrideActive = false;
 		AssetHandle RuntimeSpriteOverrideHandle = AssetHandle(0);
 		float TilingFactor = 1.0f;
+		// Render-time UV mirroring. Unlike a negative Transform scale it never
+		// propagates to child entities, so attached bars and effects keep their
+		// orientation while the sprite itself faces the other way.
+		bool FlipX = false;
+		bool FlipY = false;
 		// Lower layers/orders are submitted first. Numeric layer identities stay
 		// stable if an editor-facing display name is renamed later.
 		int32_t SortingLayer = 0;
