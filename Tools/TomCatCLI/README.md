@@ -101,6 +101,7 @@ TCPAK output and input use v8 with mandatory per-entry SHA-256 digests.
 | 11 | Assembly or PDB could not be read |
 | 12 | Player build failure |
 | 13 | Project lock unavailable |
+| 14 | `fix-scene`: scene could not be decoded, re-encoded or written |
 
 See [project configuration](../../PROJECT_SYSTEM.md) and
 [managed scripting](../../Managed/README.md) for the underlying contracts.

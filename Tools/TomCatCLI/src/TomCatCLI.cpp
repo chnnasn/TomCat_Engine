@@ -8,9 +8,13 @@
 #include "TomCat/Editor/EditorRecoveryService.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Module/ModuleSystem.h"
+#include "TomCat/Scene/Scene.h"
+#include "TomCat/Scene/SceneSerializer.h"
+#include "TomCat/Utils/FileSystemUtils.h"
 #include "TomCat/Utils/PathUtils.h"
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -50,7 +54,7 @@ namespace {
 #endif
 	}
 
-	enum class Command { Help, Cook, Build, Pak };
+	enum class Command { Help, Cook, Build, Pak, FixScene };
 
 	struct Options
 	{
@@ -58,6 +62,7 @@ namespace {
 		std::filesystem::path ProjectPath;
 		std::filesystem::path OutputPath;
 		std::filesystem::path TemplatePath;
+		std::filesystem::path ScenePath;
 		TomCat::CLI::PakInspectOptions Pak;
         bool ShowAssetReport = false;
         TomCat::ScriptBuildProfile Profile = TomCat::ScriptBuildProfile::Production;
@@ -71,7 +76,11 @@ namespace {
 			<< "Usage:\n"
 			<< "  TomCatCLI cook  --project <Project.tcproj> [--output <Game.tcpak>] [--development]\n"
 			<< "  TomCatCLI build --project <Project.tcproj> [--template <directory>] [--development]\n"
-			<< "  TomCatCLI pak   --inspect <Game.tcpak> [--dump-textures <dir>] [--dump-scenes <dir>]\n\n"
+			<< "  TomCatCLI pak   --inspect <Game.tcpak> [--dump-textures <dir>] [--dump-scenes <dir>]\n"
+			<< "  TomCatCLI fix-scene --scene <level.tomcat> [--output <repaired.tomcat>]\n\n"
+			<< "fix-scene rewrites a scene so both representations agree: when a\n"
+			<< "hand-edited legacy field disagrees with its registry payload, the\n"
+			<< "payload wins and both sides are written back in agreement.\n\n"
 			<< "pak --inspect validates and lists a cooked package: manifest, build scenes,\n"
 			<< "every entry, scene entities with components and sprite references, and\n"
 			<< "texture/sprite descriptors. --dump-textures writes each texture as PNG\n"
@@ -109,6 +118,7 @@ namespace {
 		if (command == "cook") result.Operation = Command::Cook;
 		else if (command == "build") result.Operation = Command::Build;
 		else if (command == "pak") result.Operation = Command::Pak;
+		else if (command == "fix-scene") result.Operation = Command::FixScene;
 		else if (command == "help" || command == "--help" || command == "-h")
 			return result;
 		else
@@ -153,6 +163,12 @@ namespace {
 				if (!parsed) { result.Error = "--output requires a path"; return result; }
 				result.OutputPath = *parsed;
 			}
+			else if (option == "--scene")
+			{
+				const auto parsed = value();
+				if (!parsed) { result.Error = "--scene requires a path"; return result; }
+				result.ScenePath = *parsed;
+			}
 			else if (option == "--template")
 			{
 				const auto parsed = value();
@@ -172,6 +188,19 @@ namespace {
 			else if (!MakeAbsolute(result.Pak.PackagePath, "--inspect", result.Error)
 				|| !MakeAbsolute(result.Pak.DumpTexturesDirectory, "--dump-textures", result.Error)
 				|| !MakeAbsolute(result.Pak.DumpScenesDirectory, "--dump-scenes", result.Error))
+				return result;
+			return result;
+		}
+		if (result.Operation == Command::FixScene)
+		{
+			if (result.ScenePath.empty())
+				result.Error = "fix-scene requires --scene <path>";
+			else if (!result.TemplatePath.empty())
+				result.Error = "--template is valid only for build";
+			else if (!result.ProjectPath.empty())
+				result.Error = "--project is valid only for cook and build";
+			else if (!MakeAbsolute(result.ScenePath, "--scene", result.Error)
+				|| !MakeAbsolute(result.OutputPath, "--output", result.Error))
 				return result;
 			return result;
 		}
@@ -203,6 +232,55 @@ namespace {
 			case BuildFailure::None: break;
 		}
 		return 1;
+	}
+
+	// fix-scene rewrites a scene through the registry: decoding repairs any
+	// legacy field that disagrees with its registry payload (the payload wins),
+	// and the re-encode writes both representations back in agreement. The
+	// command needs no project because scene assets are referenced by handle.
+	int RunFixScene(const Options& options)
+	{
+		std::ifstream input(options.ScenePath, std::ios::binary);
+		if (!input)
+		{
+			std::cerr << "fix-scene: could not read " << options.ScenePath.string()
+				<< '\n';
+			return 14;
+		}
+		const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)),
+			std::istreambuf_iterator<char>());
+		// Windows refuses to replace a file that is still open, so release the
+		// read handle before the atomic write below.
+		input.close();
+		auto scene = TomCat::CreateRef<TomCat::Scene>();
+		TomCat::SceneSerializer serializer(scene);
+		// resolveAssets=false keeps the command headless: sprites stay as
+		// handles, so no texture or graphics device is touched while the
+		// registry payload repairs the legacy fields.
+		if (!serializer.DeserializeDocument(bytes, options.ScenePath, false))
+		{
+			std::cerr << "fix-scene: scene could not be decoded: "
+				<< options.ScenePath.string() << '\n';
+			return 14;
+		}
+		std::string document;
+		std::string error;
+		if (!serializer.SerializeDocument(document, error))
+		{
+			std::cerr << "fix-scene: re-encode failed: " << error << '\n';
+			return 14;
+		}
+		const std::filesystem::path output = options.OutputPath.empty()
+			? options.ScenePath : options.OutputPath;
+		std::string writeError;
+		if (!TomCat::FileSystem::WriteFileAtomically(output, document, writeError))
+		{
+			std::cerr << "fix-scene: could not write " << output.string()
+				<< ": " << writeError << '\n';
+			return 14;
+		}
+		std::cout << "Scene reconciled: " << output.string() << '\n';
+		return 0;
 	}
 
 	int Run(const Options& options)
@@ -326,6 +404,8 @@ int main(int argc, char** nativeArgs)
 		PrintHelp();
 	else if (options.Operation == Command::Pak)
 		exitCode = TomCat::CLI::InspectPackage(options.Pak);
+	else if (options.Operation == Command::FixScene)
+		exitCode = RunFixScene(options);
 	else
 		exitCode = Run(options);
 	TomCat::Log::Shutdown();

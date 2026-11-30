@@ -4,6 +4,7 @@
 #include <TomCat/Scene/ComponentRegistry.h>
 #include <TomCat/Scene/SceneSerializer.h>
 #include <yaml-cpp/yaml.h>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -33,8 +34,10 @@ int main()
             if (!target->FindEntityByUUID(expected ? id : sentinel))
                 throw std::runtime_error("decode violated scene transaction semantics");
         }
-        // A registry payload that disagrees with the legacy field must name the
-        // entity and print both values, so authors can fix the YAML directly.
+        // A registry payload that disagrees with the legacy field repairs from
+        // the payload instead of wedging the scene: the registry segment is the
+        // source of truth for hand-edited files, and a re-encode reconciles both
+        // representations again.
         {
             auto scene = TomCat::CreateRef<TomCat::Scene>();
             TomCat::Entity entity = scene->CreateEntity("Mirror Probe");
@@ -47,17 +50,12 @@ int main()
             encoded << YAML::EndMap;
             const YAML::Node components = YAML::Load(encoded.c_str())["Components"];
             entity.GetComponent<TomCat::SpriteRenderer>().TilingFactor = 3.0f;
-            if (TomCat::ComponentRegistry::Get().DecodeComponents(entity, components, error))
-                throw std::runtime_error("mismatched mirrored payload was accepted");
-            for (const char* expected : { "'Mirror Probe'", "TilingFactor",
-                "legacy field = 3", "registry payload = 2.5" })
-            {
-                if (error.find(expected) == std::string::npos)
-                    throw std::runtime_error("mismatch diagnostic lacks '"
-                        + std::string(expected) + "': " + error);
-            }
+            if (!TomCat::ComponentRegistry::Get().DecodeComponents(entity, components, error))
+                throw std::runtime_error("mirror decode failed despite repair: " + error);
+            if (std::abs(entity.GetComponent<TomCat::SpriteRenderer>().TilingFactor - 2.5f) > 1.0e-6f)
+                throw std::runtime_error("mirror repair did not adopt the registry payload value");
         }
-        std::cout << "PASS current scene roundtrip; unsupported schemas rejected without changing live scene; mirrored-payload mismatches report entity and values\n";
+        std::cout << "PASS current scene roundtrip; unsupported schemas rejected without changing live scene; mirrored-payload mismatches repair from the registry payload\n";
         return 0;
     }
     catch (const std::exception& e)

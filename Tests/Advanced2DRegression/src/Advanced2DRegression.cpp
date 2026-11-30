@@ -551,6 +551,55 @@ namespace {
 			"schema-2 upgrade must default the flip flags to false");
 	}
 
+	void TestMirrorPayloadRepair()
+	{
+		using namespace TomCat;
+		auto scene = CreateRef<Scene>();
+		Entity entity = scene->CreateEntity("Mirror repair");
+		auto& renderer = entity.AddComponent<SpriteRenderer>();
+		renderer.TilingFactor = 2.5f;
+		std::string document;
+		std::string error;
+		Require(SceneArchiveCodec::Encode(scene, document, error),
+			"mirror repair fixture encode failed");
+
+		// Simulate a hand edit that only touches the legacy flat map: the
+		// registry payload still says 2.5, decoding must adopt the payload.
+		YAML::Node root = YAML::Load(document);
+		bool tampered = false;
+		for (const YAML::Node& entityNode : root["Entities"])
+			if (YAML::Node legacy = entityNode["SpriteRenderer"])
+			{
+				legacy["TilingFactor"] = 9.0f;
+				tampered = true;
+			}
+		Require(tampered, "mirror repair fixture lost its legacy map");
+		const std::string tamperedDocument = YAML::Dump(root);
+		auto decoded = CreateRef<Scene>();
+		const std::vector<uint8_t> bytes(tamperedDocument.begin(),
+			tamperedDocument.end());
+		Require(SceneArchiveCodec::Decode(bytes, decoded, "MirrorRepair.tomcat",
+			false), "a hand-edited legacy field must not reject the scene");
+		Entity repaired = decoded->FindEntityByUUID(entity.GetUUID());
+		Require(repaired && Near(repaired.GetComponent<SpriteRenderer>().TilingFactor, 2.5f),
+			"mirror repair must adopt the registry payload value");
+
+		// The repaired scene re-encodes with both representations agreeing,
+		// so the file stops warning on every later load.
+		std::string reconciled;
+		Require(SceneArchiveCodec::Encode(decoded, reconciled, error),
+			"repaired scene re-encode failed");
+		auto redecoded = CreateRef<Scene>();
+		const std::vector<uint8_t> reconciledBytes(reconciled.begin(),
+			reconciled.end());
+		Require(SceneArchiveCodec::Decode(reconciledBytes, redecoded,
+			"MirrorRepairRe.tomcat", false),
+			"repaired scene did not round-trip cleanly");
+		Entity reread = redecoded->FindEntityByUUID(entity.GetUUID());
+		Require(reread && Near(reread.GetComponent<SpriteRenderer>().TilingFactor, 2.5f),
+			"repaired scene lost its payload value on round-trip");
+	}
+
 	TomCat::ParticleSystem2D MakeParticleFixture()
 	{
 		TomCat::ParticleSystem2D system;
@@ -1067,6 +1116,7 @@ int main()
 		TestTilemapCollisionMerge();
 		TestTilemapCollisionAndPostProcessPersistence();
 		TestSpriteRendererFlipPersistence();
+		TestMirrorPayloadRepair();
 		TestDeterministicParticleRuntime();
 		TestLightAttenuation();
 		TestRegistrySceneRoundTripAndReferences();

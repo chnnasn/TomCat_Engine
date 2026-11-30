@@ -1056,14 +1056,26 @@ namespace TomCat {
 				}
 				if (descriptor->Has(entity) && descriptor->DecodeIntoExisting)
 				{
-					// Scene 11 writes both representations for compatibility. Reject
-					// disagreement instead of silently choosing one, which also keeps
-					// Prefab reference validation and transaction rollback deterministic.
+					// Scene 11 writes both representations for compatibility.
+					// The registry payload is authoritative: when a hand-edited
+					// legacy field disagrees, repair from the payload instead of
+					// rejecting the scene, so hand-authored YAML never wedges a
+					// project. The warning keeps the disagreement visible, and
+					// re-checking proves the repair converged.
 					if (!MirroredPayloadMatches(*descriptor, entity,
 						prepared["Properties"], error))
 					{
-						error = context + ": " + error;
-						return false;
+						if (TomCat::Log::GetCoreLogger())
+							TC_Core_Warn("Scene mirror repair: {0}", error);
+						error.clear();
+						if (!descriptor->Decode(*descriptor, entity,
+								prepared["Properties"], error)
+							|| !MirroredPayloadMatches(*descriptor, entity,
+								prepared["Properties"], error))
+						{
+							error = context + ": " + error;
+							return false;
+						}
 					}
 				}
 				else if (!DecodeComponentTransactionally(*descriptor, entity,
