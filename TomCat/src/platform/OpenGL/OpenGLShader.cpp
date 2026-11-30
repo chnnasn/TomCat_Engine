@@ -4,6 +4,8 @@
 #include "TomCat/Asset/ShaderArtifact.h"
 
 #include <cstring>
+#include <cstdlib>
+#include <string_view>
 #include <fstream>
 #include <glad/glad.h>
 
@@ -570,8 +572,14 @@ namespace TomCat {
         // cooked SPIR-V as the portable artifact, translating it to GLSL when
         // native specialization is unavailable. Translate before allocating GL
         // handles so reflection/compiler exceptions cannot leak a program.
+        // Exercise the GL 4.5 compatibility route on newer development GPUs too.
+        const char* forceGlsl = std::getenv("TC_OPENGL_FORCE_GLSL");
+        const bool useNativeSpirv = glSpecializeShader &&
+            !(forceGlsl && std::string_view(forceGlsl) == "1");
+        TC_Core_Trace("OpenGL shader path ({0}): {1}", m_Identity,
+            useNativeSpirv ? "native SPIR-V" : "GLSL 450 compatibility");
         std::unordered_map<GLenum, std::string> glslSources;
-        if (!glSpecializeShader) {
+        if (!useNativeSpirv) {
             for (const auto& [stage, spirv] : m_OpenGLSPIRV) {
                 spirv_cross::CompilerGLSL compiler(spirv);
                 auto options = compiler.get_common_options();
@@ -585,6 +593,32 @@ namespace TomCat {
                 // so drop them here and re-read the driver-assigned locations
                 // after linking.
                 const spirv_cross::ShaderResources resources = compiler.get_shader_resources();
+                // Optimized cooked SPIR-V can omit OpName. Restore the published
+                // uniform names before asking GL for its linked locations.
+                auto restoreNames = [&](const auto& uniforms) {
+                    for (const auto& uniform : uniforms) {
+                        if (!compiler.has_decoration(uniform.id, spv::DecorationLocation)) continue;
+                        const auto location = compiler.get_decoration(uniform.id, spv::DecorationLocation);
+                        for (const auto& [name, declaredLocation] : m_UniformLocations) {
+                            if (declaredLocation == static_cast<GLint>(location)) {
+                                compiler.set_name(uniform.id, name);
+                                break;
+                            }
+                        }
+                    }
+                };
+                restoreNames(resources.gl_plain_uniforms);
+                restoreNames(resources.sampled_images);
+                restoreNames(resources.storage_images);
+                restoreNames(resources.separate_images);
+                restoreNames(resources.separate_samplers);
+                // Auto-binding in offline GL SPIR-V is not a legal GLSL binding
+                // on scalar/vector/matrix uniforms. Keep their explicit locations;
+                // UBO and image bindings remain intact.
+                for (const auto& resource : resources.gl_plain_uniforms) {
+                    compiler.unset_decoration(resource.id, spv::DecorationBinding);
+                    compiler.unset_decoration(resource.id, spv::DecorationDescriptorSet);
+                }
                 for (const auto& resource : resources.sampled_images)
                     compiler.unset_decoration(resource.id, spv::DecorationLocation);
                 for (const auto& resource : resources.storage_images)
@@ -605,7 +639,7 @@ namespace TomCat {
 		for (auto&& [stage, spirv] : m_OpenGLSPIRV)
 		{
 			GLuint shaderID = shaderIDs.emplace_back(glCreateShader(stage));
-            if (glSpecializeShader) {
+            if (useNativeSpirv) {
                 glShaderBinary(1, &shaderID, GL_SHADER_BINARY_FORMAT_SPIR_V, spirv.data(), static_cast<GLsizei>(spirv.size() * sizeof(uint32_t)));
                 glSpecializeShader(shaderID, "main", 0, nullptr, nullptr);
             } else {
@@ -661,7 +695,7 @@ namespace TomCat {
 			glDeleteShader(id);
 		}
 
-		if (!glSpecializeShader)
+		if (!useNativeSpirv)
 		{
 			// The transpiled sources omit explicit locations on opaque uniforms,
 			// so the driver assigned its own while linking. Replace the artifact's
