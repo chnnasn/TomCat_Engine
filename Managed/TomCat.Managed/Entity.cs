@@ -84,6 +84,17 @@ public sealed class Entity : IEquatable<Entity>
 
     public T GetComponent<T>() where T : class, IEntityComponent
     {
+        // Script classes resolve through the live script host registry rather
+        // than the native component registry, mirroring Unity's script
+        // components. Disabled and faulted attachments are still returned.
+        if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
+        {
+            MonoBehaviour? behaviour = ScriptComponents.FindOnEntity(this, typeof(T));
+            if (behaviour is null)
+                throw new TomCatException(
+                    $"Entity {Id} does not have script {typeof(T).Name} attached.");
+            return (T)(object)behaviour;
+        }
         if (!HasComponent<T>())
             throw new TomCatException($"Entity {Id} does not have component {typeof(T).Name}.");
         return ComponentProxy<T>.Create(this);
@@ -91,6 +102,12 @@ public sealed class Entity : IEquatable<Entity>
 
     public bool TryGetComponent<T>(out T component) where T : class, IEntityComponent
     {
+        if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
+        {
+            MonoBehaviour? behaviour = ScriptComponents.FindOnEntity(this, typeof(T));
+            component = behaviour is null ? null! : (T)(object)behaviour;
+            return behaviour is not null;
+        }
         if (HasComponent<T>())
         {
             component = ComponentProxy<T>.Create(this);
@@ -103,6 +120,8 @@ public sealed class Entity : IEquatable<Entity>
 
     public bool HasComponent<T>() where T : class, IEntityComponent
 	{
+		if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
+			return ScriptComponents.FindOnEntity(this, typeof(T)) is not null;
 		if (ComponentProxy<T>.TryGetRegisteredTypeId(out ulong typeId))
 			return NativeBridge.HasRegisteredComponent(this, typeId);
 		throw new TomCatException($"{typeof(T).FullName} is not a registered component proxy.");
@@ -110,6 +129,15 @@ public sealed class Entity : IEquatable<Entity>
 
     public T AddComponent<T>() where T : class, IEntityComponent
     {
+		if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
+		{
+			NativeBridge.AbortDeferredCommandBatch(this,
+				$"{typeof(T).FullName} is a script class; scripts are attached in the "
+				+ "Inspector or instantiated with the prefab that carries them");
+			throw new TomCatException(
+				$"{typeof(T).FullName} is a script class and cannot be added as a "
+				+ "runtime component; attach it in the Inspector.");
+		}
 		if (!ComponentProxy<T>.TryGetRegisteredTypeId(out ulong typeId))
 		{
 			NativeBridge.AbortDeferredCommandBatch(this,
@@ -132,6 +160,15 @@ public sealed class Entity : IEquatable<Entity>
 
     public void RemoveComponent<T>() where T : class, IEntityComponent
 	{
+		if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
+		{
+			NativeBridge.AbortDeferredCommandBatch(this,
+				$"{typeof(T).FullName} is a script class; remove the behaviour with "
+				+ "RemoveFromEntity() instead of RemoveComponent");
+			throw new TomCatException(
+				$"{typeof(T).FullName} is a script class; call RemoveFromEntity() on "
+				+ "the behaviour instance instead.");
+		}
 		if (ComponentProxy<T>.TryGetRegisteredTypeId(out ulong typeId))
 		{
 			NativeBridge.RemoveRegisteredComponent(this, typeId);

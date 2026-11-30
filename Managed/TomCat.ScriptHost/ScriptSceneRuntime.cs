@@ -11,6 +11,60 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 {
 	private const int MaximumLifecycleActivationTransitionsPerInstance = 8;
 
+	// Script-class component lookups (Entity.GetComponent<T>() with a script
+	// type) resolve through this session map: the TomCat.Managed seam is
+	// installed once and enumerates the live runtimes of a scene session.
+	private static readonly object s_sessionsGate = new();
+	private static readonly Dictionary<ulong, List<ScriptSceneRuntime>> s_sessions = new();
+
+	static ScriptSceneRuntime() =>
+		ScriptComponents.Install(EnumerateSessionBehaviours);
+
+	/// <summary>
+	/// Every live attachment of the scene session, in runtime and attachment
+	/// order, for the managed component APIs. Destroyed behaviours are skipped;
+	/// disabled and faulted ones are still visible, matching Unity.
+	/// </summary>
+	internal static IEnumerable<ScriptBehaviour> EnumerateSessionBehaviours(
+		ulong sceneSessionId)
+	{
+		ScriptSceneRuntime[] snapshot;
+		lock (s_sessionsGate)
+		{
+			if (!s_sessions.TryGetValue(sceneSessionId,
+				out List<ScriptSceneRuntime>? runtimes) || runtimes.Count == 0)
+				return [];
+			snapshot = runtimes.ToArray();
+		}
+		List<ScriptBehaviour> result = [];
+		foreach (ScriptSceneRuntime runtime in snapshot)
+			runtime.AppendLiveBehaviours(result);
+		return result;
+	}
+
+	private void AppendLiveBehaviours(List<ScriptBehaviour> result)
+	{
+		if (_destroyed)
+			return;
+		// Snapshot: a caller may resolve while user code mutates attachments.
+		foreach (ScriptInstance instance in _instances.ToArray())
+		{
+			MonoBehaviour? behaviour = instance.Behaviour;
+			if (behaviour is null || instance.State == ScriptInstanceState.Destroyed)
+				continue;
+			result.Add(new ScriptBehaviour(instance.Attachment.Entity, behaviour));
+		}
+	}
+
+	private void UnregisterFromSessionMap()
+	{
+		lock (s_sessionsGate)
+		{
+			if (s_sessions.TryGetValue(SceneSessionId, out List<ScriptSceneRuntime>? runtimes))
+				runtimes.Remove(this);
+		}
+	}
+
     private readonly Dictionary<ulong, ScriptDescriptor> _descriptors;
     private readonly Action _onDestroyed;
 	private readonly CancellationToken _domainCancellation;
@@ -50,6 +104,12 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         _descriptors = descriptors;
 		_domainCancellation = domainCancellation;
         _onDestroyed = onDestroyed;
+        lock (s_sessionsGate)
+        {
+            if (!s_sessions.TryGetValue(sceneSessionId, out List<ScriptSceneRuntime>? runtimes))
+                s_sessions.Add(sceneSessionId, runtimes = []);
+            runtimes.Add(this);
+        }
     }
 
     public ulong Id { get; }
@@ -539,6 +599,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         if (_destroyed)
             return;
 		_destroyed = true;
+		UnregisterFromSessionMap();
 		_pendingEnableChanges.Clear();
 		_pendingAttachmentRemovals.Clear();
 		_pendingEntityDestructions.Clear();

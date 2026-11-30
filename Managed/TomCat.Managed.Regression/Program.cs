@@ -1145,6 +1145,38 @@ internal static unsafe partial class Program
 		Throws<KeyNotFoundException>(() => scene.InvokeMethod(100, "MissingMethod"),
 			"event invocation must reject methods outside generated metadata");
 
+		// Script-class component lookups: GetComponent<T> resolves live script
+		// attachments through the scene runtime registry, not the native
+		// component registry. The regression drives the untyped MonoBehaviour
+		// surface; ScriptCompilerRegression covers typed script classes.
+		MonoBehaviour firstScript = first.GetComponent<MonoBehaviour>();
+		Check(ReferenceEquals(firstScript.Entity, first),
+			"Entity.GetComponent<T>() resolved a same-entity script attachment");
+		MonoBehaviour secondScript = second.GetComponent<MonoBehaviour>();
+		Check(!ReferenceEquals(firstScript, secondScript),
+			"GetComponent<T>() must resolve per-entity script instances");
+		Check(ReferenceEquals(firstScript.GetComponent<MonoBehaviour>(), firstScript),
+			"MonoBehaviour.GetComponent<T>() resolved its own entity's script");
+		Check(first.TryGetComponent(out MonoBehaviour firstByTry)
+			&& ReferenceEquals(firstByTry, firstScript),
+			"TryGetComponent<T>() resolved a script class");
+		Check(first.HasComponent<MonoBehaviour>() && second.HasComponent<MonoBehaviour>(),
+			"HasComponent<T>() answered per-entity script presence");
+		Check(failing.HasComponent<MonoBehaviour>(),
+			"script lookups see every live attachment, including faulty scripts");
+		Entity empty = new(SceneSession, 99, RuntimeGeneration);
+		Throws<TomCatException>(() => empty.GetComponent<MonoBehaviour>(),
+			"missing script class must throw instead of returning null");
+		Check(!empty.TryGetComponent(out MonoBehaviour _),
+			"TryGetComponent<T>() reported a missing script class");
+		Entity foreignSession = new(999, 1, RuntimeGeneration);
+		Check(!foreignSession.TryGetComponent<MonoBehaviour>(out _),
+			"script lookups must not cross scene sessions");
+		Throws<TomCatException>(() => first.AddComponent<MonoBehaviour>(),
+			"AddComponent<T>() must reject script classes");
+		Throws<TomCatException>(() => first.RemoveComponent<MonoBehaviour>(),
+			"RemoveComponent<T>() must reject script classes");
+
 		Entity spawned = new(SceneSession, 5, RuntimeGeneration);
 		scene.InstantiateAttachments([
 			new ScriptAttachment(spawned, 250, 1001, true)

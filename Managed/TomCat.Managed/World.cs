@@ -52,7 +52,8 @@ public static class World
 	/// <summary>
 	/// The <typeparamref name="T"/> component of the first matching entity that
 	/// has one, replacing <c>World.Find(name)?.GetComponent&lt;T&gt;()</c>.
-	/// Only entities with <typeparamref name="T"/> are considered.
+	/// Only entities with <typeparamref name="T"/> are considered. Script
+	/// classes resolve through the live script registry in attachment order.
 	/// </summary>
 	public static T? Find<T>(string? name = null, string? tag = null, Entity? within = null)
 		where T : class, IEntityComponent
@@ -115,6 +116,16 @@ public static class World
 	public static IReadOnlyList<Entity> Query<T>() where T : class, IEntityComponent
 	{
 		Entity context = ScriptExecutionContext.CurrentEntity;
+		if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
+		{
+			var result = new List<Entity>();
+			var seen = new HashSet<Entity>();
+			foreach (MonoBehaviour behaviour in
+				ScriptComponents.EnumerateOfType(context.SceneSessionId, typeof(T)))
+				if (seen.Add(behaviour.Entity))
+					result.Add(behaviour.Entity);
+			return result;
+		}
 		if (ComponentProxy<T>.TryGetRegisteredTypeId(out ulong registeredTypeId))
 			return NativeBridge.QueryEntities(context, 0, registeredTypeId);
 		throw new TomCatException($"{typeof(T).FullName} is not a queryable TomCat component.");

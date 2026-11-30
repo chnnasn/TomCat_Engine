@@ -952,6 +952,8 @@ namespace {
 				"compiled C# script did not receive CollisionEnter2D");
 			Require(trigger.GetName() == "trigger-received",
 				"compiled C# script did not receive TriggerEnter2D");
+			Require(trigger.GetGameplayTag() == "script-lookup-ok",
+				"script-class GetComponent<T>()/World.Find<T>() did not resolve the sibling script attachments");
 			const std::optional<glm::vec2> velocity =
 				scene->GetLinearVelocity2D(lifecycleEntityID);
 			Require(velocity && velocity->y > 1.0f,
@@ -1781,6 +1783,7 @@ namespace {
 		const std::filesystem::path lifecycleSource = scripts / "LifecycleProbe.cs";
 		const std::filesystem::path faultySource = scripts / "FaultyProbe.cs";
 		const std::filesystem::path triggerSource = scripts / "TriggerProbe.cs";
+		const std::filesystem::path lookupSource = scripts / "ScriptLookupProbe.cs";
 		const std::filesystem::path transitionSource = scripts / "EntryTransitionProbe.cs";
 		const std::filesystem::path spawnerSource = scripts / "PrefabSpawnerProbe.cs";
 		const std::filesystem::path bulletSource = scripts / "BulletProbe.cs";
@@ -1841,6 +1844,28 @@ namespace E2E;
 public sealed class TriggerProbe : MonoBehaviour
 {
     private void OnTriggerEnter2D(Trigger2D trigger) => Entity.Name = "trigger-received";
+}
+)CS");
+		WriteTextFile(lookupSource, R"CS(using TomCat;
+namespace E2E;
+[DefaultExecutionOrder(50)]
+public sealed class ScriptLookupProbe : MonoBehaviour
+{
+    private void Start()
+    {
+        if (!TryGetComponent<TriggerProbe>(out var neighbour) || neighbour is null
+            || neighbour.Entity != Entity
+            || !ReferenceEquals(GetComponent<TriggerProbe>(), neighbour)
+            || !HasComponent<TriggerProbe>())
+            throw new System.InvalidOperationException("same-entity script lookup failed");
+        var lifecycle = World.Find<LifecycleProbe>();
+        if (lifecycle is null || lifecycle.Entity != World.Find("Lifecycle target"))
+            throw new System.InvalidOperationException("cross-entity World.Find<T> lookup failed");
+        if (World.Find<TriggerProbe>("Trigger receiver") is null
+            || World.FindAll<LifecycleProbe>().Count != 1)
+            throw new System.InvalidOperationException("named World script lookup failed");
+        Entity.Tag = "script-lookup-ok";
+    }
 }
 )CS");
 		WriteTextFile(transitionSource, R"CS(using System;
@@ -2022,6 +2047,7 @@ public sealed class BulletProbe : MonoBehaviour
 			RequireScriptHandle(assets, lifecycleSource);
 		const TomCat::AssetHandle faultyHandle = RequireScriptHandle(assets, faultySource);
 		const TomCat::AssetHandle triggerHandle = RequireScriptHandle(assets, triggerSource);
+		const TomCat::AssetHandle lookupHandle = RequireScriptHandle(assets, lookupSource);
 		const TomCat::AssetHandle transitionHandle =
 			RequireScriptHandle(assets, transitionSource);
 		const TomCat::AssetHandle spawnerHandle =
@@ -2137,8 +2163,9 @@ public sealed class BulletProbe : MonoBehaviour
 		TomCat::Entity trigger = sourceScene->CreateEntity("Trigger receiver");
 		const TomCat::UUID triggerEntityID = trigger.GetUUID();
 		SetPosition(trigger, { 4.0f, 0.0f, 0.0f });
-		trigger.AddComponent<TomCat::CSharpScripts>().Scripts.push_back(
-			MakeScriptEntry(metadataCache, triggerHandle));
+		auto& triggerScripts = trigger.AddComponent<TomCat::CSharpScripts>();
+		triggerScripts.Scripts.push_back(MakeScriptEntry(metadataCache, triggerHandle));
+		triggerScripts.Scripts.push_back(MakeScriptEntry(metadataCache, lookupHandle));
 		trigger.AddComponent<TomCat::Rigidbody2D>().Type =
 			TomCat::Rigidbody2D::BodyType::Static;
 		trigger.AddComponent<TomCat::BoxCollider2D>().IsTrigger = true;

@@ -288,8 +288,12 @@ Application.Quit(0);
 
 ### 6.4 模式：跨脚本引用与"待办"启动协程
 
-- 脚本不是引擎组件，`TryGetComponent<脚本>` 非法 → 搭一个静态注册表
-  （`GameState.RegisterScript(name, s)` / `GameState.Script<T>(name)`）。
+- 脚本互查直接用组件 API：`GetComponent<T>()` / `TryGetComponent<T>` /
+  `HasComponent<T>()` 支持其他 C# 脚本类——`GetComponent<Enemy>()` 返回同实体上
+  的 Enemy 实例（子类匹配、禁用/故障的附件也查得到，与 Unity 一致）；跨实体用
+  `World.Find<T>(name, tag)` / `World.FindAll<T>()`。不再需要手搭静态注册表
+  （`GameState.Script<T>` 那套可以删了）。`AddComponent<T>` / `RemoveComponent<T>`
+  不接受脚本类：挂脚本走 Inspector，摘除用行为上的 `RemoveFromEntity()`。
 - A 脚本想让 B 实体的协程开跑：调用 `b.StartDetachedCoroutine(b.Routine())`
   （即 `ScriptTasks.StartDetached`）。第一步在 B 的下一次任务派发时以 B 的身份
   执行，随 B 一起停止，不再需要 pending 标志/队列。

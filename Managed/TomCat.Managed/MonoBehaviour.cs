@@ -2,7 +2,7 @@ namespace TomCat;
 
 internal readonly record struct ScriptInstanceHandle(ulong Value);
 
-public abstract class MonoBehaviour
+public abstract class MonoBehaviour : IEntityComponent
 {
     private Entity _entity = null!;
     private ScriptInstanceHandle _instance;

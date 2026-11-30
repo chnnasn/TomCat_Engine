@@ -357,6 +357,7 @@ GetComponent/AddComponent 当前面向引擎注册组件，不支持任意脚本
 - `Application.GetTestArgument(key)` / `HasTestArgument(key)`：读取 Player 的 `--test-arg key=value`。
 - `Application.DisplayMode` / `TrySetDisplayMode(mode)`：运行时在 `Windowed`、`Borderless`、`ExclusiveFullscreen` 间切换；退出全屏恢复原窗口位置与大小。
 - `World.Find(name, tag, within)`、`World.FindAll(...)`、`World.FindWithTag(tag)`、`World.Find<T>(...)`、`World.FindAll<T>(...)`：按名称、Gameplay Tag 与子树查找，泛型版本直接返回组件。都是全场景扫描，请在 `Start` 中缓存。
+- `GetComponent<T>()` / `TryGetComponent<T>` / `HasComponent<T>()` 接受其他 C# 脚本类：`GetComponent<Enemy>()` 返回同实体上的脚本实例（子类匹配；禁用/故障的附件也可见，与 Unity 一致）。`World.Find<T>` / `FindAll<T>` / `Query<T>` 同样支持脚本类。`AddComponent<T>` / `RemoveComponent<T>` 拒绝脚本类——挂载走 Inspector，摘除用 `RemoveFromEntity()`。
 - `ScriptTasks.StartDetached(routine)` / `MonoBehaviour.StartDetachedCoroutine(routine)`：从其他脚本的回调启动本脚本的协程；首步在本脚本的下一次任务派发时以本脚本身份执行。
 - `Vector2`/`Vector3`：`/`、标量左乘、逐分量 `*` `/`、取负、`==`/`!=`、`Length`、`Normalized`、`Dot`、`Distance`、`Lerp`。
 - 委托字段不能序列化：报 `TCG012`。需要"策划在编辑器里连线"的回调，用 `public SerializableEvent OnDie = new();`（详情见下节）；纯代码侧订阅用 `event`，不想序列化就加 `[NonSerialized]` 或改为非 public；`TCG008` 的消息列出了全部支持的字段类型。
