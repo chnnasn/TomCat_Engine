@@ -89,6 +89,26 @@ public sealed class RectTransform : IEntityComponent
 	public Vector2 SizeDelta { get => Vector(SizeDeltaId, "SizeDelta"); set => Vector(SizeDeltaId, value, "SizeDelta"); }
 	public bool ClipChildren { get => NativeBridge.GetRegisteredBool(Entity, TypeId, ClipChildrenId, "RectTransform.ClipChildren"); set => NativeBridge.SetRegisteredBool(Entity, TypeId, ClipChildrenId, value, "RectTransform.ClipChildren"); }
 	public UIRect RuntimeRect { get { Vector4 value = NativeBridge.GetRuntimeUIRect(Entity); return new(value.X, value.Y, value.Z, value.W); } }
+
+	/// <summary>
+	/// Maps a screen point (window coordinates, top-left origin, the space of
+	/// <see cref="Input.MousePosition"/> and <see cref="Camera.WorldToScreenPoint"/>)
+	/// into this rect's local space: canvas units relative to its
+	/// <see cref="Pivot"/>, y up. A child whose <see cref="AnchorMin"/> and
+	/// <see cref="AnchorMax"/> both equal this rect's Pivot is centred on the point
+	/// when its <see cref="AnchoredPosition"/> is set to the result (with the
+	/// child's own Pivot at 0.5). Canvas scaling is included; rotation or scale
+	/// on this rect's Transform is not. Returns false until the runtime UI has
+	/// laid this rect out (it is inactive, or the first UI update has not run).
+	/// </summary>
+	public bool TryScreenPointToLocalPoint(Vector2 screenPoint, out Vector2 localPoint) =>
+		NativeBridge.TryScreenToRectLocal(Entity, screenPoint, out localPoint);
+
+	/// <summary>Throwing form of <see cref="TryScreenPointToLocalPoint"/>.</summary>
+	public Vector2 ScreenPointToLocalPoint(Vector2 screenPoint) =>
+		TryScreenPointToLocalPoint(screenPoint, out Vector2 localPoint) ? localPoint
+			: throw new TomCatException(
+				$"RectTransform on entity {Entity.Id} has not been laid out by the runtime UI yet.");
 	private Vector2 Vector(ulong id, string name) => NativeBridge.GetRegisteredVector2(Entity, TypeId, id, $"RectTransform.{name}");
 	private void Vector(ulong id, Vector2 value, string name) => NativeBridge.SetRegisteredVector2(Entity, TypeId, id, value, $"RectTransform.{name}");
 }

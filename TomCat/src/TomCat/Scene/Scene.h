@@ -213,6 +213,9 @@ namespace TomCat {
 			glm::vec3& world);
 		bool WorldToScreen(Entity cameraEntity, const glm::vec3& world,
 			glm::vec2& screen);
+		// Maps a screen point (same space as ScreenToWorld) into runtime UI layout
+		// space: framebuffer pixels with a bottom-left origin, as RuntimeRect uses.
+		glm::vec2 ScreenToRuntimeUILayout(const glm::vec2& screen) const;
 		// Gameplay time scale shared by every runtime scene. It scales particle
 		// stepping; managed Time applies it to DeltaTime and Yield.Seconds.
 		// Physics, FixedUpdate and audio stay on real time.

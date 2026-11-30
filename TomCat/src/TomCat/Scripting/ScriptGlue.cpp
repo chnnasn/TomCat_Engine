@@ -2203,6 +2203,36 @@ namespace TomCat::Scripting {
 					return Code(ScriptStatus::Success);
 				});
 			};
+			api.ScreenToRectLocal = +[](EntityHandleV1 rect, NativeVector2 screen,
+				NativeVector2* local) noexcept -> int32_t
+			{
+				return Guard([&]()
+				{
+					if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+					if (!local || !std::isfinite(screen.X) || !std::isfinite(screen.Y))
+						return Code(ScriptStatus::InvalidArgument);
+					Entity entity = Resolve(rect);
+					Scene* scene = ResolveScene(rect);
+					if (!entity || !scene || !entity.HasComponent<RectTransform>())
+						return Code(ScriptStatus::NotFound);
+					const RectTransform& transform = entity.GetComponent<RectTransform>();
+					const glm::vec4 bounds = transform.RuntimeRect;
+					// A zero rect has not been laid out yet (inactive, or before
+					// the first UI update).
+					if (bounds.z <= 0.0f && bounds.w <= 0.0f)
+						return Code(ScriptStatus::InvalidState);
+					const float scale = std::isfinite(transform.RuntimeScale)
+						&& transform.RuntimeScale > 0.0f ? transform.RuntimeScale : 1.0f;
+					const glm::vec2 point = scene->ScreenToRuntimeUILayout(ToGlm(screen));
+					const glm::vec2 pivot = glm::vec2(bounds.x, bounds.y)
+						+ glm::vec2(bounds.z, bounds.w) * transform.Pivot;
+					const glm::vec2 result = (point - pivot) / scale;
+					if (!std::isfinite(result.x) || !std::isfinite(result.y))
+						return Code(ScriptStatus::InvalidState);
+					*local = ToNative(result);
+					return Code(ScriptStatus::Success);
+				});
+			};
 			return api;
 		}
 

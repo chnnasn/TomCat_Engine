@@ -50,7 +50,10 @@ internal static unsafe partial class NativeBridge
 	{
 		if (!TryQueryCapability(api, "TomCat.RuntimeServicesApiV1", out result))
 			return false;
-		return result.Version >= 1 && result.Size >= (uint)sizeof(NativeRuntimeServicesApiV1)
+		// ScreenToRectLocal was appended later; hosts without it still bind and
+		// leave that entry null.
+		uint requiredSize = (uint)sizeof(NativeRuntimeServicesApiV1) - (uint)sizeof(nint);
+		return result.Version >= 1 && result.Size >= requiredSize
 			&& result.GetViewportSize != null && result.ScreenToWorld != null
 			&& result.WorldToScreen != null && result.ParticlePlay != null
 			&& result.ParticleStop != null && result.ParticleGetState != null
@@ -150,6 +153,28 @@ internal static unsafe partial class NativeBridge
 		Check(s_runtimeServicesApi.WorldToScreen(ToNative(camera),
 			new NativeVector3 { X = world.X, Y = world.Y, Z = world.Z }, &screen), operation);
 		return new Vector2(screen.X, screen.Y);
+	}
+
+	// Returns false when the rect has not been laid out yet (inactive, or before
+	// the first runtime UI update); other failures throw.
+	internal static bool TryScreenToRectLocal(Entity rect, Vector2 screen, out Vector2 local)
+	{
+		const string operation = "RectTransform.ScreenPointToLocalPoint";
+		RequireRuntimeServices(operation);
+		if (s_runtimeServicesApi.ScreenToRectLocal == null)
+			throw new TomCatException(
+				$"{operation} requires a host whose TomCat.RuntimeServicesApiV1 provides ScreenToRectLocal.");
+		NativeVector2 result = default;
+		int status = s_runtimeServicesApi.ScreenToRectLocal(ToNative(rect),
+			new NativeVector2 { X = screen.X, Y = screen.Y }, &result);
+		if (status == -2) // ScriptStatus::InvalidState
+		{
+			local = default;
+			return false;
+		}
+		Check(status, operation);
+		local = new Vector2(result.X, result.Y);
+		return true;
 	}
 
 	// ---- Particles ----

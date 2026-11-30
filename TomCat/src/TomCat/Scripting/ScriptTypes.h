@@ -611,6 +611,13 @@ namespace TomCat::Scripting {
 		int32_t(TC_SCRIPT_CALL* MaterialSetTexture)(uint64_t material,
 			NativeUtf8View name, uint64_t texture) = nullptr;
 		int32_t(TC_SCRIPT_CALL* MaterialClearOverrides)() = nullptr;
+
+		// rect must carry a RectTransform laid out by the runtime UI. Maps a
+		// screen point (same space as ScreenToWorld) into the rect's local space:
+		// canvas units relative to its pivot, y up. Rotation/scale from the
+		// rect's Transform is not applied.
+		int32_t(TC_SCRIPT_CALL* ScreenToRectLocal)(EntityHandleV1 rect,
+			NativeVector2 screen, NativeVector2* local) = nullptr;
 	};
 
 	enum class NativePropertyKindV1 : uint32_t

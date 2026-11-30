@@ -650,6 +650,7 @@ namespace TomCat {
 					{
 						rectTransform.RuntimeRect = rectangle.ToVector();
 						rectTransform.RuntimeClipRect = clip.ToVector();
+						rectTransform.RuntimeScale = scale;
 					}
 					Snapshot.Rectangles[childID] = rectangle;
 					Snapshot.Clips[childID] = clip;
@@ -1280,6 +1281,17 @@ namespace TomCat {
 			snapshot.Rectangles[item.Value.GetUUID()] = viewport;
 			snapshot.Clips[item.Value.GetUUID()] = viewport;
 			snapshot.Scales[item.Value.GetUUID()] = scale;
+			// A Canvas that also carries a RectTransform reports the viewport, so
+			// scripts can map points into the Canvas root like any other rect.
+			if (builder.WriteRuntimeRectangles
+				&& item.Value.HasComponent<RectTransform>())
+			{
+				Entity canvasEntity = item.Value;
+				auto& canvasRect = canvasEntity.GetComponent<RectTransform>();
+				canvasRect.RuntimeRect = viewport.ToVector();
+				canvasRect.RuntimeClipRect = viewport.ToVector();
+				canvasRect.RuntimeScale = scale;
+			}
 			snapshot.Transforms[item.Value.GetUUID()] = glm::mat4(1.0f);
 			const std::vector<RuntimeUIClipRegion> viewportClipRegions = {
 				{ viewport, glm::mat4(1.0f) }
@@ -1448,6 +1460,7 @@ namespace TomCat {
 			auto& rectangle = registry.get<RectTransform>(entity);
 			rectangle.RuntimeRect = glm::vec4(0.0f);
 			rectangle.RuntimeClipRect = glm::vec4(0.0f);
+			rectangle.RuntimeScale = 1.0f;
 		}
 		s_GameplayInputCaptured.store(false, std::memory_order_release);
 		ClearPointerCapture();

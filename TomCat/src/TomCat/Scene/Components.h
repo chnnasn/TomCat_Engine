@@ -681,6 +681,8 @@ namespace TomCat {
 		// ComponentRegistry persistence.
 		glm::vec4 RuntimeRect{ 0.0f };
 		glm::vec4 RuntimeClipRect{ 0.0f };
+		// Canvas scale applied to this rectangle: layout pixels per canvas unit.
+		float RuntimeScale = 1.0f;
 	};
 
 	struct UIImage

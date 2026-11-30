@@ -4711,6 +4711,12 @@ namespace TomCat {
 			* m_RuntimeUIScreenToFramebufferScale;
 	}
 
+	glm::vec2 Scene::ScreenToRuntimeUILayout(const glm::vec2& screen) const
+	{
+		const glm::vec2 pixel = MapScreenToFramebuffer(screen);
+		return { pixel.x, static_cast<float>(m_ViewportHeight) - pixel.y };
+	}
+
 	bool Scene::ScreenToWorld(Entity cameraEntity, const glm::vec2& screen,
 		glm::vec3& world)
 	{

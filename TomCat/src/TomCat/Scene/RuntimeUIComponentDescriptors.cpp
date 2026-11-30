@@ -125,6 +125,7 @@ namespace TomCat {
 		{
 			value.RuntimeRect = glm::vec4(0.0f);
 			value.RuntimeClipRect = glm::vec4(0.0f);
+			value.RuntimeScale = 1.0f;
 		}
 
 		void ResetTransient(::TomCat::UIButton& value)

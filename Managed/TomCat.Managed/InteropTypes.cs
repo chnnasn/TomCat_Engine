@@ -347,6 +347,8 @@ public unsafe struct NativeRuntimeServicesApiV1
 	public delegate* unmanaged[Cdecl]<ulong, NativeUtf8View, uint, NativeVector4, int> MaterialSetParameter;
 	public delegate* unmanaged[Cdecl]<ulong, NativeUtf8View, ulong, int> MaterialSetTexture;
 	public delegate* unmanaged[Cdecl]<int> MaterialClearOverrides;
+	// Appended after the first RuntimeServices release; null on older hosts.
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector2, NativeVector2*, int> ScreenToRectLocal;
 }
 
 [StructLayout(LayoutKind.Sequential)]
