@@ -4315,6 +4315,19 @@ namespace TomCat {
 			observations.push_back(std::move(observation));
 			for (uint64_t dependency : discoveredDependencies)
 				enqueueAsset(AssetHandle(dependency), rawHandle, "Dependency");
+			// Script-created sprites (TomCat.SpriteBar) default to the built-in
+			// Square, which no scene may reference. It is 16 KiB, so ship it with
+			// every scripted package when the engine package provides it; a scene
+			// that references it explicitly still fails Cook if it is missing.
+			if (hasCSharpScripts && !queuedAssets.contains(BuiltInSquareSpriteHandleValue))
+			{
+				const AssetHandle square(BuiltInSquareSpriteHandleValue);
+				std::error_code squareError;
+				const std::filesystem::path squarePath = GetBuiltInSpriteAssetPath(square);
+				if (!squarePath.empty()
+					&& std::filesystem::is_regular_file(squarePath, squareError))
+					enqueueAsset(square, 0, "C# runtime sprite");
+			}
 		}
 
 		if (!modulePayload.empty())
