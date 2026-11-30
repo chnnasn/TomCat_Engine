@@ -7669,6 +7669,58 @@ namespace {
 	}
 
 
+
+	void TestFastScriptRestart()
+	{
+		// Fast Play re-entry: the managed session detaches and rebuilds on
+		// the live runtime scene while physics keeps running and entity state
+		// (including a runtime-created scripted entity) survives untouched.
+		auto first = std::make_shared<ManagedRuntimeProbe>();
+		TomCat::Scripting::ScriptEngine::Get().SetRuntime(first);
+		TomCat::Scene scene;
+		TomCat::Entity scripted = scene.CreateEntity("Fast restart probe");
+		TomCat::CSharpScriptEntry entry;
+		entry.AttachmentID = TomCat::UUID();
+		entry.ScriptAsset = TomCat::AssetHandle(9001);
+		entry.LastKnownClassName = "Game.RestartProbe";
+		scripted.AddComponent<TomCat::CSharpScripts>().Scripts.push_back(entry);
+		Require(scene.OnRuntimeStart(), "fast restart fixture could not enter Play");
+		Require(first->Calls.size() >= 4 && first->Attachments.size() == 1,
+			"fast restart fixture did not start its managed session");
+		const uint64_t firstSession = first->LastSceneSession;
+
+		// Fast restart: detach, install a fresh runtime, rebuild.
+		scene.DetachRuntimeScripts();
+		Require(!first->Calls.empty() && first->Calls.back() == "DestroyAll",
+			"fast restart did not destroy the previous managed session");
+		auto second = std::make_shared<ManagedRuntimeProbe>();
+		TomCat::Scripting::ScriptEngine::Get().SetRuntime(second);
+		Require(scene.IsRuntimeRunning(),
+			"fast restart must keep the runtime scene running");
+		Require(scene.StartRuntimeScripts(),
+			"fast restart could not rebuild the managed session");
+		Require(second->Calls.size() >= 4
+			&& second->Calls[0] == "CreateSceneRuntime"
+			&& second->Calls[1] == "InstantiateAll"
+			&& second->Calls[2] == "ApplySerializedFields"
+			&& second->Calls[3] == "InvokeCreateAll",
+			"rebuilt managed session missed the transactional startup callbacks");
+		Require(second->Attachments.size() == 1
+			&& second->Attachments[0].AttachmentId
+				== static_cast<uint64_t>(entry.AttachmentID)
+			&& second->Attachments[0].Entity.SceneSessionId
+				== second->LastSceneSession
+			&& second->LastSceneSession != firstSession,
+			"rebuilt attachments did not bind to the fresh scene session");
+		scene.OnUpdateRuntime(TomCat::Timestep(1.0f / 60.0f));
+		Require(second->UpdateCount == 1 && first->UpdateCount == 0,
+			"only the rebuilt managed session may receive runtime frames");
+		scene.OnRuntimeStop();
+		Require(!second->Calls.empty() && second->Calls.back() == "DestroyAll",
+			"fast restart session teardown did not destroy the rebuilt runtime");
+		TomCat::Scripting::ScriptEngine::Get().SetRuntime({});
+	}
+
 	void TestManagedDispatchInfrastructureFailuresStopRuntime()
 	{
 		using namespace TomCat::Scripting;
@@ -8249,6 +8301,8 @@ int main(int argc, char** argv)
 		TestProjectedDestroyBatchSemantics);
 	run("managed lifecycle backend, timing, rollback, and unload failure",
 		TestManagedScriptLifecycleBackend);
+	run("fast Play restart detaches and rebuilds only the script session",
+		TestFastScriptRestart);
 	run("managed dispatch infrastructure failures stop runtime",
 		TestManagedDispatchInfrastructureFailuresStopRuntime);
 	run("startup deferred callback protocol failures stop runtime",

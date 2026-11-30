@@ -12,9 +12,11 @@ inline ImTextureID EditorTextureID(const Ref<Texture2D>& texture) {
   return texture ? reinterpret_cast<ImTextureID>(static_cast<uintptr_t>(texture->GetUITextureID())) : nullptr;
 }
 // Shared desktop/Web Play controls. Keep dimensions, icons and behavior identical.
-template<class Play, class Stop, class Pause, class Step>
+// While running, Shift+click on the Stop button restarts only the script
+// assembly on the live scene (fast Play re-entry).
+template<class Play, class Stop, class Pause, class Step, class Restart>
 void DrawEditorPlayToolbar(const Ref<EditorIconSet>& icons, bool canPlay, bool running, bool paused,
-  Play onPlay, Stop onStop, Pause onPause, Step onStep) {
+  Play onPlay, Stop onStop, Pause onPause, Step onStep, Restart onRestart) {
 
 		const float buttonSize = std::round(ImGui::GetFontSize()*1.35f);
 		const float spacing = ImGui::GetStyle().ItemSpacing.x;
@@ -45,9 +47,13 @@ void DrawEditorPlayToolbar(const Ref<EditorIconSet>& icons, bool canPlay, bool r
 
 		if (drawButton("PlayStop", running ? EditorIcon::Stop : EditorIcon::Play,
 			canPlay,
-			running, running ? "Stop" : "Play"))
+			running, running
+				? "Stop\nHold Shift: restart the script assembly (fast re-enter; scene state is kept)"
+				: "Play"))
 		{
-			if (running)
+			if (running && ImGui::GetIO().KeyShift)
+				onRestart();
+			else if (running)
 				onStop();
 			else
 				onPlay();

@@ -4264,35 +4264,10 @@ namespace TomCat {
 		RuntimeUISystem::Reset(m_Registry);
         co_yield 1;
 
-		bool hasManagedScripts = false;
-		for (const entt::entity entity : m_Registry.view<CSharpScripts>())
+		if (!StartRuntimeScripts())
 		{
-			if (!m_Registry.get<CSharpScripts>(entity).Scripts.empty())
-			{
-				hasManagedScripts = true;
-				break;
-			}
-		}
-		if (hasManagedScripts)
-		{
-			auto scripts = Scripting::ScriptEngine::Get().StartSceneIncrementally(*this, m_RuntimeSessionGeneration, m_ScriptSceneSessionID);
-            while (!scripts.Done()) { scripts.Advance(1, 1e30); if (!scripts.Done()) co_yield 1; }
-            if (const std::exception_ptr error = scripts.Error())
-                TC_Core_Error("Managed Scene startup threw: {0}", DescribeRuntimeStartException(error));
-            if (!scripts.Succeeded()) m_ScriptSceneSessionID = 0;
-			if (m_ScriptSceneSessionID == 0)
-			{
-				TC_Core_Error("C# scripts are attached, but the managed runtime or current project assembly is unavailable");
-				OnRuntimeStop();
-				co_return false;
-			}
-		}
-		else
-		{
-			// Do not create CoreCLR state for an empty Scene. The callback consumes
-			// script-free batches and lazily starts a managed Scene only when a
-			// batch with actual attachments reaches this safe point.
-			ArmRuntimeScriptBatchCallback();
+			OnRuntimeStop();
+			co_return false;
 		}
 		// Audio preparation happened before scripts, but PlayOnStart must observe
 		// the hierarchy and source values after managed OnCreate/OnEnable.
@@ -4310,11 +4285,7 @@ namespace TomCat {
 		m_RuntimeInterpolationAlpha = 1.0f;
 		m_PendingRuntimeEntityCreates.clear();
 		m_FlushingRuntimeEntityCreates = false;
-		if (m_ScriptSceneSessionID != 0)
-		{
-			Scripting::ScriptEngine::Get().StopScene(m_ScriptSceneSessionID);
-			m_ScriptSceneSessionID = 0;
-		}
+		DetachRuntimeScripts();
 		// OnDestroy may legally touch AudioSource while its Entity is alive. A final
 		// scene-wide sweep guarantees that no callback can leave a voice playing.
 		AudioSceneRuntime::Stop(*this);
@@ -4351,7 +4322,50 @@ namespace TomCat {
 		m_ContactFilter = nullptr;
 	}
 
-	void Scene::SynchronizeRuntimeTransforms()
+	
+	void Scene::DetachRuntimeScripts()
+	{
+		if (m_ScriptSceneSessionID == 0)
+			return;
+		const uint64_t session = m_ScriptSceneSessionID;
+		m_ScriptSceneSessionID = 0;
+		Scripting::ScriptEngine::Get().StopScene(session);
+	}
+	bool Scene::StartRuntimeScripts()
+	{
+		bool hasManagedScripts = false;
+		for (const entt::entity entity : m_Registry.view<CSharpScripts>())
+		{
+			if (!m_Registry.get<CSharpScripts>(entity).Scripts.empty())
+			{
+				hasManagedScripts = true;
+				break;
+			}
+		}
+		if (!hasManagedScripts)
+		{
+			// Do not create CoreCLR state for an empty Scene. The callback consumes
+			// script-free batches and lazily starts a managed Scene only when a
+			// batch with actual attachments reaches this safe point.
+			ArmRuntimeScriptBatchCallback();
+			return true;
+		}
+		auto scripts = Scripting::ScriptEngine::Get().StartSceneIncrementally(
+			*this, m_RuntimeSessionGeneration, m_ScriptSceneSessionID);
+		while (!scripts.Done()) scripts.Advance(UINT32_MAX, 1e30);
+		if (const std::exception_ptr error = scripts.Error())
+			TC_Core_Error("Managed Scene startup threw: {0}",
+				DescribeRuntimeStartException(error));
+		if (!scripts.Succeeded())
+			m_ScriptSceneSessionID = 0;
+		if (m_ScriptSceneSessionID == 0)
+		{
+			TC_Core_Error("C# scripts are attached, but the managed runtime or current project assembly is unavailable");
+			return false;
+		}
+		return true;
+	}
+void Scene::SynchronizeRuntimeTransforms()
 	{
 		auto view = m_Registry.view<Transform, Rigidbody2D>();
 		for (auto e : view)

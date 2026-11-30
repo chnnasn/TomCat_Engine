@@ -2970,7 +2970,8 @@ namespace TomCat {
 	{
 		DrawEditorPlayToolbar(m_EditorIcons, m_EditorScene != nullptr, IsSceneRunning(),
 			m_SceneState == SceneState::Pause, [this] { OnScenePlay(); },
-			[this] { OnSceneStop(); }, [this] { OnScenePause(); }, [this] { OnSceneStep(); });
+			[this] { OnSceneStop(); }, [this] { OnScenePause(); }, [this] { OnSceneStep(); },
+			[this] { OnSceneRestartFast(); });
 	}
 
 	bool EditorLayer::IsSceneRunning() const
@@ -2978,9 +2979,9 @@ namespace TomCat {
 		return m_SceneState != SceneState::Edit;
 	}
 
-	bool EditorLayer::PrepareManagedRuntime()
+	bool EditorLayer::PrepareManagedRuntime(bool allowWhileRunning)
 	{
-		if (IsSceneRunning())
+		if (IsSceneRunning() && !allowWhileRunning)
 			return false;
 		m_ScriptMetadata.Clear();
 		Scripting::ScriptEngine::Get().SetRuntime({});
@@ -3279,6 +3280,58 @@ namespace TomCat {
 
 		// 切换到Scene窗口焦点
 		ImGui::SetWindowFocus("Scene");
+	}
+
+	void EditorLayer::OnSceneRestartFast()
+	{
+		if (!IsSceneRunning() || !m_ActiveScene)
+			return;
+		auto blockRestart = [this](std::string message)
+		{
+			m_ShowConsolePanel = true;
+			m_PendingPanelFocus = "Console";
+			m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+				std::move(message), "Editor");
+		};
+		{
+			ScriptBuildResult completed;
+			(void)m_ScriptCompiler.PollCompile(completed);
+			if (m_ScriptCompiler.IsCompileInProgress())
+			{
+				m_ConsolePanel.Push(ConsoleMessageSeverity::Warning,
+					"Fast restart is waiting for the background C# compilation to finish.",
+					"Editor");
+				return;
+			}
+			if (!m_ScriptCompiler.RefreshSourceState()
+				|| !m_ScriptCompiler.IsCurrentSourceBuilt())
+			{
+				m_ShowConsolePanel = true;
+				m_PendingPanelFocus = "Console";
+				m_ScriptCompiler.StartCompile(true);
+				m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+					"Fast restart was blocked because the current C# sources have no "
+					"validated build. Compilation is running in the background.",
+					"Editor");
+				return;
+			}
+		}
+		// Keep the runtime Scene (entities, physics, audio): destroy only the
+		// managed session, then rebuild it from the live entity state with a
+		// freshly loaded script assembly. Statics restart; runtime-created
+		// entities and live field values are preserved.
+		m_ActiveScene->DetachRuntimeScripts();
+		if (!PrepareManagedRuntime(true) || !m_ActiveScene->StartRuntimeScripts())
+		{
+			// Never leave the editor half-running; a failed restart degrades
+			// to the ordinary Stop.
+			blockRestart("Fast restart failed; Play was stopped.");
+			OnSceneStop();
+			return;
+		}
+		m_SceneState = SceneState::Play;
+		m_PlayScriptDirtyNoticeShown = false;
+		m_StepRequested = false;
 	}
 
 	void EditorLayer::OnBeforeInputCapture()

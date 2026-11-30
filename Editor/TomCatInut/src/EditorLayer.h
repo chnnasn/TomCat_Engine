@@ -126,6 +126,10 @@ namespace TomCat {
 		void OnScenePause();
 		void OnSceneStep();
 		void OnSceneStop();
+		// Fast Play re-entry: rebuilds only the managed script session on the
+		// live runtime Scene (fresh statics, current C# build) without
+		// recopying the Scene or tearing down physics/audio.
+		void OnSceneRestartFast();
 		bool IsSceneRunning() const;
 
 		void UI_Toolbar();
@@ -182,7 +186,9 @@ namespace TomCat {
 		void ClearProjectSettingsFeedback();
 		void FocusEditorPanel(const char* panelName, bool& panelVisible);
 		void CycleEditorPanel(int direction);
-		bool PrepareManagedRuntime();
+		// allowWhileRunning is the fast-restart path: the caller has already
+		// detached the Scene's managed session and rebuilds it immediately.
+		bool PrepareManagedRuntime(bool allowWhileRunning = false);
 		bool ReconcileManagedScriptFields(const Ref<Scene>& scene);
 		void UpdateScriptCompilation(Timestep ts);
 		void ResetScriptCompileTracking();

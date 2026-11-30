@@ -192,7 +192,7 @@ Hierarchy 中实体可以拖到目标节点的上部、中部或下部，分别�
 
 ## 2D 物理运行时
 
-运行时将脚本和 Box2D 统一推进为项目设置的固定步长（`ProjectSettings.json` 的 `physics2D.fixedTimestep`，默认 `1/60s`），重力向量同样来自项目设置（`gravityX/gravityY`，默认 `(0, -9.8)`，在 Play 建世界时生效，运行中不可改）。显示帧差先钳制到 `0.25s`，再进入 accumulator；单个显示帧最多执行 8 个物理子步，超过预算的完整欠步会被丢弃，只保留不足一个固定步的余量。Editor 状态语义固定为：Edit 不运行脚本或物理；Play 同时运行两者；Pause 只渲染当前运行副本；Step 清空显示帧余量并精确推进一次脚本和物理；Stop 销毁运行副本并恢复编辑场景。不提供独立 Simulate 状态。
+运行时将脚本和 Box2D 统一推进为项目设置的固定步长（`ProjectSettings.json` 的 `physics2D.fixedTimestep`，默认 `1/60s`），重力向量同样来自项目设置（`gravityX/gravityY`，默认 `(0, -9.8)`，在 Play 建世界时生效，运行中不可改）。显示帧差先钳制到 `0.25s`，再进入 accumulator；单个显示帧最多执行 8 个物理子步，超过预算的完整欠步会被丢弃，只保留不足一个固定步的余量。Editor 状态语义固定为：Edit 不运行脚本或物理；Play 同时运行两者；Pause 只渲染当前运行副本；Step 清空显示帧余量并精确推进一次脚本和物理；Stop 销毁运行副本并恢复编辑场景。不提供独立 Simulate 状态。Play 工具栏的 Stop 按钮 Shift+点击为**快速重进**：只销毁并重建托管脚本会话（`Scene::DetachRuntimeScripts` + 重新加载当前编译产物 + `Scene::StartRuntimeScripts`），静态状态重置、字段取自运行副本的当前值；运行副本本身、物理世界与音频不重建，运行中生成的实体保持原样。快速重进要求当前 C# 源码有已验证的编译产物，失败时降级为普通 Stop。
 
 `BoxCollider2D` 和 `CircleCollider2D` 都保存 `Enabled`、`IsTrigger`、`CollisionLayer`、`CollisionMask`、`Offset` 与共享的 Density/Friction/Restitution 材质字段；Box 另存 `Size`、`RestitutionThreshold`，Circle 另存 `Radius`。这里的 `CollisionLayer` 是每个 Fixture 的 16 位 Box2D Category 位集，至少包含一个位；`CollisionMask` 是 Fixture Mask，可以为零。它们与实体 `EntityMetadata.Layer`/项目碰撞矩阵是相互独立的两道门：首先必须满足 `(A.Category & B.Mask) != 0` 且 `(B.Category & A.Mask) != 0`，然后项目矩阵也必须允许 A/B 的实体 Layer 组合，才会建立接触；项目矩阵不会覆盖或改写 Fixture 过滤。Trigger 作为 Box2D sensor 参与查询和 Enter/Exit 判定，但不产生碰撞响应。Inspector 的 Edit Collider 句柄直接编辑 Size/Radius/Offset，并使用与 Fixture 创建相同的变换规则。
 

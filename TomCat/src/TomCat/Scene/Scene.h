@@ -183,6 +183,14 @@ namespace TomCat {
 		bool OnRuntimeStart();
         FrameTask StartRuntimeIncrementally();
 		void OnRuntimeStop();
+		// Fast Play re-entry support: DetachRuntimeScripts destroys only the
+		// managed session (OnDestroy runs; the runtime scene, physics and audio
+		// keep running), and StartRuntimeScripts rebuilds the session from the
+		// live entity state after the owner has installed a fresh managed
+		// runtime. Together they restart the script assembly - fresh statics,
+		// authored field values - without recopying the Scene.
+		void DetachRuntimeScripts();
+		bool StartRuntimeScripts();
 		// Advances scripts and physics by exactly one fixed 1/60 second step,
 		// independent of the most recent display-frame delta.
 		void OnRuntimeStep(bool render = true);
