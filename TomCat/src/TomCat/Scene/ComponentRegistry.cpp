@@ -312,6 +312,29 @@ namespace TomCat {
                     compatible = true;
                     return true;
                 }
+                if (version == 4 && descriptor.SchemaVersion == 5
+                    && static_cast<uint64_t>(descriptor.TypeId) == ComponentIds::Camera)
+                {
+                    // Schema 5 aligned OrthographicSize with Unity's half
+                    // height. Schema 4 stored the full visible height, so the
+                    // migrated value halves and the visible frustum is
+                    // unchanged (halving is exact in float32).
+                    prepared = YAML::Clone(source);
+                    YAML::Node properties = prepared["Properties"];
+                    for (std::size_t index = 0; index < properties.size(); ++index)
+                    {
+                        if (properties[index]["StableName"].as<std::string>()
+                            == "OrthographicSize")
+                        {
+                            const float fullHeight =
+                                properties[index]["Value"].as<float>();
+                            properties[index]["Value"] = fullHeight * 0.5f;
+                        }
+                    }
+                    prepared["SchemaVersion"] = 5;
+                    compatible = true;
+                    return true;
+                }
                 if (version != descriptor.SchemaVersion)
                 {
                     error = descriptor.StableName + " SchemaVersion must be "

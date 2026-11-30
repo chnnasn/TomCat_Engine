@@ -243,7 +243,7 @@ namespace TomCat {
 		}
 		if (m_ProjectionType == ProjectionType::Orthographic)
 		{
-			const double halfHeight = static_cast<double>(m_OrthographicSize) * 0.5;
+			const double halfHeight = static_cast<double>(m_OrthographicSize);
 			const double halfWidth = halfHeight * static_cast<double>(m_AspectRatio);
 			return assignPlane(0, halfWidth, halfHeight,
 				static_cast<double>(m_OrthographicNear))
@@ -277,10 +277,10 @@ namespace TomCat {
 		}
 		else if (type == ProjectionType::Orthographic)
 		{
-			float orthoLeft = -m_OrthographicSize * m_AspectRatio * 0.5f;
-			float orthoRight = m_OrthographicSize * m_AspectRatio * 0.5f;
-			float orthoBottom = -m_OrthographicSize * 0.5f;
-			float orthoTop = m_OrthographicSize * 0.5f;
+			float orthoLeft = -m_OrthographicSize * m_AspectRatio;
+			float orthoRight = m_OrthographicSize * m_AspectRatio;
+			float orthoBottom = -m_OrthographicSize;
+			float orthoTop = m_OrthographicSize;
 			const float horizontalRange = orthoRight - orthoLeft;
 			const float verticalRange = orthoTop - orthoBottom;
 			const float depthRange = m_OrthographicFar - m_OrthographicNear;

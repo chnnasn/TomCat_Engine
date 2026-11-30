@@ -78,7 +78,9 @@ int main(int argc, char** argv)
 		TomCat::Entity camera = scene->CreateEntityWithUUID(
 			TomCat::UUID(0xC01A000000000001ULL), "MainCamera");
 		auto& cameraComponent = camera.AddComponent<TomCat::C_Camera>();
-		Require(cameraComponent._Camera.SetOrthographic(16.0f, 0.0f, 1000.0f), "invalid sample camera");
+		// OrthographicSize is Unity-style half height: 8 shows the same
+		// 16-unit tall view the sample was authored against.
+		Require(cameraComponent._Camera.SetOrthographic(8.0f, 0.0f, 1000.0f), "invalid sample camera");
 		camera.GetComponent<TomCat::Transform>()._Translation = glm::vec3(10.0f,
 			3.0f, 0.0f);
 

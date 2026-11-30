@@ -555,8 +555,11 @@ namespace TomCat {
 					properties, "PerspectiveNearClip");
 				projection["PerspectiveFar"] = RequireEncodedProperty(descriptor,
 					properties, "PerspectiveFarClip");
-				projection["OrthographicSize"] = RequireEncodedProperty(descriptor,
-					properties, "OrthographicSize");
+				// The legacy half keeps the historical full visible height;
+				// the canonical property is Unity-style half height.
+				projection["OrthographicSize"] =
+					RequireEncodedProperty(descriptor, properties,
+						"OrthographicSize").as<float>() * 2.0f;
 				projection["OrthographicNear"] = RequireEncodedProperty(descriptor,
 					properties, "OrthographicNearClip");
 				projection["OrthographicFar"] = RequireEncodedProperty(descriptor,
@@ -853,7 +856,10 @@ namespace TomCat {
 				canonical["PerspectiveVerticalFov"] = projection["PerspectiveFOV"];
 				canonical["PerspectiveNearClip"] = projection["PerspectiveNear"];
 				canonical["PerspectiveFarClip"] = projection["PerspectiveFar"];
-				canonical["OrthographicSize"] = projection["OrthographicSize"];
+				// Legacy Camera data stores the full visible height; the
+				// canonical property is Unity-style half height.
+				canonical["OrthographicSize"] =
+					projection["OrthographicSize"].as<float>() * 0.5f;
 				float nearClip = projection["OrthographicNear"].as<float>();
 				float farClip = projection["OrthographicFar"].as<float>();
 				if (!std::isfinite(nearClip) || !std::isfinite(farClip) || nearClip < 0.0f || farClip <= nearClip)
@@ -1113,7 +1119,10 @@ namespace TomCat {
 			auto descriptor = BaseDescriptor<C_Camera>(ComponentIds::Camera,
 				"TomCat.Camera", "Camera");
 			descriptor.ScriptAccessible = true;
-			descriptor.SchemaVersion = 4;
+			// Schema 5: OrthographicSize became Unity-style half height;
+			// schema 4 payloads store the full visible height and halve on
+			// load (PrepareComponentRecord migrates them).
+			descriptor.SchemaVersion = 5;
 
 
 

@@ -28,6 +28,9 @@ namespace TomCat {
 		float GetPerspectiveFarClip() const { return m_PerspectiveFar; }
 		bool SetPerspectiveFarClip(float farClip);
 
+		// Unity-aligned half height: the distance from the camera to the top
+		// (or bottom) edge of the orthographic view. The visible height is
+		// twice this value. Legacy full-height payloads halve on load.
 		float GetOrthographicSize() const { return m_OrthographicSize; }
 		bool SetOrthographicSize(float size);
 		float GetOrthographicNearClip() const { return m_OrthographicNear; }
@@ -53,7 +56,8 @@ namespace TomCat {
 		float m_PerspectiveFOV = glm::radians(45.0f);
 		float m_PerspectiveNear = 0.01f, m_PerspectiveFar = 1000.0f;
 
-		float m_OrthographicSize = 10.0f;
+		// Half of the 10-unit visible height the legacy default showed.
+		float m_OrthographicSize = 5.0f;
 		float m_OrthographicNear = 0.0f, m_OrthographicFar = 1000.0f;
 
 		float m_AspectRatio = 1.0f;

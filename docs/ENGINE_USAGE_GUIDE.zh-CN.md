@@ -147,7 +147,7 @@ with its legacy Scene 11 field`）：
 |---|---|---|
 | TomCat.Transform | Translation/Rotation/Scale + Local* | 镜像校验的对象 |
 | TomCat.Tag | Name（层级名）、Visible(=运行时激活) | `World.Find` 按层级名 |
-| TomCat.Camera | ProjectionType=1(正交)、OrthographicSize、Primary、BackgroundColor、FixedAspectRatio | **Size=全高**，见 §4.2 |
+| TomCat.Camera | ProjectionType=1(正交)、OrthographicSize、Primary、BackgroundColor、FixedAspectRatio | **Size=半高**（Unity/Godot 一致），见 §4.2 |
 | TomCat.SpriteRenderer | SpriteHandle、Color、TilingFactor、SortingLayer、OrderInLayer、CastShadows | 排序键 (Layer, Order, EntityId, SubOrder) |
 | TomCat.TextRenderer | Font、Text、FontSize、Color、FallbackFont | 世界空间文字 |
 | TomCat.LineRenderer | Start/End(Vector3!)、Width、Color | Width≤0 跳过；需有限值 |
@@ -180,16 +180,18 @@ with its legacy Scene 11 field`）：
 ### 4.2 相机：OrthographicSize 语义（重要）
 
 ```cpp
-// SceneCamera.cpp：size 是"全高"
-orthoTop  = +m_OrthographicSize * 0.5f;
-orthoBottom = -m_OrthographicSize * 0.5f;
+// SceneCamera.cpp：size 是"半高"（与 Unity/Godot 一致）
+orthoTop  = +m_OrthographicSize;
+orthoBottom = -m_OrthographicSize;
 ```
 
-- 视野半高 = `Size/2`，半宽 = `Size/2 × aspect`。
-- 例：模拟 Godot 480×270@PPU100 视野（±2.40 × ±1.35）→ `Size = 2.7`。
-- C# `Camera.OrthographicSize` 的 XML 文档已标明是全高。从 Unity/Godot 移植
-  半高数值时用 `Camera.OrthographicHalfHeight`（读写都是 Size/2），不要把
-  1.35 直接写进 OrthographicSize，否则画面放大 2 倍、瓦片被裁掉大半。
+- **OrthographicSize = 半高**：视野上下各 `Size` 个世界单位，全高 = `2×Size`，
+  半宽 = `Size × aspect`。例：模拟 Godot 480×270@PPU100 视野（±2.40 × ±1.35）
+  → `Size = 1.35`，从 Unity/Godot 的正交尺寸**原样照抄**即可。
+- 旧场景/旧组件载荷存的是全高（schema 4 Camera），加载时自动减半、画面
+  不变；legacy 内联半永远写全高。要按旧语义读写用
+  `Camera.OrthographicFullHeight`（全高 = 2×Size）；`OrthographicHalfHeight`
+  现在与 `OrthographicSize` 同义。
 - 三台相机相关注意：`Primary` 决定渲染视图；相机实体在 boot 场景 + C#
   移动它的 Transform 来跟镜/摇镜。
 
@@ -453,7 +455,7 @@ TomCatPlayer --package Game.tcpak --headless --fixed-delta 0.0166667 `
 | Godot | TomCat |
 |---|---|
 | 像素坐标 | ÷100（PPU=100），Y 取反 |
-| Camera2D 480×270 视野 | Camera OrthographicSize=2.7（全高，或 OrthographicHalfHeight=1.35）+ 位置=实体 Transform |
+| Camera2D 480×270 视野 | Camera OrthographicSize=1.35（半高，与 Godot zoom 一致）+ 位置=实体 Transform |
 | Sprite2D 像素原样显示 | 纹理开启 `SpriteSize: PixelsPerUnit` + Scale=(1,1)；未开启时 Scale=(w,h)/PPU |
 | TileMap tile_data PackedInt32Array | Tilemap2D Cells（Coordinate×CellSize，CellSize=16/100） |
 | CanvasLayer 视差 | 兄弟根实体 quad ×2 + 脚本绝对定位滚动（勿父子嵌套） |

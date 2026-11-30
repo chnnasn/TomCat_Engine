@@ -293,7 +293,7 @@ OGG/Vorbis 源通过音频 importer 规范化为现有 PCM16 WAV 产物，不增
 
 使用方法、平台范围和未覆盖能力见 [P1 生产能力](docs/P1_PRODUCTION.md)。
 
-Camera 组件记录只接受当前 schema 4；SpriteRenderer 只接受当前 schema 2。旧版组件不会自动补齐后处理、法线、阴影或材质字段。场景容器仍为 v11。
+Camera 组件记录当前为 schema 5：OrthographicSize 改为 Unity 式半高（schema 4 存全高，加载时自动减半，画面不变）；SpriteRenderer 只接受当前 schema 2。旧版组件不会自动补齐后处理、法线、阴影或材质字段。场景容器仍为 v11。
 
 ### 自定义音频总线（2026-10-01）
 

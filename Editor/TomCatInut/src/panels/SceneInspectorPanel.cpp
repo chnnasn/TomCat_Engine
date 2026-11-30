@@ -2236,6 +2236,8 @@ namespace TomCat {
 				DrawProperty("Size", columnWidth);
 				float value = camera.GetOrthographicSize();
 				if (ImGui::DragFloat("##OrthoSize", &value) && camera.SetOrthographicSize(value)) m_Shared.MarkModified();
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("Half height (Unity/Godot semantics):\nthe view spans this many world units above and below the camera.\nFull height = 2 x Size.");
 				ImGui::Columns(1);
 				DrawProperty("Near", columnWidth);
 				value = camera.GetOrthographicNearClip();

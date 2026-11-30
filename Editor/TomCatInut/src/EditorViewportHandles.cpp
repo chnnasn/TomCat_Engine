@@ -390,7 +390,9 @@ namespace TomCat {
 				static_cast<entt::entity>(entity));
 			geometry.Selected = isSelected;
 			geometry.Projection = camera.GetProjectionType();
-			geometry.OrthographicSize = camera.GetOrthographicSize();
+			// Full visible height (the gizmo sizes against the view height,
+			// while GetOrthographicSize is Unity half height).
+			geometry.OrthographicSize = camera.GetOrthographicSize() * 2.0f;
 			geometry.CameraWorld =
 				m_Context.Scene->GetRuntimeCameraTransform(entity.GetUUID());
 

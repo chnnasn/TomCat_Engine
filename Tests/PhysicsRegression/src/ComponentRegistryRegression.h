@@ -475,11 +475,11 @@ namespace ComponentRegistryRegression {
 				return static_cast<uint64_t>(property.PropertyId)
 					== TomCat::ComponentIds::CameraProperties::Enabled;
 			});
-		Check(cameraDescriptor->SchemaVersion == 4
+		Check(cameraDescriptor->SchemaVersion == 5
 			&& cameraEnabledProperty != cameraDescriptor->Properties.end()
 			&& cameraEnabledProperty->Kind == TomCat::PropertyKind::Bool
 			&& cameraEnabledProperty->DefaultValue == TomCat::PropertyValue(true),
-			"Camera descriptor does not expose independent Enabled state or its v1 migration");
+			"Camera descriptor does not expose independent Enabled state or its schema 5 size migration");
 
 		auto requireAssetProperty = [&](uint64_t typeId, uint64_t propertyId,
 			const char* context) -> const TomCat::PropertyDescriptor&
@@ -810,6 +810,92 @@ namespace ComponentRegistryRegression {
 		auto migratedCameraScene = TomCat::CreateRef<TomCat::Scene>();
         Check(!TomCat::SceneArchiveCodec::Decode(Bytes(cameraV1Emitter.c_str()),
             migratedCameraScene, "CameraV1.scene", false), "old Camera component must be rejected");
+
+		// Schema 4 Camera payloads stored the full visible height. Loading
+		// halves OrthographicSize (visible frustum unchanged), the resaved
+		// payload is schema 5 with the halved value, and the legacy half
+		// keeps the full height so reloads never halve again.
+		YAML::Node cameraV4Root = YAML::Clone(cameraRoot);
+		YAML::Node cameraV4Entity;
+		for (YAML::Node entityNode : cameraV4Root["Entities"])
+		{
+			if (entityNode["Entity"].as<uint64_t>()
+				== static_cast<uint64_t>(addedCamera.GetUUID()))
+			{
+				cameraV4Entity = entityNode;
+				break;
+			}
+		}
+		Check((bool)cameraV4Entity, "schema 4 camera fixture entity is missing");
+		cameraV4Entity["Camera"]["Camera"]["OrthographicSize"] = 8.0f;
+		for (YAML::Node record : cameraV4Entity["Components"])
+		{
+			if (record["TypeId"].as<uint64_t>() != TomCat::ComponentIds::Camera)
+				continue;
+			record["SchemaVersion"] = 4;
+			for (YAML::Node property : record["Properties"])
+			{
+				if (property["PropertyId"].as<uint64_t>()
+					== TomCat::ComponentIds::CameraProperties::OrthographicSize)
+					property["Value"] = 8.0f;
+			}
+			break;
+		}
+		YAML::Emitter cameraV4Emitter;
+		cameraV4Emitter << cameraV4Root;
+		auto migratedV4Scene = TomCat::CreateRef<TomCat::Scene>();
+		Check(TomCat::SceneArchiveCodec::Decode(Bytes(cameraV4Emitter.c_str()),
+			migratedV4Scene, "CameraV4.scene", false),
+			"schema 4 Camera payload must migrate on load");
+		TomCat::Entity migratedV4Camera =
+			migratedV4Scene->FindEntityByUUID(addedCamera.GetUUID());
+		Check(migratedV4Camera
+			&& migratedV4Camera.GetComponent<TomCat::C_Camera>()._Camera
+				.GetOrthographicSize() == 4.0f,
+			"schema 4 Camera full-height OrthographicSize did not halve on load");
+		std::string migratedV4Document;
+		Check(TomCat::SceneArchiveCodec::Encode(migratedV4Scene, migratedV4Document,
+			error), error);
+		YAML::Node migratedV4Root = YAML::Load(migratedV4Document);
+		YAML::Node migratedV4Entity;
+		for (YAML::Node entityNode : migratedV4Root["Entities"])
+		{
+			if (entityNode["Entity"].as<uint64_t>()
+				== static_cast<uint64_t>(addedCamera.GetUUID()))
+			{
+				migratedV4Entity = entityNode;
+				break;
+			}
+		}
+		bool resavedSchema5 = false;
+		bool resavedHalfHeight = false;
+		for (YAML::Node record : migratedV4Entity["Components"])
+		{
+			if (record["TypeId"].as<uint64_t>() != TomCat::ComponentIds::Camera)
+				continue;
+			resavedSchema5 = record["SchemaVersion"].as<uint32_t>() == 5;
+			for (YAML::Node property : record["Properties"])
+			{
+				if (property["PropertyId"].as<uint64_t>()
+					== TomCat::ComponentIds::CameraProperties::OrthographicSize)
+					resavedHalfHeight = property["Value"].as<float>() == 4.0f;
+			}
+			break;
+		}
+		Check(resavedSchema5 && resavedHalfHeight
+			&& migratedV4Entity["Camera"]["Camera"]["OrthographicSize"].as<float>()
+				== 8.0f,
+			"resaved schema 5 Camera must store half height while the legacy half keeps full height");
+		auto roundTripV4Scene = TomCat::CreateRef<TomCat::Scene>();
+		Check(TomCat::SceneArchiveCodec::Decode(Bytes(migratedV4Document),
+			roundTripV4Scene, "CameraV4Resaved.scene", false),
+			"resaved schema 5 Camera scene failed to load");
+		TomCat::Entity roundTripV4Camera =
+			roundTripV4Scene->FindEntityByUUID(addedCamera.GetUUID());
+		Check(roundTripV4Camera
+			&& roundTripV4Camera.GetComponent<TomCat::C_Camera>()._Camera
+				.GetOrthographicSize() == 4.0f,
+			"resaved Camera must not halve its size again");
 
 		auto cameraPrefabSource = TomCat::CreateRef<TomCat::Scene>();
 		TomCat::Entity cameraPrefabRoot =
