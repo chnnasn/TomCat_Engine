@@ -2162,6 +2162,83 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
         std::cout<<"PASS HarfBuzz Indic/Arabic shaping, glyph atlas and caret mapping\n";
     }
 
+    void TestRichTextColorTags() {
+        using namespace TomCat;
+        const glm::vec4 base{1.0f, 1.0f, 1.0f, 1.0f};
+        const glm::vec4 red{1.0f, 0.0f, 0.0f, 1.0f};
+        const glm::vec4 green{0.0f, 1.0f, 0.0f, 1.0f};
+        {
+            const RichTextMarkup m = ParseRichTextColorTags("A<color=#FF0000>B</color>C", base);
+            RequireUI(m.Visible == "ABC", "open/close tags must be stripped");
+            RequireUI(m.Spans.size() == 1
+                && m.Spans[0].first.first == 1 && m.Spans[0].first.second == 2
+                && m.Spans[0].second == red,
+                "a single span must cover exactly the tagged range");
+            RequireUI(RichTextColorAt(m, 0, base) == base
+                && RichTextColorAt(m, 1, base) == red
+                && RichTextColorAt(m, 2, base) == base,
+                "color lookup must resolve base, span and base again");
+        }
+        {
+            const RichTextMarkup m = ParseRichTextColorTags("<color=#00ff0080>X", base);
+            RequireUI(m.Visible == "X" && m.Spans.size() == 1
+                && m.Spans[0].first.first == 0 && m.Spans[0].first.second == 1
+                && Near(m.Spans[0].second.g, 1.0f)
+                && Near(m.Spans[0].second.a, 128.0f / 255.0f),
+                "8-digit hex and an unclosed span must color to the end");
+        }
+        {
+            const RichTextMarkup m = ParseRichTextColorTags(
+                "<color=#FF0000>A<color=#00FF00>B</color>C</color>D", base);
+            RequireUI(m.Visible == "ABCD" && m.Spans.size() == 3,
+                "nested spans resolved to the wrong run count");
+            RequireUI(m.Spans[0].first.first == 0 && m.Spans[0].first.second == 1
+                && m.Spans[1].first.first == 1 && m.Spans[1].first.second == 2
+                && m.Spans[2].first.first == 2 && m.Spans[2].first.second == 3,
+                "nested spans must tile the visible range without overlap");
+            RequireUI(m.Spans[0].second == red && m.Spans[1].second == green
+                && m.Spans[2].second == red,
+                "a nested close must restore the enclosing color");
+        }
+        for (const char* literal : {"<color=red>X</color>", "<color=#12>X", "A</color>B",
+            "<color=#GG0000>X", "<color=#FF0000X>Y"})
+        {
+            const RichTextMarkup m = ParseRichTextColorTags(literal, base);
+            RequireUI(m.Visible == literal && m.Spans.empty(),
+                "malformed markup must render literally");
+        }
+        {
+            const RichTextMarkup m = ParseRichTextColorTags("<COLOR=#ff0000>a</COLOR>", base);
+            RequireUI(m.Visible == "a" && m.Spans.size() == 1
+                && m.Spans[0].second == red,
+                "tag matching must be case-insensitive");
+        }
+        // Glyphs carry their source byte offset so spans resolve per glyph.
+        {
+            const std::array<uint32_t, 2> codepoints = { 'A', 'B' };
+            TomCat::FontAtlasData atlas;
+            RequireUI(TomCat::FontAtlasBuilder::Build(
+                std::span<const uint8_t>{}, codepoints, atlas),
+                "procedural rich-text atlas could not be built");
+            const TomCat::TextLayoutResult layout = TomCat::TextLayoutEngine::Build(
+                atlas, "AB", 24.0f, 0.0f, TomCat::TextAlignment::Left);
+            RequireUI(layout.Glyphs.size() == 2
+                && layout.Glyphs[0].SourceBegin == 0
+                && layout.Glyphs[1].SourceBegin == 1,
+                "glyph quads must carry their source byte offsets");
+            const RichTextMarkup m = ParseRichTextColorTags(
+                "<color=#FF0000>A</color>B", base);
+            RequireUI(m.Visible == "AB", "span markup changed the visible text");
+            const TomCat::TextLayoutResult spanLayout = TomCat::TextLayoutEngine::Build(
+                atlas, m.Visible, 24.0f, 0.0f, TomCat::TextAlignment::Left);
+            RequireUI(spanLayout.Glyphs.size() == 2
+                && RichTextColorAt(m, spanLayout.Glyphs[0].SourceBegin, base) == red
+                && RichTextColorAt(m, spanLayout.Glyphs[1].SourceBegin, base) == base,
+                "per-glyph color lookup missed the tagged glyph");
+        }
+        std::cout << "PASS rich-text color tags, spans and per-glyph mapping\n";
+    }
+
     void TestUnicodeProduction() {
         using namespace TomCat;
         const std::string combining = "e\xcc\x81";
@@ -2652,6 +2729,121 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
 					"timed out waiting for asynchronous font preparation");
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
+	}
+
+	void TestRichTextAndFlipRendering()
+	{
+		using namespace TomCat;
+		HiddenOpenGLContext context;
+		RequireUI(context.IsAvailable(),
+			"rich text/flip rendering requires an OpenGL context");
+		auto& fonts = FontManager::Get();
+		(void)fonts.Load(AssetHandle(BuiltInLegacyRuntimeFontHandleValue), "AB");
+		(void)WaitForFontPreparation();
+		(void)fonts.PumpPublishes();
+		const auto font = fonts.Load(AssetHandle(BuiltInLegacyRuntimeFontHandleValue), "AB");
+		RequireUI(font && font->GetTexture(),
+			"built-in legacy font did not publish for pixel validation");
+
+		FramebufferSpecification specification;
+		specification.Width = specification.Height = 128;
+		specification.Attachments = { FramebufferTextureFormat::RGBA8 };
+		auto target = Framebuffer::Create(specification);
+		RequireUI(target != nullptr, "flip/rich-text target framebuffer missing");
+		target->Bind();
+		const Camera camera(glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f));
+
+		// Flip mirrors the texture region: an asymmetric left-red/right-blue
+		// texture must swap halves under ApplySpriteFlip.
+		const auto texture = Texture2D::Create(4, 4);
+		std::vector<uint8_t> texels(4 * 4 * 4);
+		for (uint32_t y = 0; y < 4; ++y)
+			for (uint32_t x = 0; x < 4; ++x)
+			{
+				texels[(y * 4 + x) * 4 + 0] = x < 2 ? 255 : 0;
+				texels[(y * 4 + x) * 4 + 2] = x < 2 ? 0 : 255;
+				texels[(y * 4 + x) * 4 + 3] = 255;
+			}
+		texture->SetData(texels.data(), static_cast<uint32_t>(texels.size()));
+		auto drawMirrored = [&](bool flipX)
+		{
+			RenderCommand::SetClearColor({ 0, 0, 0, 1 });
+			RenderCommand::Clear();
+			Renderer2D::BeginScene(camera, glm::mat4(1));
+			glm::vec2 uvMin(0.0f), uvMax(1.0f);
+			Renderer2D::ApplySpriteFlip(flipX, false, uvMin, uvMax);
+			Renderer2D::DrawTexturedQuadRegion(
+				glm::scale(glm::mat4(1), glm::vec3(2.0f, 2.0f, 1.0f)),
+				texture, uvMin, uvMax, { 1, 1, 1, 1 }, -1);
+			Renderer2D::EndScene();
+		};
+		auto sample = [&](float ndcX, float ndcY)
+		{
+			std::array<uint8_t, 4> pixel{};
+			glReadBuffer(GL_COLOR_ATTACHMENT0);
+			glReadPixels(static_cast<int>((ndcX * 0.5f + 0.5f) * 128.0f),
+				static_cast<int>((ndcY * 0.5f + 0.5f) * 128.0f),
+				1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+			return pixel;
+		};
+		drawMirrored(false);
+		RequireUI(sample(-0.5f, 0.0f)[0] > 200 && sample(-0.5f, 0.0f)[2] < 50
+			&& sample(0.5f, 0.0f)[2] > 200 && sample(0.5f, 0.0f)[0] < 50,
+			"unflipped asymmetric texture must show red then blue halves");
+		drawMirrored(true);
+		RequireUI(sample(-0.5f, 0.0f)[2] > 200 && sample(-0.5f, 0.0f)[0] < 50
+			&& sample(0.5f, 0.0f)[0] > 200 && sample(0.5f, 0.0f)[2] < 50,
+			"FlipX must mirror the texture region across the quad");
+		RequireUI(glGetError() == GL_NO_ERROR,
+			"sprite flip rendering produced a GL error");
+
+		// Rich text: a tagged glyph renders its span color, plain glyphs stay
+		// on the component color.
+		Scene scene;
+		Entity text = scene.CreateEntity("Rich Text");
+		auto& transform = text.GetComponent<Transform>();
+		transform._Translation = { -0.6f, -0.55f, 0.0f };
+		transform._LocalTranslation = transform._Translation;
+		auto& renderer = text.AddComponent<TextRenderer>();
+		renderer.Font = AssetHandle(BuiltInLegacyRuntimeFontHandleValue);
+		renderer.Text = "<color=#FF0000>A</color>B";
+		renderer.FontSize = 1.0f;
+		renderer.Color = { 1, 1, 1, 1 };
+		const TextLayoutResult layout = TextLayoutEngine::Build(
+			font->GetAtlas(), "AB", renderer.FontSize, 0.0f, TextAlignment::Left);
+		RequireUI(layout.Glyphs.size() == 2,
+			"rich text visible layout must keep both glyphs");
+		RenderCommand::SetClearColor({ 0, 0, 0, 1 });
+		RenderCommand::Clear();
+		Renderer2D::BeginScene(camera, glm::mat4(1));
+		RuntimeUISystem::RenderWorldText(scene);
+		Renderer2D::EndScene();
+		std::vector<uint8_t> richPixels(128 * 128 * 4);
+		glReadBuffer(GL_COLOR_ATTACHMENT0);
+		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		glReadPixels(0, 0, 128, 128, GL_RGBA, GL_UNSIGNED_BYTE,
+			richPixels.data());
+		size_t redGlyphPixels = 0;
+		size_t whiteGlyphPixels = 0;
+		for (size_t offset = 0; offset < richPixels.size(); offset += 4)
+		{
+			if (richPixels[offset] > 150 && richPixels[offset + 1] < 100
+				&& richPixels[offset + 2] < 100)
+				++redGlyphPixels;
+			else if (richPixels[offset] > 150 && richPixels[offset + 1] > 150
+				&& richPixels[offset + 2] > 150)
+				++whiteGlyphPixels;
+		}
+		RequireUI(redGlyphPixels > 5,
+			"the tagged glyph did not render its span color");
+		RequireUI(whiteGlyphPixels > 5,
+			"the untagged glyph did not keep the component color");
+		RequireUI(glGetError() == GL_NO_ERROR,
+			"rich text rendering produced a GL error");
+		std::cout << "PASS sprite flip and rich-text color pixel readback (red="
+			<< redGlyphPixels << " white=" << whiteGlyphPixels << ")\n";
+		target->Unbind();
+		std::cout << "PASS sprite flip and rich-text color pixel readback\n";
 	}
 
 	void TestCoinRunnerHUD()
@@ -3362,6 +3554,8 @@ namespace TomCat::Tests {
         TestLargeSceneDecodeBudget();
         TestUnicodeProduction();
         TestComplexShaping();
+        TestRichTextColorTags();
+        TestRichTextAndFlipRendering();
         TestProductUIControls();
 		TestSceneAndPrefabRoundTrip();
 		TestPersistentButtonCallbacks();

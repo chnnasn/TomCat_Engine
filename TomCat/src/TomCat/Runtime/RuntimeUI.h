@@ -38,6 +38,9 @@ namespace TomCat {
 		glm::vec2 UVMin{ 0.0f };
 		glm::vec2 UVMax{ 0.0f };
 		bool UsesFallback = false;
+		// Byte offset of the glyph's cluster into the utf8 view passed to
+		// TextLayoutEngine::Build, so rich-text spans can resolve per glyph.
+		size_t SourceBegin = 0;
 	};
 
 	struct UIImageGeometry
@@ -63,6 +66,28 @@ namespace TomCat {
 			std::string_view utf8, float fontSize, float maximumWidth,
 			TextAlignment alignment, float lineSpacing = 1.0f);
 	};
+
+	// Minimal rich-text color markup shared by UIText and TextRenderer, in the
+	// spirit of Unity's TMP tags. Only well-formed tags are consumed:
+	// <color=#RRGGBB> and <color=#RRGGBBAA> open a span (tag and hex are
+	// case-insensitive), </color> closes the most recent span, and an unclosed
+	// span runs to the end of the string. Nested spans restore the enclosing
+	// color when they close. Everything else - malformed tags included -
+	// renders as literal text. A span's color replaces the component color
+	// while it is active; it never multiplies into it.
+	struct RichTextMarkup
+	{
+		// Tags stripped, literal text kept, ready for shaping.
+		std::string Visible;
+		// Non-overlapping byte ranges into Visible with their resolved colors.
+		std::vector<std::pair<std::pair<size_t, size_t>, glm::vec4>> Spans;
+		bool HasSpans() const { return !Spans.empty(); }
+	};
+
+	RichTextMarkup ParseRichTextColorTags(std::string_view text,
+		const glm::vec4& baseColor);
+	glm::vec4 RichTextColorAt(const RichTextMarkup& markup, size_t byteOffset,
+		const glm::vec4& baseColor);
 
 	struct RuntimeUIClipRegion
 	{

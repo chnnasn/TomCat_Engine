@@ -342,18 +342,26 @@ namespace TomCat {
 		void DrawScreenText(const UIText& text, const UIRect& rectangle,
 			const std::vector<RuntimeUIClipRegion>& inheritedClipRegions,
 			float canvasScale,
-			const glm::mat4& elementTransform, int entityID, float horizontalOffset = 0.0f)
+			const glm::mat4& elementTransform, int entityID, float horizontalOffset = 0.0f,
+			bool parseMarkup = true)
 		{
 			if (!text.Enabled || text.Text.empty() || !Finite(text.FontSize)
 				|| text.FontSize <= 0.0f || !Finite(canvasScale)
 				|| canvasScale <= 0.0f || !Finite(text.Color))
 				return;
-			Ref<RuntimeFont> font = FontManager::Get().Load(text.Font, text.Text,
+			// Rich-text color tags shape and measure against the stripped text
+			// so wrapping, alignment and hit boxes ignore the markup itself.
+			RichTextMarkup markup;
+			if (parseMarkup)
+				markup = ParseRichTextColorTags(text.Text, text.Color);
+			else
+				markup.Visible = text.Text;
+			Ref<RuntimeFont> font = FontManager::Get().Load(text.Font, markup.Visible,
 				text.FallbackFont, text.EmojiFont);
 			if (!font || !font->GetTexture())
 				return;
 			const TextLayoutResult layout = TextLayoutEngine::Build(font->GetAtlas(),
-				text.Text, text.FontSize * canvasScale,
+				markup.Visible, text.FontSize * canvasScale,
 				text.Wrap ? rectangle.Width : 0.0f,
 				text.Alignment, text.LineSpacing);
 			const glm::vec2 origin(rectangle.X - horizontalOffset,
@@ -366,7 +374,7 @@ namespace TomCat {
 					origin.y + glyph.Rect.Y, glyph.Rect.Width, glyph.Rect.Height };
 				DrawClippedUIQuad(original, elementTransform, clipRegions,
 					font->GetTexture(), glyph.UVMin, glyph.UVMax,
-					text.Color, entityID);
+					RichTextColorAt(markup, glyph.SourceBegin, text.Color), entityID);
 			}
 		}
 
@@ -549,10 +557,13 @@ namespace TomCat {
 						}
 						else if (field.Text.empty()) { text.Text = field.Placeholder; text.Color.a *= 0.5f; }
 					}
+					// Input fields render and measure their own raw text so the
+					// caret byte offsets stay in sync; markup is display-only.
 					DrawScreenText(text, rectangle->second,
 						clipRegions->second, layout.Scales.at(id),
 						elementTransform->second,
-						static_cast<int>(static_cast<entt::entity>(entity)), horizontalOffset);
+						static_cast<int>(static_cast<entt::entity>(entity)), horizontalOffset,
+						!entity.HasComponent<UIInputField>());
 					if (caretRectangle)
 						DrawClippedUIQuad(*caretRectangle, elementTransform->second, inputClipRegions,
 							{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, text.Color, static_cast<int>(static_cast<entt::entity>(entity)));
@@ -1142,6 +1153,110 @@ namespace TomCat {
 			std::max(0.0f, maximumY - minimumY) };
 	}
 
+	RichTextMarkup ParseRichTextColorTags(std::string_view text,
+		const glm::vec4& baseColor)
+	{
+		RichTextMarkup result;
+		result.Visible.reserve(text.size());
+		auto hexDigit = [](char value) -> int
+		{
+			if (value >= '0' && value <= '9') return value - '0';
+			if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+			if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+			return -1;
+		};
+		auto matches = [text](size_t offset, std::string_view literal) -> bool
+		{
+			if (offset + literal.size() > text.size())
+				return false;
+			auto lower = [](char value) -> char
+			{
+				return value >= 'A' && value <= 'Z'
+					? static_cast<char>(value - 'A' + 'a') : value;
+			};
+			for (size_t index = 0; index < literal.size(); ++index)
+				if (lower(text[offset + index]) != lower(literal[index]))
+					return false;
+			return true;
+		};
+		std::vector<glm::vec4> colorStack;
+		glm::vec4 activeColor = baseColor;
+		size_t spanBegin = 0;
+		bool spanActive = false;
+		auto closeSpan = [&](size_t end)
+		{
+			if (spanActive && end > spanBegin)
+				result.Spans.push_back({ { spanBegin, end }, activeColor });
+			spanActive = false;
+		};
+		auto activate = [&](const glm::vec4& color, size_t position)
+		{
+			closeSpan(position);
+			activeColor = color;
+			spanBegin = position;
+			spanActive = color != baseColor;
+		};
+		for (size_t index = 0; index < text.size();)
+		{
+			if (matches(index, "</color>"))
+			{
+				if (colorStack.empty())
+				{
+					// A stray close tag is not markup; it renders literally.
+					result.Visible.push_back(text[index]);
+					++index;
+					continue;
+				}
+				const glm::vec4 restored = colorStack.back();
+				colorStack.pop_back();
+				activate(restored, result.Visible.size());
+				index += 8;
+				continue;
+			}
+			if (matches(index, "<color=#"))
+			{
+				size_t cursor = index + 8;
+				uint32_t channels[8] = {};
+				size_t digits = 0;
+				while (cursor < text.size() && digits < 8
+					&& hexDigit(text[cursor]) >= 0)
+				{
+					channels[digits] = static_cast<uint32_t>(hexDigit(text[cursor]));
+					++digits;
+					++cursor;
+				}
+				if ((digits == 6 || digits == 8) && cursor < text.size()
+					&& text[cursor] == '>')
+				{
+					constexpr float scale = 1.0f / 255.0f;
+					glm::vec4 color(0.0f, 0.0f, 0.0f, 1.0f);
+					color.r = (channels[0] * 16 + channels[1]) * scale;
+					color.g = (channels[2] * 16 + channels[3]) * scale;
+					color.b = (channels[4] * 16 + channels[5]) * scale;
+					color.a = digits == 8
+						? (channels[6] * 16 + channels[7]) * scale : 1.0f;
+					colorStack.push_back(activeColor);
+					activate(color, result.Visible.size());
+					index = cursor + 1;
+					continue;
+				}
+			}
+			result.Visible.push_back(text[index]);
+			++index;
+		}
+		closeSpan(result.Visible.size());
+		return result;
+	}
+
+	glm::vec4 RichTextColorAt(const RichTextMarkup& markup, size_t byteOffset,
+		const glm::vec4& baseColor)
+	{
+		for (const auto& span : markup.Spans)
+			if (byteOffset >= span.first.first && byteOffset < span.first.second)
+				return span.second;
+		return baseColor;
+	}
+
 	TextLayoutResult TextLayoutEngine::Build(const FontAtlasData& atlas,
 		std::string_view utf8, float fontSize, float maximumWidth,
 		TextAlignment alignment, float lineSpacing)
@@ -1154,7 +1269,7 @@ namespace TomCat {
 			return result;
 		const float scale = fontSize / atlas.PixelHeight;
 		const float lineHeight = atlas.LineHeight * scale * lineSpacing;
-		struct PendingGlyph { const FontGlyph* Glyph = nullptr; float X = 0.0f; float Y = 0.0f; };
+		struct PendingGlyph { const FontGlyph* Glyph = nullptr; float X = 0.0f; float Y = 0.0f; size_t SourceBegin = 0; };
 		struct Line { std::vector<PendingGlyph> Glyphs; float Width = 0.0f; };
 		std::vector<Line> lines(1);
         // Wrap logical graphemes first, then reorder each display line. A wrapped
@@ -1188,7 +1303,7 @@ namespace TomCat {
                         const FontGlyph* glyph=nullptr;
                         if(auto found=atlas.Glyphs.find(item.Key);found!=atlas.Glyphs.end()) glyph=&found->second;
                         else { auto cps=FontAtlasBuilder::DecodeUTF8(utf8.substr(first+item.Begin,item.End-item.Begin));if(!cps.empty()) glyph=atlas.Find(cps.front()); }
-                        if(glyph) line.Glyphs.push_back({glyph,line.Width+item.X*scale,item.Y*scale});
+                        if(glyph) line.Glyphs.push_back({glyph,line.Width+item.X*scale,item.Y*scale,first+item.Begin});
                         line.Width+=item.Advance*scale;
                     }
                     const auto clusterEdges=UnicodeText::GraphemeBoundaries(utf8.substr(first+cluster.Begin,cluster.End-cluster.Begin));
@@ -1203,7 +1318,7 @@ namespace TomCat {
                 const float start=line.Width;
                 for (uint32_t codepoint : FontAtlasBuilder::DecodeUTF8(cluster.Text)) {
                     if (codepoint=='\r') continue;
-                    if (const auto* glyph=atlas.Find(codepoint)) { line.Glyphs.push_back({glyph,line.Width}); line.Width+=glyph->Advance*scale; }
+                    if (const auto* glyph=atlas.Find(codepoint)) { line.Glyphs.push_back({glyph,line.Width,0.0f,first+cluster.Begin}); line.Width+=glyph->Advance*scale; }
                 }
                 result.Carets[first+cluster.Begin]={cluster.RTL ? line.Width : start,y};
                 result.Carets[first+cluster.End]={cluster.RTL ? start : line.Width,y};
@@ -1238,6 +1353,7 @@ namespace TomCat {
 				quad.UVMin = glyph.UVMin;
 				quad.UVMax = glyph.UVMax;
 				quad.UsesFallback = glyph.UsesFallback;
+				quad.SourceBegin = pending.SourceBegin;
 				result.Glyphs.push_back(quad);
 			}
 		}
@@ -2045,12 +2161,14 @@ namespace TomCat {
 				|| !IsVisible(scene, entity, visibility)
 				|| !Finite(text.FontSize) || text.FontSize <= 0.0f)
 				continue;
-			Ref<RuntimeFont> font = FontManager::Get().Load(text.Font, text.Text,
+			const RichTextMarkup markup = ParseRichTextColorTags(text.Text,
+				text.Color);
+			Ref<RuntimeFont> font = FontManager::Get().Load(text.Font, markup.Visible,
 				text.FallbackFont, text.EmojiFont);
 			if (!font || !font->GetTexture())
 				continue;
 			const TextLayoutResult layout = TextLayoutEngine::Build(font->GetAtlas(),
-				text.Text, text.FontSize, std::max(0.0f, text.MaxWidth),
+				markup.Visible, text.FontSize, std::max(0.0f, text.MaxWidth),
 				text.Alignment, text.LineSpacing);
 			const glm::mat4 world = scene.GetRuntimeRenderTransform(entity.GetUUID());
 			for (const TextGlyphQuad& glyph : layout.Glyphs)
@@ -2061,7 +2179,8 @@ namespace TomCat {
 					* glm::scale(glm::mat4(1.0f), {
 						glyph.Rect.Width, glyph.Rect.Height, 1.0f });
 				Renderer2D::DrawTexturedQuadRegion(world * local,
-					font->GetTexture(), glyph.UVMin, glyph.UVMax, text.Color,
+					font->GetTexture(), glyph.UVMin, glyph.UVMax,
+					RichTextColorAt(markup, glyph.SourceBegin, text.Color),
 					static_cast<int>(value));
 			}
 		}
