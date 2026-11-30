@@ -22,6 +22,8 @@
 #include <thread>
 #include <utility>
 
+#include <yaml-cpp/yaml.h>
+
 #ifdef TC_PLATFORM_WINDOWS
 #include <Windows.h>
 #elif defined(TC_PLATFORM_LINUX)
@@ -283,6 +285,99 @@ namespace TomCat {
 				return false;
 			contents = output.str();
 			return true;
+		}
+
+		// Optional per-project compiler options, read from
+		// ProjectSettings/ScriptCompiler.json:
+		//   { "nullable": "enable", "noWarn": ["CS8632"], "warningsAsErrors": [] }
+		// CS8632 is suppressed by default: it only reports that a '?' annotation is
+		// ignored inside '#nullable disable', which never changes the compiled code.
+		// A "noWarn" list in the file replaces that default list.
+		struct ScriptCompilerOptions
+		{
+			std::string Nullable = "enable";
+			std::vector<std::string> NoWarn{ "CS8632" };
+			std::vector<std::string> WarningsAsErrors;
+		};
+
+		std::filesystem::path GetScriptCompilerOptionsPath(const Project& project)
+		{
+			return project.GetProjectDirectory() / "ProjectSettings" / "ScriptCompiler.json";
+		}
+
+		bool IsDiagnosticCode(const std::string& code)
+		{
+			if (code.empty() || code.size() > 32)
+				return false;
+			return std::all_of(code.begin(), code.end(), [](unsigned char value)
+				{ return std::isalnum(value) != 0; });
+		}
+
+		bool LoadScriptCompilerOptions(const Project& project,
+			ScriptCompilerOptions& options, std::string& errorMessage)
+		{
+			options = ScriptCompilerOptions{};
+			const std::filesystem::path path = GetScriptCompilerOptionsPath(project);
+			if (!IsRegularFile(path))
+				return true;
+			std::string document;
+			if (!ReadTextFile(path, document))
+			{
+				errorMessage = "Could not read " + PathToUTF8(path);
+				return false;
+			}
+			try
+			{
+				const YAML::Node root = YAML::Load(document);
+				if (!root || !root.IsMap())
+					throw std::runtime_error("the document must be a JSON object");
+				const auto readCodes = [](const YAML::Node& node, const std::string& field,
+					std::vector<std::string>& codes)
+				{
+					if (!node.IsSequence())
+						throw std::runtime_error("'" + field + "' must be an array of diagnostic codes");
+					codes.clear();
+					for (const YAML::Node& entry : node)
+					{
+						const std::string code = entry.as<std::string>();
+						if (!IsDiagnosticCode(code))
+							throw std::runtime_error("'" + field + "' contains invalid code '" + code + "'");
+						codes.push_back(code);
+					}
+				};
+				for (const auto& entry : root)
+				{
+					const std::string field = entry.first.as<std::string>();
+					if (field == "nullable")
+					{
+						const std::string value = entry.second.as<std::string>();
+						if (value != "enable" && value != "disable"
+							&& value != "annotations" && value != "warnings")
+							throw std::runtime_error("'nullable' must be enable, disable, annotations or warnings");
+						options.Nullable = value;
+					}
+					else if (field == "noWarn")
+						readCodes(entry.second, field, options.NoWarn);
+					else if (field == "warningsAsErrors")
+						readCodes(entry.second, field, options.WarningsAsErrors);
+					else
+						throw std::runtime_error("unknown field '" + field + "'");
+				}
+			}
+			catch (const std::exception& exception)
+			{
+				errorMessage = PathToUTF8(path) + ": " + exception.what();
+				return false;
+			}
+			return true;
+		}
+
+		std::string JoinCodes(const std::vector<std::string>& codes)
+		{
+			std::string joined;
+			for (const std::string& code : codes)
+				joined += (joined.empty() ? "" : ";") + code;
+			return joined;
 		}
 
 		bool ReadJsonStringProperty(const std::string& json, const char* property,
@@ -1018,6 +1113,11 @@ namespace TomCat {
 				HashBytes(hash, &ticks, sizeof(ticks));
 			}
 		}
+		const auto compilerOptionsPath = GetScriptCompilerOptionsPath(*m_Project);
+		std::string compilerOptions;
+		HashText(hash, IsRegularFile(compilerOptionsPath)
+			&& ReadTextFile(compilerOptionsPath, compilerOptions)
+			? compilerOptions : std::string("compiler-options:default"));
 		const auto dependencyProject = m_Project->GetProjectDirectory() / "TomCat.Dependencies.csproj";
 		HashText(hash, IsRegularFile(dependencyProject) ? "dependencies:on" : "dependencies:off");
 		if (IsRegularFile(dependencyProject))
@@ -1122,6 +1222,9 @@ namespace TomCat {
 		const std::vector<ScriptSource>& sources, const std::string& buildID,
 		const std::filesystem::path& buildDirectory, std::string& errorMessage) const
 	{
+		ScriptCompilerOptions compilerOptions;
+		if (!LoadScriptCompilerOptions(*m_Project, compilerOptions, errorMessage))
+			return false;
 		if (!WriteScriptAssetMap(sources, errorMessage))
 			return false;
 
@@ -1193,7 +1296,10 @@ namespace TomCat {
 			<< "    <RootNamespace>Game</RootNamespace>\n"
 			<< "    <OutputType>Library</OutputType>\n"
 			<< "    <LangVersion>latest</LangVersion>\n"
-			<< "    <Nullable>enable</Nullable>\n"
+			<< "    <Nullable>" << compilerOptions.Nullable << "</Nullable>\n"
+			<< "    <NoWarn>$(NoWarn);" << JoinCodes(compilerOptions.NoWarn) << "</NoWarn>\n"
+			<< "    <WarningsAsErrors>$(WarningsAsErrors);"
+			<< JoinCodes(compilerOptions.WarningsAsErrors) << "</WarningsAsErrors>\n"
 			<< "    <ImplicitUsings>disable</ImplicitUsings>\n"
 			<< "    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>\n"
 			<< "    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>\n"

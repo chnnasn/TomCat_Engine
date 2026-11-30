@@ -81,7 +81,10 @@ public static partial class BrowserCompiler
                 references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                     optimizationLevel: OptimizationLevel.Debug, deterministic: true,
                     concurrentBuild: false,
-                    nullableContextOptions: NullableContextOptions.Enable));
+                    nullableContextOptions: NullableContextOptions.Enable,
+                    // Matches the desktop pipeline default: CS8632 only reports a '?'
+                    // annotation ignored under '#nullable disable'.
+                    specificDiagnosticOptions: [new KeyValuePair<string, ReportDiagnostic>("CS8632", ReportDiagnostic.Suppress)]));
             GeneratorDriver driver = CSharpGeneratorDriver.Create(
                 [new TomCat.ScriptGenerator.ScriptGenerator().AsSourceGenerator()],
                 [new AssetsText(request.ScriptAssetsJson)], parseOptions);

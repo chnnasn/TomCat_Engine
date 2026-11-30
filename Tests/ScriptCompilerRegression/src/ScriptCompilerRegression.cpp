@@ -625,6 +625,56 @@ namespace {
 			+ FormatDiagnostics(accepted));
 	}
 
+	void TestScriptCompilerOptions()
+	{
+		TemporaryScriptProject environment;
+		TomCat::ProjectConfig config;
+		config.Name = "Script Compiler Options Regression";
+		config.AssetDirectory = "Assets";
+		const TomCat::Ref<TomCat::Project> project = TomCat::Project::CreateNew(
+			environment.Root / "Project.tcproj", config);
+		Require(project != nullptr, "could not create the compiler options test project");
+		WriteTextFile(project->GetAssetPath() / "Scripts" / "NullableProbe.cs",
+			"#nullable disable\n"
+			"using TomCat;\n"
+			"namespace Regression;\n"
+			"public sealed class NullableProbe : MonoBehaviour\n"
+			"{\n"
+			"    private string? _label;\n"
+			"    public string Label => _label ?? string.Empty;\n"
+			"}\n");
+		const auto hasCode = [](const TomCat::ScriptBuildResult& result, const char* code)
+		{
+			return std::any_of(result.Diagnostics.begin(), result.Diagnostics.end(),
+				[code](const TomCat::ScriptCompilerDiagnostic& diagnostic)
+				{ return diagnostic.Code == code; });
+		};
+
+		TomCat::AssetManager& assets = TomCat::AssetManager::Get();
+		Require(assets.SetProject(project),
+			"AssetManager could not open the compiler options test project");
+		TomCat::ScriptProjectCompiler compiler;
+		Require(compiler.Configure(project),
+			"ScriptProjectCompiler configuration failed for the compiler options test");
+		const TomCat::ScriptBuildResult quiet = compiler.CompileNow();
+		Require(quiet.Succeeded && !hasCode(quiet, "CS8632"),
+			"CS8632 must be suppressed by default:\n" + FormatDiagnostics(quiet));
+
+		const std::filesystem::path optionsPath =
+			environment.Root / "ProjectSettings" / "ScriptCompiler.json";
+		WriteTextFile(optionsPath, "{ \"noWarn\": [] }\n");
+		const TomCat::ScriptBuildResult noisy = compiler.CompileNow();
+		Require(noisy.Succeeded && hasCode(noisy, "CS8632"),
+			"an explicit empty noWarn list must restore CS8632:\n" + FormatDiagnostics(noisy));
+
+		WriteTextFile(optionsPath, "{ \"noWarn\": [\"CS8632</NoWarn><X>\"] }\n");
+		const TomCat::ScriptBuildResult rejected = compiler.CompileNow();
+		Require(!rejected.Succeeded,
+			"a noWarn entry that is not a diagnostic code must be rejected");
+		WriteTextFile(optionsPath, "{ \"nullable\": \"sometimes\" }\n");
+		Require(!compiler.CompileNow().Succeeded, "an unknown nullable mode must be rejected");
+	}
+
 	void TestAssetRefMarkerValidation()
 	{
 		TemporaryScriptProject environment;
@@ -2499,6 +2549,8 @@ int main(int argc, char** argv)
 		std::cout << "PASS AssetRef<T> accepts only built-in asset markers\n";
 		TestDelegateFieldDiagnostic();
 		std::cout << "PASS delegate fields report TCG012 with fixes that compile\n";
+		TestScriptCompilerOptions();
+		std::cout << "PASS ScriptCompiler.json nullable/noWarn options are applied and validated\n";
 		TestFailedBuildPreservesLastGood();
 		std::cout << "PASS failed C# build preserves last-good\n";
 		TestManagedDependencies();
