@@ -1,4 +1,5 @@
 #include <TomCat/Asset/Asset.h>
+#include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Audio/AudioClip.h"
 #include "TomCat/Audio/AudioDevice.h"
 #include "TomCat/Audio/AudioEngine.h"
@@ -593,6 +594,19 @@ Buses:
 			&& spatial.Version == 1 && spatial.GetStreaming
 			&& spatial.SetSpatialBlend && spatial.SetMaxDistance,
 			"TomCat.AudioSpatialApiV1 query/table failed");
+		const std::string oneShotName(
+			TomCat::Scripting::AudioOneShotCapabilityName);
+		TomCat::Scripting::NativeAudioOneShotApiV1 oneShot{};
+		const TomCat::Scripting::NativeUtf8View oneShotView{
+			reinterpret_cast<const uint8_t*>(oneShotName.data()), oneShotName.size() };
+		Require(envelope.QueryCapability(oneShotView, 1, &oneShot, sizeof(oneShot),
+			&required) == 0 && required == sizeof(oneShot)
+			&& oneShot.Version == 1 && oneShot.PlayOneShot,
+			"TomCat.AudioOneShotApiV1 query/table failed");
+		Require(envelope.QueryCapability(oneShotView, 2, &oneShot, sizeof(oneShot),
+			&required)
+			== static_cast<int32_t>(TomCat::Scripting::ScriptStatus::VersionMismatch),
+			"one-shot capability version negotiation failed");
 	}
 
 	void TestTransactionalAudioComponentMutation()
@@ -722,6 +736,111 @@ Buses:
 			"AudioSource deferred voice destroy was not reconciled after commit");
 	}
 
+	class TemporaryProject final
+	{
+	public:
+		TemporaryProject()
+		{
+			Root = std::filesystem::temp_directory_path()
+				/ ("tomcat_oneshot_" +
+					std::to_string(static_cast<uint64_t>(TomCat::UUID())));
+			Assets = Root / "Assets";
+			Library = Root / "Library";
+			std::filesystem::create_directories(Assets);
+		}
+
+		~TemporaryProject()
+		{
+			std::error_code ignored;
+			std::filesystem::remove_all(Root, ignored);
+		}
+
+		std::filesystem::path Root;
+		std::filesystem::path Assets;
+		std::filesystem::path Library;
+	};
+
+	void TestOneShotVoiceLifecycle()
+	{
+		TemporaryProject project;
+		TomCat::AssetManager& assets = TomCat::AssetManager::Get();
+		assets.Shutdown();
+		Require(assets.Initialize(project.Assets, project.Library),
+			"one-shot test could not initialize the asset manager");
+		struct AssetsShutdown
+		{
+			~AssetsShutdown() { TomCat::AssetManager::Get().Shutdown(); }
+		} assetsShutdown;
+
+		const std::vector<uint8_t> wave = MakeWave(1, 8000, 800);
+		const std::filesystem::path wavePath = project.Assets / "oneshot.wav";
+		{
+			std::ofstream file(wavePath, std::ios::binary);
+			file.write(reinterpret_cast<const char*>(wave.data()),
+				static_cast<std::streamsize>(wave.size()));
+		}
+		const TomCat::AssetHandle clip = assets.ImportAsset(wavePath);
+		Require(static_cast<uint64_t>(clip) != 0,
+			"one-shot fixture WAV did not import");
+
+		TomCat::AudioEngine& engine = TomCat::AudioEngine::Get();
+		engine.Shutdown();
+		struct EngineShutdown
+		{
+			~EngineShutdown() { TomCat::AudioEngine::Get().Shutdown(); }
+		} engineShutdown;
+		std::string error;
+		Require(engine.Initialize(TomCat::CreateNullAudioDevice(), error),
+			"one-shot test could not initialize the audio engine");
+
+		TomCat::Scene scene;
+		TomCat::Entity entity = scene.CreateEntity("OneShotSource");
+		auto& source = entity.AddComponent<TomCat::AudioSource>();
+		source.Clip = clip;
+
+		std::string playError = "untouched";
+		Require(!TomCat::AudioSceneRuntime::PlayOneShot(entity, TomCat::AssetHandle(0),
+				1.0f, &playError) && !playError.empty(),
+			"zero clip handle must be rejected");
+		Require(!TomCat::AudioSceneRuntime::PlayOneShot(scene.CreateEntity("NoSource"),
+				clip, 1.0f, &playError),
+			"one-shot on an entity without AudioSource must be rejected");
+		source.Enabled = false;
+		Require(!TomCat::AudioSceneRuntime::PlayOneShot(entity, clip, 1.0f,
+				&playError),
+			"one-shot on a disabled AudioSource must be rejected");
+		source.Enabled = true;
+		Require(engine.GetOneShotVoiceCount() == 0,
+			"rejected one-shots must not allocate voices");
+
+		Require(TomCat::AudioSceneRuntime::PlayOneShot(entity, clip, 1.0f,
+				&playError) && playError.empty(),
+			"one-shot did not start on a valid AudioSource");
+		Require(TomCat::AudioSceneRuntime::PlayOneShot(entity, clip, 0.5f,
+				&playError),
+			"overlapping one-shot did not start a second voice");
+		Require(engine.GetOneShotVoiceCount() == 2,
+			"one-shots must not disturb the source's own voice or each other");
+		Require(source.RuntimeVoice == 0,
+			"one-shots must not claim the AudioSource runtime voice");
+
+		engine.Update(0.5);
+		Require(engine.GetOneShotVoiceCount() == 0,
+			"finished one-shots were not reaped by Update");
+
+		TomCat::AudioVoiceSettings looping;
+		looping.Loop = true;
+		TomCat::AudioSpatialSettings spatial;
+		Require(engine.CreateOneShotVoice(clip, TomCat::AudioMixerGroup::SFX,
+				looping, spatial, UINT32_MAX, error) != 0,
+			"engine-level one-shot creation failed");
+		Require(engine.GetOneShotVoiceCount() == 1,
+			"engine-level one-shot was not tracked");
+		engine.Update(0.5);
+		Require(engine.GetOneShotVoiceCount() == 0,
+			"loop-setting on a one-shot must not keep the voice alive");
+	}
+
 	void TestInactiveHierarchyStopsAudio()
 	{
 		TomCat::Scene scene;
@@ -765,6 +884,7 @@ int main()
 		TestCapabilityTable();
 		TestTransactionalAudioComponentMutation();
 		TestInactiveHierarchyStopsAudio();
+		TestOneShotVoiceLifecycle();
 		std::cout << "AudioRegression: PASS\n";
 		return 0;
 	}

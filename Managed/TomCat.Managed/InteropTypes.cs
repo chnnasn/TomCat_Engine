@@ -487,6 +487,14 @@ public unsafe struct NativeAudioSpatialApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeAudioOneShotApiV1
+{
+	public uint Version;
+	public uint Size;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, float, int> PlayOneShot;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeRuntimeUIApiV1
 {
 	public uint Version;

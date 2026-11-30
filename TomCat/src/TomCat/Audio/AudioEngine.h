@@ -5,6 +5,7 @@
 #include "TomCat/Asset/Asset.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -66,6 +67,16 @@ namespace TomCat {
 		AudioVoiceHandle CreateStreamingVoice(AssetHandle clipHandle,
 			AudioMixerGroup group, const AudioVoiceSettings& settings,
 			std::string& error);
+		// Fire-and-forget overlay voice for PlayOneShot: never loops, plays
+		// immediately, and is destroyed automatically once the backend reaches
+		// its end. Callers never manage the handle; overlapping one-shots each
+		// get their own voice, which is the implicit pooling gameplay needs.
+		AudioVoiceHandle CreateOneShotVoice(AssetHandle clipHandle,
+			AudioMixerGroup group, const AudioVoiceSettings& settings,
+			const AudioSpatialSettings& spatial, uint32_t bus,
+			std::string& error);
+		// Live transient one-shot voices pending automatic destruction.
+		size_t GetOneShotVoiceCount() const { return m_OneShotVoices.size(); }
 		bool DestroyVoice(AudioVoiceHandle voice);
 		bool HasVoice(AudioVoiceHandle voice) const { return m_Voices.contains(voice); }
 		bool Play(AudioVoiceHandle voice);
@@ -128,6 +139,7 @@ namespace TomCat {
 		std::unordered_map<AssetHandle, Ref<AudioClip>> m_ClipCache;
 		std::unordered_map<AssetHandle, Ref<AudioStreamSource>> m_StreamCache;
 		std::unordered_map<AudioVoiceHandle, VoiceRecord> m_Voices;
+		std::vector<AudioVoiceHandle> m_OneShotVoices;
 		AudioBusGraph m_BusGraph;
         std::array<float, 3> m_MixerVolumes{ 1.0f, 1.0f, 1.0f };
 		std::array<bool, 3> m_MixerMuted{}, m_MixerSolo{};

@@ -444,6 +444,8 @@ namespace TomCat::Scripting {
 	inline constexpr std::string_view AudioCapabilityName = "TomCat.AudioApiV1";
 	inline constexpr std::string_view AudioSpatialCapabilityName =
 		"TomCat.AudioSpatialApiV1";
+	inline constexpr std::string_view AudioOneShotCapabilityName =
+		"TomCat.AudioOneShotApiV1";
 	inline constexpr std::string_view RuntimeUICapabilityName =
 		"TomCat.RuntimeUIApiV1";
 
@@ -536,6 +538,16 @@ namespace TomCat::Scripting {
 			float* value) = nullptr;
 		int32_t(TC_SCRIPT_CALL* SetMaxDistance)(EntityHandleV1 entity,
 			float value) = nullptr;
+	};
+
+	// Additive PlayOneShot capability: a transient overlay voice the engine
+	// destroys by itself. Kept out of the frozen NativeAudioApiV1 layout.
+	struct NativeAudioOneShotApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativeAudioOneShotApiV1);
+		int32_t(TC_SCRIPT_CALL* PlayOneShot)(EntityHandleV1 entity,
+			uint64_t clipHandle, float volumeScale) = nullptr;
 	};
 
 	// String properties and transient interaction state cannot be represented by

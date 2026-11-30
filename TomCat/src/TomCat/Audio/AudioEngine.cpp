@@ -603,6 +603,43 @@ namespace TomCat {
 					== AudioPlaybackState::Stopped)
 				voice.DesiredState = AudioPlaybackState::Stopped;
 		}
+		// Reap finished one-shots so repeated PlayOneShot calls never leak
+		// voice records, and the implicit pool stays bounded by live sounds.
+		for (size_t index = 0; index < m_OneShotVoices.size(); )
+		{
+			const auto found = m_Voices.find(m_OneShotVoices[index]);
+			if (found == m_Voices.end()
+				|| found->second.DesiredState != AudioPlaybackState::Playing)
+			{
+				(void)DestroyVoice(m_OneShotVoices[index]);
+				m_OneShotVoices.erase(m_OneShotVoices.begin()
+					+ static_cast<std::ptrdiff_t>(index));
+				continue;
+			}
+			++index;
+		}
+	}
+
+	AudioVoiceHandle AudioEngine::CreateOneShotVoice(AssetHandle clipHandle,
+		AudioMixerGroup group, const AudioVoiceSettings& settings,
+		const AudioSpatialSettings& spatial, uint32_t bus, std::string& error)
+	{
+		AudioVoiceSettings oneShot = settings;
+		oneShot.Loop = false;
+		const AudioVoiceHandle voice = CreateVoice(clipHandle, group, oneShot,
+			error);
+		if (voice == 0)
+			return 0;
+		if (!SetSpatial(voice, spatial) || !SetVoiceBus(voice, bus)
+			|| !Play(voice))
+		{
+			std::string destroyError;
+			(void)DestroyVoice(voice);
+			error = "audio backend rejected the one-shot voice";
+			return 0;
+		}
+		m_OneShotVoices.push_back(voice);
+		return voice;
 	}
 
 	bool AudioEngine::IsValidMixerGroup(AudioMixerGroup group)

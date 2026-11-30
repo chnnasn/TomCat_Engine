@@ -252,6 +252,60 @@ namespace TomCat {
 		return true;
 	}
 
+	bool AudioSceneRuntime::PlayOneShot(Entity entity, AssetHandle clip,
+		float volumeScale, std::string* error)
+	{
+		if (error)
+			error->clear();
+		if (!entity || !entity.HasComponent<AudioSource>()
+			|| !entity.IsActiveInHierarchy())
+		{
+			if (error) *error =
+				"Entity does not have an active AudioSource";
+			return false;
+		}
+		auto& source = entity.GetComponent<AudioSource>();
+		if (!source.Enabled || static_cast<uint64_t>(clip) == 0
+			|| !ValidSource(source))
+		{
+			if (error) *error =
+				"AudioSource is disabled or misconfigured, or the one-shot clip handle is zero";
+			return false;
+		}
+		const float scale = std::isfinite(volumeScale) && volumeScale > 0.0f
+			? std::min(volumeScale, 1.0f) : 0.0f;
+		AudioVoiceSettings settings;
+		// One-shots overlay the source: they never loop and play at the
+		// source's own volume scaled by the caller's factor.
+		settings.Loop = false;
+		settings.Volume = source.Volume * scale;
+		settings.Pitch = source.Pitch;
+		AudioSpatialSettings spatial;
+		if (Scene* scene = entity.GetScene())
+		{
+			const ListenerPose listener = FindListener(*scene,
+				CollectEntities(*scene));
+			if (listener.Available)
+			{
+				const glm::vec3 position =
+					entity.GetComponent<Transform>()._Translation;
+				spatial = CalculateAudioSpatial2D(position.x, position.y,
+					listener.Position.x, listener.Position.y,
+					listener.Right.x, listener.Right.y, source.SpatialBlend,
+					source.MinDistance, source.MaxDistance);
+			}
+		}
+		AudioEngine& engine = AudioEngine::Get();
+		std::string createError;
+		if (engine.CreateOneShotVoice(clip, ToMixerGroup(source.MixerGroup),
+				settings, spatial, source.Bus, createError) == 0)
+		{
+			if (error) *error = std::move(createError);
+			return false;
+		}
+		return true;
+	}
+
 	bool AudioSceneRuntime::Pause(Entity entity)
 	{
 		if (!entity || !entity.HasComponent<AudioSource>())

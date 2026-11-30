@@ -1857,6 +1857,33 @@ namespace TomCat::Scripting {
 			return api;
 		}
 
+		int32_t AudioPlayOneShotCallback(EntityHandleV1 handle, uint64_t clipHandle, float volumeScale) noexcept
+		{
+			return Guard([&]()
+			{
+				if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+				Entity entity = Resolve(handle);
+				if (!entity) return Code(ScriptStatus::NotFound);
+				if (!IsAudioAssetHandle(clipHandle)) return Code(ScriptStatus::InvalidArgument);
+				if (!std::isfinite(volumeScale) || volumeScale < 0.0f || volumeScale > 1.0f)
+					return Code(ScriptStatus::InvalidArgument);
+				std::string error;
+				if (!AudioSceneRuntime::PlayOneShot(entity, AssetHandle(clipHandle), volumeScale, &error))
+				{
+					TC_Core_Warn("PlayOneShot failed: {0}", error);
+					return Code(ScriptStatus::InvalidState);
+				}
+				return 0;
+			});
+		}
+
+		NativeAudioOneShotApiV1 BuildAudioOneShotApiV1()
+		{
+			NativeAudioOneShotApiV1 api;
+			api.PlayOneShot = &AudioPlayOneShotCallback;
+			return api;
+		}
+
 		bool IsRuntimeUITextType(uint64_t typeId)
 		{
 			return typeId == ComponentIds::TextRenderer
@@ -3697,6 +3724,17 @@ namespace TomCat::Scripting {
 				if (capability == AudioSpatialCapabilityName)
 				{
 					const NativeAudioSpatialApiV1 api = BuildAudioSpatialApiV1();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version)
+						return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api))
+						return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
+				if (capability == AudioOneShotCapabilityName)
+				{
+					const NativeAudioOneShotApiV1 api = BuildAudioOneShotApiV1();
 					*required = sizeof(api);
 					if (minimumVersion > api.Version)
 						return Code(ScriptStatus::VersionMismatch);

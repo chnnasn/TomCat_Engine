@@ -157,6 +157,11 @@ TC_ABI_FIELD(NativeAudioMixerApiV1, ApplySnapshot, 24, int32_t(*)(float*, uint32
 TC_ABI_FIELD(NativeAudioMixerApiV1, SetDucking, 32, int32_t(*)(int32_t, int32_t, float, double, double))
 TC_ABI_FIELD(NativeAudioMixerApiV1, ClearDucking, 40, int32_t(*)())
 
+TC_ABI_STRUCT(NativeAudioOneShotApiV1, 16)
+TC_ABI_FIELD(NativeAudioOneShotApiV1, Version, 0, uint32_t)
+TC_ABI_FIELD(NativeAudioOneShotApiV1, Size, 4, uint32_t)
+TC_ABI_FIELD(NativeAudioOneShotApiV1, PlayOneShot, 8, int32_t(*)(EntityHandleV1, uint64_t, float))
+
 TC_ABI_STRUCT(NativeAudioSpatialApiV1, 72)
 TC_ABI_FIELD(NativeAudioSpatialApiV1, Version, 0, uint32_t)
 TC_ABI_FIELD(NativeAudioSpatialApiV1, Size, 4, uint32_t)

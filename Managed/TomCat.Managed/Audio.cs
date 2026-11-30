@@ -23,6 +23,12 @@ public sealed unsafe partial class AudioSource
 	public AudioPlaybackState State => NativeBridge.AudioGetPlaybackState(Entity);
 	public bool IsPlaying => State == AudioPlaybackState.Playing;
 
+	/// <summary>Fire-and-forget overlay shot at this source's position and bus.
+	/// The engine pools and reaps the transient voice automatically, so rapid
+	/// calls (footsteps, hits, UI clicks) never cut each other off.</summary>
+	public void PlayOneShot(AssetRef<AudioAsset> clip, float volume = 1.0f)
+		=> NativeBridge.AudioPlayOneShot(Entity, clip.Handle, volume);
+
 	public void Play() => NativeBridge.AudioSourceCommand(Entity,
 		NativeBridge.AudioPlay, "AudioSource.Play");
 	public void Pause() => NativeBridge.AudioSourceCommand(Entity,

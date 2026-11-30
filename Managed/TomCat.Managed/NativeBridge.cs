@@ -40,6 +40,7 @@ internal static unsafe partial class NativeBridge
 	private static NativeComponentSchemaApiV1 s_componentSchemaApi;
 	private static NativeAudioApiV1 s_audioApi;
 	private static NativeAudioSpatialApiV1 s_audioSpatialApi;
+	private static NativeAudioOneShotApiV1 s_audioOneShotApi;
 	private static NativeRuntimeUIApiV1 s_runtimeUIApi;
 	private static NativeGameplayApiV1 s_gameplayApi;
 	private static NativeSaveDataApiV1 s_saveDataApi;
@@ -56,6 +57,7 @@ internal static unsafe partial class NativeBridge
 	private static bool s_componentSchemaBound;
 	private static bool s_audioBound;
 	private static bool s_audioSpatialBound;
+	private static bool s_audioOneShotBound;
 	private static bool s_runtimeUIBound;
 	private static bool s_gameplayBound;
 	private static bool s_saveDataBound;
@@ -114,6 +116,9 @@ internal static unsafe partial class NativeBridge
 		NativeAudioSpatialApiV1 audioSpatialCandidate = default;
 		bool hasAudioSpatialCandidate = TryReadAudioSpatialCapability(api,
 			out audioSpatialCandidate);
+		NativeAudioOneShotApiV1 audioOneShotCandidate = default;
+		bool hasAudioOneShotCandidate = TryReadAudioOneShotCapability(api,
+			out audioOneShotCandidate);
 		NativeRuntimeUIApiV1 runtimeUICandidate = default;
 		bool hasRuntimeUICandidate = TryReadRuntimeUICapability(api,
 			out runtimeUICandidate);
@@ -200,6 +205,11 @@ internal static unsafe partial class NativeBridge
 			{
 				s_audioSpatialApi = audioSpatialCandidate;
 				Volatile.Write(ref s_audioSpatialBound, true);
+			}
+			if (hasAudioOneShotCandidate && !s_audioOneShotBound)
+			{
+				s_audioOneShotApi = audioOneShotCandidate;
+				Volatile.Write(ref s_audioOneShotBound, true);
 			}
 			if (hasRuntimeUICandidate && !s_runtimeUIBound)
 			{
@@ -528,6 +538,32 @@ internal static unsafe partial class NativeBridge
 			&& audio.GetSpatialBlend != null && audio.SetSpatialBlend != null
 			&& audio.GetMinDistance != null && audio.SetMinDistance != null
 			&& audio.GetMaxDistance != null && audio.SetMaxDistance != null;
+	}
+
+	private static bool TryReadAudioOneShotCapability(NativeApiV1* api,
+		out NativeAudioOneShotApiV1 audio)
+	{
+		audio = default;
+		if (api->Size < (uint)sizeof(NativeApiV2))
+			return false;
+		NativeApiV2* envelope = (NativeApiV2*)api;
+		if (envelope->QueryCapability == null)
+			return false;
+		byte[] name = Encoding.UTF8.GetBytes("TomCat.AudioOneShotApiV1");
+		NativeAudioOneShotApiV1 candidate = default;
+		fixed (byte* namePointer = name)
+		{
+			uint required = 0;
+			int status = envelope->QueryCapability(
+				new NativeUtf8View(namePointer, (ulong)name.Length), 1,
+				&candidate, (uint)sizeof(NativeAudioOneShotApiV1), &required);
+			if (status != 0 || required > (uint)sizeof(NativeAudioOneShotApiV1))
+				return false;
+		}
+		audio = candidate;
+		return audio.Version == 1
+			&& audio.Size >= (uint)sizeof(NativeAudioOneShotApiV1)
+			&& audio.PlayOneShot != null;
 	}
 
 	private static bool TryReadRuntimeUICapability(NativeApiV1* api,
@@ -2369,6 +2405,16 @@ internal static unsafe partial class NativeBridge
 		Check(callback(ToNative(entity)), operation);
 	}
 
+	internal static void AudioPlayOneShot(Entity entity, ulong clipHandle,
+		float volumeScale)
+	{
+		EnsureMainThread();
+		RequireAudioOneShot(s_audioOneShotApi.PlayOneShot != null,
+			"AudioSource.PlayOneShot");
+		Check(s_audioOneShotApi.PlayOneShot(ToNative(entity), clipHandle,
+			volumeScale), "AudioSource.PlayOneShot");
+	}
+
 	internal static AudioPlaybackState AudioGetPlaybackState(Entity entity)
 	{
 		EnsureMainThread();
@@ -2889,6 +2935,13 @@ internal static unsafe partial class NativeBridge
 		if (!Volatile.Read(ref s_audioSpatialBound) || !condition)
 			throw new TomCatException(
 				$"{operation} requires the optional TomCat.AudioSpatialApiV1 capability.");
+	}
+
+	private static void RequireAudioOneShot(bool condition, string operation)
+	{
+		if (!Volatile.Read(ref s_audioOneShotBound) || !condition)
+			throw new TomCatException(
+				$"{operation} requires the optional TomCat.AudioOneShotApiV1 capability.");
 	}
 
 	private static void RequireRuntimeUI(bool condition, string operation)

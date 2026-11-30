@@ -183,6 +183,8 @@ Hierarchy 中实体可以拖到目标节点的上部、中部或下部，分别�
 
 `AudioSource` 支持 Play/Stop/Pause、Loop、Pitch、Volume、Streaming、Mixer Group，以及 `SpatialBlend`、Min/Max Distance；`AudioListener` 提供场景中的主监听者。短 PCM WAV 作为内存 Clip 解码，Streaming WAV 则使用每 Voice 独立游标和固定大小缓冲队列按需读取，不保留随音频时长增长的完整驻留副本。Authoring 模式直接读取 Registry 解析出的 WAV 源文件区间，因为 P0 Audio Importer 仍是逐字节透传；Cooked Player 从已校验的 TCPAK Offset/Size 区间读取。若未来 Importer 引入转码，Authoring Streaming 必须切换到验证后的 DDC Payload 区间。
 
+`AudioSource.PlayOneShot(clip, volumeScale)` 在现有 AudioSource 上叠加一次性的 fire-and-forget 音效：按该 Source 的 MixerGroup/Bus/空间设置即时播放，音量为 `Volume * clamp(volumeScale, 0, 1)`，不打断 Source 自己的 Voice，也不占用 `RuntimeVoice`。引擎在内部为每次调用创建独立瞬时 Voice 并在播放结束后自动回收，重复快速触发（脚步、受击、UI 点击）无需手搓音效池；能力经可选 TomCat.AudioOneShotApiV1 暴露，不修改冻结的 AudioApiV1。
+
 空间音频在 2D 平面上按 Listener 朝向计算左右声像，以 Spatial Blend 在 2D 与空间结果间混合，并在 Min/Max Distance 间衰减。实体或父级失活、组件禁用、Clip/Streaming 模式变更、实体销毁和 Scene Stop 都会确定性停止并释放旧 Voice；XAudio2 设备失效时引擎降级并重建内存与流式 Voice，保留期望的 Playing/Paused/Stopped 状态。OGG/Vorbis 当前没有捆绑解码器，会明确返回 Unsupported，而不会伪装为可播放格式。
 
 ## 2D 物理运行时
