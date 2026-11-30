@@ -388,9 +388,40 @@ namespace PrefabRegression {
 			&& decodedFields[1].TypeName == "TomCat.PrefabAsset",
 			"Prefab C# Entity reference or managed TypeName did not round-trip");
 
-		YAML::Node invalidDocument = YAML::Load(document);
-		invalidDocument["Entities"][0]["CSharpScripts"]["Scripts"][0]
+		// The registry payload is authoritative: a legacy-only hand edit is
+		// repaired from the payload instead of rejecting the document, while
+		// a payload that cannot decode at all must reject transactionally.
+		YAML::Node legacyOnly = YAML::Load(document);
+		legacyOnly["Entities"][0]["CSharpScripts"]["Scripts"][0]
 			["Fields"][0]["Value"] = 9999;
+		YAML::Emitter legacyOnlyOutput;
+		legacyOnlyOutput << legacyOnly;
+		TomCat::PrefabArchive repaired;
+		Check(TomCat::PrefabArchiveCodec::Decode(Bytes(legacyOnlyOutput.c_str()),
+			"Repaired.tcprefab", repaired, error)
+			&& repaired.RootLocalID == 1,
+			"legacy-only Prefab field corruption was not repaired from the payload");
+		TomCat::Entity repairedRoot = repaired.TemplateScene
+			->FindEntityByUUID(TomCat::UUID(1));
+		Check(repairedRoot && std::get<uint64_t>(repairedRoot
+			.GetComponent<TomCat::CSharpScripts>().Scripts.front()
+			.Fields.front().Value) == 2,
+			"repaired Prefab did not keep the payload Entity reference");
+
+		YAML::Node invalidDocument = YAML::Load(document);
+		bool corruptedPayload = false;
+		for (auto component : invalidDocument["Entities"][0]["Components"])
+		{
+			if (component["StableName"].as<std::string>()
+				== "TomCat.CSharpScripts")
+			{
+				component["Properties"]["Scripts"][0]["Fields"][0]["Value"]
+					= "bogus";
+				corruptedPayload = true;
+			}
+		}
+		Check(corruptedPayload,
+			"prefab document did not expose the CSharpScripts registry payload");
 		YAML::Emitter invalidOutput;
 		invalidOutput << invalidDocument;
 		TomCat::PrefabArchive untouched;
