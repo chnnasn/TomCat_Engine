@@ -197,6 +197,13 @@ namespace TomCat {
 			NativeInputEventBatchInfoV1 GetInputEventBatchInfo() const;
 			const std::vector<NativeInputEventV1>& GetInputEvents() const;
 
+			// Serializes the scene's CSharpScripts authoring state into the
+			// managed fields payload, including SerializableEvent listener
+			// lists. Public so tooling and regression suites can inspect it.
+			std::string SerializeFields(Scene& scene) const;
+			std::string SerializeFields(Scene& scene,
+				std::span<const UUID> entityIDs) const;
+
 		private:
 			ScriptEngine();
 
@@ -323,9 +330,6 @@ namespace TomCat {
 			void InstallRuntimeEntityBatchCallback(Scene& scene, uint64_t sceneSessionId);
 			void RollbackRuntimeEntityBatch(Scene& scene,
 				std::span<const UUID> entityIDs, bool destroyManagedAttachments);
-			std::string SerializeFields(Scene& scene) const;
-			std::string SerializeFields(Scene& scene,
-				std::span<const UUID> entityIDs) const;
 			bool InstantiateRuntimeAttachments(Scene& scene, uint64_t sceneSessionId,
 				std::span<const UUID> entityIDs);
 			void ReportFailure(const char* operation, ScriptStatus status) const;

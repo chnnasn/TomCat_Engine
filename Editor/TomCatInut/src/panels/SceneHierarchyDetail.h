@@ -252,8 +252,183 @@ namespace HierarchyDetail {
 		return result;
 	}
 
+	// Persistent SerializableEvent listeners: target entity + public
+	// parameterless void method, the same surface UIButton.OnClick offers.
+	// The listener list lives on the owning CSharpScriptEntry keyed by FieldID.
+	inline bool DrawScriptEventListeners(ScriptField& field,
+		CSharpScriptEntry* ownerEntry, const HierarchyPanelShared* shared)
+	{
+		if (!ownerEntry)
+		{
+			ImGui::TextDisabled("Listeners are edited on the live script field");
+			return false;
+		}
+		bool changed = false;
+		std::optional<size_t> removeIndex;
+		auto findSlot = [&ownerEntry, &field]() -> ScriptEvent*
+		{
+			const auto slot = std::find_if(ownerEntry->Events.begin(),
+				ownerEntry->Events.end(), [&field](const ScriptEvent& candidate)
+				{ return candidate.FieldID == field.FieldID; });
+			return slot == ownerEntry->Events.end() ? nullptr : &*slot;
+		};
+		ScriptEvent* slot = findSlot();
+		const size_t listenerCount = slot ? slot->Listeners.size() : 0;
+		for (size_t index = 0; index < listenerCount; ++index)
+		{
+			ImGui::PushID(static_cast<int>(index));
+			ScriptEventListener& listener = slot->Listeners[index];
+			Entity target = shared && shared->Context
+				? shared->Context->FindEntityByUUID(listener.TargetEntity) : Entity{};
+			std::string targetLabel = target
+				? target.GetName()
+				: (static_cast<uint64_t>(listener.TargetEntity) == 0
+					? "No Target" : "Missing");
+			if (ImGui::BeginCombo("##EventTarget", targetLabel.c_str()))
+			{
+				if (ImGui::Selectable("No Target",
+					static_cast<uint64_t>(listener.TargetEntity) == 0))
+				{
+					listener.TargetEntity = UUID(0);
+					listener.TargetAttachmentID = UUID(0);
+					listener.ScriptAsset = AssetHandle(0);
+					listener.MethodName.clear();
+					changed = true;
+				}
+				if (shared && shared->Context)
+				{
+					for (UUID id : shared->Context->GetEntityOrder())
+					{
+						Entity candidate = shared->Context->FindEntityByUUID(id);
+						if (!candidate)
+							continue;
+						const bool selected = candidate.GetUUID() == listener.TargetEntity;
+						if (ImGui::Selectable((candidate.GetName() + "##"
+							+ std::to_string(static_cast<uint64_t>(id))).c_str(), selected))
+						{
+							listener.TargetEntity = candidate.GetUUID();
+							listener.TargetAttachmentID = UUID(0);
+							listener.ScriptAsset = AssetHandle(0);
+							listener.MethodName.clear();
+							changed = true;
+						}
+					}
+				}
+				ImGui::EndCombo();
+			}
+			ImGui::SameLine();
+			if (ImGui::Checkbox("##EventListenerEnabled", &listener.Enabled))
+				changed = true;
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Enabled");
+			ImGui::SameLine();
+			std::string selectedMethod = "No Function";
+			if (!listener.MethodName.empty())
+			{
+				selectedMethod = "Missing: " + listener.MethodName;
+				if (target && target.HasComponent<CSharpScripts>())
+				{
+					for (const CSharpScriptEntry& script :
+						target.GetComponent<CSharpScripts>().Scripts)
+					{
+						if (script.AttachmentID != listener.TargetAttachmentID)
+							continue;
+						std::string className = script.LastKnownClassName;
+						if (shared && shared->ScriptMetadata)
+						{
+							const auto metadata = shared->ScriptMetadata(script.ScriptAsset);
+							if (metadata && !metadata->TypeName.empty())
+								className = metadata->TypeName;
+						}
+						selectedMethod = (className.empty() ? "Script" : className)
+							+ "/" + listener.MethodName;
+						break;
+					}
+				}
+			}
+			ImGui::BeginDisabled(!target);
+			if (ImGui::BeginCombo("##EventMethod", selectedMethod.c_str()))
+			{
+				if (target && target.HasComponent<CSharpScripts>())
+				{
+					for (const CSharpScriptEntry& script :
+						target.GetComponent<CSharpScripts>().Scripts)
+					{
+						const auto metadata = shared && shared->ScriptMetadata
+							? shared->ScriptMetadata(script.ScriptAsset)
+							: std::optional<EditorScriptMetadata>{};
+						if (!metadata || metadata->EventMethods.empty())
+							continue;
+						const std::string className = metadata->TypeName.empty()
+							? script.LastKnownClassName : metadata->TypeName;
+						for (const std::string& method : metadata->EventMethods)
+						{
+							const std::string label = (className.empty()
+								? "Script" : className) + "/" + method;
+							const bool selected = listener.TargetAttachmentID
+								== script.AttachmentID && listener.MethodName == method;
+							if (ImGui::Selectable(label.c_str(), selected))
+							{
+								listener.TargetAttachmentID = script.AttachmentID;
+								listener.ScriptAsset = script.ScriptAsset;
+								listener.MethodName = method;
+								changed = true;
+							}
+						}
+					}
+				}
+				ImGui::EndCombo();
+			}
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			if (ImGui::SmallButton("-"))
+				removeIndex = index;
+			ImGui::PopID();
+		}
+		if (removeIndex)
+		{
+			slot = findSlot();
+			if (slot)
+			{
+				slot->Listeners.erase(slot->Listeners.begin()
+					+ static_cast<std::ptrdiff_t>(*removeIndex));
+				if (slot->Listeners.empty())
+				{
+					const auto slotIterator = std::find_if(ownerEntry->Events.begin(),
+						ownerEntry->Events.end(), [&field](const ScriptEvent& candidate)
+						{ return candidate.FieldID == field.FieldID; });
+					ownerEntry->Events.erase(slotIterator);
+				}
+				changed = true;
+			}
+		}
+		if (ImGui::Button("+ Add Listener"))
+		{
+			slot = findSlot();
+			if (!slot)
+			{
+				ScriptEvent created;
+				created.FieldID = field.FieldID;
+				created.Name = field.Name;
+				ownerEntry->Events.push_back(std::move(created));
+			}
+			slot = findSlot();
+			if (slot)
+			{
+				slot->Listeners.emplace_back();
+				changed = true;
+			}
+		}
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+			ImGui::SetTooltip("Adds a persistent listener: pick a target entity,\n"
+				"then a public parameterless void method of one of its scripts.\n"
+				"Gameplay code triggers them through SerializableEvent.Invoke().");
+		return changed;
+	}
+
 	inline bool DrawScriptFieldValue(ScriptField& field,
-		const EditorScriptFieldMetadata* metadata, bool orphan, const HierarchyPanelShared* shared = nullptr)
+		const EditorScriptFieldMetadata* metadata, bool orphan, const HierarchyPanelShared* shared = nullptr,
+		CSharpScriptEntry* ownerEntry = nullptr)
 	{
 		ImGui::PushID(field.FieldID.empty() ? field.Name.c_str() : field.FieldID.c_str());
 		std::string label = field.Name.empty() ? "Unnamed Field" : field.Name;
@@ -402,6 +577,9 @@ namespace HierarchyDetail {
 			case ScriptFieldType::Color:
 				changed = DrawColorField("##Value",
 					glm::value_ptr(std::get<glm::vec4>(field.Value)));
+				break;
+			case ScriptFieldType::Event:
+				changed = DrawScriptEventListeners(field, ownerEntry, shared);
 				break;
 			case ScriptFieldType::Entity:
 			case ScriptFieldType::AssetRef:

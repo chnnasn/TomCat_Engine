@@ -367,6 +367,9 @@ namespace TomCat {
 				case ScriptFieldType::Color: EmitVector(output, std::get<glm::vec4>(field.Value)); break;
 				case ScriptFieldType::Entity:
 				case ScriptFieldType::AssetRef: output << std::get<uint64_t>(field.Value); break;
+				// Event listeners live in CSharpScriptEntry.Events; the scalar
+				// slot is an unused bool placeholder for mirror compatibility.
+				case ScriptFieldType::Event: output << std::get<bool>(field.Value); break;
 			}
 		}
 
@@ -388,6 +391,7 @@ namespace TomCat {
 				case ScriptFieldType::Color: return ReadVector4(node);
 				case ScriptFieldType::Entity:
 				case ScriptFieldType::AssetRef: return node.as<uint64_t>();
+				case ScriptFieldType::Event: return node.as<bool>();
 			}
 			throw std::runtime_error("unknown script field type");
 		}
@@ -1666,10 +1670,39 @@ namespace TomCat {
 						EmitScriptFieldValue(output, field);
 						output << YAML::EndMap;
 					}
+					output << YAML::EndSeq;
+					// Events are emitted only when populated so scenes saved by
+					// older encoders (no Events key) still mirror-match exactly.
+					if (!script.Events.empty())
+					{
+						output << YAML::Key << "Events" << YAML::Value << YAML::BeginSeq;
+						for (const ScriptEvent& event : script.Events)
+						{
+							output << YAML::BeginMap
+								<< YAML::Key << "FieldID" << YAML::Value << event.FieldID
+								<< YAML::Key << "Name" << YAML::Value << event.Name
+								<< YAML::Key << "Listeners" << YAML::Value << YAML::BeginSeq;
+							for (const ScriptEventListener& listener : event.Listeners)
+							{
+								output << YAML::BeginMap
+									<< YAML::Key << "Enabled" << YAML::Value << listener.Enabled
+									<< YAML::Key << "TargetEntity" << YAML::Value
+									<< static_cast<uint64_t>(listener.TargetEntity)
+									<< YAML::Key << "TargetAttachmentID" << YAML::Value
+									<< static_cast<uint64_t>(listener.TargetAttachmentID)
+									<< YAML::Key << "ScriptHandle" << YAML::Value
+									<< static_cast<uint64_t>(listener.ScriptAsset)
+									<< YAML::Key << "MethodName" << YAML::Value << listener.MethodName
+									<< YAML::EndMap;
+							}
+							output << YAML::EndSeq << YAML::EndMap;
+						}
+						output << YAML::EndSeq;
+					}
+					output << YAML::EndMap;
+					}
 					output << YAML::EndSeq << YAML::EndMap;
-				}
-				output << YAML::EndSeq << YAML::EndMap;
-				return output.good();
+					return output.good();
 			}
 			catch (const std::exception& exception)
 			{
@@ -1694,7 +1727,7 @@ namespace TomCat {
 				{
 					if (!ValidateLegacyMap(scriptNode, "CSharpScripts script",
 						{ "AttachmentID", "Enabled", "ScriptHandle", "ClassName",
-							"Fields" }, {}, error))
+							"Fields" }, { "Events" }, error))
 						return false;
 					CSharpScriptEntry script;
 					const uint64_t attachmentId = scriptNode["AttachmentID"].as<uint64_t>();
@@ -1732,7 +1765,60 @@ namespace TomCat {
 							throw std::runtime_error("C# field Value does not match Type");
 						script.Fields.push_back(std::move(field));
 					}
-					decoded.Scripts.push_back(std::move(script));
+						if (scriptNode["Events"])
+						{
+							const YAML::Node events = scriptNode["Events"];
+							if (!events.IsSequence())
+								throw std::runtime_error("C# Events must be a sequence");
+							for (const YAML::Node& eventNode : events)
+							{
+								if (!ValidateLegacyMap(eventNode, "CSharpScripts event",
+									{ "FieldID", "Name", "Listeners" }, {}, error))
+									return false;
+								ScriptEvent event;
+								event.FieldID = eventNode["FieldID"].as<std::string>();
+								event.Name = eventNode["Name"].as<std::string>();
+								const auto ownerField = std::find_if(script.Fields.begin(),
+									script.Fields.end(), [&event](const ScriptField& candidate)
+									{ return candidate.FieldID == event.FieldID; });
+								if (!IsFieldId(event.FieldID) || event.Name.empty()
+									|| ownerField == script.Fields.end()
+									|| ownerField->Type != ScriptFieldType::Event
+									|| ownerField->Name != event.Name
+									|| std::any_of(script.Events.begin(), script.Events.end(),
+										[&event](const ScriptEvent& candidate)
+										{ return candidate.FieldID == event.FieldID; }))
+									throw std::runtime_error(
+										"C# event must reference a unique Event-typed field of the same script");
+								const YAML::Node listeners = eventNode["Listeners"];
+								if (!listeners.IsSequence())
+									throw std::runtime_error("C# event Listeners must be a sequence");
+								for (const YAML::Node& listenerNode : listeners)
+								{
+									if (!ValidateLegacyMap(listenerNode, "CSharpScripts listener",
+										{ "Enabled", "TargetEntity", "TargetAttachmentID",
+											"ScriptHandle", "MethodName" }, {}, error))
+										return false;
+									ScriptEventListener listener;
+									listener.Enabled = listenerNode["Enabled"].as<bool>();
+									listener.TargetEntity =
+										UUID(listenerNode["TargetEntity"].as<uint64_t>());
+									listener.TargetAttachmentID = UUID(
+										listenerNode["TargetAttachmentID"].as<uint64_t>());
+									listener.ScriptAsset = AssetHandle(
+										listenerNode["ScriptHandle"].as<uint64_t>());
+									listener.MethodName =
+										listenerNode["MethodName"].as<std::string>();
+									if (listener.MethodName.empty() || listener.MethodName.size() > 512
+										|| listener.MethodName.find('\0') != std::string::npos)
+										throw std::runtime_error(
+											"C# listener MethodName is invalid");
+									event.Listeners.push_back(std::move(listener));
+								}
+								script.Events.push_back(std::move(event));
+							}
+						}
+						decoded.Scripts.push_back(std::move(script));
 				}
 				entity.AddOrReplaceComponent<CSharpScripts>(std::move(decoded));
 				return true;
@@ -1776,9 +1862,24 @@ namespace TomCat {
 							return false;
 						field.Value = value;
 					}
+					for (ScriptEvent& event : script.Events)
+					{
+						for (ScriptEventListener& listener : event.Listeners)
+						{
+							uint64_t target = static_cast<uint64_t>(listener.TargetEntity);
+							if (target == 0)
+								continue;
+							const std::string eventContext =
+								"C# event listener target of field '"
+								+ event.Name + "'";
+							if (!remap(target, eventContext, error))
+								return false;
+							listener.TargetEntity = UUID(target);
+						}
+					}
 				}
 				return true;
-			};
+		};
 			return descriptor;
 		}
 

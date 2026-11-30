@@ -359,7 +359,30 @@ GetComponent/AddComponent 当前面向引擎注册组件，不支持任意脚本
 - `World.Find(name, tag, within)`、`World.FindAll(...)`、`World.FindWithTag(tag)`、`World.Find<T>(...)`、`World.FindAll<T>(...)`：按名称、Gameplay Tag 与子树查找，泛型版本直接返回组件。都是全场景扫描，请在 `Start` 中缓存。
 - `ScriptTasks.StartDetached(routine)` / `MonoBehaviour.StartDetachedCoroutine(routine)`：从其他脚本的回调启动本脚本的协程；首步在本脚本的下一次任务派发时以本脚本身份执行。
 - `Vector2`/`Vector3`：`/`、标量左乘、逐分量 `*` `/`、取负、`==`/`!=`、`Length`、`Normalized`、`Dot`、`Distance`、`Lerp`。
-- 序列化字段为委托类型时报 `TCG012`，提示改为 `event`、加 `[NonSerialized]` 或改为非 public；`TCG008` 的消息列出了全部支持的字段类型。
+- 委托字段不能序列化：报 `TCG012`。需要"策划在编辑器里连线"的回调，用 `public SerializableEvent OnDie = new();`（详情见下节）；纯代码侧订阅用 `event`，不想序列化就加 `[NonSerialized]` 或改为非 public；`TCG008` 的消息列出了全部支持的字段类型。
+
+### 可序列化事件（SerializableEvent）
+
+TCG012 的正解。声明一个 public 字段：
+
+```csharp
+public class Enemy : MonoBehaviour
+{
+    public TomCat.SerializableEvent OnDie = new();
+
+    void Die()
+    {
+        OnDie.Invoke();   // 未连线时是 no-op，Play 外调用也安全
+    }
+}
+```
+
+- Inspector 里该字段显示监听器列表：目标实体 + 目标脚本附件 + 目标脚本上任意
+  `public void` 无参方法 + Enabled 开关，与 `UIButton.OnClick` 同构。
+- 监听器随场景/prefab 持久化（prefab 内目标按 LocalID 重映射）；Play 开始时按
+  存档绑定，目标丢失或方法缺失的监听器跳过并告警，不抛异常。
+- `ListenerCount` 返回编辑器配置的监听器数；运行时代码侧订阅请用普通 C# `event`，
+  两边互不相干。带参数的方法 v1 不支持，请把参数存到目标脚本字段里再触发。
 
 ### 校验关卡中的脚本接线
 

@@ -313,6 +313,9 @@ public sealed class ScriptDomain : IDisposable
 			ScriptFieldType.Entity => value is Entity entity ? entity.Id : value is GameObject gameObject ? gameObject.Entity.Id : 0UL,
 			ScriptFieldType.AssetRef when value is not null =>
 				value.GetType().GetProperty("Handle")?.GetValue(value) as ulong? ?? 0UL,
+			// SerializableEvent fields carry listeners separately; the scalar
+			// default stays an integer placeholder like the native field slot.
+			ScriptFieldType.Event => 0,
 			_ => throw new InvalidDataException(
 				$"Could not read the default value of '{descriptor.Field.DeclaringType?.FullName}." +
 				$"{descriptor.Field.Name}'.")

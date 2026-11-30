@@ -158,7 +158,7 @@ with its legacy Scene 11 field`）：
 | TomCat.TilemapCollider2D | 合并 Solid cell → 静态刚体 | 只支持 Rectangle 网格 |
 | TomCat.PostProcess2D | PaletteSwapEnabled、Old/New 四色、MatchThreshold、MaskSprite/Color/Enabled/Progress | 见 §7 |
 | TomCat.AudioSource | Clip、Loop、PlayOnStart、Volume、Bus | |
-| TomCat.CSharpScripts | Scripts[]: AttachmentID/ScriptHandle/ClassName/Fields | 见 §6 |
+| TomCat.CSharpScripts | Scripts[]: AttachmentID/ScriptHandle/ClassName/Fields/Events（可选） | 见 §6 |
 
 实体名在本层级内做**兄弟去重**（`Sprite`、`Sprite (1)`…），脚本按名找子
 实体每帧都成立。
@@ -247,7 +247,8 @@ CS8632（`#nullable disable` 文件里写 `?` 注解的提示，不影响编译�
 - 无 abstract 基类挂场景；**生命周期方法沿具体基类链收集**（具体基类 OK）；
 - 可序列化字段：`bool/int/long/float/double/string/Vector2/3/4/Color/Enum/Entity/AssetRef`
   —— `Vector2[]`、`Action<>` 委托**不能**做字段（改成 property）
-  列入 `Fields: []`；
+  列入 `Fields: []`；`public TomCat.SerializableEvent` 字段类型为 `Event`，
+  监听器存在脚本的 `Events: []`（见 §6.4）；
 - 场景里的 `ScriptHandle` = 脚本 .cs 资产句柄；请用空 `Fields` + 代码常量，
   避免计算 FieldID（`lowerhex(SHA256(handle:Type:field))`）。
 
@@ -292,9 +293,11 @@ Application.Quit(0);
 - A 脚本想让 B 实体的协程开跑：调用 `b.StartDetachedCoroutine(b.Routine())`
   （即 `ScriptTasks.StartDetached`）。第一步在 B 的下一次任务派发时以 B 的身份
   执行，随 B 一起停止，不再需要 pending 标志/队列。
-- 委托字段（`public Action OnDie;`）不能序列化，会报 **TCG012**。按提示改成
-  `public event Action OnDie;`、加 `[NonSerialized]` 或改成非 public；要在编辑器
-  里连线，就暴露一个 `public void` 方法。
+- 委托字段（`public Action OnDie;`）不能序列化，会报 **TCG012**。要在编辑器里
+  连线（策划选目标实体 + `public void` 无参方法，同 `UIButton.OnClick`），声明
+  `public TomCat.SerializableEvent OnDie = new();`，代码里 `OnDie.Invoke()` 触发，
+  未连线时是 no-op；纯代码侧订阅改 `public event Action OnDie;`，不想序列化就加
+  `[NonSerialized]` 或改成非 public。详见 Managed/README 的 SerializableEvent 节。
 - 一次性音效 = 预建 N 个带 AudioSource 的实体做池，设 `Clip` 后 `Play()`。
 
 ### 6.5 Sprite 尺寸语义（重要，与引擎规则强相关）

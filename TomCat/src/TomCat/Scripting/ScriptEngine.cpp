@@ -403,7 +403,41 @@ namespace TomCat::Scripting {
 					output += ",\"type\":";
 					AppendJsonString(output, ScriptFieldTypeToString(field.Type));
 					output += ",\"value\":";
-					AppendFieldValue(output, field.Value);
+					if (field.Type == ScriptFieldType::Event)
+					{
+						// Event fields serialize their persistent listener list;
+						// the managed runtime binds it into SerializableEvent.
+						const auto event = std::find_if(script.Events.begin(),
+							script.Events.end(), [&field](const ScriptEvent& candidate)
+							{ return candidate.FieldID == field.FieldID; });
+						output.push_back('[');
+						bool firstListener = true;
+						if (event != script.Events.end())
+						{
+							for (const ScriptEventListener& listener : event->Listeners)
+							{
+								if (!firstListener) output.push_back(',');
+								firstListener = false;
+								output += "{\"enabled\":";
+								output += listener.Enabled ? "true" : "false";
+								output += ",\"target\":";
+								AppendNumber(output,
+									static_cast<uint64_t>(listener.TargetEntity));
+								output += ",\"attachment\":";
+								AppendNumber(output,
+									static_cast<uint64_t>(listener.TargetAttachmentID));
+								output += ",\"scriptAsset\":";
+								AppendNumber(output,
+									static_cast<uint64_t>(listener.ScriptAsset));
+								output += ",\"method\":";
+								AppendJsonString(output, listener.MethodName);
+								output.push_back('}');
+							}
+						}
+						output.push_back(']');
+					}
+					else
+						AppendFieldValue(output, field.Value);
 					output.push_back('}');
 				}
 				output += "]}";

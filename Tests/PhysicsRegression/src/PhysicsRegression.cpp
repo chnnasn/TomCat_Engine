@@ -2656,6 +2656,124 @@ namespace {
 		}
 	}
 
+	void TestSerializableEventFields()
+	{
+		TemporaryCookedProject environment;
+		std::filesystem::create_directories(environment.Root);
+		auto source = TomCat::CreateRef<TomCat::Scene>();
+		source->SetSceneName("SerializableEvent fields");
+		TomCat::Entity owner = source->CreateEntity("Event owner");
+		TomCat::Entity target = source->CreateEntity("Event target");
+		Require(source->SetParent(target, owner),
+			"could not parent the event fixture subtree");
+		auto& scripts = owner.AddComponent<TomCat::CSharpScripts>();
+		TomCat::CSharpScriptEntry entry;
+		entry.ScriptAsset = TomCat::AssetHandle(101);
+		entry.LastKnownClassName = "Game.EventProbe";
+		entry.Fields.emplace_back("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "OnDie",
+			TomCat::ScriptFieldType::Event, false);
+		TomCat::ScriptEvent event;
+		event.FieldID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+		event.Name = "OnDie";
+		TomCat::ScriptEventListener listener;
+		listener.TargetEntity = target.GetUUID();
+		listener.TargetAttachmentID = TomCat::UUID(1234);
+		listener.ScriptAsset = TomCat::AssetHandle(101);
+		listener.MethodName = "Respawn";
+		event.Listeners.push_back(listener);
+		entry.Events.push_back(event);
+		scripts.Scripts.push_back(std::move(entry));
+
+		const std::string fields =
+			TomCat::Scripting::ScriptEngine::Get().SerializeFields(*source);
+		Require(fields.find("\"fieldId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"")
+				!= std::string::npos
+			&& fields.find("\"type\":\"Event\"") != std::string::npos
+			&& fields.find("\"enabled\":true") != std::string::npos
+			&& fields.find("\"attachment\":1234") != std::string::npos
+			&& fields.find("\"scriptAsset\":101") != std::string::npos
+			&& fields.find("\"method\":\"Respawn\"") != std::string::npos,
+			"SerializeFields did not emit the persistent event listeners");
+
+		std::string document, error;
+		const bool serialized =
+			TomCat::SceneSerializer(source).SerializeDocument(document, error);
+		if (!serialized)
+			std::cerr << "SerializableEvent serialize error: " << error
+				<< std::endl;
+		Require(serialized,
+			"SerializableEvent scene did not serialize");
+		auto decoded = TomCat::CreateRef<TomCat::Scene>();
+		const std::vector<uint8_t> bytes(document.begin(), document.end());
+		Require(TomCat::SceneSerializer(decoded).DeserializeDocument(bytes,
+			"SerializableEventRegression.tomcat", false),
+			"SerializableEvent scene did not deserialize");
+		TomCat::Entity decodedOwner = decoded->FindEntityByUUID(owner.GetUUID());
+		TomCat::Entity decodedTarget = decoded->FindEntityByUUID(target.GetUUID());
+		Require(decodedOwner && decodedTarget
+			&& decodedOwner.HasComponent<TomCat::CSharpScripts>(),
+			"roundtripped scene lost its script entities");
+		const auto& decodedScripts =
+			decodedOwner.GetComponent<TomCat::CSharpScripts>().Scripts;
+		Require(decodedScripts.size() == 1 && decodedScripts[0].Fields.size() == 1
+			&& decodedScripts[0].Fields[0].Type == TomCat::ScriptFieldType::Event
+			&& decodedScripts[0].Events.size() == 1
+			&& decodedScripts[0].Events[0].FieldID == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+			&& decodedScripts[0].Events[0].Listeners.size() == 1
+			&& decodedScripts[0].Events[0].Listeners[0].TargetEntity
+				== decodedTarget.GetUUID()
+			&& decodedScripts[0].Events[0].Listeners[0].TargetAttachmentID
+				== TomCat::UUID(1234)
+			&& decodedScripts[0].Events[0].Listeners[0].MethodName == "Respawn",
+			"SerializableEvent listeners did not survive the Scene roundtrip");
+
+		TomCat::PrefabArchive archive;
+		Require(TomCat::PrefabArchiveCodec::CaptureSubtree(source, owner, archive,
+				error), "could not capture the SerializableEvent prefab subtree");
+		std::string prefabDocument;
+		Require(TomCat::PrefabArchiveCodec::Encode(archive, prefabDocument, error),
+			"could not encode the SerializableEvent prefab");
+		Require(prefabDocument.find(std::to_string(
+			static_cast<uint64_t>(target.GetUUID()))) == std::string::npos,
+			"prefab document leaked the listener target scene UUID");
+		TomCat::PrefabArchive decodedArchive;
+		Require(TomCat::PrefabArchiveCodec::Decode(
+			std::vector<uint8_t>(prefabDocument.begin(), prefabDocument.end()),
+			"EventProbe.tcprefab", decodedArchive, error),
+			"could not decode the SerializableEvent prefab");
+		TomCat::Entity templateOwner =
+			decodedArchive.TemplateScene->FindEntityByUUID(TomCat::UUID(1));
+		TomCat::Entity templateTarget =
+			decodedArchive.TemplateScene->FindEntityByUUID(TomCat::UUID(2));
+		Require(templateOwner && templateTarget
+			&& templateOwner.HasComponent<TomCat::CSharpScripts>(),
+			"decoded prefab lost its event entities");
+		const auto& templateScripts =
+			templateOwner.GetComponent<TomCat::CSharpScripts>().Scripts;
+		Require(templateScripts.size() == 1 && templateScripts[0].Events.size() == 1
+			&& templateScripts[0].Events[0].Listeners.size() == 1
+			&& templateScripts[0].Events[0].Listeners[0].TargetEntity
+				== templateTarget.GetUUID()
+			&& templateScripts[0].Events[0].Listeners[0].MethodName == "Respawn",
+			"prefab did not remap the SerializableEvent listener target");
+
+		YAML::Node mismatch = YAML::Load(prefabDocument);
+		mismatch["Entities"][0]["CSharpScripts"]["Scripts"][0]
+			["Fields"][0]["Type"] = "Bool";
+		for (auto component : mismatch["Entities"][0]["Components"])
+			if (component["StableName"].as<std::string>() == "TomCat.CSharpScripts")
+				component["Properties"]["Scripts"][0]["Fields"][0]["Type"] = "Bool";
+		YAML::Emitter mismatchOutput;
+		mismatchOutput << mismatch;
+		TomCat::PrefabArchive rejected;
+		const std::string mismatchDocument(mismatchOutput.c_str());
+		Require(!TomCat::PrefabArchiveCodec::Decode(
+			std::vector<uint8_t>(mismatchDocument.begin(), mismatchDocument.end()),
+			"EventProbeMismatch.tcprefab", rejected, error)
+			&& rejected.RootLocalID == 0,
+			"SerializableEvent accepted a listener bound to a non-Event field");
+	}
+
 	void TestSchemaV11PersistenceAndCopies()
 	{
 		TemporaryCookedProject environment;
@@ -8063,6 +8181,8 @@ int main(int argc, char** argv)
 	run("DistanceJoint2D runtime creation and rebuild", TestDistanceJoint);
 	run("schema v11 scripts/metadata save/load/copy/duplicate and v9/v10 migration",
 		TestSchemaV11PersistenceAndCopies);
+	run("SerializableEvent fields, listeners, and prefab remap",
+		TestSerializableEventFields);
 	run("component registry Health vertical slice and opaque roundtrip",
 		ComponentRegistryRegression::Run);
 	run("SceneCommandBuffer create/destroy/reparent transaction",

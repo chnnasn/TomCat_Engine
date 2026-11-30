@@ -1837,7 +1837,7 @@ namespace TomCat {
 						if (matchedIndex != entry.Fields.size())
 						{
 							if (DrawScriptFieldValue(entry.Fields[matchedIndex],
-								&fieldMetadata, false, &m_Shared))
+								&fieldMetadata, false, &m_Shared, &entry))
 								m_Shared.MarkModified();
 						}
 						else
@@ -1845,7 +1845,7 @@ namespace TomCat {
 							ScriptField pending(fieldMetadata.FieldID, fieldMetadata.Name,
 								fieldMetadata.Type,
 								ScriptMetadataDefaultValue(fieldMetadata));
-							if (DrawScriptFieldValue(pending, &fieldMetadata, false, &m_Shared))
+							if (DrawScriptFieldValue(pending, &fieldMetadata, false, &m_Shared, &entry))
 							{
 								entry.Fields.push_back(std::move(pending));
 								consumed.push_back(true);

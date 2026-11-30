@@ -478,6 +478,10 @@ namespace TomCat {
 						if (!value.IsScalar()) return fail("must be an unsigned 64-bit integer");
 						(void)value.as<uint64_t>();
 						return true;
+					case ScriptFieldType::Event:
+						if (!value.IsScalar()) return fail("must be an integer placeholder");
+						(void)value.as<int64_t>();
+						return true;
 				}
 			}
 			catch (const std::exception&)

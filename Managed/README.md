@@ -378,4 +378,30 @@ disable does not. See [script task semantics](SCRIPT_TASKS.zh-CN.md).
 - `World.Find(name, tag, within)`, `World.FindAll(...)`, `World.FindWithTag(tag)`, `World.Find<T>(...)`, `World.FindAll<T>(...)`: find by name, gameplay tag and subtree; the generic forms return the component. They scan the scene, so cache results in `Start`.
 - `ScriptTasks.StartDetached(routine)` / `MonoBehaviour.StartDetachedCoroutine(routine)`: start a coroutine owned by this script from another script's callback. The first step runs at this script's next task dispatch, as this script.
 - `Vector2`/`Vector3`: `/`, scalar-left `*`, component-wise `*` and `/`, unary `-`, `==`/`!=`, `Length`, `Normalized`, `Dot`, `Distance`, `Lerp`.
-- A serialized field of delegate type reports `TCG012` and suggests `event`, `[NonSerialized]` or a non-public field; `TCG008` now lists every supported field type.
+- A serialized field of delegate type reports `TCG012`. For callbacks a designer wires in the editor, declare `public SerializableEvent OnDie = new();` (see the next section); for code-side subscriptions use `event`, and add `[NonSerialized]` or make the field non-public when you do not want it saved; `TCG008` now lists every supported field type.
+
+### Serializable events (SerializableEvent)
+
+The intended fix for TCG012. Declare a public field:
+
+```csharp
+public class Enemy : MonoBehaviour
+{
+    public TomCat.SerializableEvent OnDie = new();
+
+    void Die()
+    {
+        OnDie.Invoke();   // no-op when unwired; safe outside Play
+    }
+}
+```
+
+- The Inspector shows the field as a listener list: target entity + target script
+  attachment + any parameterless `public void` method of the target script + an
+  Enabled toggle, mirroring `UIButton.OnClick`.
+- Listeners persist with the scene/prefab (prefab targets remap by LocalID); they
+  bind from the saved payload at Play start, and a listener whose target or method
+  is missing is skipped with a warning instead of throwing.
+- `ListenerCount` reports the authored listener count. Use a plain C# `event` for
+  runtime code-side subscriptions; the two do not interact. Parameterized methods
+  are not supported in v1 — store the data on the target script and trigger it.

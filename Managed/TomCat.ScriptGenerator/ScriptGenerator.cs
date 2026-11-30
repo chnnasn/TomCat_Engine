@@ -339,6 +339,7 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
             "TomCat.Entity" or "TomCat.GameObject" => "Entity",
 			"TomCat.SceneAsset" => "AssetRef",
 			"TomCat.PrefabAsset" => "AssetRef",
+			"TomCat.SerializableEvent" => "Event",
             _ => string.Empty
         };
 		if (!string.IsNullOrEmpty(token))

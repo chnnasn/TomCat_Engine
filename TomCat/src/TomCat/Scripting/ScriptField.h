@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TomCat/Asset/Asset.h"
+#include "TomCat/Core/UUID.h"
 
 #include <cstdint>
 #include <string>
@@ -27,7 +28,8 @@ namespace TomCat {
 		Color,
 		Enum,
 		Entity,
-		AssetRef
+		AssetRef,
+		Event
 	};
 
 	inline const char* ScriptFieldTypeToString(ScriptFieldType type)
@@ -47,6 +49,7 @@ namespace TomCat {
 			case ScriptFieldType::Enum: return "Enum";
 			case ScriptFieldType::Entity: return "Entity";
 			case ScriptFieldType::AssetRef: return "AssetRef";
+			case ScriptFieldType::Event: return "Event";
 		}
 		return "Unknown";
 	}
@@ -67,6 +70,7 @@ namespace TomCat {
 		else if (value == "Enum") result = ScriptFieldType::Enum;
 		else if (value == "Entity") result = ScriptFieldType::Entity;
 		else if (value == "AssetRef") result = ScriptFieldType::AssetRef;
+		else if (value == "Event") result = ScriptFieldType::Event;
 		else return false;
 		return true;
 	}
@@ -102,6 +106,9 @@ namespace TomCat {
 			case ScriptFieldType::Color: return glm::vec4{ 0.0f };
 			case ScriptFieldType::Entity:
 			case ScriptFieldType::AssetRef: return uint64_t{ 0 };
+			// Event fields carry listeners in CSharpScriptEntry.Events;
+			// the scalar slot stays an unused placeholder.
+			case ScriptFieldType::Event: return false;
 		}
 		return false;
 	}
@@ -124,6 +131,7 @@ namespace TomCat {
 			case ScriptFieldType::Color: return std::holds_alternative<glm::vec4>(value);
 			case ScriptFieldType::Entity:
 			case ScriptFieldType::AssetRef: return std::holds_alternative<uint64_t>(value);
+			case ScriptFieldType::Event: return std::holds_alternative<bool>(value);
 		}
 		return false;
 	}
@@ -153,5 +161,26 @@ namespace TomCat {
 	// Ordered storage preserves manifest/Inspector order and keeps orphaned
 	// fields in place when current managed metadata no longer contains them.
 	using ScriptFieldMap = std::vector<ScriptField>;
+
+	// Persistent, authoring-time listener for a script event field. The
+	// attachment identity is the exact C# component instance; ScriptAsset is
+	// retained so a stale listener can never call another script.
+	struct ScriptEventListener
+	{
+		bool Enabled = true;
+		UUID TargetEntity{ 0 };
+		UUID TargetAttachmentID{ 0 };
+		AssetHandle ScriptAsset{ 0 };
+		std::string MethodName;
+	};
+
+	// Authoring payload of one SerializableEvent script field. FieldID ties
+	// the listener list to its Event-typed ScriptField in the same entry.
+	struct ScriptEvent
+	{
+		std::string FieldID;
+		std::string Name;
+		std::vector<ScriptEventListener> Listeners;
+	};
 
 }

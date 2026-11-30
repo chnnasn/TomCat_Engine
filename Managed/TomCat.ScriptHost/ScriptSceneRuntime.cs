@@ -282,7 +282,8 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         FlushDeferredChanges();
     }
 
-	public void InvokeMethod(ulong attachmentId, string methodName)
+	public void InvokeMethod(ulong attachmentId, string methodName,
+		ulong expectedScriptAsset = 0)
 	{
 		ObjectDisposedException.ThrowIf(_destroyed, this);
 		if (!_createInvoked)
@@ -295,6 +296,13 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 			out ScriptInstance? instance))
 			throw new KeyNotFoundException(
 				$"Attachment {attachmentId} does not exist.");
+		// A persisted listener names the script it was authored against; a
+		// same-named method on a different script must never satisfy it.
+		if (expectedScriptAsset != 0
+			&& instance.Descriptor.Manifest.AssetHandle != expectedScriptAsset)
+			throw new InvalidOperationException(
+				$"Attachment {attachmentId} no longer runs script asset "
+				+ $"{expectedScriptAsset}.");
 		if (!CanInvokeEvent(instance))
 			throw new InvalidOperationException(
 				$"Attachment {attachmentId} is not callable.");
@@ -644,9 +652,73 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
             return; // Native data remains authoritative as an Inspector orphan.
 
         JsonElement value = fieldElement.GetProperty("value");
-        object? converted = ConvertFieldValue(descriptor, value);
+        object? converted = descriptor.Manifest.Type == ScriptFieldType.Event
+            ? BindEventField(instance, descriptor, value)
+            : ConvertFieldValue(descriptor, value);
         descriptor.Field.SetValue(instance.Behaviour, converted);
     }
+
+    private SerializableEvent BindEventField(ScriptInstance instance,
+        FieldDescriptor descriptor, JsonElement value)
+    {
+        List<PersistentListener> listeners = [];
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in value.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("Event listener payload must be an object.");
+                bool enabled = !item.TryGetProperty("enabled", out JsonElement enabledNode)
+                    || enabledNode.ValueKind != JsonValueKind.True
+                    || enabledNode.GetBoolean();
+                listeners.Add(new PersistentListener(
+                    enabled,
+                    item.TryGetProperty("attachment", out JsonElement attachmentNode)
+                        && attachmentNode.ValueKind == JsonValueKind.Number
+                        ? attachmentNode.GetUInt64() : 0,
+                    item.TryGetProperty("scriptAsset", out JsonElement assetNode)
+                        && assetNode.ValueKind == JsonValueKind.Number
+                        ? assetNode.GetUInt64() : 0,
+                    item.TryGetProperty("method", out JsonElement methodNode)
+                        ? methodNode.GetString() ?? string.Empty : string.Empty));
+            }
+        }
+        SerializableEvent? @event =
+            descriptor.Field.GetValue(instance.Behaviour) as SerializableEvent;
+        if (@event is null)
+        {
+            @event = new SerializableEvent();
+            descriptor.Field.SetValue(instance.Behaviour, @event);
+        }
+        List<PersistentListener> captured = listeners;
+        @event.Bind(() =>
+        {
+            for (int index = 0; index < captured.Count; ++index)
+            {
+                PersistentListener listener = captured[index];
+                if (!listener.Enabled)
+                    continue;
+                try
+                {
+                    InvokeMethod(listener.Attachment, listener.Method,
+                        listener.ScriptAsset);
+                }
+                catch (Exception exception)
+                {
+                    // Mirrors UIButton.OnClick: a stale or broken listener is
+                    // reported and skipped instead of stopping the scene.
+                    NativeBridge.ReportManagedException(
+                        $"SerializableEvent listener '{listener.Method}' on attachment "
+                        + $"{listener.Attachment} failed and was skipped: "
+                        + $"{exception.GetType().FullName}: {exception.Message}", exception);
+                }
+            }
+        }, captured.Count);
+        return @event;
+    }
+
+    private sealed record PersistentListener(
+        bool Enabled, ulong Attachment, ulong ScriptAsset, string Method);
 
     private object? ConvertFieldValue(FieldDescriptor descriptor, JsonElement value)
     {

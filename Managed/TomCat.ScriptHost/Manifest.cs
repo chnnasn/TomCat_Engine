@@ -38,7 +38,8 @@ public enum ScriptFieldType
     Color,
     Enum,
     Entity,
-    AssetRef
+    AssetRef,
+    Event
 }
 
 public sealed partial class ScriptManifest

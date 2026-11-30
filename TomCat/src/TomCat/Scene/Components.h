@@ -580,6 +580,9 @@ namespace TomCat {
 		AssetHandle ScriptAsset{ 0 };
 		std::string LastKnownClassName;
 		ScriptFieldMap Fields;
+		// SerializableEvent fields carry their listener lists here;
+		// FieldID must match an Event-typed entry in Fields.
+		std::vector<ScriptEvent> Events;
 	};
 
 	struct CSharpScripts
