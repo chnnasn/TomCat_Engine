@@ -852,7 +852,7 @@ namespace TomCat {
 			TC_PROFILE_SCOPE("Scene 3D Meshes");
             auto visible = [&](entt::entity raw) {
                 Entity e(raw, &scene);
-                return editor ? scene.IsVisibleInEditorHierarchy(e) : scene.IsActiveInHierarchy(e);
+                return editor ? scene.IsVisibleInEditorScene(e) : scene.IsActiveInHierarchy(e);
             };
             std::vector<std::pair<uint64_t, Renderer3D::Light>> orderedLights;
             auto lights = registry.view<ID, Transform, Light3D>();
@@ -893,7 +893,7 @@ namespace TomCat {
 			{
 				Entity entity(raw, &scene);
 				auto& mesh = view.get<MeshComponent>(raw);
-				if (!mesh.Enabled || !(editor ? scene.IsVisibleInEditorHierarchy(entity)
+				if (!mesh.Enabled || !(editor ? scene.IsVisibleInEditorScene(entity)
 					: scene.IsActiveInHierarchy(entity))) continue;
 				auto& assets = AssetManager::Get();
 				if (mesh.ResolvedHandle != mesh.MeshHandle || mesh.ResolvedPrimitive != mesh.PrimitiveType
@@ -949,7 +949,7 @@ namespace TomCat {
 			{
 				Entity entity(value, &scene);
 				return visibility == RuntimeUIVisibilityMode::Editor
-					? scene.IsVisibleInEditorHierarchy(entity)
+					? scene.IsVisibleInEditorScene(entity)
 					: scene.IsActiveInHierarchy(entity);
 			};
 			glm::vec3 ambientLight(1.0f);
@@ -1366,7 +1366,7 @@ namespace TomCat {
 			{
 				auto& system = registry.get<ParticleSystem2D>(entity);
 				if (!system.RuntimeInitialized
-					|| !scene.IsVisibleInEditorHierarchy(Entity(entity, &scene)))
+					|| !scene.IsVisibleInEditorScene(Entity(entity, &scene)))
 					continue;
 				ParticleSystem2DRuntime::Update(system, previewDelta);
 			}
@@ -2381,6 +2381,15 @@ namespace TomCat {
 			cursor = parentIt->second;
 		}
 		return false;
+	}
+
+	bool Scene::IsVisibleInEditorScene(Entity entity) const
+	{
+		if (!entity || entity.m_Scene != this
+			|| !m_Registry.valid(entity.m_EntityHandle)
+			|| !entity.HasComponent<ID>())
+			return false;
+		return IsActiveInHierarchy(entity) && IsVisibleInEditorHierarchy(entity);
 	}
 
 	bool Scene::SetEditorHidden(Entity entity, bool hidden)

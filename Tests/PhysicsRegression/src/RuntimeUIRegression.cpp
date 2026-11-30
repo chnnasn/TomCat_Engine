@@ -745,6 +745,33 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
 
 	void TestLayoutClippingAspectAndInput()
 	{
+		// Activation is the master switch of the Scene view; the hierarchy
+		// eye only hides still-active entities from editing. Every state of
+		// the two flags must resolve through IsVisibleInEditorScene.
+		{
+			TomCat::Scene scene;
+			TomCat::Entity parent = scene.CreateEntity("Gate parent");
+			TomCat::Entity child = scene.CreateEntity("Gate child");
+			RequireUI(scene.SetParent(child, parent), "gate fixture parent failed");
+			RequireUI(scene.IsVisibleInEditorScene(parent) && scene.IsVisibleInEditorScene(child),
+				"an active, unhidden entity must be visible in the Scene view");
+			RequireUI(scene.SetEditorHidden(parent, true),
+				"could not editor-hide the gate parent");
+			RequireUI(!scene.IsVisibleInEditorScene(parent) && !scene.IsVisibleInEditorScene(child),
+				"the eye must hide an active entity and its children from the Scene view");
+			RequireUI(scene.SetEditorHidden(parent, false),
+				"could not restore the gate parent");
+			parent.GetComponent<TomCat::Tag>().ActiveSelf = false;
+			RequireUI(!scene.IsVisibleInEditorScene(parent) && !scene.IsVisibleInEditorScene(child),
+				"an unchecked entity must be gone from the Scene view regardless of the eye");
+			parent.GetComponent<TomCat::Tag>().ActiveSelf = true;
+			RequireUI(scene.IsVisibleInEditorScene(parent),
+				"re-checking the entity must bring it back to the Scene view");
+			RequireUI(scene.SetEditorHidden(parent, true), "could not re-hide for the final gate state");
+			parent.GetComponent<TomCat::Tag>().ActiveSelf = false;
+			RequireUI(!scene.IsVisibleInEditorScene(parent),
+				"unchecking must dominate an open-or-closed eye");
+		}
 		UIFixture fixture = BuildUIFixture();
 		fixture.Canvas.GetComponent<TomCat::Tag>().ActiveSelf = false;
 		const TomCat::RuntimeUILayoutSnapshot inactiveGameplay =
@@ -753,9 +780,8 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
 			TomCat::RuntimeUISystem::BuildLayout(*fixture.Scene, 1920, 1080, 96.0f,
 				TomCat::RuntimeUIVisibilityMode::Editor);
 		RequireUI(inactiveGameplay.RenderOrder.empty()
-			&& inactiveEditor.Rectangles.contains(fixture.Canvas.GetUUID())
-			&& inactiveEditor.Rectangles.contains(fixture.First.GetUUID()),
-			"inactive gameplay UI was not kept editable only in the Scene view");
+			&& inactiveEditor.RenderOrder.empty(),
+			"an unchecked entity must leave the Scene view as well");
 		fixture.Canvas.GetComponent<TomCat::Tag>().ActiveSelf = true;
 		RequireUI(fixture.Scene->SetEditorHidden(fixture.Canvas, true),
 			"could not hide the Runtime UI fixture in the Scene view");

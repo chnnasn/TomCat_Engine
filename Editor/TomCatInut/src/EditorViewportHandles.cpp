@@ -97,7 +97,7 @@ namespace TomCat {
 			{
 				if (!entity || !entity.HasComponent<ID>()
 					|| (!isRoot
-						&& !m_Context.Scene->IsVisibleInEditorHierarchy(entity)))
+						&& !m_Context.Scene->IsVisibleInEditorScene(entity)))
 					return;
 				const UUID id = entity.GetUUID();
 				if (!visitedUI.emplace(static_cast<uint64_t>(id)).second)
@@ -139,7 +139,7 @@ namespace TomCat {
 		std::function<void(Entity, bool)> collect = [&](Entity entity, bool isRoot)
 		{
 			if (!entity || !entity.HasComponent<ID>()
-				|| (!isRoot && !m_Context.Scene->IsVisibleInEditorHierarchy(entity)))
+				|| (!isRoot && !m_Context.Scene->IsVisibleInEditorScene(entity)))
 				return;
 			const UUID id = entity.GetUUID();
 			const uint64_t rawID = static_cast<uint64_t>(id);
@@ -294,7 +294,7 @@ namespace TomCat {
 
 		const Entity selectedEntity = m_Context.Hierarchy.GetSelectedEntity();
 		if (!selectedEntity || !selectedEntity.HasComponent<ID>()
-			|| !m_Context.Scene->IsVisibleInEditorHierarchy(selectedEntity)
+			|| !m_Context.Scene->IsVisibleInEditorScene(selectedEntity)
 			|| (!selectedEntity.HasComponent<BoxCollider2D>()
 				&& !selectedEntity.HasComponent<CircleCollider2D>()))
 		{
@@ -382,7 +382,7 @@ namespace TomCat {
 		for (Entity entity : cameraEntities)
 		{
 			const bool isSelected = selectedCamera && selectedCamera == entity;
-			if (!m_Context.Scene->IsVisibleInEditorHierarchy(entity))
+			if (!m_Context.Scene->IsVisibleInEditorScene(entity))
 				continue;
 			const SceneCamera& camera = entity.GetComponent<C_Camera>()._Camera;
 			CameraOverlayGeometry geometry;
@@ -564,7 +564,7 @@ namespace TomCat {
 				static_cast<entt::entity>(canvas));
 			const bool isSelected = selectedCanvas && selectedCanvas == canvas;
 			if (!canvas.GetComponent<Canvas>().Enabled
-				|| !m_Context.Scene->IsVisibleInEditorHierarchy(canvas))
+				|| !m_Context.Scene->IsVisibleInEditorScene(canvas))
 				continue;
 			const auto rectangleIt = layout.Rectangles.find(canvas.GetUUID());
 			const auto transformIt = layout.Transforms.find(canvas.GetUUID());
@@ -685,7 +685,7 @@ namespace TomCat {
 	{
 		Entity selected = m_Context.Hierarchy.GetSelectedEntity();
 		if (!m_Context.Scene || !selected
-			|| !m_Context.Scene->IsVisibleInEditorHierarchy(selected))
+			|| !m_Context.Scene->IsVisibleInEditorScene(selected))
 		{
 			ResetRectTransformEditState();
 			return false;
@@ -999,7 +999,7 @@ namespace TomCat {
 			!m_Context.Scene ||
 			!selectedEntity || !selectedEntity.HasComponent<Transform>() ||
 			!selectedEntity.HasComponent<ID>() ||
-			!m_Context.Scene->IsVisibleInEditorHierarchy(selectedEntity))
+			!m_Context.Scene->IsVisibleInEditorScene(selectedEntity))
 		{
 			ResetColliderEditState();
 			return;

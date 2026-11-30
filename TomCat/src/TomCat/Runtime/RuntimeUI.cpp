@@ -53,8 +53,11 @@ namespace TomCat {
 		bool IsVisible(Scene& scene, Entity entity,
 			RuntimeUIVisibilityMode visibility)
 		{
+			// Editor mode also honors activation: an unchecked entity is gone
+			// from the Scene view, and the hierarchy eye can then only hide
+			// still-active entities from editing.
 			return visibility == RuntimeUIVisibilityMode::Editor
-				? scene.IsVisibleInEditorHierarchy(entity)
+				? scene.IsVisibleInEditorScene(entity)
 				: scene.IsActiveInHierarchy(entity);
 		}
 

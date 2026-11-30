@@ -593,8 +593,7 @@ namespace TomCat {
 				Entity root = m_Shared.Context->FindEntityByUUID(rootID);
 				if (root && root.HasComponent<Canvas>()
 					&& root.GetComponent<Canvas>().Enabled
-					&& m_Shared.Context->IsActiveInHierarchy(root)
-					&& m_Shared.Context->IsVisibleInEditorHierarchy(root))
+					&& m_Shared.Context->IsVisibleInEditorScene(root))
 					return root;
 			}
 			return Entity{};

@@ -155,6 +155,13 @@ namespace TomCat {
 		bool IsActiveInHierarchy(Entity entity) const;
 		bool IsEditorHidden(Entity entity) const;
 		bool IsVisibleInEditorHierarchy(Entity entity) const;
+		// Scene view gate: an entity participates in the editor viewport only
+		// when it is active in its hierarchy AND not editor-hidden. The
+		// Inspector activation checkbox is the master switch, so an unchecked
+		// entity disappears from the Scene view; the hierarchy eye then only
+		// decides whether an active entity stays visible while editing
+		// without affecting its runtime behaviour.
+		bool IsVisibleInEditorScene(Entity entity) const;
 		bool SetEditorHidden(Entity entity, bool hidden);
 		bool HasAuthoredPrimaryCamera() const;
 		bool HasActiveCanvas();

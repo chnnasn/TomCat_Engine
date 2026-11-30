@@ -2522,7 +2522,7 @@ namespace TomCat {
 
 		bool submittedWorldGizmo = false;
 		if (sceneVisible && selectedEntity && m_ActiveScene
-			&& m_ActiveScene->IsVisibleInEditorHierarchy(selectedEntity)
+			&& m_ActiveScene->IsVisibleInEditorScene(selectedEntity)
 			&& m_GizmoType != -1 && !m_SceneHierarchyPanel.IsEditingCollider()
 			&& !usesRectTransformHandles
 			&& (!IsSceneOrientationGizmoPointerInside() || m_GizmoDragActive))
