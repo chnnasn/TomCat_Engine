@@ -818,6 +818,23 @@ namespace TomCat {
 				value |= static_cast<UInt>(bytes[index]) << (index * 8);
 			return true;
 		}
+		bool WriteLittleEndianFloat(std::ostream& output, float value)
+		{
+			static_assert(sizeof(float) == sizeof(uint32_t));
+			uint32_t bits = 0;
+			std::memcpy(&bits, &value, sizeof(bits));
+			return WriteLittleEndian<uint32_t>(output, bits);
+		}
+
+		bool ReadLittleEndianFloat(std::istream& input, float& value)
+		{
+			uint32_t bits = 0;
+			if (!ReadLittleEndian<uint32_t>(input, bits))
+				return false;
+			std::memcpy(&value, &bits, sizeof(value));
+			return true;
+		}
+
 
 		bool CheckedAdd(uint64_t left, uint64_t right, uint64_t& result)
 		{
@@ -4519,6 +4536,10 @@ namespace TomCat {
 				static_cast<uint64_t>(packageBuildScenes.size()));
 		for (uint16_t mask : packagePhysicsSettings.CollisionMasks)
 			succeeded = succeeded && WriteLittleEndian<uint16_t>(output, mask);
+		succeeded = succeeded
+			&& WriteLittleEndianFloat(output, packagePhysicsSettings.GravityX)
+			&& WriteLittleEndianFloat(output, packagePhysicsSettings.GravityY)
+			&& WriteLittleEndianFloat(output, packagePhysicsSettings.FixedTimestep);
 		const uint32_t playerFlags = (packagePlayerSettings.Resizable ? 1U : 0U)
 			| (packagePlayerSettings.VSync ? 2U : 0U)
 			| (packagePlayerSettings.DefaultIsNativeResolution ? 4U :
@@ -4816,6 +4837,15 @@ namespace TomCat {
 			if (!ReadLittleEndian<uint16_t>(input, mask))
 				return false;
 		}
+		if (!ReadLittleEndianFloat(input, mountedPhysicsSettings.GravityX)
+			|| !ReadLittleEndianFloat(input, mountedPhysicsSettings.GravityY)
+			|| !ReadLittleEndianFloat(input, mountedPhysicsSettings.FixedTimestep)
+			|| !std::isfinite(mountedPhysicsSettings.GravityX)
+			|| !std::isfinite(mountedPhysicsSettings.GravityY)
+			|| !std::isfinite(mountedPhysicsSettings.FixedTimestep)
+			|| mountedPhysicsSettings.FixedTimestep < Physics2DMinimumFixedTimestep
+			|| mountedPhysicsSettings.FixedTimestep > Physics2DMaximumFixedTimestep)
+			return false;
 		PlayerSettings mountedPlayerSettings;
 		uint64_t bootManifestBytes = 0;
 		{

@@ -8,8 +8,10 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <string_view>
 #include <system_error>
@@ -841,7 +843,10 @@ namespace TomCat {
 			}
 		}
 
-		constexpr uint32_t kProjectSettingsSchemaVersion = 2;
+		// Schema 3 added Physics2D gravity and fixed timestep. Schema 2 files
+		// load with the pre-schema-3 defaults for those fields.
+		constexpr uint32_t kProjectSettingsSchemaVersion = 3;
+		constexpr uint32_t kProjectSettingsOldestSchemaVersion = 2;
 
 		bool ValidateProjectSettings(const ProjectSettings& settings,
 			std::string& errorMessage)
@@ -884,6 +889,22 @@ namespace TomCat {
 						layerName + "'";
 					return false;
 				}
+			}
+
+			if (!std::isfinite(settings.Physics2D.GravityX)
+				|| !std::isfinite(settings.Physics2D.GravityY))
+			{
+				errorMessage = "Physics2D gravity must be finite numbers";
+				return false;
+			}
+			if (!std::isfinite(settings.Physics2D.FixedTimestep)
+				|| settings.Physics2D.FixedTimestep < Physics2DMinimumFixedTimestep
+				|| settings.Physics2D.FixedTimestep > Physics2DMaximumFixedTimestep)
+			{
+				errorMessage = "Physics2D.FixedTimestep must be between "
+					+ std::to_string(Physics2DMinimumFixedTimestep) + " and "
+					+ std::to_string(Physics2DMaximumFixedTimestep) + " seconds";
+				return false;
 			}
 
 			for (std::size_t layerA = 0; layerA < Physics2DLayerCount; ++layerA)
@@ -954,13 +975,21 @@ namespace TomCat {
 				const char* layerNamesField = "layerNames";
 				const char* physicsField = "physics2D";
 				const char* masksField = "collisionMasks";
+				const char* gravityXField = "gravityX";
+				const char* gravityYField = "gravityY";
+				const char* fixedTimestepField = "fixedTimestep";
 				RequireExactMapFields(root, "Project settings document",
 					std::array<const char*, 3>{ schemaField, tagsAndLayersField, physicsField });
 				const uint32_t schemaVersion = root[schemaField].as<uint32_t>();
-				if (schemaVersion != kProjectSettingsSchemaVersion)
+				if (schemaVersion < kProjectSettingsOldestSchemaVersion
+					|| schemaVersion > kProjectSettingsSchemaVersion)
 					throw std::runtime_error("Unsupported project settings SchemaVersion " +
-						std::to_string(schemaVersion) + "; expected " +
-						std::to_string(kProjectSettingsSchemaVersion));
+						std::to_string(schemaVersion) + "; expected between "
+						+ std::to_string(kProjectSettingsOldestSchemaVersion) + " and "
+						+ std::to_string(kProjectSettingsSchemaVersion));
+				// Schema 3 added Physics2D gravity and the fixed timestep;
+				// older documents keep the pre-schema-3 defaults.
+				const bool hasPhysicsDynamics = schemaVersion >= 3;
 
 				const YAML::Node tagsAndLayers = root[tagsAndLayersField];
 				RequireExactMapFields(tagsAndLayers, "TagsAndLayers",
@@ -973,8 +1002,17 @@ namespace TomCat {
 					throw std::runtime_error("TagsAndLayers.LayerNames must contain exactly 16 entries");
 
 				const YAML::Node physics = root[physicsField];
-				RequireExactMapFields(physics, "Physics2D",
-					std::array<const char*, 1>{ masksField });
+				if (hasPhysicsDynamics)
+				{
+					RequireExactMapFields(physics, "Physics2D",
+						std::array<const char*, 4>{ masksField, gravityXField,
+							gravityYField, fixedTimestepField });
+				}
+				else
+				{
+					RequireExactMapFields(physics, "Physics2D",
+						std::array<const char*, 1>{ masksField });
+				}
 				const YAML::Node masks = physics[masksField];
 				if (!masks.IsSequence() || masks.size() != Physics2DLayerCount)
 					throw std::runtime_error("Physics2D.CollisionMasks must contain exactly 16 entries");
@@ -987,6 +1025,13 @@ namespace TomCat {
 				{
 					loaded.TagsAndLayers.LayerNames[index] = layerNames[index].as<std::string>();
 					loaded.Physics2D.CollisionMasks[index] = masks[index].as<uint16_t>();
+				}
+				if (hasPhysicsDynamics)
+				{
+					loaded.Physics2D.GravityX = physics[gravityXField].as<float>();
+					loaded.Physics2D.GravityY = physics[gravityYField].as<float>();
+					loaded.Physics2D.FixedTimestep =
+						physics[fixedTimestepField].as<float>();
 				}
 				if (!ValidateProjectSettings(loaded, errorMessage))
 					return ProjectSettingsLoadResult::Failed;
@@ -1054,7 +1099,14 @@ namespace TomCat {
 					output << ", ";
 				output << m_Settings.Physics2D.CollisionMasks[index];
 			}
-			output << "]\n"
+			// Emit float dynamics at round-trip precision so loading a saved
+			// document reproduces the exact in-memory settings.
+			output << std::setprecision(std::numeric_limits<float>::max_digits10);
+			output << "],\n"
+				<< "    \"gravityX\": " << m_Settings.Physics2D.GravityX << ",\n"
+				<< "    \"gravityY\": " << m_Settings.Physics2D.GravityY << ",\n"
+				<< "    \"fixedTimestep\": " << m_Settings.Physics2D.FixedTimestep
+				<< "\n"
 				<< "  }\n"
 				<< "}\n";
 			if (!output.good())

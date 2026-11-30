@@ -38,7 +38,7 @@
         };
         ImGui::BeginChild("##ProjectSettingsNavigation", ImVec2(std::max(180.0f,ImGui::GetFontSize()*7.8f), 0), true);
         const char* pages[] = { "Tags and Layers", "Physics 2D", "Player" };
-        const char* terms[] = { "tags layers names", "physics 2d collision matrix", "player product company version icon startup splash video display width height window vsync directories" };
+        const char* terms[] = { "tags layers names", "physics 2d collision matrix gravity fixed timestep", "player product company version icon startup splash video display width height window vsync directories" };
         for (int page = 0; page < 3; ++page)
             if (matchesSettings(terms[page]) && ImGui::Selectable(pages[page], m_ProjectSettingsPage == page)) m_ProjectSettingsPage = page;
 		ImGui::EndChild();
@@ -147,6 +147,31 @@
 		}
 		else if (m_ProjectSettingsPage == 1)
 		{
+			ImGui::TextUnformatted("Dynamics");
+			ImGui::Separator();
+			ImGui::SetNextItemWidth(-1);
+			float gravity[2] = { m_ProjectSettingsDraft.Physics2D.GravityX,
+				m_ProjectSettingsDraft.Physics2D.GravityY };
+			if (ImGui::InputFloat2(settingRow("Gravity (X, Y)").c_str(), gravity, "%.3f"))
+			{
+				m_ProjectSettingsDraft.Physics2D.GravityX = gravity[0];
+				m_ProjectSettingsDraft.Physics2D.GravityY = gravity[1];
+			}
+			if (ImGui::IsItemDeactivatedAfterEdit())
+				PersistProjectSettingsDraft();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextDisabled("Applied to Rigidbody2D bodies when Play starts, in world units per second (Y down is negative).");
+			ImGui::PopTextWrapPos();
+			float fixedTimestep = m_ProjectSettingsDraft.Physics2D.FixedTimestep;
+			if (ImGui::InputFloat(settingRow("Fixed Timestep (seconds)").c_str(),
+				&fixedTimestep, 0.0f, 0.0f, "%.4f"))
+				m_ProjectSettingsDraft.Physics2D.FixedTimestep = fixedTimestep;
+			if (ImGui::IsItemDeactivatedAfterEdit())
+				PersistProjectSettingsDraft();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextDisabled("Scripts, physics, and audio advance in fixed steps of this length. Default 1/60; allowed 0.001-0.25.");
+			ImGui::PopTextWrapPos();
+
 			ImGui::TextUnformatted("Physics 2D Layer Collision Matrix");
 			ImGui::Separator();
 			ImGui::TextWrapped("A checked cell allows the two named entity layers to collide. The matrix is symmetric.");

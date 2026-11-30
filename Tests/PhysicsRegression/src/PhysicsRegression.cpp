@@ -339,6 +339,15 @@ namespace {
 		return value;
 	}
 
+	float ReadLittleEndianFloat(const std::vector<uint8_t>& bytes,
+		std::size_t offset)
+	{
+		const uint32_t bits = ReadLittleEndian32(bytes, offset);
+		float value = 0.0f;
+		std::memcpy(&value, &bits, sizeof(value));
+		return value;
+	}
+
 	uint64_t ReadLittleEndian64(const std::vector<uint8_t>& bytes, std::size_t offset)
 	{
 		Require(offset + 8 <= bytes.size(), "binary fixture has no uint64 at requested offset");
@@ -669,6 +678,9 @@ namespace {
 		customized.TagsAndLayers.LayerNames[1] = "Player";
 		customized.TagsAndLayers.LayerNames[2] = "Enemy";
 		customized.Physics2D.SetLayersCollide(1, 2, false);
+		customized.Physics2D.GravityX = 1.25f;
+		customized.Physics2D.GravityY = -7.5f;
+		customized.Physics2D.FixedTimestep = 1.0f / 50.0f;
 		Require(project->SetSettings(customized),
 			"SetSettings rejected valid tags, layers, and symmetric matrix data");
 		Require(project->GetSettings() == customized,
@@ -679,7 +691,7 @@ namespace {
 		Require(loaded != nullptr && loaded->GetSettings() == customized,
 			"Project::Load did not roundtrip separately persisted settings");
 		const std::string validSettingsDocument = ReadTextFile(project->GetSettingsPath());
-		Require(validSettingsDocument.find("\"schemaVersion\": 2") != std::string::npos
+		Require(validSettingsDocument.find("\"schemaVersion\": 3") != std::string::npos
 			&& validSettingsDocument.find("\"tagsAndLayers\": {") != std::string::npos
 			&& validSettingsDocument.find("\"physics2D\": {") != std::string::npos
 			&& validSettingsDocument.find("SchemaVersion:") == std::string::npos,
@@ -714,6 +726,18 @@ namespace {
 		invalid = customized;
 		invalid.Physics2D.CollisionMasks[1] |= uint16_t(1) << 2;
 		requireRejected(invalid, "SetSettings accepted an asymmetric collision matrix");
+		invalid = customized;
+		invalid.Physics2D.FixedTimestep = 0.5f;
+		requireRejected(invalid,
+			"SetSettings accepted an out-of-range fixed timestep");
+		invalid = customized;
+		invalid.Physics2D.FixedTimestep = 0.0f;
+		requireRejected(invalid,
+			"SetSettings accepted a zero fixed timestep");
+		invalid = customized;
+		invalid.Physics2D.GravityY = std::numeric_limits<float>::quiet_NaN();
+		requireRejected(invalid,
+			"SetSettings accepted a non-finite gravity vector");
 
 		std::string unknownField = validSettingsDocument;
 		const std::size_t rootClose = unknownField.rfind("\n}");
@@ -728,14 +752,45 @@ namespace {
 			"settings loader accepted invalid JSON syntax");
 		WriteTextFile(project->GetSettingsPath(), validSettingsDocument);
 		std::string wrongSchema = validSettingsDocument;
-		const std::size_t schemaPosition = wrongSchema.find("\"schemaVersion\": 2");
+		const std::size_t schemaPosition = wrongSchema.find("\"schemaVersion\": 3");
 		Require(schemaPosition != std::string::npos,
 			"could not locate project settings schema version");
-		wrongSchema.replace(schemaPosition, std::string("\"schemaVersion\": 2").size(),
-			"\"schemaVersion\": 3");
+		wrongSchema.replace(schemaPosition, std::string("\"schemaVersion\": 3").size(),
+			"\"schemaVersion\": 4");
 		WriteTextFile(project->GetSettingsPath(), wrongSchema);
 		Require(TomCat::Project::Load(projectPath) == nullptr,
 			"settings loader accepted an unsupported schema version");
+
+		// Schema 2 documents predate Physics2D gravity and the fixed
+		// timestep; loading one must keep the pre-schema-3 defaults.
+		std::string legacySchema2 = validSettingsDocument;
+		const std::size_t legacyPosition = legacySchema2.find("\"schemaVersion\": 3");
+		Require(legacyPosition != std::string::npos,
+			"could not locate the schema version for the legacy probe");
+		legacySchema2.replace(legacyPosition, std::string("\"schemaVersion\": 3").size(),
+			"\"schemaVersion\": 2");
+		const std::size_t dynamicsStart = legacySchema2.find("\"gravityX\": ");
+		const std::size_t dynamicsEnd = legacySchema2.find("  }\n", dynamicsStart);
+		Require(dynamicsStart != std::string::npos && dynamicsEnd != std::string::npos,
+			"could not locate the schema-3 physics dynamics for the legacy probe");
+		// The schema-3 writer trails the collision masks with a comma;
+		// a schema-2 physics map ends at the closing bracket.
+		const std::size_t masksComma = legacySchema2.rfind("],",
+			dynamicsStart);
+		Require(masksComma != std::string::npos,
+			"could not locate the collision masks terminator for the legacy probe");
+		legacySchema2.replace(masksComma + 1, dynamicsEnd - (masksComma + 1),
+			std::string());
+		WriteTextFile(project->GetSettingsPath(), legacySchema2);
+		auto legacyLoaded = TomCat::Project::Load(projectPath);
+		Require(legacyLoaded != nullptr
+			&& legacyLoaded->GetSettings().Physics2D.GravityX == 0.0f
+			&& legacyLoaded->GetSettings().Physics2D.GravityY == -9.8f
+			&& legacyLoaded->GetSettings().Physics2D.FixedTimestep
+				== TomCat::Scene::FixedRuntimeTimestep
+			&& legacyLoaded->GetSettings().TagsAndLayers
+				== customized.TagsAndLayers,
+			"schema-2 migration did not keep the pre-schema-3 defaults");
 		WriteTextFile(project->GetSettingsPath(), validSettingsDocument);
 
 		const std::filesystem::path legacySettingsPath = environment.Root
@@ -1236,6 +1291,55 @@ namespace {
 	{
 		CompareFrameRatePhysics(1);
 		CompareFrameRatePhysics(10);
+	}
+
+	void TestProjectGravityDrivesFallingBodies()
+	{
+		// Project Settings gravity replaces the built-in (0, -9.8) vector
+		// when the runtime world is created.
+		TomCat::Scene scene;
+		TomCat::Entity entity = AddCircleBody(scene, "Gravity probe",
+			TomCat::Rigidbody2D::BodyType::Dynamic, { 0.0f, 0.0f });
+		TomCat::Physics2DSettings settings;
+		settings.GravityX = 0.0f;
+		settings.GravityY = -20.0f;
+		scene.SetPhysics2DSettings(settings);
+		Require(scene.OnRuntimeStart(), "gravity probe scene did not start");
+		for (int frame = 0; frame < 60; ++frame)
+			scene.OnUpdateRuntime(TomCat::Timestep(1.0f / 60.0f));
+		auto* body = static_cast<b2Body*>(
+			entity.GetComponent<TomCat::Rigidbody2D>().RuntimeBody);
+		Require(body != nullptr, "gravity probe did not receive a runtime body");
+		// After one second at g = -20: v = -20 u/s, y = -10 u. The built-in
+		// -9.8 vector would stay above v = -10 / y = -5.
+		Require(body->GetLinearVelocity().y < -15.0f
+			&& body->GetPosition().y < -7.0f,
+			"project gravity did not drive the falling body");
+		scene.OnRuntimeStop();
+	}
+
+	void TestProjectFixedTimestepScalesSimulation()
+	{
+		TomCat::Scene scene;
+		TomCat::Entity entity = AddCircleBody(scene, "Step probe",
+			TomCat::Rigidbody2D::BodyType::Dynamic, { 0.0f, 0.0f });
+		TomCat::Physics2DSettings settings;
+		settings.FixedTimestep = 0.5f;
+		scene.SetPhysics2DSettings(settings);
+		Require(scene.OnRuntimeStart(), "step probe scene did not start");
+		auto* body = static_cast<b2Body*>(
+			entity.GetComponent<TomCat::Rigidbody2D>().RuntimeBody);
+		Require(body != nullptr, "step probe did not receive a runtime body");
+		scene.OnUpdateRuntime(TomCat::Timestep(0.1f));
+		Require(body->GetLinearVelocity().y == 0.0f,
+			"physics advanced inside a display frame smaller than the project fixed timestep");
+		for (int frame = 0; frame < 4; ++frame)
+			scene.OnUpdateRuntime(TomCat::Timestep(0.1f));
+		// Five 0.1s frames cross the 0.5s boundary exactly once: one fixed
+		// step of 0.5s gives v = -9.8 * 0.5 = -4.9 u/s.
+		Require(Near(body->GetLinearVelocity().y, -4.9f),
+			"project fixed timestep did not drive the simulation step");
+		scene.OnRuntimeStop();
 	}
 
 	void TestIncrementalPhysicsSynchronizationPreservesObjectIdentity()
@@ -2937,6 +3041,8 @@ namespace {
 		cookedSettings.TagsAndLayers.LayerNames[1] = "Ground";
 		cookedSettings.TagsAndLayers.LayerNames[2] = "Player";
 		cookedSettings.Physics2D.SetLayersCollide(1, 2, false);
+		cookedSettings.Physics2D.GravityY = -12.5f;
+		cookedSettings.Physics2D.FixedTimestep = 1.0f / 90.0f;
 		Require(project->SetSettings(cookedSettings),
 			"could not persist the cooked package's Physics2D matrix");
 
@@ -3346,8 +3452,15 @@ namespace {
 			&& packageText.find(environment.Root.generic_string()) == std::string::npos,
 			"tcpak v7 leaked authoring files or absolute project paths");
 		uint32_t bootManifestStringBytes = 0;
-		for (std::size_t offset = 100; offset < 124; offset += sizeof(uint32_t))
+		for (std::size_t offset = 112; offset < 136; offset += sizeof(uint32_t))
 			bootManifestStringBytes += ReadLittleEndian32(validPackage, offset);
+		Require(ReadLittleEndianFloat(validPackage, 72)
+				== cookedSettings.Physics2D.GravityX
+			&& ReadLittleEndianFloat(validPackage, 76)
+				== cookedSettings.Physics2D.GravityY
+			&& ReadLittleEndianFloat(validPackage, 80)
+				== cookedSettings.Physics2D.FixedTimestep,
+			"cooked package did not roundtrip the Physics2D dynamics triplet");
 		const uint32_t buildSceneOffset =
 			TomCat::RuntimeCompatibility::TcpakBaseHeaderSize
 			+ bootManifestStringBytes;
@@ -3361,22 +3474,22 @@ namespace {
 			&& ReadLittleEndian64(validPackage, 24)
 				== static_cast<uint64_t>(sceneHandle)
 			&& ReadLittleEndian64(validPackage, 32) == 2
-			&& ReadLittleEndian32(validPackage, 72)
+			&& ReadLittleEndian32(validPackage, 84)
 				== TomCat::RuntimeCompatibility::BootManifestSchemaVersion
-			&& ReadLittleEndian32(validPackage, 76)
+			&& ReadLittleEndian32(validPackage, 88)
 				== static_cast<uint32_t>(TomCat::PlayerWindowMode::Borderless)
-			&& ReadLittleEndian32(validPackage, 80) == 1366
-			&& ReadLittleEndian32(validPackage, 84) == 768
-			&& ReadLittleEndian64(validPackage, 88)
+			&& ReadLittleEndian32(validPackage, 92) == 1366
+			&& ReadLittleEndian32(validPackage, 96) == 768
+			&& ReadLittleEndian64(validPackage, 100)
 				== static_cast<uint64_t>(iconHandle)
-			&& ReadLittleEndian32(validPackage, 96) == 8
+			&& ReadLittleEndian32(validPackage, 108) == 8
 			&& ReadLittleEndian64(validPackage, buildSceneOffset)
 				== static_cast<uint64_t>(secondaryHandle)
 			&& ReadLittleEndian64(validPackage, buildSceneOffset + sizeof(uint64_t))
 				== static_cast<uint64_t>(sceneHandle),
 			"cooked package did not declare the tcpak v7 BootManifest and scene header");
 
-        for (const uint32_t version : { 0u, 5u, 6u, 7u, 9u })
+        for (const uint32_t version : { 0u, 5u, 6u, 7u, 8u })
         {
             auto unsupported = validPackage;
             WriteLittleEndian32(unsupported, 8, version);
@@ -7919,6 +8032,8 @@ int main(int argc, char** argv)
 	run("managed signed TRS projection, hierarchy, and atomic rejection", TestManagedSignedTransformComponents);
 	run("signed TRS physics writeback and render orientation", TestSignedTransformPhysicsWriteback);
 	run("30/60/144Hz one- and ten-second consistency", TestFrameRateIndependentPhysics);
+	run("project gravity drives falling bodies", TestProjectGravityDrivesFallingBodies);
+	run("project fixed timestep scales the simulation step", TestProjectFixedTimestepScalesSimulation);
 	run("incremental physics synchronization preserves object identity",
 		TestIncrementalPhysicsSynchronizationPreservesObjectIdentity);
 	run("physics synchronization safe-stage coalescing and targeted mutation statistics",

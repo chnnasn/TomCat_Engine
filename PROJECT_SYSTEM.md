@@ -39,7 +39,7 @@ Project:
 
 ## 仅支持当前格式
 
-工程只读写 schema v4；ProjectSettings.json 只接受 v2；BuildSettings.json 和 PlayerSettings.json 必须存在且为 v1；场景只接受 v11，Prefab 只接受 v1，TCPAK 只接受 v8，存档只接受 v1。已注册组件的 SchemaVersion 必须与当前描述符相同。旧版和未来版本均拒绝，不自动升级、不补齐缺失项目设置、不改写输入文件。
+工程只读写 schema v4；ProjectSettings.json 只接受 v2/v3（写 v3）；BuildSettings.json 和 PlayerSettings.json 必须存在且为 v1；场景只接受 v11，Prefab 只接受 v1，TCPAK 只接受 v9，存档只接受 v1。已注册组件的 SchemaVersion 必须与当前描述符相同。旧版和未来版本均拒绝，不自动升级、不补齐缺失项目设置、不改写输入文件。
 
 项目和场景迁移器、迁移弹窗与 CLI `--migrate` 已删除；如需升级旧工程，请先使用之前的引擎版本离线处理。历史备份不会被此版本删除。资源事务、编辑器自动保存恢复、存档损坏恢复及 SHA-256 校验继续保留。
 
@@ -63,30 +63,33 @@ Project:
 
 项目文件先写入同目录临时文件；Windows 使用带同目录恢复备份的 `ReplaceFileW` / `MoveFileExW` 原子安装，其他平台使用同文件系统原子重命名，保存结果通过 `bool` 返回给调用方。安装失败时保留已完整写入的临时文件；Windows 若替换中途失败会先尝试恢复原目标，恢复失败则同时保留临时文件和备份，避免清理流程造成二次数据丢失。创建项目会拒绝已有的非空目标目录；若首次保存失败，只逆序删除本次确实创建且仍为空的目录，不递归删除并发出现的内容。
 
-## ProjectSettings/ProjectSettings.json schema v2
+## ProjectSettings/ProjectSettings.json schema v3（兼容读 v2）
 
-可纳入版本控制的项目级 Tag、Layer 和 2D 碰撞矩阵不写入 `Project.tcproj`，而保存在 `ProjectSettings/ProjectSettings.json`：
+可纳入版本控制的项目级 Tag、Layer、2D 碰撞矩阵与 Physics 2D 动力学参数不写入 `Project.tcproj`，而保存在 `ProjectSettings/ProjectSettings.json`：
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "tagsAndLayers": {
     "tags": ["Untagged"],
     "layerNames": ["Default", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
   },
   "physics2D": {
-    "collisionMasks": [65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535]
+    "collisionMasks": [65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535],
+    "gravityX": 0.0,
+    "gravityY": -9.8,
+    "fixedTimestep": 0.016666668
   }
 }
 ```
 
-Loader 只接受有效 JSON、schema v2 及精确的 lowerCamel 字段集，writer 固定写 schema v2。`tags` 必须非空且唯一，第一项固定为 `Untagged`；`layerNames` 始终包含 16 个稳定槽位，第 0 层固定为 `Default`，其余槽位可留空，所有非空名称必须唯一。层数选择 16 是因为 Box2D 的 Category/Mask 均为 16 位。`collisionMasks` 也必须恰好有 16 行，并表示对称矩阵；某一对 Layer 的两个方向不一致时拒绝加载。
+Loader 只接受有效 JSON、schema v2/v3 及精确的 lowerCamel 字段集，writer 固定写 schema v3。v2 文件按 v2 字段集解析，`gravityX/gravityY/fixedTimestep` 取默认值（0、-9.8、1/60）；v3 必须包含全部四个 physics2D 字段。`gravityX/gravityY` 必须为有限值，`fixedTimestep` 必须落在 0.001–0.25 秒之间（浮点以 float32 精确十进制写出并回读）。`tags` 必须非空且唯一，第一项固定为 `Untagged`；`layerNames` 始终包含 16 个稳定槽位，第 0 层固定为 `Default`，其余槽位可留空，所有非空名称必须唯一。层数选择 16 是因为 Box2D 的 Category/Mask 均为 16 位。`collisionMasks` 也必须恰好有 16 行，并表示对称矩阵；某一对 Layer 的两个方向不一致时拒绝加载。
 
 新项目会原子写入默认设置，默认所有 Layer 两两允许碰撞。加载必须存在合法的 ProjectSettings.json v2；不再读取旧 .tcsettings 或旧 JSON v1，也不在缺失时回退默认配置。
 
 ## ProjectSettings/PlayerSettings.json schema v1
 
-`PlayerSettings.json` 是产品名称、公司/版本、图标、窗口与数据目录的项目真源。新项目创建默认文件，加载必须存在合法的 schema v1 文件；Cook 将其写入 TCPAK v8 BootManifest，Player 在创建窗口前应用。
+`PlayerSettings.json` 是产品名称、公司/版本、图标、窗口与数据目录的项目真源。新项目创建默认文件，加载必须存在合法的 schema v1 文件；Cook 将其写入 TCPAK v9 BootManifest，Player 在创建窗口前应用。
 
 ## 项目结构
 
@@ -189,7 +192,7 @@ Hierarchy 中实体可以拖到目标节点的上部、中部或下部，分别�
 
 ## 2D 物理运行时
 
-运行时将脚本和 Box2D 统一推进为固定 `1/60s` 步长。显示帧差先钳制到 `0.25s`，再进入 accumulator；单个显示帧最多执行 8 个物理子步，超过预算的完整欠步会被丢弃，只保留不足一个固定步的余量。Editor 状态语义固定为：Edit 不运行脚本或物理；Play 同时运行两者；Pause 只渲染当前运行副本；Step 清空显示帧余量并精确推进一次脚本和物理；Stop 销毁运行副本并恢复编辑场景。不提供独立 Simulate 状态。
+运行时将脚本和 Box2D 统一推进为项目设置的固定步长（`ProjectSettings.json` 的 `physics2D.fixedTimestep`，默认 `1/60s`），重力向量同样来自项目设置（`gravityX/gravityY`，默认 `(0, -9.8)`，在 Play 建世界时生效，运行中不可改）。显示帧差先钳制到 `0.25s`，再进入 accumulator；单个显示帧最多执行 8 个物理子步，超过预算的完整欠步会被丢弃，只保留不足一个固定步的余量。Editor 状态语义固定为：Edit 不运行脚本或物理；Play 同时运行两者；Pause 只渲染当前运行副本；Step 清空显示帧余量并精确推进一次脚本和物理；Stop 销毁运行副本并恢复编辑场景。不提供独立 Simulate 状态。
 
 `BoxCollider2D` 和 `CircleCollider2D` 都保存 `Enabled`、`IsTrigger`、`CollisionLayer`、`CollisionMask`、`Offset` 与共享的 Density/Friction/Restitution 材质字段；Box 另存 `Size`、`RestitutionThreshold`，Circle 另存 `Radius`。这里的 `CollisionLayer` 是每个 Fixture 的 16 位 Box2D Category 位集，至少包含一个位；`CollisionMask` 是 Fixture Mask，可以为零。它们与实体 `EntityMetadata.Layer`/项目碰撞矩阵是相互独立的两道门：首先必须满足 `(A.Category & B.Mask) != 0` 且 `(B.Category & A.Mask) != 0`，然后项目矩阵也必须允许 A/B 的实体 Layer 组合，才会建立接触；项目矩阵不会覆盖或改写 Fixture 过滤。Trigger 作为 Box2D sensor 参与查询和 Enter/Exit 判定，但不产生碰撞响应。Inspector 的 Edit Collider 句柄直接编辑 Size/Radius/Offset，并使用与 Fixture 创建相同的变换规则。
 
@@ -250,7 +253,7 @@ Enabled: true
 
 CLI cook/build 在 Cook 前严格加载工程模块，任何启用模块的初始化失败都终止发布。编辑器保留诊断后跳过失败模块的行为。SDK 的 ModuleContextV1 末尾追加 Host（Editor/Tool/Player）；模块访问追加字段前应检查 Size。Player 只提供组件注册，导入器和编辑器命令注册返回 ModuleStatusUnavailable，模块入口应按 Host 跳过这些能力。
 
-TCPAK v8 沿用 v7 头和索引，新增保留 Handle UINT64_MAX-1、Type None、Flags 2、Tag 0x31444f4d 的原生模块载荷。载荷是 ModulePackageVersion 1 的 YAML，包含当前 EngineBuildID、规范化清单及 DLL 二进制字节，外层条目有 SHA-256；每个 DLL 最多 64 MiB、载荷最多 256 MiB。Cook 将未固定版本的清单固定到当前引擎，并在原子替换包前重新检查模块输入。
+TCPAK v9 沿用 v8 头和索引，并在碰撞矩阵后附加 gravityX/gravityY/fixedTimestep 三个 float32（基础头 136 字节），新增保留 Handle UINT64_MAX-1、Type None、Flags 2、Tag 0x31444f4d 的原生模块载荷。载荷是 ModulePackageVersion 1 的 YAML，包含当前 EngineBuildID、规范化清单及 DLL 二进制字节，外层条目有 SHA-256；每个 DLL 最多 64 MiB、载荷最多 256 MiB。Cook 将未固定版本的清单固定到当前引擎，并在原子替换包前重新检查模块输入。
 
 桌面 Player 先校验载荷、依赖图和路径，再在独立临时目录解包并加载模块，随后解码场景，使模块组件直接恢复为强类型数据。场景及脚本销毁后卸载模块并清理目录。发布目录无需作者 Modules/、原始工程或 DLL 路径。旧版本资源包被拒绝；Web Player 暂不支持原生 DLL 模块。完整发布验证见 Scripts/Run-ModulePublishSmoke.ps1。
 
@@ -258,7 +261,7 @@ TCPAK v8 沿用 v7 头和索引，新增保留 Handle UINT64_MAX-1、Type None�
 
 原生模块 ABI 为 2：删除组件迁移回调改变了 C++ 描述符布局，已有模块 DLL 必须使用当前 SDK 重新编译，入口校验宿主和上下文版本后才能注册。
 
-- 工程只读写 schema v4；ProjectSettings.json 只接受 v2；BuildSettings.json 和 PlayerSettings.json 必须存在且为 v1；场景只接受 v11，Prefab 只接受 v1，TCPAK 只接受 v8，存档只接受 v1。已注册组件的 SchemaVersion 必须与当前描述符相同。旧版和未来版本均拒绝，不自动升级、不补齐缺失项目设置、不改写输入文件。
+- 工程只读写 schema v4；ProjectSettings.json 只接受 v2/v3（写 v3）；BuildSettings.json 和 PlayerSettings.json 必须存在且为 v1；场景只接受 v11，Prefab 只接受 v1，TCPAK 只接受 v9，存档只接受 v1。已注册组件的 SchemaVersion 必须与当前描述符相同。旧版和未来版本均拒绝，不自动升级、不补齐缺失项目设置、不改写输入文件。
 - 项目资源加载只接受 `AssetHandle`；`BuildSettings.json` 中的 `pathHint` 仅是作者定位信息，不参与身份解析。
 - 不再提供未实现的运行时场景序列化 API。
 - 项目打开历史属于本机 Hub 状态，不应提交到项目仓库。
@@ -284,7 +287,7 @@ Scene/Prefab 的注册组件记录新增：SpriteRenderer.NormalMap、Material�
 
 `.tcmat` SchemaVersion 1 的 Shader 除非零 AssetHandle 外，可写 `BuiltinSprite2D`。canonical 材质产物使用保留标识 `0x5443535052495445`，该内置程序不产生外部 Shader 依赖，Textures 仍照常收集依赖。
 
-TCTX Format 包含 BC1=3、BC5=4、ASTC4x4=5、ETC2RGBA8=6，已有 RGBA8=1、BC3=2 不变。BC1 每个 4x4 block 为 8 字节，BC3/BC5/ASTC4x4/ETC2RGBA8 为 16 字节，边缘不足 4x4 按完整块计数。BC1 不接受透明输入；BC5 仅允许 Linear。ASTC 为 LDR 4x4，ETC2 为 RGBA8，支持 Linear/sRGB；硬件不支持时 CPU 解码回退。当前纹理 importer 版本为 6，材质与音频 importer 版本为 3。默认采样仍输出 TCTX v1，非默认过滤或寻址输出 v2；reader 接受这两种纹理载荷，详见[纹理采样](docs/texture-sampling.md)。此兼容范围与 TCPAK 外层容器只接受 v8 的规则分别定义。
+TCTX Format 包含 BC1=3、BC5=4、ASTC4x4=5、ETC2RGBA8=6，已有 RGBA8=1、BC3=2 不变。BC1 每个 4x4 block 为 8 字节，BC3/BC5/ASTC4x4/ETC2RGBA8 为 16 字节，边缘不足 4x4 按完整块计数。BC1 不接受透明输入；BC5 仅允许 Linear。ASTC 为 LDR 4x4，ETC2 为 RGBA8，支持 Linear/sRGB；硬件不支持时 CPU 解码回退。当前纹理 importer 版本为 6，材质与音频 importer 版本为 3。默认采样仍输出 TCTX v1，非默认过滤或寻址输出 v2；reader 接受这两种纹理载荷，详见[纹理采样](docs/texture-sampling.md)。此兼容范围与 TCPAK 外层容器只接受 v9 的规则分别定义。
 
 OGG/Vorbis 源通过音频 importer 规范化为现有 PCM16 WAV 产物，不增加 Player 内部音频容器格式。
 

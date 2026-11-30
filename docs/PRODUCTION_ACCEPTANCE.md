@@ -6,7 +6,7 @@
 
 ## 文档与交互
 
-README 中 OGG/Vorbis、IME 预编辑、ASTC/ETC2 和 TCPAK v8 已同步；细节以 P1_PRODUCTION.md 为准。
+README 中 OGG/Vorbis、IME 预编辑、ASTC/ETC2 和 TCPAK v9 已同步；细节以 P1_PRODUCTION.md 为准。
 
 桌面验收发现 CoinRunner 生成器仅写世界变换、未绑定 Sprite、分数文本缺少 Canvas，中心锚点的边缘定位又在高 DPI 下将文字推出视口，使无头逻辑测试通过却无法正常游玩。本轮修复生成器与样例场景，并检查相机配置返回值，HUD 改为左上角锚点加 32 像素参考边距。保留用户修改的文字颜色。`CoinRunnerGen --refresh-scene` 显式刷新现有样例场景，保留脚本文件；默认仍不覆盖已有工程。运行前关闭工程。
 

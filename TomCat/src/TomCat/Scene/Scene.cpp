@@ -3235,7 +3235,10 @@ namespace TomCat {
 		m_RuntimeTilemapFixtures.clear();
 		m_RuntimeDistanceJoints.clear();
 		m_RuntimePhysicsPoses.clear();
-		m_PhysicsWorld = new b2World({ 0.0f, -9.8f });
+		// Gravity is project data (Project Settings > Physics 2D); it is fixed
+		// for the lifetime of the runtime world, like Unity.
+		m_PhysicsWorld = new b2World({ m_Physics2DSettings.GravityX,
+			m_Physics2DSettings.GravityY });
 		m_PhysicsWorld->SetContactFilter(m_ContactFilter);
 		m_PhysicsWorld->SetContactListener(m_ContactListener);
 
@@ -4394,7 +4397,7 @@ namespace TomCat {
 		if (m_ScriptSceneSessionID != 0)
 		{
 			TC_PROFILE_SCOPE("Managed FixedUpdate");
-			scriptEngine.FixedUpdateAll(m_ScriptSceneSessionID, FixedRuntimeTimestep);
+			scriptEngine.FixedUpdateAll(m_ScriptSceneSessionID, GetFixedTimestep());
 			// Component structs are writable through managed proxies. Closing the
 			// callback phase always requires one fallback snapshot scan.
 			InvalidateRuntimePhysicsDefinitionScan();
@@ -4432,7 +4435,7 @@ namespace TomCat {
 		m_ContactListener->BeginStep();
 		{
 			TC_PROFILE_SCOPE("Physics Box2D Step");
-			m_PhysicsWorld->Step(FixedRuntimeTimestep, velocityIterations, positionIterations);
+			m_PhysicsWorld->Step(GetFixedTimestep(), velocityIterations, positionIterations);
 		}
 		m_ContactListener->EndStep();
 		for (const auto& [uuid, body] : m_RuntimeBodies)
@@ -4494,9 +4497,9 @@ namespace TomCat {
 		if (!SynchronizeRuntimePhysicsDefinitions())
 			return false;
 		UpdateSpriteAnimations(*this, m_Registry,
-			static_cast<double>(FixedRuntimeTimestep));
+			static_cast<double>(GetFixedTimestep()));
 		UpdateParticleSystems(*this, m_Registry,
-			FixedRuntimeTimestep * GetRuntimeTimeScale());
+			GetFixedTimestep() * GetRuntimeTimeScale());
 		return m_RuntimeRunning && m_PhysicsWorld;
 	}
 
@@ -4521,7 +4524,7 @@ namespace TomCat {
 		m_RuntimeAccumulator += static_cast<double>(frameDelta);
 
 		uint32_t substeps = 0;
-		const double fixedTimestep = static_cast<double>(FixedRuntimeTimestep);
+		const double fixedTimestep = static_cast<double>(GetFixedTimestep());
 		// Display deltas enter through a float Timestep. Allow one float epsilon
 		// when recognizing a fixed-step boundary (for example 144 * float(1/144))
 		// and discard only that sub-microsecond negative remainder after stepping.
@@ -4600,7 +4603,7 @@ namespace TomCat {
 			m_ViewportHeight, 96.0f * m_RuntimeUIDPIScale,
 			m_RuntimeUIViewportOrigin,
 			m_RuntimeUIScreenToFramebufferScale);
-		AudioSceneRuntime::Update(*this, FixedRuntimeTimestep);
+		AudioSceneRuntime::Update(*this, GetFixedTimestep());
 		if (render) RenderRuntimeScene();
 	}
 

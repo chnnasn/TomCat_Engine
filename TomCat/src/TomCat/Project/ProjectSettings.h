@@ -11,6 +11,10 @@ namespace TomCat {
 	// Box2D exposes 16-bit category and mask fields, so project physics layers
 	// intentionally use 16 stable slots rather than Unity's 32-slot limit.
 	inline constexpr std::size_t Physics2DLayerCount = 16;
+	// Fixed timestep bounds shared by validation, the runtime clamp, and the
+	// Project Settings panel. Upper bound matches MaximumRuntimeFrameDelta.
+	inline constexpr float Physics2DMinimumFixedTimestep = 0.001f;
+	inline constexpr float Physics2DMaximumFixedTimestep = 0.25f;
 
 	struct TagsAndLayersSettings
 	{
@@ -28,6 +32,11 @@ namespace TomCat {
 	struct Physics2DSettings
 	{
 		std::array<uint16_t, Physics2DLayerCount> CollisionMasks{};
+		// World gravity applied to Rigidbody2D bodies (Y down is negative).
+		float GravityX = 0.0f;
+		float GravityY = -9.8f;
+		// Fixed simulation step for scripts, physics, and audio accumulation.
+		float FixedTimestep = 1.0f / 60.0f;
 
 		Physics2DSettings()
 		{

@@ -108,6 +108,15 @@ namespace TomCat {
 			std::function<void(std::span<const UUID>)>;
 
 		static constexpr float FixedRuntimeTimestep = 1.0f / 60.0f;
+		// Project-defined fixed simulation step, clamped to the validated
+		// range so a malformed settings payload cannot stall the runtime.
+		float GetFixedTimestep() const
+		{
+			const float step = m_Physics2DSettings.FixedTimestep;
+			return step < Physics2DMinimumFixedTimestep ? Physics2DMinimumFixedTimestep
+				: (step > Physics2DMaximumFixedTimestep
+					? Physics2DMaximumFixedTimestep : step);
+		}
 		static constexpr float MaximumRuntimeFrameDelta = 0.25f;
 		static constexpr uint32_t MaximumRuntimeSubsteps = 8;
 

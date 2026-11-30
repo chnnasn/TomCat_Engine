@@ -17,8 +17,8 @@ namespace TomCat::Version {
 	inline constexpr uint32_t SceneFormatCurrent = 11;
 	inline constexpr uint32_t PrefabFormatCurrent = 1;
 
-	inline constexpr uint32_t TcpakFormatOldest = 8;
-	inline constexpr uint32_t TcpakFormatCurrent = 8;
+	inline constexpr uint32_t TcpakFormatOldest = 9;
+	inline constexpr uint32_t TcpakFormatCurrent = 9;
 	// V2 templates can load desktop shader bundles for automatic GL fallback.
 	inline constexpr uint32_t PlayerTemplateFormatCurrent = 2;
 	inline constexpr uint32_t SaveFormatCurrent = 1;

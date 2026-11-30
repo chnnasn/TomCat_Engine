@@ -18,7 +18,9 @@ namespace TomCat::RuntimeCompatibility {
 	inline constexpr uint32_t PlayerTemplateSchemaVersion =
 		Version::PlayerTemplateFormatCurrent;
     inline constexpr uint32_t BootManifestSchemaVersion = 1;
-    inline constexpr uint32_t TcpakBaseHeaderSize = 124;
+    // Includes the 16 collision masks plus the Physics2D dynamics triplet
+    // (gravityX, gravityY, fixedTimestep) written after them.
+    inline constexpr uint32_t TcpakBaseHeaderSize = 136;
     inline constexpr uint32_t MaximumBootManifestStringBytes = 512;
     inline constexpr uint32_t MaximumBootManifestBytes = 3072;
     inline constexpr uint64_t TcpakEntryDigestOffset = 32;
