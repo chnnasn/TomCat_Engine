@@ -885,6 +885,19 @@ namespace TomCat {
 		// real Latin font instead of a repeated procedural replacement box.
 		if (static_cast<uint64_t>(handle) == 0)
 			handle = GetDefaultRuntimeFontHandle();
+		// Display fonts often omit ASCII punctuation such as ( ) | or U+00B7.
+		// Chain the built-in Latin font into the first empty slot so those glyphs
+		// render instead of '?'. Cook already packages Legacy Runtime for any zero
+		// Font reference, so players carry the same implicit fallback.
+		const AssetHandle builtInLatin = GetDefaultRuntimeFontHandle();
+		if (handle != builtInLatin && fallbackFont != builtInLatin
+			&& emojiFont != builtInLatin)
+		{
+			if (static_cast<uint64_t>(fallbackFont) == 0)
+				fallbackFont = builtInLatin;
+			else if (static_cast<uint64_t>(emojiFont) == 0)
+				emojiFont = builtInLatin;
+		}
 		const Impl::FontChainKey key = { static_cast<uint64_t>(handle),
 			static_cast<uint64_t>(fallbackFont), static_cast<uint64_t>(emojiFont) };
 		std::vector<uint32_t> decoded = FontAtlasBuilder::DecodeUTF8(
