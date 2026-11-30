@@ -152,6 +152,7 @@ internal static unsafe partial class Program
 			VerifyDescriptorConstructorFactory();
 			VerifyConstructorGuard();
 			VerifySaveDocumentCodec();
+			VerifyVectorMath();
 
 			string fixtureDirectory = Path.Combine(AppContext.BaseDirectory, "Fixture");
 			string fixtureAssemblyPath = Path.Combine(fixtureDirectory, "Assembly-CSharp.dll");

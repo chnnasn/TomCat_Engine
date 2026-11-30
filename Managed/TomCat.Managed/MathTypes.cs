@@ -39,6 +39,53 @@ public struct Vector2 : IEquatable<Vector2>
     public static float Dot(Vector2 left, Vector2 right) => left.X * right.X + left.Y * right.Y;
     public static float Distance(Vector2 left, Vector2 right) => (left - right).Length;
     public static Vector2 Lerp(Vector2 from, Vector2 to, float t) => from + (to - from) * t;
+    /// <summary>Unity-style alias of <see cref="Length"/>.</summary>
+    public readonly float magnitude => Length;
+    /// <summary>Unity-style alias of <see cref="LengthSquared"/>.</summary>
+    public readonly float sqrMagnitude => LengthSquared;
+    /// <summary>Unity-style alias of <see cref="Normalized"/>.</summary>
+    public readonly Vector2 normalized => Normalized;
+    /// <summary>Scales this vector to unit length in place; a zero vector stays zero.</summary>
+    public void Normalize() => this = Normalized;
+    /// <summary>Unit-length copy of <paramref name="value"/>, or zero for a zero vector.</summary>
+    public static Vector2 Normalize(Vector2 value) => value.Normalized;
+    public static float SqrDistance(Vector2 left, Vector2 right) => (left - right).LengthSquared;
+    public static Vector2 LerpUnclamped(Vector2 from, Vector2 to, float t) => from + (to - from) * t;
+    /// <summary>
+    /// Moves <paramref name="current"/> toward <paramref name="target"/> by at most
+    /// <paramref name="maxDistanceDelta"/> without overshooting. A negative delta moves away.
+    /// </summary>
+    public static Vector2 MoveTowards(Vector2 current, Vector2 target, float maxDistanceDelta)
+    {
+        Vector2 delta = target - current;
+        float distance = delta.Length;
+        if (distance <= maxDistanceDelta || distance == 0.0f)
+            return target;
+        return current + delta / distance * maxDistanceDelta;
+    }
+    /// <summary>Copy of <paramref name="value"/> whose length is at most <paramref name="maxLength"/>.</summary>
+    public static Vector2 ClampMagnitude(Vector2 value, float maxLength)
+    {
+        float lengthSquared = value.LengthSquared;
+        if (lengthSquared <= maxLength * maxLength)
+            return value;
+        return value / MathF.Sqrt(lengthSquared) * maxLength;
+    }
+    /// <summary>Unsigned angle between two vectors in degrees (0 to 180); zero if either is zero.</summary>
+    public static float Angle(Vector2 from, Vector2 to)
+    {
+        float denominator = MathF.Sqrt(from.LengthSquared * to.LengthSquared);
+        if (denominator <= 1e-15f)
+            return 0.0f;
+        float cosine = Math.Clamp(Dot(from, to) / denominator, -1.0f, 1.0f);
+        return MathF.Acos(cosine) * (180.0f / MathF.PI);
+    }
+    public static Vector2 Min(Vector2 left, Vector2 right) => new(MathF.Min(left.X, right.X), MathF.Min(left.Y, right.Y));
+    public static Vector2 Max(Vector2 left, Vector2 right) => new(MathF.Max(left.X, right.X), MathF.Max(left.Y, right.Y));
+    /// <summary>The vector rotated 90 degrees counter-clockwise.</summary>
+    public static Vector2 Perpendicular(Vector2 value) => new(-value.Y, value.X);
+    /// <summary>Reflects <paramref name="direction"/> off a surface with unit normal <paramref name="normal"/>.</summary>
+    public static Vector2 Reflect(Vector2 direction, Vector2 normal) => direction - 2.0f * Dot(direction, normal) * normal;
     public readonly bool Equals(Vector2 other) => X.Equals(other.X) && Y.Equals(other.Y);
     public override readonly bool Equals(object? obj) => obj is Vector2 other && Equals(other);
     public override readonly int GetHashCode() => HashCode.Combine(X, Y);
@@ -85,6 +132,61 @@ public struct Vector3 : IEquatable<Vector3>
     public static float Dot(Vector3 left, Vector3 right) => left.X * right.X + left.Y * right.Y + left.Z * right.Z;
     public static float Distance(Vector3 left, Vector3 right) => (left - right).Length;
     public static Vector3 Lerp(Vector3 from, Vector3 to, float t) => from + (to - from) * t;
+    /// <summary>Unity-style alias of <see cref="Length"/>.</summary>
+    public readonly float magnitude => Length;
+    /// <summary>Unity-style alias of <see cref="LengthSquared"/>.</summary>
+    public readonly float sqrMagnitude => LengthSquared;
+    /// <summary>Unity-style alias of <see cref="Normalized"/>.</summary>
+    public readonly Vector3 normalized => Normalized;
+    /// <summary>Scales this vector to unit length in place; a zero vector stays zero.</summary>
+    public void Normalize() => this = Normalized;
+    /// <summary>Unit-length copy of <paramref name="value"/>, or zero for a zero vector.</summary>
+    public static Vector3 Normalize(Vector3 value) => value.Normalized;
+    public static float SqrDistance(Vector3 left, Vector3 right) => (left - right).LengthSquared;
+    public static Vector3 LerpUnclamped(Vector3 from, Vector3 to, float t) => from + (to - from) * t;
+    /// <summary>
+    /// Moves <paramref name="current"/> toward <paramref name="target"/> by at most
+    /// <paramref name="maxDistanceDelta"/> without overshooting. A negative delta moves away.
+    /// </summary>
+    public static Vector3 MoveTowards(Vector3 current, Vector3 target, float maxDistanceDelta)
+    {
+        Vector3 delta = target - current;
+        float distance = delta.Length;
+        if (distance <= maxDistanceDelta || distance == 0.0f)
+            return target;
+        return current + delta / distance * maxDistanceDelta;
+    }
+    /// <summary>Copy of <paramref name="value"/> whose length is at most <paramref name="maxLength"/>.</summary>
+    public static Vector3 ClampMagnitude(Vector3 value, float maxLength)
+    {
+        float lengthSquared = value.LengthSquared;
+        if (lengthSquared <= maxLength * maxLength)
+            return value;
+        return value / MathF.Sqrt(lengthSquared) * maxLength;
+    }
+    /// <summary>Unsigned angle between two vectors in degrees (0 to 180); zero if either is zero.</summary>
+    public static float Angle(Vector3 from, Vector3 to)
+    {
+        float denominator = MathF.Sqrt(from.LengthSquared * to.LengthSquared);
+        if (denominator <= 1e-15f)
+            return 0.0f;
+        float cosine = Math.Clamp(Dot(from, to) / denominator, -1.0f, 1.0f);
+        return MathF.Acos(cosine) * (180.0f / MathF.PI);
+    }
+    public static Vector3 Min(Vector3 left, Vector3 right) => new(MathF.Min(left.X, right.X), MathF.Min(left.Y, right.Y), MathF.Min(left.Z, right.Z));
+    public static Vector3 Max(Vector3 left, Vector3 right) => new(MathF.Max(left.X, right.X), MathF.Max(left.Y, right.Y), MathF.Max(left.Z, right.Z));
+    public static Vector3 Cross(Vector3 left, Vector3 right) => new(
+        left.Y * right.Z - left.Z * right.Y,
+        left.Z * right.X - left.X * right.Z,
+        left.X * right.Y - left.Y * right.X);
+    /// <summary>Projects <paramref name="value"/> onto <paramref name="onNormal"/>; zero if the normal is zero.</summary>
+    public static Vector3 Project(Vector3 value, Vector3 onNormal)
+    {
+        float lengthSquared = onNormal.LengthSquared;
+        return lengthSquared <= 1e-15f ? default : onNormal * (Dot(value, onNormal) / lengthSquared);
+    }
+    /// <summary>Reflects <paramref name="direction"/> off a surface with unit normal <paramref name="normal"/>.</summary>
+    public static Vector3 Reflect(Vector3 direction, Vector3 normal) => direction - 2.0f * Dot(direction, normal) * normal;
     public readonly bool Equals(Vector3 other) => X.Equals(other.X) && Y.Equals(other.Y) && Z.Equals(other.Z);
     public override readonly bool Equals(object? obj) => obj is Vector3 other && Equals(other);
     public override readonly int GetHashCode() => HashCode.Combine(X, Y, Z);
