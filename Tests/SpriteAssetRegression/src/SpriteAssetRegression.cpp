@@ -1575,6 +1575,41 @@ namespace {
 		Require(TomCat::ResolveSpriteGeometry(resolved, 64, 64, geometry, usesGeometry)
 			&& !usesGeometry, "Legacy whole textures must not use Sprite geometry");
 
+		// Newly imported whole textures are seeded with PixelsPerUnit sizing,
+		// so new projects never see the 1x1 special case; the primitive above
+		// stays legacy because it pins SpriteSize=Unit itself.
+		const std::filesystem::path freshPath = environment.Assets / "FreshDefault.tga";
+		{
+			std::vector<uint8_t> tga(18 + 100 * 100 * 4, 0);
+			tga[2] = 2; tga[12] = 100; tga[14] = 100; tga[16] = 32; tga[17] = 0x28;
+			for (size_t offset = 18; offset < tga.size(); offset += 4)
+			{
+				tga[offset + 2] = 255;
+				tga[offset + 3] = 255;
+			}
+			std::ofstream output(freshPath, std::ios::binary | std::ios::trunc);
+			output.write(reinterpret_cast<const char*>(tga.data()),
+				static_cast<std::streamsize>(tga.size()));
+			Require(static_cast<bool>(output),
+				"fresh default texture fixture could not be written");
+		}
+		const TomCat::AssetHandle fresh = assets.ImportAsset(freshPath);
+		Require(static_cast<uint64_t>(fresh) != 0,
+			"fresh default texture could not be imported");
+		const TomCat::AssetMetadata* freshMetadata = assets.Registry().GetMetadata(fresh);
+		Require(freshMetadata != nullptr
+			&& freshMetadata->ImportSettings.find(TomCat::SpriteSizeSettingKey) != freshMetadata->ImportSettings.end()
+			&& freshMetadata->ImportSettings.at(TomCat::SpriteSizeSettingKey) == TomCat::SpriteSizePixelsPerUnit
+			&& freshMetadata->ImportSettings.find("PixelsPerUnit") != freshMetadata->ImportSettings.end()
+			&& freshMetadata->ImportSettings.at("PixelsPerUnit") == "100",
+			"newly imported whole texture was not seeded with PixelsPerUnit sizing");
+		Require(assets.ResolveSpriteAsset(fresh, resolved) && !resolved.IsSubAsset
+			&& resolved.WholeTexturePixelsPerUnit == 100.0f,
+			"fresh default texture did not resolve its seeded PixelsPerUnit");
+		Require(TomCat::ResolveSpriteGeometry(resolved, 100, 100, geometry, usesGeometry)
+			&& usesGeometry && geometry.Width == 1.0f && geometry.Height == 1.0f,
+			"fresh default texture must size as pixels / PixelsPerUnit");
+
 		const TomCat::AssetMetadata* original = assets.Registry().GetMetadata(sized);
 		Require(original != nullptr, "Pixel-sized texture metadata is missing");
 		TomCat::AssetImportSettings settings = original->ImportSettings;

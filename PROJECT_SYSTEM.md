@@ -162,7 +162,7 @@ sidecar 中写入可恢复事务，删除中的源文件暂存于 `Library/Delet
 
 Sprite Renderer 必须保存 `Enabled`、`SpriteHandle`、`Color`、`TilingFactor`、`SortingLayer` 和 `OrderInLayer`。`SpriteHandle` 是唯一的 Sprite 来源，可以指向整图 Texture2D，也可以指向 Atlas 子资源；运行时通过资产系统解析并统一走 textured-quad 渲染路径。Handle 为零时不渲染，资源缺失时使用资产系统的缺失资源占位；排序键最终以稳定 Entity UUID 消除同层同 Order 的不确定性。程序化 `DrawCircle` 不作为普通对象的 Sprite 来源，只保留给碰撞体、遮罩和 Gizmo 等工具渲染。Line Renderer 必须保存 `Enabled`、`Color`、局部空间的 `Start`/`End` 以及像素宽度 `Width`。实体 UUID 必须非零且唯一，父子关系会校验缺失引用、多父节点和环。
 
-Sprite 的世界尺寸：Atlas 子资源按 `像素 / PixelsPerUnit` 定尺寸并按 Pivot 偏移，再乘实体 Transform；整图 Texture2D 默认是 1×1 世界单位的四边形，尺寸完全等于 Transform Scale（兼容旧项目）。整图纹理的导入设置写入 `SpriteSize: PixelsPerUnit` 后改为与子资源相同的像素尺寸，PPU 取同一纹理的 `PixelsPerUnit` 设置（缺省或非法值为 100），Pivot 居中。该选项按纹理逐个开启，不改变场景格式，也不会改写已有场景；开启后引用它的 Sprite 和 Tile 会立即按新尺寸显示，因此需要同时把这些实体的 Scale 调回 `(1,1)`。剔除、阴影边和渲染使用同一套几何，较大的子资源不会再因按单位四边形剔除而提前消失。
+Sprite 的世界尺寸：Atlas 子资源按 `像素 / PixelsPerUnit` 定尺寸并按 Pivot 偏移，再乘实体 Transform。整图 Texture2D 的新导入默认也是像素尺寸：注册新纹理时 sidecar 会种入 `SpriteSize: PixelsPerUnit` 与 `PixelsPerUnit: 100`，行为与子资源一致、Pivot 居中；`SpriteSize: Unit` 显式回到 1×1 单位四边形（尺寸完全等于 Transform Scale）。没有该键的旧 sidecar 保持 1×1 行为，已有项目不会静默变化；内置 BuiltInSprites 自带 `SpriteSize: Unit`，按世界尺寸使用它们的功能（SpriteBar 等）不受默认值影响。PPU 取同一纹理的 `PixelsPerUnit` 设置（缺省或非法值为 100）。该选项按纹理逐个设置，不改变场景格式，也不会改写已有场景；切换后引用它的 Sprite 和 Tile 会立即按新尺寸显示，因此需要同时把这些实体的 Scale 调回 `(1,1)`。剔除、阴影边和渲染使用同一套几何，较大的子资源不会再因按单位四边形剔除而提前消失。
 
 **浮点约定**：Scene 11 的内联字段和 `Components` 注册表载荷是同一数据的两份镜像，加载时按 float32 解析后逐字比较。手写或程序生成场景时，浮点必须写成 float32 的精确十进制（例如 `4.8` 要写成 `4.80000019`，Python：`f"{struct.unpack('<f', struct.pack('<f', x))[0]:.9g}"`）。不一致时错误信息会给出实体名称、UUID 以及两侧不同的属性值。
 

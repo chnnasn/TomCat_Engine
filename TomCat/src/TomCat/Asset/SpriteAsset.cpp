@@ -992,6 +992,10 @@ namespace TomCat {
 			settings.insert_or_assign(kUsageKey, kUsageSprite);
 			settings.insert_or_assign(kPrimitiveKey, std::string(primitiveName));
 			settings.insert_or_assign("PixelsPerUnit", "100");
+			// Built-in primitives (SpriteBar, particles, UI defaults) author
+			// against the legacy 1x1 quad; pin it regardless of the
+			// whole-texture PixelsPerUnit default for new imports.
+			settings.insert_or_assign(SpriteSizeSettingKey, SpriteSizeUnitQuad);
 			if (settings != metadata->ImportSettings && !setImportSettings(handle, settings))
 			{
 				TC_Core_Error("Could not save primitive Sprite import settings for asset {0}",

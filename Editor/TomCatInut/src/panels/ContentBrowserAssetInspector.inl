@@ -307,6 +307,32 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
                 m_AssetSettingsDraft["compression"] = selected == 1 ? "none" : selected == 2 ? "bc3" : "auto";
             const auto mode = m_AssetSettingsDraft.find("SpriteMode");
             AssetProperty("Sprite Mode", mode == m_AssetSettingsDraft.end() ? "Single" : mode->second);
+            const char* spriteSizeChoices[] = { "Pixels Per Unit", "Unit Quad (Legacy 1x1)" };
+            const auto spriteSize = m_AssetSettingsDraft.find("SpriteSize");
+            // Sidecars written before the PixelsPerUnit default have no key and
+            // keep the legacy quad; the combo makes that state explicit.
+            int spriteSizeSelected = spriteSize != m_AssetSettingsDraft.end()
+                && ToLower(spriteSize->second) == "pixelsperunit" ? 0 : 1;
+            ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x * 0.6f));
+            if (ImGui::Combo("Sprite Size", &spriteSizeSelected, spriteSizeChoices, 2))
+                m_AssetSettingsDraft["SpriteSize"] =
+                    spriteSizeSelected == 0 ? "PixelsPerUnit" : "Unit";
+            if (spriteSizeSelected == 0)
+            {
+                float pixelsPerUnit = 100.0f;
+                const auto ppuSetting = m_AssetSettingsDraft.find("PixelsPerUnit");
+                if (ppuSetting != m_AssetSettingsDraft.end())
+                {
+                    char* end = nullptr;
+                    const float parsed = std::strtof(ppuSetting->second.c_str(), &end);
+                    if (end && *end == '\0' && std::isfinite(parsed) && parsed > 0.0f)
+                        pixelsPerUnit = parsed;
+                }
+                ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x * 0.6f));
+                if (ImGui::DragFloat("Pixels Per Unit", &pixelsPerUnit, 0.5f, 1.0f,
+                        8192.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp))
+                    m_AssetSettingsDraft["PixelsPerUnit"] = AtlasFloat(pixelsPerUnit);
+            }
             const bool pendingSettings = m_AssetSettingsDraft != m_AssetSettingsBase;
             ImGui::BeginDisabled(pendingSettings);
             if (ImGui::Button("Sprite Editor")) BeginAtlasEditor(path);

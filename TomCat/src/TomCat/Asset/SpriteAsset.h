@@ -115,8 +115,12 @@ namespace TomCat {
 	// Whole-image textures are sized like Sprite slices (pixels / PixelsPerUnit)
 	// only when their import settings contain SpriteSize=PixelsPerUnit. The PPU
 	// value comes from the texture's PixelsPerUnit setting (default 100).
+	// Newly imported textures are seeded with SpriteSize=PixelsPerUnit, so the
+	// special case only survives in existing sidecars: one without the key
+	// keeps the legacy 1x1 quad, and SpriteSize=Unit opts back in explicitly.
 	inline constexpr const char* SpriteSizeSettingKey = "SpriteSize";
 	inline constexpr const char* SpriteSizePixelsPerUnit = "PixelsPerUnit";
+	inline constexpr const char* SpriteSizeUnitQuad = "Unit";
 	// Returns 0 when the texture keeps legacy unit-quad sizing, the PPU otherwise.
 	[[nodiscard]] float GetWholeTexturePixelsPerUnit(const AssetImportSettings& settings);
 	// A full-image slice with a centred pivot, used to draw opted-in textures.

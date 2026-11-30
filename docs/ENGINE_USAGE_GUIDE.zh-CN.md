@@ -308,13 +308,15 @@ Application.Quit(0);
 
 - **Atlas 子资源**：世界尺寸 = `像素/PPU` × 实体（复合）Scale，`Scale (1,1)`
   即像素原样显示。
-- **整图纹理（默认）**：四边形是 1×1 世界单位，尺寸完全等于 Scale，
-  `Scale (1,1)` 是一整个世界单位的贴片，不是纹理原始大小。
-- **整图纹理 + `SpriteSize: PixelsPerUnit`**：在纹理 `.tcmeta` 的 ImportSettings
-  里写 `SpriteSize: PixelsPerUnit` 和 `PixelsPerUnit: 100`（或你的 PPU），
-  尺寸规则就和子资源一样，`Scale (1,1)` 即像素原样显示。像素风移植推荐对
-  所有纹理开启，这样就不需要 `fix_sprite_scales.py` 那一步。开启后要把
-  之前手算的 Scale 改回 `(1,1)`，否则尺寸会再缩小一次。
+- **整图纹理（新导入默认）**：尺寸 = `像素 / PPU`，与 Atlas 子资源同一条规则，
+  `Scale (1,1)` 即像素原样显示。默认 PPU 100；在导入面板 **Sprite Size /
+  Pixels Per Unit** 调整。要回到旧的 1×1 行为，把 Sprite Size 切成
+  "Unit Quad (Legacy 1x1)"（即 `.tcmeta` 的 `SpriteSize: Unit`）。
+- **旧项目的 .tcmeta 没有该键 → 保持 1×1 行为**，尺寸不会静默变化；在导入
+  面板把 Sprite Size Apply 一次即切到 PPU 尺寸，并把之前手算的 Scale 改回
+  `(1,1)`。新纹理不再需要 `fix_sprite_scales.py` 这类补丁脚本。内置
+  BuiltInSprites（Square/Circle）固定 1×1 世界单位，代码按世界尺寸使用它们
+  （SpriteBar 等）不受影响。
 - 挂在有缩放的父级下，子级 Scale 仍会复合。
 
 ---

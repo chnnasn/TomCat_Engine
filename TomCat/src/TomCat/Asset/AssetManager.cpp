@@ -2177,6 +2177,18 @@ namespace TomCat {
 				result.Error = "asset handle is not present in the cooked package";
 				return result;
 			}
+			// Pixel-sized whole textures cook as a full-image Sprite envelope.
+			// Raw-texture consumers see the embedded texture payload instead,
+			// so the PixelsPerUnit default never changes how a texture entry
+			// loads for non-sprite uses (HDR panoramas, material textures).
+			if (type == AssetType::Texture2D)
+			{
+				ResolvedSpriteAsset envelope;
+				std::span<const uint8_t> embedded;
+				if (ParseCookedSpriteSubAsset(result.Artifact.Bytes, envelope,
+					embedded))
+					result.Artifact.Bytes.assign(embedded.begin(), embedded.end());
+			}
 			result.Status = AssetLoadStatus::Success;
 			result.Artifact.Handle = handle;
 			result.Artifact.Type = type;

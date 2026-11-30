@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #include "AssetRegistry.h"
 
+#include "TomCat/Asset/SpriteAsset.h"
 #include "TomCat/Scene/Serialization/AssetReferenceVisitor.h"
 #include "TomCat/Scene/Serialization/PrefabArchiveCodec.h"
 #include "TomCat/Scene/SceneSerializer.h"
@@ -1299,6 +1300,17 @@ namespace TomCat {
 					metadata.Handle = GenerateUniqueHandle(claimed);
 				while (declaredClaims.find(metadata.Handle) != declaredClaims.end());
 				metadata.Type = AssetTypeFromPath(record.SourcePath);
+				// Newly imported textures size like Sprite slices (pixels /
+				// PPU, default 100) out of the box; SpriteSize=Unit opts back
+				// into the legacy 1x1 quad. Sidecars written before this
+				// default do not carry the key and keep the legacy sizing, so
+				// existing projects never change size silently.
+				if (metadata.Type == AssetType::Texture2D)
+				{
+					metadata.ImportSettings.emplace(SpriteSizeSettingKey,
+						SpriteSizePixelsPerUnit);
+					metadata.ImportSettings.emplace("PixelsPerUnit", "100");
+				}
 				record.MetadataPath = GetMetadataPath(record.SourcePath);
 				metadataNeedsWrite = true;
 				metadataMustBeNew = true;
