@@ -169,7 +169,8 @@ internal static unsafe partial class Program
 			VerifySceneStreamingCapability();
 			VerifyTextureAssetsCapability();
 			VerifyTweenRuntime();
-		VerifyStateMachineRuntime();
+			VerifyTweenSafetyRegression();
+			VerifyStateMachineRuntime();
 			ScriptDomain primary = BeginRuntimeUnload(assembly, pdb);
 			Check(PollUntilUnloaded(primary), "primary collectible ALC leaked");
 			ScriptDomain projectB = BeginProjectBSwitchUnload(assemblyB, pdbB);
@@ -5339,7 +5340,8 @@ internal static unsafe partial class Program
 				.Play();
 			TweenRunner.Tick(session, 0.5f);
 			Equal(1.0f, animated, "first sequence step reached its end");
-			Check(order.Count == 0, "queued callback must not run early");;
+			Check(order.Count == 1 && order[0] == "mid",
+				"queued callback fires at the completed step boundary");
 			TweenRunner.Tick(session, 0.25f);
 			Check(order.Count == 1 && order[0] == "mid",
 				"queued callback fired in step order");

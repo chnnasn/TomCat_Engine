@@ -39,10 +39,13 @@ public sealed class Tween
 	private int _loopsRemaining = 1;
 	private bool _alive = true;
 	private bool _completed;
-	// Sequences gate the member tween until its step is reached; a driver
-	// tween carries the step machine as its tick hook.
+	// Sequences take ownership of appended tweens (Queued = true) and drive
+	// them through TickOwned/Complete; a driver tween carries the step machine
+	// as its hooks.
 	internal bool Queued;
 	internal Action<float>? TickHook;
+	internal Action? KillHook;
+	internal Action? CompleteHook;
 
 	private Tween(Action<float[]> apply, float[] from, float[] to, float duration,
 		Entity owner)
@@ -53,7 +56,7 @@ public sealed class Tween
 		_values = new float[from.Length];
 		_owner = owner;
 		_session = owner.SceneSessionId;
-		_duration = duration;
+		_duration = float.IsFinite(duration) && duration > 0.0f ? duration : 0.0f;
 	}
 
 	/// <summary>
@@ -137,7 +140,15 @@ public sealed class Tween
 	/// <summary>Stops the tween without reaching the end value.</summary>
 	public void Kill()
 	{
+		if (!_alive)
+			return;
 		_alive = false;
+		_onComplete = null;
+		TickHook = null;
+		CompleteHook = null;
+		Action? onKill = KillHook;
+		KillHook = null;
+		onKill?.Invoke();
 	}
 
 	/// <summary>Jumps to the end value, finishes and runs completion callbacks.</summary>
@@ -145,8 +156,22 @@ public sealed class Tween
 	{
 		if (!_alive)
 			return;
+		if (!_owner.IsValid)
+		{
+			Kill();
+			return;
+		}
 		Queued = false;
+		_delay = 0.0f;
 		_elapsed = _duration;
+		Action? onCompleteHook = CompleteHook;
+		CompleteHook = null;
+		if (onCompleteHook is not null)
+		{
+			onCompleteHook();
+			if (!_alive)
+				return;
+		}
 		ApplyAt(1.0f);
 		Finish();
 	}
@@ -165,23 +190,62 @@ public sealed class Tween
 	{
 		if (!_alive || Queued)
 			return;
+		TickCore(deltaTime);
+	}
+
+	internal void TickOwned(float deltaTime)
+	{
+		if (!_alive)
+			return;
+		TickCore(deltaTime);
+	}
+
+	internal void FinishFromHook()
+	{
+		if (!_alive)
+			return;
+		Finish();
+	}
+
+	private void TickCore(float deltaTime)
+	{
+		if (!_owner.IsValid)
+		{
+			// The owner entity died; never write through a stale handle.
+			Kill();
+			return;
+		}
+		if (_delay > 0.0f)
+		{
+			if (deltaTime < _delay)
+			{
+				_delay -= deltaTime;
+				return;
+			}
+			deltaTime -= _delay;
+			_delay = 0.0f;
+			if (deltaTime <= 0.0f && _duration > 0.0f)
+				return;
+		}
 		TickHook?.Invoke(deltaTime);
 		if (!_alive)
 			return;
 		if (!_owner.IsValid)
 		{
-			// The owner entity died; never write through a stale handle.
-			_alive = false;
+			// A tick hook (for example a sequence callback) may have destroyed the owner.
+			Kill();
 			return;
-		}
-		if (_delay > 0.0f)
-		{
-			_delay -= deltaTime;
-			if (_delay > 0.0f)
-				return;
 		}
 		if (_duration <= 0.0f)
 		{
+			Action? onCompleteHook = CompleteHook;
+			CompleteHook = null;
+			if (onCompleteHook is not null)
+			{
+				onCompleteHook();
+				if (!_alive)
+					return;
+			}
 			ApplyAt(1.0f);
 			Finish();
 			return;
@@ -193,12 +257,24 @@ public sealed class Tween
 			return;
 		}
 		ApplyAt(1.0f);
-		if (_loopsRemaining < 0 || _loopsRemaining > 1)
+		if (_loopsRemaining <= 0)
 		{
-			if (_loopsRemaining > 0)
-				--_loopsRemaining;
-			_elapsed -= _duration;
-			if (_loopsRemaining != 0)
+			_elapsed %= _duration;
+			return;
+		}
+		int completedLoops = Math.Max(1, (int)(_elapsed / _duration));
+		if (completedLoops < _loopsRemaining)
+		{
+			_loopsRemaining -= completedLoops;
+			_elapsed = MathF.Max(0.0f, _elapsed - completedLoops * _duration);
+			return;
+		}
+		Action? finalCompleteHook = CompleteHook;
+		CompleteHook = null;
+		if (finalCompleteHook is not null)
+		{
+			finalCompleteHook();
+			if (!_alive)
 				return;
 		}
 		Finish();
@@ -207,6 +283,9 @@ public sealed class Tween
 	private void Finish()
 	{
 		_alive = false;
+		TickHook = null;
+		KillHook = null;
+		CompleteHook = null;
 		if (_completed)
 			return;
 		_completed = true;
@@ -276,8 +355,13 @@ public sealed class Sequence
 	public Sequence Append(Tween tween)
 	{
 		ArgumentNullException.ThrowIfNull(tween);
+		if (_playing)
+			throw new InvalidOperationException("Cannot modify a sequence after Play.");
+		if (tween.Queued)
+			throw new InvalidOperationException("Tween is already queued in a sequence.");
 		float seconds = tween.TotalSeconds;
 		tween.Queued = true;
+		TweenRunner.Unregister(tween);
 		_steps.Add(new Step(tween, null, seconds));
 		_totalSeconds += seconds;
 		return this;
@@ -285,6 +369,8 @@ public sealed class Sequence
 
 	public Sequence AppendInterval(float seconds)
 	{
+		if (_playing)
+			throw new InvalidOperationException("Cannot modify a sequence after Play.");
 		if (seconds > 0.0f && float.IsFinite(seconds))
 		{
 			_steps.Add(new Step(null, null, seconds));
@@ -296,6 +382,8 @@ public sealed class Sequence
 	public Sequence AppendCallback(Action callback)
 	{
 		ArgumentNullException.ThrowIfNull(callback);
+		if (_playing)
+			throw new InvalidOperationException("Cannot modify a sequence after Play.");
 		_steps.Add(new Step(null, callback, 0.0f));
 		return this;
 	}
@@ -308,46 +396,75 @@ public sealed class Sequence
 		Entity context = ScriptExecutionContext.CurrentEntity;
 		List<Step> steps = _steps;
 		Sequence sequence = this;
-		return Tween.Hook(_totalSeconds, deltaTime =>
+		Tween? driver = null;
+		driver = Tween.Hook(_totalSeconds, deltaTime =>
 		{
-			while (deltaTime > 0.0f)
+			while (sequence._index < steps.Count)
 			{
-				if (sequence._index >= steps.Count)
+				if (driver is { IsAlive: false })
 					return;
 				Step step = steps[sequence._index];
 				if (step.Callback is { } callback)
 				{
 					steps[sequence._index] = step with { Callback = null };
+					++sequence._index;
+					sequence._elapsedInStep = 0.0f;
 					callback();
-					++sequence._index;
-					sequence._elapsedInStep = 0.0f;
 					continue;
 				}
-				if (step.Tween is null || step.Seconds <= 0.0f)
+				if (step.Seconds <= 0.0f)
 				{
+					++sequence._index;
+					sequence._elapsedInStep = 0.0f;
 					step.Tween?.Complete();
-					++sequence._index;
-					sequence._elapsedInStep = 0.0f;
 					continue;
 				}
-				// Release the gate only when the step is reached; member tweens
-				// stay idle (Queued) until their turn.
-				step.Tween.Queued = false;
+				if (deltaTime <= 0.0f)
+					return;
 				float remaining = step.Seconds - sequence._elapsedInStep;
-				if (deltaTime < remaining)
+				sequence._elapsedInStep += deltaTime;
+				if (sequence._elapsedInStep < step.Seconds)
 				{
-					sequence._elapsedInStep += deltaTime;
-					deltaTime = 0.0f;
+					step.Tween?.TickOwned(deltaTime);
+					return;
 				}
 				else
 				{
-					deltaTime -= remaining;
-					step.Tween.Complete();
+					deltaTime = MathF.Max(0.0f, deltaTime - remaining);
 					++sequence._index;
 					sequence._elapsedInStep = 0.0f;
+					step.Tween?.Complete();
 				}
 			}
+			if (sequence._index >= steps.Count)
+			{
+				steps.Clear();
+				driver?.FinishFromHook();
+			}
 		}, context);
+		driver.KillHook = () =>
+		{
+			for (int index = 0; index < steps.Count; ++index)
+				steps[index].Tween?.Kill();
+			steps.Clear();
+		};
+		driver.CompleteHook = () =>
+		{
+			while (sequence._index < steps.Count)
+			{
+				if (driver is { IsAlive: false })
+					return;
+				Step step = steps[sequence._index];
+				++sequence._index;
+				sequence._elapsedInStep = 0.0f;
+				if (step.Callback is { } callback)
+					callback();
+				else
+					step.Tween?.Complete();
+			}
+			steps.Clear();
+		};
+		return driver;
 	}
 }
 
@@ -372,6 +489,19 @@ internal static class TweenRunner
 		}
 	}
 
+	internal static void Unregister(Tween tween)
+	{
+		lock (Gate)
+		{
+			if (Sessions.TryGetValue(tween.Session, out List<Tween>? list))
+			{
+				list.Remove(tween);
+				if (list.Count == 0)
+					Sessions.Remove(tween.Session);
+			}
+		}
+	}
+
 	internal static void Tick(ulong session, float deltaTime)
 	{
 		if (deltaTime <= 0.0f || !float.IsFinite(deltaTime))
@@ -383,20 +513,27 @@ internal static class TweenRunner
 				return;
 			snapshot = list.ToArray();
 		}
-		bool anyDead = false;
 		foreach (Tween tween in snapshot)
 		{
-			bool aliveBefore = tween.IsAlive;
-			tween.Tick(deltaTime);
-			if (aliveBefore && !tween.IsAlive)
-				anyDead = true;
-		}
-		if (anyDead)
-		{
-			lock (Gate)
+			try
 			{
-				if (Sessions.TryGetValue(session, out List<Tween>? list))
-					list.RemoveAll(tween => !tween.IsAlive);
+				tween.Tick(deltaTime);
+			}
+			catch (Exception exception)
+			{
+				tween.Kill();
+				NativeBridge.ReportManagedException(
+					$"Tween update threw {exception.GetType().FullName}: " +
+					$"{exception.Message}; the tween was stopped.", exception);
+			}
+		}
+		lock (Gate)
+		{
+			if (Sessions.TryGetValue(session, out List<Tween>? list))
+			{
+				list.RemoveAll(tween => !tween.IsAlive);
+				if (list.Count == 0)
+					Sessions.Remove(session);
 			}
 		}
 	}
