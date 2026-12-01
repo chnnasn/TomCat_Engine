@@ -2526,6 +2526,132 @@ namespace {
 		scene.OnRuntimeStop();
 	}
 
+	void TestRevoluteJoint()
+	{
+		TomCat::Scene scene;
+		// A static pivot with a dynamic bob hanging one unit below it.
+		TomCat::Entity pivot = AddCircleBody(scene, "Pivot",
+			TomCat::Rigidbody2D::BodyType::Static, { 0.0f, 5.0f });
+		TomCat::Entity bob = AddCircleBody(scene, "Bob",
+			TomCat::Rigidbody2D::BodyType::Dynamic, { 0.0f, 4.0f });
+		auto& joint = bob.AddComponent<TomCat::RevoluteJoint2D>();
+		joint.ConnectedEntity = pivot.GetUUID();
+		joint.Anchor = { 0.0f, 0.0f };
+		joint.ConnectedAnchor = { 0.0f, 0.0f };
+
+		scene.OnRuntimeStart();
+		Require(joint.RuntimeJoint != nullptr, "RevoluteJoint2D did not create a Box2D joint");
+		auto* runtimeBob = static_cast<b2Body*>(bob.GetComponent<TomCat::Rigidbody2D>().RuntimeBody);
+		auto* runtimePivot = static_cast<b2Body*>(pivot.GetComponent<TomCat::Rigidbody2D>().RuntimeBody);
+		Require(runtimeBob && runtimePivot, "revolute joint bodies were not created");
+
+		// Without limits the pendulum swings but the bob never leaves the
+		// pivot radius it started with.
+		float maximumReach = 0.0f;
+		for (int step = 0; step < 120; ++step)
+		{
+			scene.OnRuntimeStep();
+			const float reach = (runtimeBob->GetPosition() - runtimePivot->GetPosition()).Length();
+			maximumReach = (std::max)(maximumReach, reach);
+		}
+		Require(maximumReach <= 1.0f + 5.0e-2f,
+			"RevoluteJoint2D let the bob drift off its hinge radius");
+
+		// Enabling a tight limit pins the relative angle near zero.
+		joint.EnableLimit = true;
+		joint.LowerAngle = -1.0e-3f;
+		joint.UpperAngle = 1.0e-3f;
+		scene.OnRuntimeStep();
+		Require(joint.RuntimeJoint != nullptr, "runtime limit edit did not recreate the joint");
+		for (int step = 0; step < 60; ++step)
+			scene.OnRuntimeStep();
+		const float relativeAngle = runtimeBob->GetAngle() - runtimePivot->GetAngle();
+		Require(std::abs(relativeAngle) <= 5.0e-2f,
+			"RevoluteJoint2D did not enforce its angle limit");
+
+		// A motor drives the relative rotation at the configured speed.
+		joint.EnableLimit = false;
+		joint.EnableMotor = true;
+		joint.MotorSpeed = 1.5f;
+		joint.MaxMotorTorque = 1000.0f;
+		scene.OnRuntimeStep();
+		Require(joint.RuntimeJoint != nullptr, "runtime motor edit did not recreate the joint");
+		const float angleBefore = runtimeBob->GetAngle();
+		for (int step = 0; step < 60; ++step)
+			scene.OnRuntimeStep();
+		const float motorTravel = std::abs(runtimeBob->GetAngle() - angleBefore);
+		Require(motorTravel > 0.25f, "RevoluteJoint2D motor did not drive rotation");
+
+		bob.RemoveComponent<TomCat::RevoluteJoint2D>();
+		scene.OnRuntimeStep();
+		auto& replacement = bob.AddComponent<TomCat::RevoluteJoint2D>();
+		replacement.ConnectedEntity = pivot.GetUUID();
+		scene.OnRuntimeStep();
+		Require(replacement.RuntimeJoint != nullptr,
+			"runtime RevoluteJoint2D removal/addition did not rebuild safely");
+		scene.DestroyEntity(pivot);
+		scene.OnRuntimeStep();
+		Require(replacement.RuntimeJoint == nullptr
+			&& static_cast<uint64_t>(replacement.ConnectedEntity) == 0,
+			"deleting a connected entity left a dangling revolute joint reference");
+		scene.OnRuntimeStop();
+	}
+
+	void TestWeldJoint()
+	{
+		TomCat::Scene scene;
+		TomCat::Entity bodyA = AddCircleBody(scene, "Weld A",
+			TomCat::Rigidbody2D::BodyType::Dynamic, { -1.0f, 5.0f });
+		TomCat::Entity bodyB = AddCircleBody(scene, "Weld B",
+			TomCat::Rigidbody2D::BodyType::Dynamic, { 1.0f, 5.0f });
+		auto& joint = bodyA.AddComponent<TomCat::WeldJoint2D>();
+		joint.ConnectedEntity = bodyB.GetUUID();
+		joint.Anchor = { 1.0f, 0.0f };
+		joint.ConnectedAnchor = { -1.0f, 0.0f };
+		joint.Frequency = 0.0f;
+		joint.Damping = 0.0f;
+
+		scene.OnRuntimeStart();
+		Require(joint.RuntimeJoint != nullptr, "WeldJoint2D did not create a Box2D joint");
+		auto* runtimeA = static_cast<b2Body*>(bodyA.GetComponent<TomCat::Rigidbody2D>().RuntimeBody);
+		auto* runtimeB = static_cast<b2Body*>(bodyB.GetComponent<TomCat::Rigidbody2D>().RuntimeBody);
+		Require(runtimeA && runtimeB, "weld joint bodies were not created");
+		const b2Vec2 initialOffset = runtimeB->GetPosition() - runtimeA->GetPosition();
+
+		for (int step = 0; step < 120; ++step)
+			scene.OnRuntimeStep();
+		const b2Vec2 offset = runtimeB->GetPosition() - runtimeA->GetPosition();
+		Require((offset - initialOffset).Length() < 1.0e-2f,
+			"rigid WeldJoint2D let the endpoints drift apart");
+
+		// Runtime edits recreate the joint and keep the weld intact.
+		joint.Frequency = 0.0f;
+		joint.CollideConnected = true;
+		scene.OnRuntimeStep();
+		Require(joint.RuntimeJoint != nullptr, "runtime weld edit did not recreate the joint");
+		for (int step = 0; step < 60; ++step)
+			scene.OnRuntimeStep();
+		const b2Vec2 editedOffset = runtimeB->GetPosition() - runtimeA->GetPosition();
+		Require((editedOffset - initialOffset).Length() < 1.0e-2f,
+			"edited WeldJoint2D did not keep the endpoints together");
+
+		bodyA.RemoveComponent<TomCat::WeldJoint2D>();
+		scene.OnRuntimeStep();
+		auto& replacement = bodyA.AddComponent<TomCat::WeldJoint2D>();
+		replacement.ConnectedEntity = bodyB.GetUUID();
+		replacement.Anchor = { 1.0f, 0.0f };
+		replacement.ConnectedAnchor = { -1.0f, 0.0f };
+		scene.OnRuntimeStep();
+		Require(replacement.RuntimeJoint != nullptr,
+			"runtime WeldJoint2D removal/addition did not rebuild safely");
+		scene.DestroyEntity(bodyB);
+		scene.OnRuntimeStep();
+		Require(replacement.RuntimeJoint == nullptr
+			&& static_cast<uint64_t>(replacement.ConnectedEntity) == 0,
+			"deleting a connected entity left a dangling weld joint reference");
+		scene.OnRuntimeStop();
+	}
+
 	void RequireSameCircleFields(const TomCat::CircleCollider2D& actual,
 		const TomCat::CircleCollider2D& expected, const char* context)
 	{
@@ -2564,6 +2690,36 @@ namespace {
 		Require(Near(actual.ConnectedAnchor.x, expected.ConnectedAnchor.x)
 			&& Near(actual.ConnectedAnchor.y, expected.ConnectedAnchor.y), context);
 		Require(Near(actual.Distance, expected.Distance), context);
+		Require(Near(actual.Frequency, expected.Frequency), context);
+		Require(Near(actual.Damping, expected.Damping), context);
+		Require(actual.CollideConnected == expected.CollideConnected, context);
+	}
+
+	void RequireSameJointFields(const TomCat::RevoluteJoint2D& actual,
+		const TomCat::RevoluteJoint2D& expected, const char* context)
+	{
+		Require(actual.Enabled == expected.Enabled, context);
+		Require(actual.ConnectedEntity == expected.ConnectedEntity, context);
+		Require(Near(actual.Anchor.x, expected.Anchor.x) && Near(actual.Anchor.y, expected.Anchor.y), context);
+		Require(Near(actual.ConnectedAnchor.x, expected.ConnectedAnchor.x)
+			&& Near(actual.ConnectedAnchor.y, expected.ConnectedAnchor.y), context);
+		Require(actual.EnableLimit == expected.EnableLimit, context);
+		Require(Near(actual.LowerAngle, expected.LowerAngle), context);
+		Require(Near(actual.UpperAngle, expected.UpperAngle), context);
+		Require(actual.EnableMotor == expected.EnableMotor, context);
+		Require(Near(actual.MotorSpeed, expected.MotorSpeed), context);
+		Require(Near(actual.MaxMotorTorque, expected.MaxMotorTorque), context);
+		Require(actual.CollideConnected == expected.CollideConnected, context);
+	}
+
+	void RequireSameJointFields(const TomCat::WeldJoint2D& actual,
+		const TomCat::WeldJoint2D& expected, const char* context)
+	{
+		Require(actual.Enabled == expected.Enabled, context);
+		Require(actual.ConnectedEntity == expected.ConnectedEntity, context);
+		Require(Near(actual.Anchor.x, expected.Anchor.x) && Near(actual.Anchor.y, expected.Anchor.y), context);
+		Require(Near(actual.ConnectedAnchor.x, expected.ConnectedAnchor.x)
+			&& Near(actual.ConnectedAnchor.y, expected.ConnectedAnchor.y), context);
 		Require(Near(actual.Frequency, expected.Frequency), context);
 		Require(Near(actual.Damping, expected.Damping), context);
 		Require(actual.CollideConnected == expected.CollideConnected, context);
@@ -2852,6 +3008,32 @@ namespace {
 		joint.RuntimeJoint = reinterpret_cast<void*>(static_cast<uintptr_t>(0x5678));
 		const TomCat::DistanceJoint2D expectedJoint = joint;
 
+		auto& revolute = entity.AddComponent<TomCat::RevoluteJoint2D>();
+		revolute.Enabled = false;
+		revolute.ConnectedEntity = targetUUID;
+		revolute.Anchor = { 0.5f, -1.5f };
+		revolute.ConnectedAnchor = { 2.5f, 0.25f };
+		revolute.EnableLimit = true;
+		revolute.LowerAngle = -1.25f;
+		revolute.UpperAngle = 1.25f;
+		revolute.EnableMotor = true;
+		revolute.MotorSpeed = 0.75f;
+		revolute.MaxMotorTorque = 12.5f;
+		revolute.CollideConnected = true;
+		revolute.RuntimeJoint = reinterpret_cast<void*>(static_cast<uintptr_t>(0x5678));
+		const TomCat::RevoluteJoint2D expectedRevolute = revolute;
+
+		auto& weld = entity.AddComponent<TomCat::WeldJoint2D>();
+		weld.Enabled = false;
+		weld.ConnectedEntity = targetUUID;
+		weld.Anchor = { -0.5f, 1.0f };
+		weld.ConnectedAnchor = { 1.5f, -2.0f };
+		weld.Frequency = 4.5f;
+		weld.Damping = 0.5f;
+		weld.CollideConnected = false;
+		weld.RuntimeJoint = reinterpret_cast<void*>(static_cast<uintptr_t>(0x5678));
+		const TomCat::WeldJoint2D expectedWeld = weld;
+
 		auto& csharpScripts = entity.AddComponent<TomCat::CSharpScripts>();
 		TomCat::CSharpScriptEntry controller;
 		controller.Enabled = true;
@@ -2920,6 +3102,10 @@ namespace {
 			"Scene::Copy changed CircleCollider2D fields");
 		RequireSameJointFields(copiedEntity.GetComponent<TomCat::DistanceJoint2D>(), expectedJoint,
 			"Scene::Copy changed DistanceJoint2D fields");
+		RequireSameJointFields(copiedEntity.GetComponent<TomCat::RevoluteJoint2D>(), expectedRevolute,
+			"Scene::Copy changed RevoluteJoint2D fields");
+		RequireSameJointFields(copiedEntity.GetComponent<TomCat::WeldJoint2D>(), expectedWeld,
+			"Scene::Copy changed WeldJoint2D fields");
 		RequireSameCSharpScripts(copiedEntity.GetComponent<TomCat::CSharpScripts>(),
 			expectedScripts, true,
 			"Scene::Copy changed C# fields or stable attachment identities");
@@ -2954,6 +3140,10 @@ namespace {
 			"DuplicateEntity changed CircleCollider2D fields");
 		RequireSameJointFields(duplicate.GetComponent<TomCat::DistanceJoint2D>(), expectedJoint,
 			"DuplicateEntity changed DistanceJoint2D fields");
+		RequireSameJointFields(duplicate.GetComponent<TomCat::RevoluteJoint2D>(), expectedRevolute,
+			"DuplicateEntity changed RevoluteJoint2D fields");
+		RequireSameJointFields(duplicate.GetComponent<TomCat::WeldJoint2D>(), expectedWeld,
+			"DuplicateEntity changed WeldJoint2D fields");
 		RequireSameCSharpScripts(duplicate.GetComponent<TomCat::CSharpScripts>(),
 			expectedScripts, false,
 			"DuplicateEntity failed to preserve fields with fresh attachment identities");
@@ -3011,6 +3201,10 @@ namespace {
 			"save/load changed CircleCollider2D fields");
 		RequireSameJointFields(loadedEntity.GetComponent<TomCat::DistanceJoint2D>(), expectedJoint,
 			"save/load changed DistanceJoint2D fields");
+		RequireSameJointFields(loadedEntity.GetComponent<TomCat::RevoluteJoint2D>(), expectedRevolute,
+			"save/load changed RevoluteJoint2D fields");
+		RequireSameJointFields(loadedEntity.GetComponent<TomCat::WeldJoint2D>(), expectedWeld,
+			"save/load changed WeldJoint2D fields");
 		RequireSameCSharpScripts(loadedEntity.GetComponent<TomCat::CSharpScripts>(),
 			expectedScripts, true,
 			"save/load changed C# fields, orphans, or attachment identities");
@@ -3076,6 +3270,20 @@ namespace {
 		TomCat::SceneSerializer invalidWriter(invalidScene);
 		Require(!invalidWriter.Serialize(invalidPath),
 			"scene writer emitted an unresolved DistanceJoint2D reference");
+
+		auto invalidRevoluteScene = TomCat::CreateRef<TomCat::Scene>();
+		invalidRevoluteScene->CreateEntity("Invalid revolute owner")
+			.AddComponent<TomCat::RevoluteJoint2D>().ConnectedEntity = TomCat::UUID(9999999);
+		Require(!TomCat::SceneSerializer(invalidRevoluteScene).Serialize(
+				environment.Root / "invalid_revolute_joint.tomcat"),
+			"scene writer emitted an unresolved RevoluteJoint2D reference");
+
+		auto invalidWeldScene = TomCat::CreateRef<TomCat::Scene>();
+		invalidWeldScene->CreateEntity("Invalid weld owner")
+			.AddComponent<TomCat::WeldJoint2D>().ConnectedEntity = TomCat::UUID(9999999);
+		Require(!TomCat::SceneSerializer(invalidWeldScene).Serialize(
+				environment.Root / "invalid_weld_joint.tomcat"),
+			"scene writer emitted an unresolved WeldJoint2D reference");
 
 		auto invalidMetadataScene = TomCat::CreateRef<TomCat::Scene>();
 		TomCat::Entity invalidMetadata = invalidMetadataScene->CreateEntity("Invalid metadata");
@@ -8231,6 +8439,8 @@ int main(int argc, char** argv)
 	run("project matrix and fixture filters are independent", TestProjectMatrixAndFixtureFilters);
 	run("entity-layer raycast/AABB query and motion APIs", TestQueriesAndMotionAPI);
 	run("DistanceJoint2D runtime creation and rebuild", TestDistanceJoint);
+	run("RevoluteJoint2D hinge limits and motor", TestRevoluteJoint);
+	run("WeldJoint2D rigid glue and rebuild", TestWeldJoint);
 	run("schema v11 scripts/metadata save/load/copy/duplicate and v9/v10 migration",
 		TestSchemaV11PersistenceAndCopies);
 	run("SerializableEvent fields, listeners, and prefab remap",

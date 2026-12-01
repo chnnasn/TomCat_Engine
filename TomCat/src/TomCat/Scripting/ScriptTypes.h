@@ -115,7 +115,9 @@ namespace TomCat::Scripting {
 		DistanceJoint2D = 5,
 		SpriteRenderer = 6,
 		Camera = 7,
-		SpriteAnimator = 8
+		SpriteAnimator = 8,
+		RevoluteJoint2D = 9,
+		WeldJoint2D = 10
 	};
 
 	struct NativeScriptAttachmentV1
@@ -879,6 +881,26 @@ namespace TomCat::Scripting {
 		inline constexpr uint32_t JointFrequency = 605;
 		inline constexpr uint32_t JointDamping = 606;
 		inline constexpr uint32_t JointCollideConnected = 607;
+		// Property IDs mirror ComponentIds::RevoluteJoint2DProperties.
+		inline constexpr uint32_t RevoluteJointEnabled = 1800;
+		inline constexpr uint32_t RevoluteJointConnectedEntity = 1801;
+		inline constexpr uint32_t RevoluteJointAnchor = 1802;
+		inline constexpr uint32_t RevoluteJointConnectedAnchor = 1803;
+		inline constexpr uint32_t RevoluteJointEnableLimit = 1804;
+		inline constexpr uint32_t RevoluteJointLowerAngle = 1805;
+		inline constexpr uint32_t RevoluteJointUpperAngle = 1806;
+		inline constexpr uint32_t RevoluteJointEnableMotor = 1807;
+		inline constexpr uint32_t RevoluteJointMotorSpeed = 1808;
+		inline constexpr uint32_t RevoluteJointMaxMotorTorque = 1809;
+		inline constexpr uint32_t RevoluteJointCollideConnected = 1810;
+		// Property IDs mirror ComponentIds::WeldJoint2DProperties.
+		inline constexpr uint32_t WeldJointEnabled = 1900;
+		inline constexpr uint32_t WeldJointConnectedEntity = 1901;
+		inline constexpr uint32_t WeldJointAnchor = 1902;
+		inline constexpr uint32_t WeldJointConnectedAnchor = 1903;
+		inline constexpr uint32_t WeldJointFrequency = 1904;
+		inline constexpr uint32_t WeldJointDamping = 1905;
+		inline constexpr uint32_t WeldJointCollideConnected = 1906;
 		inline constexpr uint32_t AnimatorEnabled = 700;
 		inline constexpr uint32_t AnimatorSpeed = 701;
 		inline constexpr uint32_t AnimatorIsPlaying = 702;

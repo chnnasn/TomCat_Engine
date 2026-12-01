@@ -143,5 +143,7 @@ namespace TomCat {
 	template<> void Scene::OnComponentAdded<BoxCollider2D>(Entity, BoxCollider2D&);
 	template<> void Scene::OnComponentAdded<CircleCollider2D>(Entity, CircleCollider2D&);
 	template<> void Scene::OnComponentAdded<DistanceJoint2D>(Entity, DistanceJoint2D&);
+	template<> void Scene::OnComponentAdded<RevoluteJoint2D>(Entity, RevoluteJoint2D&);
+	template<> void Scene::OnComponentAdded<WeldJoint2D>(Entity, WeldJoint2D&);
 
 }

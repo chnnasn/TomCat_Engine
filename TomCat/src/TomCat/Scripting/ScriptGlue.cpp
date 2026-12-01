@@ -381,6 +381,8 @@ namespace TomCat::Scripting {
 					case NativeComponentType::BoxCollider2D:
 					case NativeComponentType::CircleCollider2D:
 					case NativeComponentType::DistanceJoint2D:
+					case NativeComponentType::RevoluteJoint2D:
+					case NativeComponentType::WeldJoint2D:
 					case NativeComponentType::SpriteRenderer:
 					case NativeComponentType::Camera:
 					case NativeComponentType::SpriteAnimator:
@@ -2581,6 +2583,8 @@ namespace TomCat::Scripting {
 				case NativeComponentType::BoxCollider2D: return ComponentIds::BoxCollider2D;
 				case NativeComponentType::CircleCollider2D: return ComponentIds::CircleCollider2D;
 				case NativeComponentType::DistanceJoint2D: return ComponentIds::DistanceJoint2D;
+				case NativeComponentType::RevoluteJoint2D: return ComponentIds::RevoluteJoint2D;
+				case NativeComponentType::WeldJoint2D: return ComponentIds::WeldJoint2D;
 				case NativeComponentType::SpriteRenderer: return ComponentIds::SpriteRenderer;
 				case NativeComponentType::Camera: return ComponentIds::Camera;
 				case NativeComponentType::SpriteAnimator: return ComponentIds::SpriteAnimator;
@@ -2817,6 +2821,40 @@ namespace TomCat::Scripting {
 						return 0;
 					}
 					case NativeComponentType::DistanceJoint2D:
+
+					case NativeComponentType::RevoluteJoint2D:
+						{
+							if (!entity.HasComponent<RevoluteJoint2D>()) return Code(ScriptStatus::NotFound);
+							const auto& value = entity.GetComponent<RevoluteJoint2D>();
+							if (propertyId == RevoluteJointEnabled) *output = GameplayBool(value.Enabled);
+							else if (propertyId == RevoluteJointConnectedEntity) *output = GameplayUInt64(static_cast<uint64_t>(value.ConnectedEntity));
+							else if (propertyId == RevoluteJointAnchor) *output = GameplayVector2(value.Anchor);
+							else if (propertyId == RevoluteJointConnectedAnchor) *output = GameplayVector2(value.ConnectedAnchor);
+							else if (propertyId == RevoluteJointEnableLimit) *output = GameplayBool(value.EnableLimit);
+							else if (propertyId == RevoluteJointLowerAngle) *output = GameplayFloat(value.LowerAngle);
+							else if (propertyId == RevoluteJointUpperAngle) *output = GameplayFloat(value.UpperAngle);
+							else if (propertyId == RevoluteJointEnableMotor) *output = GameplayBool(value.EnableMotor);
+							else if (propertyId == RevoluteJointMotorSpeed) *output = GameplayFloat(value.MotorSpeed);
+							else if (propertyId == RevoluteJointMaxMotorTorque) *output = GameplayFloat(value.MaxMotorTorque);
+							else if (propertyId == RevoluteJointCollideConnected) *output = GameplayBool(value.CollideConnected);
+							else return Code(ScriptStatus::InvalidArgument);
+							return 0;
+						}
+
+					case NativeComponentType::WeldJoint2D:
+						{
+							if (!entity.HasComponent<WeldJoint2D>()) return Code(ScriptStatus::NotFound);
+							const auto& value = entity.GetComponent<WeldJoint2D>();
+							if (propertyId == WeldJointEnabled) *output = GameplayBool(value.Enabled);
+							else if (propertyId == WeldJointConnectedEntity) *output = GameplayUInt64(static_cast<uint64_t>(value.ConnectedEntity));
+							else if (propertyId == WeldJointAnchor) *output = GameplayVector2(value.Anchor);
+							else if (propertyId == WeldJointConnectedAnchor) *output = GameplayVector2(value.ConnectedAnchor);
+							else if (propertyId == WeldJointFrequency) *output = GameplayFloat(value.Frequency);
+							else if (propertyId == WeldJointDamping) *output = GameplayFloat(value.Damping);
+							else if (propertyId == WeldJointCollideConnected) *output = GameplayBool(value.CollideConnected);
+							else return Code(ScriptStatus::InvalidArgument);
+							return 0;
+						}
 					{
 						if (!entity.HasComponent<DistanceJoint2D>()) return Code(ScriptStatus::NotFound);
 						const auto& value = entity.GetComponent<DistanceJoint2D>();
@@ -2952,6 +2990,54 @@ namespace TomCat::Scripting {
 					if (propertyId != JointConnectedEntity
 						|| !GameplayReadUInt64(input, unsigned64)
 						|| unsigned64 == handle.EntityId) return false;
+					if (unsigned64 == 0) return true;
+					{
+						const EntityHandleV1 target{ handle.SceneSessionId, unsigned64,
+							handle.RuntimeGeneration };
+						if (ApplyComponentPropertyImmediately)
+							return static_cast<bool>(
+								ScriptEngine::Get().ResolveEntity(target));
+						bool targetAlive = false;
+						return ScriptEngine::Get().GetProjectedEntityLiveness(
+							target, targetAlive) && targetAlive;
+					}
+				case NativeComponentType::RevoluteJoint2D:
+					if ((propertyId == RevoluteJointEnabled || propertyId == RevoluteJointEnableLimit
+								|| propertyId == RevoluteJointEnableMotor || propertyId == RevoluteJointCollideConnected)
+								&& GameplayReadBool(input, boolean)) return true;
+					if ((propertyId == RevoluteJointAnchor || propertyId == RevoluteJointConnectedAnchor)
+								&& GameplayReadVector2(input, vector2)) return true;
+					if (((propertyId == RevoluteJointLowerAngle || propertyId == RevoluteJointUpperAngle
+									|| propertyId == RevoluteJointMotorSpeed)
+									&& GameplayReadFloat(input, number))
+								|| (propertyId == RevoluteJointMaxMotorTorque && GameplayReadFloat(input, number)
+									&& number >= 0.0f)) return true;
+					if (propertyId != RevoluteJointConnectedEntity
+								|| !GameplayReadUInt64(input, unsigned64)
+								|| unsigned64 == handle.EntityId) return false;
+					if (unsigned64 == 0) return true;
+					{
+						const EntityHandleV1 target{ handle.SceneSessionId, unsigned64,
+							handle.RuntimeGeneration };
+						if (ApplyComponentPropertyImmediately)
+							return static_cast<bool>(
+								ScriptEngine::Get().ResolveEntity(target));
+						bool targetAlive = false;
+						return ScriptEngine::Get().GetProjectedEntityLiveness(
+							target, targetAlive) && targetAlive;
+					}
+				case NativeComponentType::WeldJoint2D:
+					if ((propertyId == WeldJointEnabled || propertyId == WeldJointCollideConnected)
+								&& GameplayReadBool(input, boolean)) return true;
+					if ((propertyId == WeldJointAnchor || propertyId == WeldJointConnectedAnchor)
+								&& GameplayReadVector2(input, vector2)) return true;
+					if ((propertyId == WeldJointFrequency && GameplayReadFloat(input, number)
+								&& number >= 0.0f)
+								|| (propertyId == WeldJointDamping && GameplayReadFloat(input, number)
+									&& number >= 0.0f && number <= 1.0f)) return true;
+					if (propertyId != WeldJointConnectedEntity
+								|| !GameplayReadUInt64(input, unsigned64)
+								|| unsigned64 == handle.EntityId) return false;
 					if (unsigned64 == 0) return true;
 					{
 						const EntityHandleV1 target{ handle.SceneSessionId, unsigned64,
@@ -3140,6 +3226,52 @@ namespace TomCat::Scripting {
 						return 0;
 					}
 					case NativeComponentType::DistanceJoint2D:
+
+					case NativeComponentType::RevoluteJoint2D:
+						{
+							if (!entity.HasComponent<RevoluteJoint2D>()) return Code(ScriptStatus::NotFound);
+							auto& value = entity.GetComponent<RevoluteJoint2D>();
+							if (propertyId == RevoluteJointEnabled && GameplayReadBool(input, boolean)) value.Enabled = boolean;
+							else if (propertyId == RevoluteJointCollideConnected && GameplayReadBool(input, boolean)) value.CollideConnected = boolean;
+							else if (propertyId == RevoluteJointEnableLimit && GameplayReadBool(input, boolean)) value.EnableLimit = boolean;
+							else if (propertyId == RevoluteJointEnableMotor && GameplayReadBool(input, boolean)) value.EnableMotor = boolean;
+							else if (propertyId == RevoluteJointAnchor && GameplayReadVector2(input, vector2)) value.Anchor = vector2;
+							else if (propertyId == RevoluteJointConnectedAnchor && GameplayReadVector2(input, vector2)) value.ConnectedAnchor = vector2;
+							else if (propertyId == RevoluteJointLowerAngle && GameplayReadFloat(input, number)) value.LowerAngle = number;
+							else if (propertyId == RevoluteJointUpperAngle && GameplayReadFloat(input, number)) value.UpperAngle = number;
+							else if (propertyId == RevoluteJointMotorSpeed && GameplayReadFloat(input, number)) value.MotorSpeed = number;
+							else if (propertyId == RevoluteJointMaxMotorTorque && GameplayReadFloat(input, number) && number >= 0.0f) value.MaxMotorTorque = number;
+							else if (propertyId == RevoluteJointConnectedEntity && GameplayReadUInt64(input, unsigned64))
+							{
+								if (unsigned64 != 0 && (!scene->FindEntityByUUID(UUID(unsigned64))
+									|| unsigned64 == static_cast<uint64_t>(entity.GetUUID())))
+									return Code(ScriptStatus::InvalidArgument);
+								value.ConnectedEntity = UUID(unsigned64);
+							}
+							else return Code(ScriptStatus::InvalidArgument);
+							return 0;
+						}
+
+					case NativeComponentType::WeldJoint2D:
+						{
+							if (!entity.HasComponent<WeldJoint2D>()) return Code(ScriptStatus::NotFound);
+							auto& value = entity.GetComponent<WeldJoint2D>();
+							if (propertyId == WeldJointEnabled && GameplayReadBool(input, boolean)) value.Enabled = boolean;
+							else if (propertyId == WeldJointCollideConnected && GameplayReadBool(input, boolean)) value.CollideConnected = boolean;
+							else if (propertyId == WeldJointAnchor && GameplayReadVector2(input, vector2)) value.Anchor = vector2;
+							else if (propertyId == WeldJointConnectedAnchor && GameplayReadVector2(input, vector2)) value.ConnectedAnchor = vector2;
+							else if (propertyId == WeldJointFrequency && GameplayReadFloat(input, number) && number >= 0.0f) value.Frequency = number;
+							else if (propertyId == WeldJointDamping && GameplayReadFloat(input, number) && number >= 0.0f && number <= 1.0f) value.Damping = number;
+							else if (propertyId == WeldJointConnectedEntity && GameplayReadUInt64(input, unsigned64))
+							{
+								if (unsigned64 != 0 && (!scene->FindEntityByUUID(UUID(unsigned64))
+									|| unsigned64 == static_cast<uint64_t>(entity.GetUUID())))
+									return Code(ScriptStatus::InvalidArgument);
+								value.ConnectedEntity = UUID(unsigned64);
+							}
+							else return Code(ScriptStatus::InvalidArgument);
+							return 0;
+						}
 					{
 						if (!entity.HasComponent<DistanceJoint2D>()) return Code(ScriptStatus::NotFound);
 						auto& value = entity.GetComponent<DistanceJoint2D>();

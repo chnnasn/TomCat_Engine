@@ -371,6 +371,32 @@ namespace TomCat {
 				throw std::runtime_error(context + ".Damping must be in [0, 1]");
 		}
 
+		void ValidateRevoluteJoint(const RevoluteJoint2D& joint, const std::string& context)
+		{
+			RequireFinite(joint.Anchor, context + ".Anchor");
+			RequireFinite(joint.ConnectedAnchor, context + ".ConnectedAnchor");
+			if (!IsFinite(joint.LowerAngle) || !IsFinite(joint.UpperAngle))
+				throw std::runtime_error(context + ".LowerAngle/.UpperAngle must be finite");
+			if (joint.EnableLimit && joint.LowerAngle > joint.UpperAngle)
+				throw std::runtime_error(context
+					+ ".LowerAngle must not exceed UpperAngle when the limit is enabled");
+			if (!IsFinite(joint.MotorSpeed))
+				throw std::runtime_error(context + ".MotorSpeed must be finite");
+			if (!IsFinite(joint.MaxMotorTorque) || joint.MaxMotorTorque < 0.0f)
+				throw std::runtime_error(context
+					+ ".MaxMotorTorque must be finite and non-negative");
+		}
+
+		void ValidateWeldJoint(const WeldJoint2D& joint, const std::string& context)
+		{
+			RequireFinite(joint.Anchor, context + ".Anchor");
+			RequireFinite(joint.ConnectedAnchor, context + ".ConnectedAnchor");
+			if (!IsFinite(joint.Frequency) || joint.Frequency < 0.0f)
+				throw std::runtime_error(context + ".Frequency must be finite and non-negative");
+			if (!IsFinite(joint.Damping) || joint.Damping < 0.0f || joint.Damping > 1.0f)
+				throw std::runtime_error(context + ".Damping must be in [0, 1]");
+		}
+
 		bool IsFieldID(const std::string& value)
 		{
 			if (value.size() != 32)
@@ -559,6 +585,38 @@ namespace TomCat {
 					if (!scene->FindEntityByUUID(joint.ConnectedEntity))
 						throw std::runtime_error(context
 							+ ".DistanceJoint2D references missing ConnectedEntity "
+							+ std::to_string(static_cast<uint64_t>(joint.ConnectedEntity)));
+				}
+			}
+
+			if (entity.HasComponent<RevoluteJoint2D>())
+			{
+				const auto& joint = entity.GetComponent<RevoluteJoint2D>();
+				ValidateRevoluteJoint(joint, context + ".RevoluteJoint2D");
+				if (static_cast<uint64_t>(joint.ConnectedEntity) != 0)
+				{
+					if (joint.ConnectedEntity == entity.GetUUID())
+						throw std::runtime_error(context
+							+ ".RevoluteJoint2D cannot connect the entity to itself");
+					if (!scene->FindEntityByUUID(joint.ConnectedEntity))
+						throw std::runtime_error(context
+							+ ".RevoluteJoint2D references missing ConnectedEntity "
+							+ std::to_string(static_cast<uint64_t>(joint.ConnectedEntity)));
+				}
+			}
+
+			if (entity.HasComponent<WeldJoint2D>())
+			{
+				const auto& joint = entity.GetComponent<WeldJoint2D>();
+				ValidateWeldJoint(joint, context + ".WeldJoint2D");
+				if (static_cast<uint64_t>(joint.ConnectedEntity) != 0)
+				{
+					if (joint.ConnectedEntity == entity.GetUUID())
+						throw std::runtime_error(context
+							+ ".WeldJoint2D cannot connect the entity to itself");
+					if (!scene->FindEntityByUUID(joint.ConnectedEntity))
+						throw std::runtime_error(context
+							+ ".WeldJoint2D references missing ConnectedEntity "
 							+ std::to_string(static_cast<uint64_t>(joint.ConnectedEntity)));
 				}
 			}
@@ -889,7 +947,8 @@ namespace TomCat {
 							"Components", "Parent" },
 						{ "Camera", "SpriteRenderer", "LineRenderer", "CSharpScripts",
 							"Rigidbody2D", "BoxCollider2D", "CircleCollider2D",
-							"DistanceJoint2D", "AudioSource", "AudioListener",
+							"DistanceJoint2D", "RevoluteJoint2D", "WeldJoint2D",
+							"AudioSource", "AudioListener",
 							"SpriteAnimator" });
 				}
 
@@ -943,6 +1002,20 @@ namespace TomCat {
 					if (static_cast<uint64_t>(connected) != 0)
 						pendingJointConnections.emplace_back(uuid, connected);
 				}
+				if (entity.HasComponent<RevoluteJoint2D>())
+				{
+					const UUID connected = entity.GetComponent<RevoluteJoint2D>()
+						.ConnectedEntity;
+					if (static_cast<uint64_t>(connected) != 0)
+						pendingJointConnections.emplace_back(uuid, connected);
+				}
+				if (entity.HasComponent<WeldJoint2D>())
+				{
+					const UUID connected = entity.GetComponent<WeldJoint2D>()
+						.ConnectedEntity;
+					if (static_cast<uint64_t>(connected) != 0)
+						pendingJointConnections.emplace_back(uuid, connected);
+				}
 				if (schemaVersion == CurrentSchemaVersion)
 				{
 					componentError.clear();
@@ -962,10 +1035,10 @@ namespace TomCat {
                 co_yield 1;
 				if (ownerUUID == connectedUUID)
 					throw std::runtime_error("Entity " + std::to_string(static_cast<uint64_t>(ownerUUID))
-						+ " cannot connect DistanceJoint2D to itself");
+						+ " cannot connect a 2D joint to itself");
 				if (!parsedScene->FindEntityByUUID(connectedUUID))
 					throw std::runtime_error("Entity " + std::to_string(static_cast<uint64_t>(ownerUUID))
-						+ " references missing DistanceJoint2D entity "
+						+ " references a missing 2D joint entity "
 						+ std::to_string(static_cast<uint64_t>(connectedUUID)));
 			}
 

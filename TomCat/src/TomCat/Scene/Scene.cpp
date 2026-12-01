@@ -43,6 +43,8 @@
 #include "box2d/b2_distance_joint.h"
 #include "box2d/b2_joint.h"
 #include "box2d/b2_polygon_shape.h"
+#include "box2d/b2_revolute_joint.h"
+#include "box2d/b2_weld_joint.h"
 #include "box2d/b2_world_callbacks.h"
 
 namespace TomCat {
@@ -413,6 +415,52 @@ namespace TomCat {
 		void HashPhysicsFloat(uint64_t& hash, float value)
 		{
 			HashPhysicsValue(hash, std::bit_cast<uint32_t>(value));
+		}
+
+		// Concrete Box2D joint definitions for the runtime reconcile path. The
+		// rebuild path builds these inline; both must stay field-compatible.
+		std::unique_ptr<b2JointDef> MakeBox2DJointDefinition(const RevoluteJoint2D& joint,
+			b2Body* bodyA, b2Body* bodyB, const glm::vec2& scaledAnchorA,
+			const glm::vec2& scaledAnchorB, float referenceAngle)
+		{
+			auto def = std::make_unique<b2RevoluteJointDef>();
+			def->bodyA = bodyA;
+			def->bodyB = bodyB;
+			def->localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
+			def->localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
+			def->referenceAngle = referenceAngle;
+			def->enableLimit = joint.EnableLimit;
+			def->lowerAngle = joint.LowerAngle;
+			def->upperAngle = joint.UpperAngle;
+			def->enableMotor = joint.EnableMotor;
+			def->motorSpeed = joint.MotorSpeed;
+			def->maxMotorTorque = joint.MaxMotorTorque;
+			def->collideConnected = joint.CollideConnected;
+			return def;
+		}
+
+		std::unique_ptr<b2JointDef> MakeBox2DJointDefinition(const WeldJoint2D& joint,
+			b2Body* bodyA, b2Body* bodyB, const glm::vec2& scaledAnchorA,
+			const glm::vec2& scaledAnchorB, float referenceAngle)
+		{
+			auto def = std::make_unique<b2WeldJointDef>();
+			def->bodyA = bodyA;
+			def->bodyB = bodyB;
+			def->localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
+			def->localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
+			def->referenceAngle = referenceAngle;
+			def->collideConnected = joint.CollideConnected;
+			if (joint.Frequency > 0.0f)
+				b2AngularStiffness(def->stiffness, def->damping, joint.Frequency,
+					joint.Damping, bodyA, bodyB);
+			else
+			{
+				// Zero frequency means a rigid weld. A positive frequency uses
+				// Damping as Box2D's damping ratio for a soft joint.
+				def->stiffness = 0.0f;
+				def->damping = 0.0f;
+			}
+			return def;
 		}
 
 		// Body-local, entity-scale-baked geometry of one merged tilemap rect.
@@ -1814,12 +1862,17 @@ namespace TomCat {
 			entity.GetComponent<CircleCollider2D>().RuntimeFixture = nullptr;
 		if (entity.HasComponent<DistanceJoint2D>())
 			entity.GetComponent<DistanceJoint2D>().RuntimeJoint = nullptr;
+		if (entity.HasComponent<RevoluteJoint2D>())
+			entity.GetComponent<RevoluteJoint2D>().RuntimeJoint = nullptr;
+		if (entity.HasComponent<WeldJoint2D>())
+			entity.GetComponent<WeldJoint2D>().RuntimeJoint = nullptr;
 		if (entity.HasComponent<Rigidbody2D>())
 			entity.GetComponent<Rigidbody2D>().RuntimeBody = nullptr;
 
 		bool affectsRuntimePhysics = m_RuntimeBodies.find(entityUUID) != m_RuntimeBodies.end()
 			|| entity.HasComponent<Rigidbody2D>() || entity.HasComponent<BoxCollider2D>()
-			|| entity.HasComponent<CircleCollider2D>() || entity.HasComponent<DistanceJoint2D>();
+			|| entity.HasComponent<CircleCollider2D>() || entity.HasComponent<DistanceJoint2D>()
+			|| entity.HasComponent<RevoluteJoint2D>() || entity.HasComponent<WeldJoint2D>();
 		for (entt::entity jointEntity : m_Registry.view<DistanceJoint2D>())
 		{
 			auto& joint = m_Registry.get<DistanceJoint2D>(jointEntity);
@@ -1827,6 +1880,26 @@ namespace TomCat {
 			{
 				// Match Unity's Connected Body=None behavior and keep the authoring
 				// scene serializable after deleting a joint endpoint.
+				joint.ConnectedEntity = UUID(0);
+				joint.RuntimeJoint = nullptr;
+				affectsRuntimePhysics = true;
+			}
+		}
+		for (entt::entity jointEntity : m_Registry.view<RevoluteJoint2D>())
+		{
+			auto& joint = m_Registry.get<RevoluteJoint2D>(jointEntity);
+			if (joint.ConnectedEntity == entityUUID)
+			{
+				joint.ConnectedEntity = UUID(0);
+				joint.RuntimeJoint = nullptr;
+				affectsRuntimePhysics = true;
+			}
+		}
+		for (entt::entity jointEntity : m_Registry.view<WeldJoint2D>())
+		{
+			auto& joint = m_Registry.get<WeldJoint2D>(jointEntity);
+			if (joint.ConnectedEntity == entityUUID)
+			{
 				joint.ConnectedEntity = UUID(0);
 				joint.RuntimeJoint = nullptr;
 				affectsRuntimePhysics = true;
@@ -2724,6 +2797,10 @@ namespace TomCat {
 			m_Registry.get<CircleCollider2D>(entity).RuntimeFixture = nullptr;
 		for (entt::entity entity : m_Registry.view<DistanceJoint2D>())
 			m_Registry.get<DistanceJoint2D>(entity).RuntimeJoint = nullptr;
+		for (entt::entity entity : m_Registry.view<RevoluteJoint2D>())
+			m_Registry.get<RevoluteJoint2D>(entity).RuntimeJoint = nullptr;
+		for (entt::entity entity : m_Registry.view<WeldJoint2D>())
+			m_Registry.get<WeldJoint2D>(entity).RuntimeJoint = nullptr;
 	}
 
 	b2Body* Scene::FindRuntimeBody(UUID entityID) const
@@ -2758,11 +2835,32 @@ namespace TomCat {
 			const entt::entity entity = mapIt->second;
 			if (!IsActiveInHierarchy(Entity(entity, const_cast<Scene*>(this))))
 				continue;
-			if (m_Registry.any_of<Rigidbody2D, BoxCollider2D, CircleCollider2D, DistanceJoint2D>(entity))
+			if (m_Registry.any_of<Rigidbody2D, BoxCollider2D, CircleCollider2D,
+				DistanceJoint2D, RevoluteJoint2D, WeldJoint2D>(entity))
 				physicsEntities.insert(uuid);
 			if (m_Registry.all_of<DistanceJoint2D>(entity))
 			{
 				const UUID connected = m_Registry.get<DistanceJoint2D>(entity).ConnectedEntity;
+				auto connectedIt = m_EntityMap.find(connected);
+				if (static_cast<uint64_t>(connected) != 0
+					&& connectedIt != m_EntityMap.end()
+					&& IsActiveInHierarchy(Entity(connectedIt->second,
+						const_cast<Scene*>(this))))
+					physicsEntities.insert(connected);
+			}
+			if (m_Registry.all_of<RevoluteJoint2D>(entity))
+			{
+				const UUID connected = m_Registry.get<RevoluteJoint2D>(entity).ConnectedEntity;
+				auto connectedIt = m_EntityMap.find(connected);
+				if (static_cast<uint64_t>(connected) != 0
+					&& connectedIt != m_EntityMap.end()
+					&& IsActiveInHierarchy(Entity(connectedIt->second,
+						const_cast<Scene*>(this))))
+					physicsEntities.insert(connected);
+			}
+			if (m_Registry.all_of<WeldJoint2D>(entity))
+			{
+				const UUID connected = m_Registry.get<WeldJoint2D>(entity).ConnectedEntity;
 				auto connectedIt = m_EntityMap.find(connected);
 				if (static_cast<uint64_t>(connected) != 0
 					&& connectedIt != m_EntityMap.end()
@@ -2865,6 +2963,40 @@ namespace TomCat {
 				HashPhysicsFloat(hash, joint.Damping);
 				HashPhysicsValue(hash, joint.CollideConnected);
 			}
+			const bool hasRevoluteJoint = m_Registry.all_of<RevoluteJoint2D>(entity);
+			HashPhysicsValue(hash, hasRevoluteJoint);
+			if (hasRevoluteJoint)
+			{
+				const auto& joint = m_Registry.get<RevoluteJoint2D>(entity);
+				HashPhysicsValue(hash, joint.Enabled);
+				HashPhysicsValue(hash, static_cast<uint64_t>(joint.ConnectedEntity));
+				HashPhysicsFloat(hash, joint.Anchor.x);
+				HashPhysicsFloat(hash, joint.Anchor.y);
+				HashPhysicsFloat(hash, joint.ConnectedAnchor.x);
+				HashPhysicsFloat(hash, joint.ConnectedAnchor.y);
+				HashPhysicsValue(hash, joint.EnableLimit);
+				HashPhysicsFloat(hash, joint.LowerAngle);
+				HashPhysicsFloat(hash, joint.UpperAngle);
+				HashPhysicsValue(hash, joint.EnableMotor);
+				HashPhysicsFloat(hash, joint.MotorSpeed);
+				HashPhysicsFloat(hash, joint.MaxMotorTorque);
+				HashPhysicsValue(hash, joint.CollideConnected);
+			}
+			const bool hasWeldJoint = m_Registry.all_of<WeldJoint2D>(entity);
+			HashPhysicsValue(hash, hasWeldJoint);
+			if (hasWeldJoint)
+			{
+				const auto& joint = m_Registry.get<WeldJoint2D>(entity);
+				HashPhysicsValue(hash, joint.Enabled);
+				HashPhysicsValue(hash, static_cast<uint64_t>(joint.ConnectedEntity));
+				HashPhysicsFloat(hash, joint.Anchor.x);
+				HashPhysicsFloat(hash, joint.Anchor.y);
+				HashPhysicsFloat(hash, joint.ConnectedAnchor.x);
+				HashPhysicsFloat(hash, joint.ConnectedAnchor.y);
+				HashPhysicsFloat(hash, joint.Frequency);
+				HashPhysicsFloat(hash, joint.Damping);
+				HashPhysicsValue(hash, joint.CollideConnected);
+			}
 		}
 		return hash;
 	}
@@ -2962,6 +3094,41 @@ namespace TomCat {
 				requiredBodies.insert(joint.ConnectedEntity);
 			}
 		}
+
+		// Valid revolute and weld joints materialize implicit static endpoint
+		// bodies through the same rule as distance joints.
+		auto materializeJointEndpoints = [&](auto componentTag)
+		{
+			using JointType = decltype(componentTag);
+			(void)sizeof(componentTag);
+			for (UUID uuid : m_EntityOrder)
+			{
+				auto mapIt = m_EntityMap.find(uuid);
+				if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
+					|| !m_Registry.all_of<JointType>(mapIt->second))
+					continue;
+				Entity entity(mapIt->second, const_cast<Scene*>(this));
+				const auto& joint = m_Registry.get<JointType>(mapIt->second);
+				Entity connected;
+				auto connectedIt = m_EntityMap.find(joint.ConnectedEntity);
+				if (connectedIt != m_EntityMap.end() && m_Registry.valid(connectedIt->second))
+					connected = Entity(connectedIt->second, const_cast<Scene*>(this));
+				if (!joint.Enabled || !connected || joint.ConnectedEntity == uuid
+					|| !IsActiveInHierarchy(entity) || !IsActiveInHierarchy(connected))
+					continue;
+				const bool ownerBlocked = entity.HasComponent<Rigidbody2D>()
+					&& !entity.GetComponent<Rigidbody2D>().Enabled;
+				const bool connectedBlocked = connected.HasComponent<Rigidbody2D>()
+					&& !connected.GetComponent<Rigidbody2D>().Enabled;
+				if (!ownerBlocked && !connectedBlocked)
+				{
+					requiredBodies.insert(uuid);
+					requiredBodies.insert(joint.ConnectedEntity);
+				}
+			}
+		};
+		materializeJointEndpoints(RevoluteJoint2D{});
+		materializeJointEndpoints(WeldJoint2D{});
 
 		for (UUID uuid : m_EntityOrder)
 		{
@@ -3154,6 +3321,124 @@ namespace TomCat {
 			definitions.DistanceJoints.emplace(uuid, hash);
 		}
 
+		// Revolute and weld joints collect their runtime definitions through
+		// the same endpoint rules as distance joints; only validity and the
+		// hashed fields differ per joint type.
+		auto defineJoint = [&](auto componentTag,
+			std::unordered_map<UUID, uint64_t>& definitionsMap,
+			auto&& isValidJoint, auto&& hashJointFields)
+		{
+			using JointType = decltype(componentTag);
+			for (UUID uuid : m_EntityOrder)
+			{
+				auto mapIt = m_EntityMap.find(uuid);
+				if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
+					|| !m_Registry.all_of<JointType, Transform>(mapIt->second))
+					continue;
+				const auto& joint = m_Registry.get<JointType>(mapIt->second);
+				auto connectedIt = m_EntityMap.find(joint.ConnectedEntity);
+				if (!joint.Enabled || connectedIt == m_EntityMap.end()
+					|| !m_Registry.valid(connectedIt->second)
+					|| !m_Registry.all_of<Transform>(connectedIt->second)
+					|| definitions.Bodies.find(uuid) == definitions.Bodies.end()
+					|| definitions.Bodies.find(joint.ConnectedEntity)
+						== definitions.Bodies.end()
+					|| uuid == joint.ConnectedEntity)
+					continue;
+
+				const glm::vec2 scaleA =
+					glm::vec2(m_Registry.get<Transform>(mapIt->second)._Scale);
+				const glm::vec2 scaleB =
+					glm::vec2(m_Registry.get<Transform>(connectedIt->second)._Scale);
+				const glm::vec2 scaledAnchorA = joint.Anchor * scaleA;
+				const glm::vec2 scaledAnchorB = joint.ConnectedAnchor * scaleB;
+				if (!std::isfinite(joint.Anchor.x) || !std::isfinite(joint.Anchor.y)
+					|| !std::isfinite(joint.ConnectedAnchor.x)
+					|| !std::isfinite(joint.ConnectedAnchor.y)
+					|| !IsFinite(scaleA) || !IsFinite(scaleB)
+					|| !IsFinite(scaledAnchorA) || !IsFinite(scaledAnchorB)
+					|| !isValidJoint(joint))
+					continue;
+
+				uint64_t hash = 1469598103934665603ull;
+				HashPhysicsValue(hash, static_cast<uint64_t>(joint.ConnectedEntity));
+				hashJointFields(hash, joint);
+				HashPhysicsFloat(hash, scaleA.x);
+				HashPhysicsFloat(hash, scaleA.y);
+				HashPhysicsFloat(hash, scaleB.x);
+				HashPhysicsFloat(hash, scaleB.y);
+				auto hashEndpointBodyType = [&](entt::entity endpoint)
+				{
+					const bool explicitRigidbody =
+						m_Registry.all_of<Rigidbody2D>(endpoint)
+						&& m_Registry.get<Rigidbody2D>(endpoint).Enabled;
+					HashPhysicsValue(hash, explicitRigidbody);
+					if (explicitRigidbody)
+					{
+						const auto& rigidbody = m_Registry.get<Rigidbody2D>(endpoint);
+						HashPhysicsValue(hash,
+							static_cast<uint64_t>(rigidbody.Type));
+						HashPhysicsFloat(hash, rigidbody.GravityScale);
+						HashPhysicsValue(hash, rigidbody.FixedRotation);
+					}
+				};
+				hashEndpointBodyType(mapIt->second);
+				hashEndpointBodyType(connectedIt->second);
+				if (auto it = definitions.BoxFixtures.find(uuid);
+					it != definitions.BoxFixtures.end())
+					HashPhysicsValue(hash, it->second);
+				if (auto it = definitions.CircleFixtures.find(uuid);
+					it != definitions.CircleFixtures.end())
+					HashPhysicsValue(hash, it->second);
+				if (auto it = definitions.BoxFixtures.find(joint.ConnectedEntity);
+					it != definitions.BoxFixtures.end())
+					HashPhysicsValue(hash, it->second);
+				if (auto it = definitions.CircleFixtures.find(joint.ConnectedEntity);
+					it != definitions.CircleFixtures.end())
+					HashPhysicsValue(hash, it->second);
+				definitionsMap.emplace(uuid, hash);
+			}
+		};
+		defineJoint(RevoluteJoint2D{}, definitions.RevoluteJoints,
+			[](const RevoluteJoint2D& joint)
+			{
+				return std::isfinite(joint.LowerAngle) && std::isfinite(joint.UpperAngle)
+					&& std::isfinite(joint.MotorSpeed) && std::isfinite(joint.MaxMotorTorque)
+					&& (!joint.EnableLimit || joint.LowerAngle <= joint.UpperAngle)
+					&& (!joint.EnableMotor || joint.MaxMotorTorque >= 0.0f);
+			},
+			[](uint64_t& hash, const RevoluteJoint2D& joint)
+			{
+				HashPhysicsFloat(hash, joint.Anchor.x);
+				HashPhysicsFloat(hash, joint.Anchor.y);
+				HashPhysicsFloat(hash, joint.ConnectedAnchor.x);
+				HashPhysicsFloat(hash, joint.ConnectedAnchor.y);
+				HashPhysicsValue(hash, joint.EnableLimit);
+				HashPhysicsFloat(hash, joint.LowerAngle);
+				HashPhysicsFloat(hash, joint.UpperAngle);
+				HashPhysicsValue(hash, joint.EnableMotor);
+				HashPhysicsFloat(hash, joint.MotorSpeed);
+				HashPhysicsFloat(hash, joint.MaxMotorTorque);
+				HashPhysicsValue(hash, joint.CollideConnected);
+			});
+		defineJoint(WeldJoint2D{}, definitions.WeldJoints,
+			[](const WeldJoint2D& joint)
+			{
+				return std::isfinite(joint.Frequency) && joint.Frequency >= 0.0f
+					&& std::isfinite(joint.Damping)
+					&& joint.Damping >= 0.0f && joint.Damping <= 1.0f;
+			},
+			[](uint64_t& hash, const WeldJoint2D& joint)
+			{
+				HashPhysicsFloat(hash, joint.Anchor.x);
+				HashPhysicsFloat(hash, joint.Anchor.y);
+				HashPhysicsFloat(hash, joint.ConnectedAnchor.x);
+				HashPhysicsFloat(hash, joint.ConnectedAnchor.y);
+				HashPhysicsFloat(hash, joint.Frequency);
+				HashPhysicsFloat(hash, joint.Damping);
+				HashPhysicsValue(hash, joint.CollideConnected);
+			});
+
 		return definitions;
 	}
 
@@ -3224,6 +3509,10 @@ namespace TomCat {
 			}
 			m_RuntimePhysicsSyncStatistics.DistanceJointsDestroyed
 				+= m_RuntimeDistanceJoints.size();
+			m_RuntimePhysicsSyncStatistics.RevoluteJointsDestroyed
+				+= m_RuntimeRevoluteJoints.size();
+			m_RuntimePhysicsSyncStatistics.WeldJointsDestroyed
+				+= m_RuntimeWeldJoints.size();
 			m_PhysicsWorld->SetContactListener(nullptr);
 			m_ContactListener->PrepareForWorldRebuild();
 			delete m_PhysicsWorld;
@@ -3234,6 +3523,8 @@ namespace TomCat {
 		m_RuntimeCircleFixtures.clear();
 		m_RuntimeTilemapFixtures.clear();
 		m_RuntimeDistanceJoints.clear();
+		m_RuntimeRevoluteJoints.clear();
+		m_RuntimeWeldJoints.clear();
 		m_RuntimePhysicsPoses.clear();
 		// Gravity is project data (Project Settings > Physics 2D); it is fixed
 		// for the lifetime of the runtime world, like Unity.
@@ -3283,6 +3574,41 @@ namespace TomCat {
 				requiredBodies.insert(joint.ConnectedEntity);
 			}
 		}
+
+		// Valid revolute and weld joints materialize implicit static endpoint
+		// bodies through the same rule as distance joints.
+		auto materializeJointEndpoints = [&](auto componentTag)
+		{
+			using JointType = decltype(componentTag);
+			(void)sizeof(componentTag);
+			for (UUID uuid : m_EntityOrder)
+			{
+				auto mapIt = m_EntityMap.find(uuid);
+				if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
+					|| !m_Registry.all_of<JointType>(mapIt->second))
+					continue;
+				Entity entity(mapIt->second, const_cast<Scene*>(this));
+				const auto& joint = m_Registry.get<JointType>(mapIt->second);
+				Entity connected;
+				auto connectedIt = m_EntityMap.find(joint.ConnectedEntity);
+				if (connectedIt != m_EntityMap.end() && m_Registry.valid(connectedIt->second))
+					connected = Entity(connectedIt->second, const_cast<Scene*>(this));
+				if (!joint.Enabled || !connected || joint.ConnectedEntity == uuid
+					|| !IsActiveInHierarchy(entity) || !IsActiveInHierarchy(connected))
+					continue;
+				const bool ownerBlocked = entity.HasComponent<Rigidbody2D>()
+					&& !entity.GetComponent<Rigidbody2D>().Enabled;
+				const bool connectedBlocked = connected.HasComponent<Rigidbody2D>()
+					&& !connected.GetComponent<Rigidbody2D>().Enabled;
+				if (!ownerBlocked && !connectedBlocked)
+				{
+					requiredBodies.insert(uuid);
+					requiredBodies.insert(joint.ConnectedEntity);
+				}
+			}
+		};
+		materializeJointEndpoints(RevoluteJoint2D{});
+		materializeJointEndpoints(WeldJoint2D{});
 
 		for (UUID uuid : m_EntityOrder)
 		{
@@ -3560,6 +3886,129 @@ namespace TomCat {
 				static_cast<b2Joint*>(joint.RuntimeJoint));
 		}
 
+		for (UUID uuid : m_EntityOrder)
+		{
+			Entity entity = FindEntityByUUID(uuid);
+			if (!entity || !entity.HasComponent<RevoluteJoint2D>())
+				continue;
+			auto& joint = entity.GetComponent<RevoluteJoint2D>();
+			if (!joint.Enabled || static_cast<uint64_t>(joint.ConnectedEntity) == 0)
+				continue;
+			Entity connected = FindEntityByUUID(joint.ConnectedEntity);
+			b2Body* bodyA = FindRuntimeBody(uuid);
+			b2Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
+			const bool hasTransforms = entity.HasComponent<Transform>()
+				&& connected && connected.HasComponent<Transform>();
+			const glm::vec2 scaleA = hasTransforms
+				? glm::vec2(entity.GetComponent<Transform>()._Scale)
+				: glm::vec2(0.0f);
+			const glm::vec2 scaleB = hasTransforms
+				? glm::vec2(connected.GetComponent<Transform>()._Scale)
+				: glm::vec2(0.0f);
+			const glm::vec2 scaledAnchorA = joint.Anchor * scaleA;
+			const glm::vec2 scaledAnchorB = joint.ConnectedAnchor * scaleB;
+			const bool valid = connected && bodyA && bodyB && uuid != joint.ConnectedEntity
+				&& std::isfinite(joint.Anchor.x) && std::isfinite(joint.Anchor.y)
+				&& std::isfinite(joint.ConnectedAnchor.x) && std::isfinite(joint.ConnectedAnchor.y)
+				&& IsFinite(scaleA) && IsFinite(scaleB)
+				&& IsFinite(scaledAnchorA) && IsFinite(scaledAnchorB)
+				&& std::isfinite(joint.LowerAngle) && std::isfinite(joint.UpperAngle)
+				&& std::isfinite(joint.MotorSpeed) && std::isfinite(joint.MaxMotorTorque)
+				&& (!joint.EnableLimit || joint.LowerAngle <= joint.UpperAngle)
+				&& (!joint.EnableMotor || joint.MaxMotorTorque >= 0.0f)
+				&& hasTransforms;
+			if (!valid)
+			{
+				TC_Core_Warn("Skipping invalid RevoluteJoint2D on entity '{0}'", entity.GetName());
+				continue;
+			}
+
+			b2RevoluteJointDef jointDef;
+			jointDef.bodyA = bodyA;
+			jointDef.bodyB = bodyB;
+			jointDef.localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
+			jointDef.localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
+			// Limits are relative to the endpoints' authored rotation, matching
+			// b2RevoluteJointDef::Initialize semantics.
+			jointDef.referenceAngle =
+				connected.GetComponent<Transform>()._Rotation.z
+				- entity.GetComponent<Transform>()._Rotation.z;
+			jointDef.enableLimit = joint.EnableLimit;
+			jointDef.lowerAngle = joint.LowerAngle;
+			jointDef.upperAngle = joint.UpperAngle;
+			jointDef.enableMotor = joint.EnableMotor;
+			jointDef.motorSpeed = joint.MotorSpeed;
+			jointDef.maxMotorTorque = joint.MaxMotorTorque;
+			jointDef.collideConnected = joint.CollideConnected;
+			jointDef.userData.pointer = static_cast<uint64_t>(uuid);
+			joint.RuntimeJoint = m_PhysicsWorld->CreateJoint(&jointDef);
+			++m_RuntimePhysicsSyncStatistics.RevoluteJointsCreated;
+			m_RuntimeRevoluteJoints.insert_or_assign(uuid,
+				static_cast<b2Joint*>(joint.RuntimeJoint));
+		}
+
+		for (UUID uuid : m_EntityOrder)
+		{
+			Entity entity = FindEntityByUUID(uuid);
+			if (!entity || !entity.HasComponent<WeldJoint2D>())
+				continue;
+			auto& joint = entity.GetComponent<WeldJoint2D>();
+			if (!joint.Enabled || static_cast<uint64_t>(joint.ConnectedEntity) == 0)
+				continue;
+			Entity connected = FindEntityByUUID(joint.ConnectedEntity);
+			b2Body* bodyA = FindRuntimeBody(uuid);
+			b2Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
+			const bool hasTransforms = entity.HasComponent<Transform>()
+				&& connected && connected.HasComponent<Transform>();
+			const glm::vec2 scaleA = hasTransforms
+				? glm::vec2(entity.GetComponent<Transform>()._Scale)
+				: glm::vec2(0.0f);
+			const glm::vec2 scaleB = hasTransforms
+				? glm::vec2(connected.GetComponent<Transform>()._Scale)
+				: glm::vec2(0.0f);
+			const glm::vec2 scaledAnchorA = joint.Anchor * scaleA;
+			const glm::vec2 scaledAnchorB = joint.ConnectedAnchor * scaleB;
+			const bool valid = connected && bodyA && bodyB && uuid != joint.ConnectedEntity
+				&& std::isfinite(joint.Anchor.x) && std::isfinite(joint.Anchor.y)
+				&& std::isfinite(joint.ConnectedAnchor.x) && std::isfinite(joint.ConnectedAnchor.y)
+				&& IsFinite(scaleA) && IsFinite(scaleB)
+				&& IsFinite(scaledAnchorA) && IsFinite(scaledAnchorB)
+				&& std::isfinite(joint.Frequency) && joint.Frequency >= 0.0f
+				&& std::isfinite(joint.Damping)
+				&& joint.Damping >= 0.0f && joint.Damping <= 1.0f
+				&& hasTransforms;
+			if (!valid)
+			{
+				TC_Core_Warn("Skipping invalid WeldJoint2D on entity '{0}'", entity.GetName());
+				continue;
+			}
+
+			b2WeldJointDef jointDef;
+			jointDef.bodyA = bodyA;
+			jointDef.bodyB = bodyB;
+			jointDef.localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
+			jointDef.localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
+			jointDef.referenceAngle =
+				connected.GetComponent<Transform>()._Rotation.z
+				- entity.GetComponent<Transform>()._Rotation.z;
+			jointDef.collideConnected = joint.CollideConnected;
+			jointDef.userData.pointer = static_cast<uint64_t>(uuid);
+			if (joint.Frequency > 0.0f)
+				b2AngularStiffness(jointDef.stiffness, jointDef.damping, joint.Frequency,
+					joint.Damping, bodyA, bodyB);
+			else
+			{
+				// Zero frequency means a rigid weld. A positive frequency uses
+				// Damping as Box2D's damping ratio for a soft joint.
+				jointDef.stiffness = 0.0f;
+				jointDef.damping = 0.0f;
+			}
+			joint.RuntimeJoint = m_PhysicsWorld->CreateJoint(&jointDef);
+			++m_RuntimePhysicsSyncStatistics.WeldJointsCreated;
+			m_RuntimeWeldJoints.insert_or_assign(uuid,
+				static_cast<b2Joint*>(joint.RuntimeJoint));
+		}
+
 		++m_RuntimePhysicsSyncStatistics.DefinitionScans;
 		m_RuntimePhysicsDefinitions = BuildRuntimePhysicsDefinitions();
 		m_HasRuntimePhysicsDefinition = true;
@@ -3615,11 +4064,17 @@ namespace TomCat {
 				== m_RuntimePhysicsDefinitions.TilemapFixtures.size()
 			&& m_RuntimeDistanceJoints.size()
 				== m_RuntimePhysicsDefinitions.DistanceJoints.size()
+			&& m_RuntimeRevoluteJoints.size()
+				== m_RuntimePhysicsDefinitions.RevoluteJoints.size()
+			&& m_RuntimeWeldJoints.size()
+				== m_RuntimePhysicsDefinitions.WeldJoints.size()
 			&& !hasNullPointer(m_RuntimeBodies)
 			&& !hasNullPointer(m_RuntimeBoxFixtures)
 			&& !hasNullPointer(m_RuntimeCircleFixtures)
 			&& !hasNullFixtureVector(m_RuntimeTilemapFixtures)
-			&& !hasNullPointer(m_RuntimeDistanceJoints);
+			&& !hasNullPointer(m_RuntimeDistanceJoints)
+			&& !hasNullPointer(m_RuntimeRevoluteJoints)
+			&& !hasNullPointer(m_RuntimeWeldJoints);
 		if (!ownershipIsConsistent)
 		{
 			TC_Core_Warn("Runtime 2D physics ownership became inconsistent; rebuilding the world");
@@ -3631,7 +4086,9 @@ namespace TomCat {
 			|| m_RuntimePhysicsDefinitions.BoxFixtures != desired.BoxFixtures
 			|| m_RuntimePhysicsDefinitions.CircleFixtures != desired.CircleFixtures
 			|| m_RuntimePhysicsDefinitions.TilemapFixtures != desired.TilemapFixtures
-			|| m_RuntimePhysicsDefinitions.DistanceJoints != desired.DistanceJoints;
+			|| m_RuntimePhysicsDefinitions.DistanceJoints != desired.DistanceJoints
+			|| m_RuntimePhysicsDefinitions.RevoluteJoints != desired.RevoluteJoints
+			|| m_RuntimePhysicsDefinitions.WeldJoints != desired.WeldJoints;
 		if (!hasMutation)
 		{
 			m_RuntimePhysicsDefinitions = std::move(desired);
@@ -3674,6 +4131,37 @@ namespace TomCat {
 			++m_RuntimePhysicsSyncStatistics.DistanceJointsDestroyed;
 			iterator = m_RuntimeDistanceJoints.erase(iterator);
 		}
+		// The same removal rule covers revolute and weld joints.
+		auto destroyChangedJoints = [&](auto componentTag, auto& runtimeJoints,
+			const std::unordered_map<UUID, uint64_t>& previousDefinitions,
+			const std::unordered_map<UUID, uint64_t>& desiredDefinitions,
+			uint64_t& destroyedCount)
+		{
+			using JointType = decltype(componentTag);
+			(void)sizeof(componentTag);
+			for (auto iterator = runtimeJoints.begin(); iterator != runtimeJoints.end();)
+			{
+				const UUID uuid = iterator->first;
+				if (!signatureChanged(previousDefinitions, desiredDefinitions, uuid))
+				{
+					++iterator;
+					continue;
+				}
+				b2Joint* joint = iterator->second;
+				Entity entity = FindEntityByUUID(uuid);
+				if (entity && entity.HasComponent<JointType>())
+					entity.GetComponent<JointType>().RuntimeJoint = nullptr;
+				m_PhysicsWorld->DestroyJoint(joint);
+				++destroyedCount;
+				iterator = runtimeJoints.erase(iterator);
+			}
+		};
+		destroyChangedJoints(RevoluteJoint2D{}, m_RuntimeRevoluteJoints,
+			m_RuntimePhysicsDefinitions.RevoluteJoints, desired.RevoluteJoints,
+			m_RuntimePhysicsSyncStatistics.RevoluteJointsDestroyed);
+		destroyChangedJoints(WeldJoint2D{}, m_RuntimeWeldJoints,
+			m_RuntimePhysicsDefinitions.WeldJoints, desired.WeldJoints,
+			m_RuntimePhysicsSyncStatistics.WeldJointsDestroyed);
 
 		auto destroyChangedFixtures = [&](auto& runtimeFixtures,
 			const auto& previousDefinitions, const auto& desiredDefinitions,
@@ -4038,6 +4526,56 @@ namespace TomCat {
 			else
 				joint.RuntimeJoint = runtimeIt->second;
 		}
+		auto reconcileJointRuntime = [&](auto componentTag,
+			auto& runtimeJoints,
+			const std::unordered_map<UUID, uint64_t>& desiredJoints,
+			uint64_t& createdCount)
+		{
+			using JointType = decltype(componentTag);
+			(void)sizeof(componentTag);
+			for (UUID uuid : m_EntityOrder)
+			{
+				if (desiredJoints.find(uuid) == desiredJoints.end())
+					continue;
+				Entity entity = FindEntityByUUID(uuid);
+				if (!entity || !entity.HasComponent<JointType>()
+					|| !entity.HasComponent<Transform>())
+					return false;
+				auto& joint = entity.GetComponent<JointType>();
+				Entity connected = FindEntityByUUID(joint.ConnectedEntity);
+				b2Body* bodyA = FindRuntimeBody(uuid);
+				b2Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
+				if (!connected || !bodyA || !bodyB || !connected.HasComponent<Transform>())
+					return false;
+				auto runtimeIt = runtimeJoints.find(uuid);
+				if (runtimeIt == runtimeJoints.end())
+				{
+					const glm::vec2 scaleA =
+						glm::vec2(entity.GetComponent<Transform>()._Scale);
+					const glm::vec2 scaleB =
+						glm::vec2(connected.GetComponent<Transform>()._Scale);
+					auto jointDef = MakeBox2DJointDefinition(joint, bodyA, bodyB,
+						joint.Anchor * scaleA, joint.ConnectedAnchor * scaleB,
+						connected.GetComponent<Transform>()._Rotation.z
+							- entity.GetComponent<Transform>()._Rotation.z);
+					jointDef->userData.pointer = static_cast<uint64_t>(uuid);
+					b2Joint* runtimeJoint = m_PhysicsWorld->CreateJoint(jointDef.get());
+					++createdCount;
+					joint.RuntimeJoint = runtimeJoint;
+					runtimeJoints.emplace(uuid, runtimeJoint);
+				}
+				else
+					joint.RuntimeJoint = runtimeIt->second;
+			}
+			return true;
+		};
+		if (!reconcileJointRuntime(RevoluteJoint2D{}, m_RuntimeRevoluteJoints,
+				desired.RevoluteJoints,
+				m_RuntimePhysicsSyncStatistics.RevoluteJointsCreated)
+			|| !reconcileJointRuntime(WeldJoint2D{}, m_RuntimeWeldJoints,
+				desired.WeldJoints,
+				m_RuntimePhysicsSyncStatistics.WeldJointsCreated))
+			return RebuildRuntimePhysicsWorld(true);
 		for (UUID uuid : m_EntityOrder)
 		{
 			Entity entity = FindEntityByUUID(uuid);
@@ -4047,6 +4585,22 @@ namespace TomCat {
 				entity.GetComponent<DistanceJoint2D>().RuntimeJoint = nullptr;
 				if (entity.GetComponent<DistanceJoint2D>().Enabled)
 					TC_Core_Warn("Skipping invalid DistanceJoint2D on entity '{0}'",
+						entity.GetName());
+			}
+			if (entity && entity.HasComponent<RevoluteJoint2D>()
+				&& desired.RevoluteJoints.find(uuid) == desired.RevoluteJoints.end())
+			{
+				entity.GetComponent<RevoluteJoint2D>().RuntimeJoint = nullptr;
+				if (entity.GetComponent<RevoluteJoint2D>().Enabled)
+					TC_Core_Warn("Skipping invalid RevoluteJoint2D on entity '{0}'",
+						entity.GetName());
+			}
+			if (entity && entity.HasComponent<WeldJoint2D>()
+				&& desired.WeldJoints.find(uuid) == desired.WeldJoints.end())
+			{
+				entity.GetComponent<WeldJoint2D>().RuntimeJoint = nullptr;
+				if (entity.GetComponent<WeldJoint2D>().Enabled)
+					TC_Core_Warn("Skipping invalid WeldJoint2D on entity '{0}'",
 						entity.GetName());
 			}
 		}
@@ -4237,6 +4791,8 @@ namespace TomCat {
 		m_RuntimeCircleFixtures.clear();
 		m_RuntimeTilemapFixtures.clear();
 		m_RuntimeDistanceJoints.clear();
+		m_RuntimeRevoluteJoints.clear();
+		m_RuntimeWeldJoints.clear();
 		m_RuntimePhysicsPoses.clear();
 		m_RuntimePhysicsDefinitions = {};
 		m_SuspendedRuntimeBodyStates.clear();
@@ -4307,6 +4863,8 @@ namespace TomCat {
 		m_RuntimeCircleFixtures.clear();
 		m_RuntimeTilemapFixtures.clear();
 		m_RuntimeDistanceJoints.clear();
+		m_RuntimeRevoluteJoints.clear();
+		m_RuntimeWeldJoints.clear();
 		m_RuntimePhysicsPoses.clear();
 		m_RuntimePhysicsDefinitions = {};
 		m_SuspendedRuntimeBodyStates.clear();
@@ -5444,6 +6002,22 @@ void Scene::SynchronizeRuntimeTransforms()
 
 	template<>
 	void Scene::OnComponentAdded<DistanceJoint2D>(Entity entity, DistanceJoint2D& component)
+	{
+		component.RuntimeJoint = nullptr;
+		if (m_RuntimeRunning)
+			m_HasRuntimePhysicsDefinition = false;
+	}
+
+	template<>
+	void Scene::OnComponentAdded<RevoluteJoint2D>(Entity entity, RevoluteJoint2D& component)
+	{
+		component.RuntimeJoint = nullptr;
+		if (m_RuntimeRunning)
+			m_HasRuntimePhysicsDefinition = false;
+	}
+
+	template<>
+	void Scene::OnComponentAdded<WeldJoint2D>(Entity entity, WeldJoint2D& component)
 	{
 		component.RuntimeJoint = nullptr;
 		if (m_RuntimeRunning)

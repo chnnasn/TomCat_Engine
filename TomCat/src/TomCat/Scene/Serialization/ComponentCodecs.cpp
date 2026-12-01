@@ -60,6 +60,10 @@ namespace TomCat {
 				destination.GetComponent<CircleCollider2D>().RuntimeFixture = nullptr;
 			if (destination.HasComponent<DistanceJoint2D>())
 				destination.GetComponent<DistanceJoint2D>().RuntimeJoint = nullptr;
+			if (destination.HasComponent<RevoluteJoint2D>())
+				destination.GetComponent<RevoluteJoint2D>().RuntimeJoint = nullptr;
+			if (destination.HasComponent<WeldJoint2D>())
+				destination.GetComponent<WeldJoint2D>().RuntimeJoint = nullptr;
 			return true;
 		}
 		catch (const std::exception& exception)

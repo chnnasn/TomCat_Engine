@@ -276,6 +276,8 @@ World.FindAll<AudioSource>(tag: "Sfx"); World.FindWithTag("Coin");
 // 物理
 var hit = Physics2D.Raycast(a, b, mask);     // RaycastHit2D?，用 hit is { } h
 rb.LinearVelocity; rb.ApplyLinearImpulse(v);
+// 关节：DistanceJoint2D（绳距）/ RevoluteJoint2D（铰链：限位+马达，弧度）/ WeldJoint2D（焊接）
+hinge.EnableMotor = true; hinge.MotorSpeed = 1.5f; hinge.MaxMotorTorque = 100f;
 // 协程
 StartCoroutine(IEnum());                     // 只能从本脚本的回调里启动
 door.StartDetachedCoroutine(door.Open());    // 从别的脚本启动，下一帧以 door 身份执行

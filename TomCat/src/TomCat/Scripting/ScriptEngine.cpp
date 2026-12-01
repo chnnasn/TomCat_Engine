@@ -120,6 +120,8 @@ namespace TomCat::Scripting {
 				case NativeComponentType::BoxCollider2D:
 				case NativeComponentType::CircleCollider2D:
 				case NativeComponentType::DistanceJoint2D:
+				case NativeComponentType::RevoluteJoint2D:
+				case NativeComponentType::WeldJoint2D:
 				case NativeComponentType::SpriteRenderer:
 				case NativeComponentType::Camera:
 				case NativeComponentType::SpriteAnimator:
@@ -139,6 +141,8 @@ namespace TomCat::Scripting {
 				case NativeComponentType::BoxCollider2D: return entity.HasComponent<BoxCollider2D>();
 				case NativeComponentType::CircleCollider2D: return entity.HasComponent<CircleCollider2D>();
 				case NativeComponentType::DistanceJoint2D: return entity.HasComponent<DistanceJoint2D>();
+			case NativeComponentType::RevoluteJoint2D: return entity.HasComponent<RevoluteJoint2D>();
+			case NativeComponentType::WeldJoint2D: return entity.HasComponent<WeldJoint2D>();
 				case NativeComponentType::SpriteRenderer: return entity.HasComponent<SpriteRenderer>();
 				case NativeComponentType::Camera: return entity.HasComponent<C_Camera>();
 				case NativeComponentType::SpriteAnimator: return entity.HasComponent<SpriteAnimator>();
@@ -3110,6 +3114,8 @@ namespace TomCat::Scripting {
 				case NativeComponentType::BoxCollider2D: mutate.template operator()<BoxCollider2D>(); break;
 				case NativeComponentType::CircleCollider2D: mutate.template operator()<CircleCollider2D>(); break;
 				case NativeComponentType::DistanceJoint2D: mutate.template operator()<DistanceJoint2D>(); break;
+				case NativeComponentType::RevoluteJoint2D: mutate.template operator()<RevoluteJoint2D>(); break;
+				case NativeComponentType::WeldJoint2D: mutate.template operator()<WeldJoint2D>(); break;
 				case NativeComponentType::SpriteRenderer: mutate.template operator()<SpriteRenderer>(); break;
 				case NativeComponentType::Camera: mutate.template operator()<C_Camera>(); break;
 				case NativeComponentType::SpriteAnimator: mutate.template operator()<SpriteAnimator>(); break;

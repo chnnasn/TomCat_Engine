@@ -942,4 +942,53 @@ namespace TomCat {
 		DistanceJoint2D(const DistanceJoint2D&) = default;
 	};
 
+	// Hinge: pins two bodies at a shared anchor point and lets them rotate
+	// around it. Pendulums, doors and levers; angles are relative to the
+	// endpoints' authored rotation at Play start and measured in radians.
+	struct RevoluteJoint2D
+	{
+		bool Enabled = true;
+		UUID ConnectedEntity{ 0 };
+		// Local anchors, in each body's unscaled local coordinate system.
+		glm::vec2 Anchor{ 0.0f, 0.0f };
+		glm::vec2 ConnectedAnchor{ 0.0f, 0.0f };
+		bool EnableLimit = false;
+		// Relative angle limits in radians; LowerAngle must stay <= UpperAngle.
+		float LowerAngle = 0.0f;
+		float UpperAngle = 0.0f;
+		bool EnableMotor = false;
+		// Target angular speed in radians per second.
+		float MotorSpeed = 0.0f;
+		// Maximum motor torque in N*m; must stay non-negative.
+		float MaxMotorTorque = 0.0f;
+		bool CollideConnected = false;
+
+		// Storage for runtime
+		void* RuntimeJoint = nullptr;
+
+		RevoluteJoint2D() = default;
+		RevoluteJoint2D(const RevoluteJoint2D&) = default;
+	};
+
+	// Glues two bodies together at a shared anchor point. Frequency 0 keeps
+	// the weld rigid; a positive frequency softens it like DistanceJoint2D.
+	struct WeldJoint2D
+	{
+		bool Enabled = true;
+		UUID ConnectedEntity{ 0 };
+		// Local anchors, in each body's unscaled local coordinate system.
+		glm::vec2 Anchor{ 0.0f, 0.0f };
+		glm::vec2 ConnectedAnchor{ 0.0f, 0.0f };
+		float Frequency = 0.0f;
+		// Box2D damping ratio in the inclusive [0, 1] range.
+		float Damping = 0.0f;
+		bool CollideConnected = false;
+
+		// Storage for runtime
+		void* RuntimeJoint = nullptr;
+
+		WeldJoint2D() = default;
+		WeldJoint2D(const WeldJoint2D&) = default;
+	};
+
 }

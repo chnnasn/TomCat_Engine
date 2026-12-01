@@ -180,6 +180,8 @@ namespace HierarchyDetail {
 		case ComponentIds::BoxCollider2D:
 		case ComponentIds::CircleCollider2D:
 		case ComponentIds::DistanceJoint2D:
+		case ComponentIds::RevoluteJoint2D:
+		case ComponentIds::WeldJoint2D:
 			return "Physics 2D";
 		case ComponentIds::AudioSource:
 		case ComponentIds::AudioListener:
@@ -1465,6 +1467,8 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
 	template<> inline bool* GetComponentEnabledFlag<BoxCollider2D>(BoxCollider2D& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<CircleCollider2D>(CircleCollider2D& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<DistanceJoint2D>(DistanceJoint2D& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<RevoluteJoint2D>(RevoluteJoint2D& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<WeldJoint2D>(WeldJoint2D& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<AudioSource>(AudioSource& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<AudioListener>(AudioListener& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<UIButton>(UIButton& component) { return &component.Enabled; }

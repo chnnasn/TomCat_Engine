@@ -94,6 +94,10 @@ namespace TomCat {
 		uint64_t TilemapFixturesDestroyed = 0;
 		uint64_t DistanceJointsCreated = 0;
 		uint64_t DistanceJointsDestroyed = 0;
+		uint64_t RevoluteJointsCreated = 0;
+		uint64_t RevoluteJointsDestroyed = 0;
+		uint64_t WeldJointsCreated = 0;
+		uint64_t WeldJointsDestroyed = 0;
 	};
 
 	class Scene
@@ -325,6 +329,8 @@ namespace TomCat {
 			std::unordered_map<UUID, uint64_t> CircleFixtures;
 			std::unordered_map<UUID, uint64_t> TilemapFixtures;
 			std::unordered_map<UUID, uint64_t> DistanceJoints;
+		std::unordered_map<UUID, uint64_t> RevoluteJoints;
+		std::unordered_map<UUID, uint64_t> WeldJoints;
 		};
 		RuntimePhysicsDefinitions BuildRuntimePhysicsDefinitions() const;
 		bool RebuildRuntimePhysicsWorld(bool preserveState);
@@ -376,6 +382,8 @@ namespace TomCat {
 		// runtime ownership map keeps a vector per tilemap entity.
 		std::unordered_map<UUID, std::vector<b2Fixture*>> m_RuntimeTilemapFixtures;
 		std::unordered_map<UUID, b2Joint*> m_RuntimeDistanceJoints;
+		std::unordered_map<UUID, b2Joint*> m_RuntimeRevoluteJoints;
+		std::unordered_map<UUID, b2Joint*> m_RuntimeWeldJoints;
 		RuntimePhysicsDefinitions m_RuntimePhysicsDefinitions;
 		struct RuntimePhysicsPose
 		{

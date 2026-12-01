@@ -75,7 +75,9 @@ public enum NativeComponentTypeV1 : int
     DistanceJoint2D = 5,
     SpriteRenderer = 6,
 	Camera = 7,
-	SpriteAnimator = 8
+	SpriteAnimator = 8,
+	RevoluteJoint2D = 9,
+	WeldJoint2D = 10
 }
 
 public enum NativePhysicsEventKindV1 : uint

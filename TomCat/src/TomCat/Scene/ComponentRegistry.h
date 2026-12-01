@@ -45,6 +45,8 @@ namespace TomCat {
 		inline constexpr uint64_t BoxCollider2D = 0x9f0000000000000dULL;
 		inline constexpr uint64_t CircleCollider2D = 0x9f0000000000000eULL;
 		inline constexpr uint64_t DistanceJoint2D = 0x9f0000000000000fULL;
+		inline constexpr uint64_t RevoluteJoint2D = 0x9f0000000000001cULL;
+		inline constexpr uint64_t WeldJoint2D = 0x9f0000000000001dULL;
 		inline constexpr uint64_t EditorVisibility = 0x9f00000000000010ULL;
 		inline constexpr uint64_t Tilemap2D = 0x9f00000000000011ULL;
 		inline constexpr uint64_t ParticleSystem2D = 0x9f00000000000012ULL;
@@ -147,6 +149,28 @@ namespace TomCat {
 			inline constexpr uint64_t Frequency = 605;
 			inline constexpr uint64_t Damping = 606;
 			inline constexpr uint64_t CollideConnected = 607;
+		}
+		namespace RevoluteJoint2DProperties {
+			inline constexpr uint64_t Enabled = 1800;
+			inline constexpr uint64_t ConnectedEntity = 1801;
+			inline constexpr uint64_t Anchor = 1802;
+			inline constexpr uint64_t ConnectedAnchor = 1803;
+			inline constexpr uint64_t EnableLimit = 1804;
+			inline constexpr uint64_t LowerAngle = 1805;
+			inline constexpr uint64_t UpperAngle = 1806;
+			inline constexpr uint64_t EnableMotor = 1807;
+			inline constexpr uint64_t MotorSpeed = 1808;
+			inline constexpr uint64_t MaxMotorTorque = 1809;
+			inline constexpr uint64_t CollideConnected = 1810;
+		}
+		namespace WeldJoint2DProperties {
+			inline constexpr uint64_t Enabled = 1900;
+			inline constexpr uint64_t ConnectedEntity = 1901;
+			inline constexpr uint64_t Anchor = 1902;
+			inline constexpr uint64_t ConnectedAnchor = 1903;
+			inline constexpr uint64_t Frequency = 1904;
+			inline constexpr uint64_t Damping = 1905;
+			inline constexpr uint64_t CollideConnected = 1906;
 		}
 		namespace SpriteAnimatorProperties {
 			inline constexpr uint64_t Enabled = 700;

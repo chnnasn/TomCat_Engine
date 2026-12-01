@@ -3331,6 +3331,205 @@ namespace TomCat {
 		}, onModified, m_Shared.ColliderEditingAllowed);
 		});
 
+		// Shared authoring surface for revolute and weld joints: endpoint
+		// reference, drag-drop, endpoint display and unscaled local anchors.
+		auto drawJointConnectionFields = [this, entity](UUID& connectedEntity,
+			glm::vec2& anchor, glm::vec2& connectedAnchor, bool& changed)
+		{
+			uint64_t connectedId = static_cast<uint64_t>(connectedEntity);
+			if (ImGui::InputScalar("Connected Entity UUID", ImGuiDataType_U64, &connectedId))
+			{
+				connectedEntity = UUID(connectedId);
+				changed = true;
+			}
+			if (ImGui::BeginDragDropTarget())
+			{
+				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(
+					SceneEntityDragDropPayloadID))
+				{
+					Entity connected = GetDraggedSceneEntity(payload, m_Shared.Context);
+					if (connected && connected != entity
+						&& connectedEntity != connected.GetUUID())
+					{
+						connectedEntity = connected.GetUUID();
+						changed = true;
+					}
+				}
+				ImGui::EndDragDropTarget();
+			}
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+				ImGui::SetTooltip("Enter an entity UUID or drag an entity here from Hierarchy. Use 0 for no connection.");
+
+			Entity connected;
+			if (m_Shared.Context && connectedId != 0)
+				connected = m_Shared.Context->FindEntityByUUID(UUID(connectedId));
+			if (connectedId == 0)
+				ImGui::TextDisabled("Connected Body: None");
+			else if (!connected)
+				ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.28f, 1.0f),
+					"Connected Body: Missing entity");
+			else if (connected == entity)
+				ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f),
+					"Connected Body cannot reference itself");
+			else if (!connected.HasComponent<Rigidbody2D>())
+				ImGui::TextDisabled("Connected Body: %s (implicit static)",
+					connected.GetName().c_str());
+			else
+				ImGui::TextDisabled("Connected Body: %s", connected.GetName().c_str());
+
+			glm::vec2 localAnchor = anchor;
+			if (ImGui::DragFloat2("Anchor", glm::value_ptr(localAnchor), 0.01f))
+			{
+				if (std::isfinite(localAnchor.x) && std::isfinite(localAnchor.y)
+					&& localAnchor != anchor)
+				{
+					anchor = localAnchor;
+					changed = true;
+				}
+			}
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+				ImGui::SetTooltip("Unscaled local anchor on this physics body.");
+
+			glm::vec2 localConnectedAnchor = connectedAnchor;
+			if (ImGui::DragFloat2("Connected Anchor", glm::value_ptr(localConnectedAnchor), 0.01f))
+			{
+				if (std::isfinite(localConnectedAnchor.x) && std::isfinite(localConnectedAnchor.y)
+					&& localConnectedAnchor != connectedAnchor)
+				{
+					connectedAnchor = localConnectedAnchor;
+					changed = true;
+				}
+			}
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+				ImGui::SetTooltip("Unscaled local anchor on the connected physics body.");
+		};
+
+		richInspectors.emplace(ComponentIds::RevoluteJoint2D, [&]()
+		{
+		DrawComponent<RevoluteJoint2D>("Revolute Joint 2D", entity, m_Shared.Icons, EditorIcon::Rigidbody2D,
+			[this, entity, &drawJointConnectionFields](auto& component)
+		{
+			bool changed = false;
+			if (!entity.HasComponent<Rigidbody2D>())
+				ImGui::TextDisabled("Owner Body: implicit static body");
+			drawJointConnectionFields(component.ConnectedEntity, component.Anchor,
+				component.ConnectedAnchor, changed);
+
+			if (ImGui::Checkbox("Limit", &component.EnableLimit))
+				changed = true;
+			if (component.EnableLimit)
+			{
+				float lowerAngle = component.LowerAngle;
+				if (ImGui::DragFloat("Lower Angle", &lowerAngle, 0.01f, 0.0f, 0.0f, "%.3f rad"))
+				{
+					if (!std::isfinite(lowerAngle))
+						lowerAngle = component.LowerAngle;
+					if (lowerAngle != component.LowerAngle)
+					{
+						component.LowerAngle = lowerAngle;
+						changed = true;
+					}
+				}
+				float upperAngle = component.UpperAngle;
+				if (ImGui::DragFloat("Upper Angle", &upperAngle, 0.01f, 0.0f, 0.0f, "%.3f rad"))
+				{
+					if (!std::isfinite(upperAngle))
+						upperAngle = component.UpperAngle;
+					if (upperAngle != component.UpperAngle)
+					{
+						component.UpperAngle = upperAngle;
+						changed = true;
+				}
+				}
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+					ImGui::SetTooltip("Relative angle limits in radians around the hinge; Lower must stay <= Upper.");
+			}
+
+			if (ImGui::Checkbox("Motor", &component.EnableMotor))
+				changed = true;
+			if (component.EnableMotor)
+			{
+				float motorSpeed = component.MotorSpeed;
+				if (ImGui::DragFloat("Motor Speed", &motorSpeed, 0.01f, 0.0f, 0.0f, "%.3f rad/s"))
+				{
+					if (!std::isfinite(motorSpeed))
+						motorSpeed = component.MotorSpeed;
+					if (motorSpeed != component.MotorSpeed)
+					{
+						component.MotorSpeed = motorSpeed;
+						changed = true;
+					}
+				}
+				float maxMotorTorque = component.MaxMotorTorque;
+				if (ImGui::DragFloat("Max Motor Torque", &maxMotorTorque, 0.01f, 0.0f, 0.0f, "%.3f N*m"))
+				{
+					if (!std::isfinite(maxMotorTorque))
+						maxMotorTorque = component.MaxMotorTorque;
+					maxMotorTorque = std::max(0.0f, maxMotorTorque);
+					if (maxMotorTorque != component.MaxMotorTorque)
+					{
+						component.MaxMotorTorque = maxMotorTorque;
+						changed = true;
+					}
+				}
+			}
+
+			if (ImGui::Checkbox("Collide Connected", &component.CollideConnected))
+				changed = true;
+			if (changed)
+				m_Shared.MarkModified();
+		}, onModified, m_Shared.ColliderEditingAllowed);
+		});
+
+		richInspectors.emplace(ComponentIds::WeldJoint2D, [&]()
+		{
+		DrawComponent<WeldJoint2D>("Weld Joint 2D", entity, m_Shared.Icons, EditorIcon::Rigidbody2D,
+			[this, entity, &drawJointConnectionFields](auto& component)
+		{
+			bool changed = false;
+			if (!entity.HasComponent<Rigidbody2D>())
+				ImGui::TextDisabled("Owner Body: implicit static body");
+			drawJointConnectionFields(component.ConnectedEntity, component.Anchor,
+				component.ConnectedAnchor, changed);
+
+			float frequency = component.Frequency;
+			if (ImGui::DragFloat("Frequency", &frequency, 0.01f, 0.0f, 0.0f, "%.3f Hz"))
+			{
+				if (!std::isfinite(frequency))
+					frequency = component.Frequency;
+				frequency = std::max(0.0f, frequency);
+				if (frequency != component.Frequency)
+				{
+					component.Frequency = frequency;
+					changed = true;
+				}
+			}
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+				ImGui::SetTooltip("Zero keeps the weld rigid; a positive frequency softens it.");
+
+			float damping = component.Damping;
+			if (ImGui::DragFloat("Damping", &damping, 0.01f, 0.0f, 1.0f,
+				"%.3f", ImGuiSliderFlags_AlwaysClamp))
+			{
+				if (!std::isfinite(damping))
+					damping = component.Damping;
+				damping = std::clamp(damping, 0.0f, 1.0f);
+				if (damping != component.Damping)
+				{
+					component.Damping = damping;
+					changed = true;
+				}
+			}
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+				ImGui::SetTooltip("Box2D damping ratio in the range 0 to 1.");
+
+			if (ImGui::Checkbox("Collide Connected", &component.CollideConnected))
+				changed = true;
+			if (changed)
+				m_Shared.MarkModified();
+		}, onModified, m_Shared.ColliderEditingAllowed);
+		});
+
         richInspectors.emplace(ComponentIds::UILocalization, [&]()
         {
             DrawComponent<UILocalization>("UI Localization", entity, m_Shared.Icons, EditorIcon::Font,

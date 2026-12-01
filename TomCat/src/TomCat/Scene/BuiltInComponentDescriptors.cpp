@@ -97,6 +97,8 @@ namespace TomCat {
 		void ResetRuntime(BoxCollider2D& component) { component.RuntimeFixture = nullptr; }
 		void ResetRuntime(CircleCollider2D& component) { component.RuntimeFixture = nullptr; }
 		void ResetRuntime(DistanceJoint2D& component) { component.RuntimeJoint = nullptr; }
+		void ResetRuntime(RevoluteJoint2D& component) { component.RuntimeJoint = nullptr; }
+		void ResetRuntime(WeldJoint2D& component) { component.RuntimeJoint = nullptr; }
 		void ResetRuntime(ParticleSystem2D& component)
 		{
 			ParticleSystem2DRuntime::Reset(component);
@@ -2145,6 +2147,83 @@ namespace TomCat {
 			return descriptor;
 		}
 
+		ComponentDescriptor MakeRevoluteJointDescriptor()
+		{
+			auto descriptor = BaseDescriptor<RevoluteJoint2D>(ComponentIds::RevoluteJoint2D,
+				"TomCat.RevoluteJoint2D", "Revolute Joint 2D");
+			descriptor.ScriptAccessible = true;
+			descriptor.EncodeLegacyFields = LegacyFlatMap("RevoluteJoint2D");
+			descriptor.DecodeLegacyFields = LegacyFlatDecode("RevoluteJoint2D");
+			descriptor.Add = [](Entity entity, std::string& error)
+			{
+				if (!entity) { error = "Cannot add Revolute Joint 2D to an invalid entity"; return false; }
+				if (!entity.HasComponent<Rigidbody2D>()) entity.AddComponent<Rigidbody2D>();
+				if (!entity.HasComponent<RevoluteJoint2D>()) entity.AddComponent<RevoluteJoint2D>();
+				return true;
+			};
+			descriptor.Properties = {
+				BoolProperty<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::Enabled, "Enabled", &RevoluteJoint2D::Enabled),
+				Property(ComponentIds::RevoluteJoint2DProperties::ConnectedEntity, "ConnectedEntity", PropertyKind::UInt64,
+					[](Entity entity) -> PropertyValue { return static_cast<uint64_t>(entity.GetComponent<RevoluteJoint2D>().ConnectedEntity); },
+					[](Entity entity, const PropertyValue& value, std::string& error)
+					{
+						const uint64_t connected = std::get<uint64_t>(value);
+						if (connected == static_cast<uint64_t>(entity.GetUUID())) { error = "ConnectedEntity cannot reference itself"; return false; }
+						entity.GetComponent<RevoluteJoint2D>().ConnectedEntity = UUID(connected);
+						return true;
+					}, true),
+				Vector2Property<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::Anchor, "Anchor", &RevoluteJoint2D::Anchor),
+				Vector2Property<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::ConnectedAnchor, "ConnectedAnchor", &RevoluteJoint2D::ConnectedAnchor),
+				BoolProperty<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::EnableLimit, "EnableLimit", &RevoluteJoint2D::EnableLimit),
+				// Relative angle limits in radians, validated as a pair on save.
+				FloatProperty<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::LowerAngle, "LowerAngle", &RevoluteJoint2D::LowerAngle),
+				FloatProperty<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::UpperAngle, "UpperAngle", &RevoluteJoint2D::UpperAngle),
+				BoolProperty<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::EnableMotor, "EnableMotor", &RevoluteJoint2D::EnableMotor),
+				FloatProperty<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::MotorSpeed, "MotorSpeed", &RevoluteJoint2D::MotorSpeed),
+				FloatProperty<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::MaxMotorTorque, "MaxMotorTorque", &RevoluteJoint2D::MaxMotorTorque, 0.0f),
+				BoolProperty<RevoluteJoint2D>(ComponentIds::RevoluteJoint2DProperties::CollideConnected, "CollideConnected", &RevoluteJoint2D::CollideConnected)
+			};
+			SetPropertyDefault(descriptor,
+				ComponentIds::RevoluteJoint2DProperties::ConnectedEntity, uint64_t(0));
+			return descriptor;
+		}
+
+		ComponentDescriptor MakeWeldJointDescriptor()
+		{
+			auto descriptor = BaseDescriptor<WeldJoint2D>(ComponentIds::WeldJoint2D,
+				"TomCat.WeldJoint2D", "Weld Joint 2D");
+			descriptor.ScriptAccessible = true;
+			descriptor.EncodeLegacyFields = LegacyFlatMap("WeldJoint2D");
+			descriptor.DecodeLegacyFields = LegacyFlatDecode("WeldJoint2D");
+			descriptor.Add = [](Entity entity, std::string& error)
+			{
+				if (!entity) { error = "Cannot add Weld Joint 2D to an invalid entity"; return false; }
+				if (!entity.HasComponent<Rigidbody2D>()) entity.AddComponent<Rigidbody2D>();
+				if (!entity.HasComponent<WeldJoint2D>()) entity.AddComponent<WeldJoint2D>();
+				return true;
+			};
+			descriptor.Properties = {
+				BoolProperty<WeldJoint2D>(ComponentIds::WeldJoint2DProperties::Enabled, "Enabled", &WeldJoint2D::Enabled),
+				Property(ComponentIds::WeldJoint2DProperties::ConnectedEntity, "ConnectedEntity", PropertyKind::UInt64,
+					[](Entity entity) -> PropertyValue { return static_cast<uint64_t>(entity.GetComponent<WeldJoint2D>().ConnectedEntity); },
+					[](Entity entity, const PropertyValue& value, std::string& error)
+					{
+						const uint64_t connected = std::get<uint64_t>(value);
+						if (connected == static_cast<uint64_t>(entity.GetUUID())) { error = "ConnectedEntity cannot reference itself"; return false; }
+						entity.GetComponent<WeldJoint2D>().ConnectedEntity = UUID(connected);
+						return true;
+					}, true),
+				Vector2Property<WeldJoint2D>(ComponentIds::WeldJoint2DProperties::Anchor, "Anchor", &WeldJoint2D::Anchor),
+				Vector2Property<WeldJoint2D>(ComponentIds::WeldJoint2DProperties::ConnectedAnchor, "ConnectedAnchor", &WeldJoint2D::ConnectedAnchor),
+				FloatProperty<WeldJoint2D>(ComponentIds::WeldJoint2DProperties::Frequency, "Frequency", &WeldJoint2D::Frequency, 0.0f),
+				FloatProperty<WeldJoint2D>(ComponentIds::WeldJoint2DProperties::Damping, "Damping", &WeldJoint2D::Damping, 0.0f, 1.0f),
+				BoolProperty<WeldJoint2D>(ComponentIds::WeldJoint2DProperties::CollideConnected, "CollideConnected", &WeldJoint2D::CollideConnected)
+			};
+			SetPropertyDefault(descriptor,
+				ComponentIds::WeldJoint2DProperties::ConnectedEntity, uint64_t(0));
+			return descriptor;
+		}
+
 		bool EncodeTilemap2D(const ComponentDescriptor&, Entity entity,
 			YAML::Emitter& output, std::string& error)
 		{
@@ -2674,6 +2753,8 @@ namespace TomCat {
 		result.emplace_back(MakeBoxColliderDescriptor());
 		result.emplace_back(MakeCircleColliderDescriptor());
 		result.emplace_back(MakeDistanceJointDescriptor());
+		result.emplace_back(MakeRevoluteJointDescriptor());
+		result.emplace_back(MakeWeldJointDescriptor());
 		result.emplace_back(MakeEditorVisibilityDescriptor());
 		result.emplace_back(MakeTilemap2DDescriptor());
 		result.emplace_back(MakeParticleSystem2DDescriptor());

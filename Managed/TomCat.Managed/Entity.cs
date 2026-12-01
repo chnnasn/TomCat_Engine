@@ -350,6 +350,58 @@ public sealed partial class DistanceJoint2D
 	}
 }
 
+public sealed partial class RevoluteJoint2D
+{
+	/// <summary>Entity this hinge is connected to; null for no connection.</summary>
+	public Entity? ConnectedEntity
+	{
+		get
+		{
+			ulong id = NativeBridge.GetRegisteredUInt64(Entity, RegisteredTypeId, 1801, "RevoluteJoint2D.ConnectedEntity");
+			return id == 0 ? null : new Entity(Entity.SceneSessionId, id, Entity.RuntimeGeneration);
+		}
+		set
+		{
+			if (value is not null && (value.SceneSessionId != Entity.SceneSessionId
+				|| value.RuntimeGeneration != Entity.RuntimeGeneration))
+			{
+				const string reason =
+					"RevoluteJoint2D.ConnectedEntity must belong to the same scene runtime";
+				NativeBridge.AbortDeferredCommandBatch(Entity, reason);
+				throw new ArgumentException(
+					"ConnectedEntity must belong to the same scene runtime.", nameof(value));
+			}
+			NativeBridge.SetRegisteredUInt64(Entity, RegisteredTypeId, 1801, value?.Id ?? 0, "RevoluteJoint2D.ConnectedEntity");
+		}
+	}
+}
+
+public sealed partial class WeldJoint2D
+{
+	/// <summary>Entity this weld is connected to; null for no connection.</summary>
+	public Entity? ConnectedEntity
+	{
+		get
+		{
+			ulong id = NativeBridge.GetRegisteredUInt64(Entity, RegisteredTypeId, 1901, "WeldJoint2D.ConnectedEntity");
+			return id == 0 ? null : new Entity(Entity.SceneSessionId, id, Entity.RuntimeGeneration);
+		}
+		set
+		{
+			if (value is not null && (value.SceneSessionId != Entity.SceneSessionId
+				|| value.RuntimeGeneration != Entity.RuntimeGeneration))
+			{
+				const string reason =
+					"WeldJoint2D.ConnectedEntity must belong to the same scene runtime";
+				NativeBridge.AbortDeferredCommandBatch(Entity, reason);
+				throw new ArgumentException(
+					"ConnectedEntity must belong to the same scene runtime.", nameof(value));
+			}
+			NativeBridge.SetRegisteredUInt64(Entity, RegisteredTypeId, 1901, value?.Id ?? 0, "WeldJoint2D.ConnectedEntity");
+		}
+	}
+}
+
 /// <summary>Controls the deterministic sprite animation attached to an entity.</summary>
 public sealed partial class SpriteAnimator
 {

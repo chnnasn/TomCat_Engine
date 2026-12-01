@@ -283,6 +283,38 @@
       ]
     },
     {
+      "managedType": "RevoluteJoint2D",
+      "stableName": "TomCat.RevoluteJoint2D",
+      "typeId": "0x9f0000000000001c",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "1800", "kind": "Bool" },
+        { "name": "Anchor", "propertyId": "1802", "kind": "Vector2" },
+        { "name": "ConnectedAnchor", "propertyId": "1803", "kind": "Vector2" },
+        { "name": "EnableLimit", "propertyId": "1804", "kind": "Bool" },
+        { "name": "LowerAngle", "propertyId": "1805", "kind": "Float" },
+        { "name": "UpperAngle", "propertyId": "1806", "kind": "Float" },
+        { "name": "EnableMotor", "propertyId": "1807", "kind": "Bool" },
+        { "name": "MotorSpeed", "propertyId": "1808", "kind": "Float" },
+        { "name": "MaxMotorTorque", "propertyId": "1809", "kind": "Float" },
+        { "name": "CollideConnected", "propertyId": "1810", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "WeldJoint2D",
+      "stableName": "TomCat.WeldJoint2D",
+      "typeId": "0x9f0000000000001d",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "1900", "kind": "Bool" },
+        { "name": "Anchor", "propertyId": "1902", "kind": "Vector2" },
+        { "name": "ConnectedAnchor", "propertyId": "1903", "kind": "Vector2" },
+        { "name": "Frequency", "propertyId": "1904", "kind": "Float" },
+        { "name": "Damping", "propertyId": "1905", "kind": "Float" },
+        { "name": "CollideConnected", "propertyId": "1906", "kind": "Bool" }
+      ]
+    },
+    {
       "managedType": "HealthComponent",
       "stableName": "TomCat.HealthComponent",
       "typeId": "0x8d0df196efd946a1"
