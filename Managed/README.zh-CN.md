@@ -416,3 +416,33 @@ Sequence.Create().Append(a).AppendCallback(Foo).Append(b).Play(); // 队列
   `Kill()` 中止，`Complete()` 跳到终值并触发回调，`IsAlive` 查询存活。
 - Tween 在脚本帧更新的生命周期上下文里推进；宿主实体销毁或 Play 停止时自动
   结束，之后对已销毁对象的写入会被跳过。`Sequence.Play()` 返回驱动它的 tween。
+
+
+### 状态对象机（StateMachine）
+
+角色 AI 与玩法状态切换不再是 enum + switch。状态是带生命周期钩子的对象，
+一个实体可以并行跑多台机器。
+
+```csharp
+private readonly StateMachine _fsm = new("ai");
+
+void Awake()
+{
+    _fsm.AddState("patrol", onEnter: () => { }, onUpdate: dt => { /* 路点 */ });
+    _fsm.AddState(new ChaseState());                        // FsmState 子类
+    _fsm.AddTransition("patrol", "chase", () => _health < 5f);
+    _fsm.SetInitialState("patrol");
+}
+
+void Update() => _fsm.Update(Time.deltaTime);               // 守卫在此后轮询
+void FixedUpdate() => _fsm.FixedUpdate(Time.fixedDeltaTime);
+```
+
+- `FsmState` 子类实现 `Enter/Update/FixedUpdate/Exit` 并用 `Change(name)`
+  请求切换；委托状态覆盖轻量场景。
+- `AddTransition(from, to, guard)` 在每次 Update 后按注册顺序轮询；
+  `RequestChange` 立即切换，生命周期回调内的请求推迟到当前切换完成后
+  （不重入）。
+- 调试面：`CurrentName/PreviousName/TimeInState/TicksInState`、有界
+  `History`、`ToString()` 与 `LogTransitions`；`Reset()` 回初始状态，
+  `Stop()` 冻结。

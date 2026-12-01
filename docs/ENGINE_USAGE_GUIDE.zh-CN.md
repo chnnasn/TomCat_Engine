@@ -290,6 +290,13 @@ GetComponent<SpriteRenderer>().DOColor(Color.red, 0.2f);      // 受击闪红
 Tween.To(() => fill, v => fill = v, 1f, 0.5f).OnComplete(Foo);  // 任意 float
 Sequence.Create().Append(a).AppendCallback(Bar).Append(b).Play(); // 队列
 // SetEase/SetDelay/SetLoops/OnComplete/Kill()/Complete()；实体死亡或场景停止自动结束
+// 状态对象机（AI/玩法状态：状态是对象，不是 enum + switch）
+var fsm = new StateMachine("locomotion");              // 一实体可多机并行
+fsm.AddState("idle", onEnter: () => { });
+fsm.AddState("walk", onUpdate: dt => rb.ApplyForce(dir * 40f * dt));
+fsm.AddState(new JumpState());                        // 类状态: Enter/Update/FixedUpdate/Exit
+fsm.AddTransition("idle", "walk", () => input.Move != Vector2.zero);  // 守卫轮询
+fsm.SetInitialState("idle");                          // 在 Update 里 tick，见 §6.6
 // 音频、输入、存档
 AudioSystem.ApplySnapshot(master, music, sfx, fade, mutedMask, soloMask);
 Input.GetKey(KeyCode.Space);                 // KeyCode=GLFW 码
@@ -336,7 +343,37 @@ Application.Quit(0);
 
 ---
 
-## 6.6 像素完美渲染（PixelPerfectCamera2D）
+### 6.6 模式：状态对象机的驱动
+
+脚本持有 `StateMachine` 实例并在自己的生命周期回调里 tick；机器不自动运行，
+这让测试和回放都是纯 C#：
+
+```csharp
+public sealed class EnemyBrain : MonoBehaviour
+{
+    private readonly StateMachine _fsm = new("ai");
+    private float _health = 10f;
+
+    void Awake()
+    {
+        _fsm.AddState("patrol", onEnter: () => { }, onUpdate: dt => { /* 路点 */ });
+        _fsm.AddState("chase", onEnter: () => GetComponent<SpriteRenderer>().DOColor(Color.red, 0.1f));
+        _fsm.AddTransition("patrol", "chase", () => _health < 5f);
+        _fsm.SetInitialState("patrol");
+    }
+
+    void Update() => _fsm.Update(Time.deltaTime);      // 守卫在此后轮询
+    void FixedUpdate() => _fsm.FixedUpdate(Time.fixedDeltaTime);
+}
+```
+
+状态类（`FsmState` 子类）自带 `Enter/Update/FixedUpdate/Exit` 与 `Change(name)`，
+状态局部数据放在状态对象上；生命周期回调内发起的切换会推迟到当前切换完成后
+（不会重入）。`CurrentName/PreviousName/TimeInState/TicksInState/History/ToString()/
+LogTransitions` 是调试面；`Reset()` 回初始状态，`Stop()` 冻结。动画表现用
+`SpriteAnimator.Play(clip)` 或 Tween 驱动，和玩法状态解耦。
+
+## 6.7 像素完美渲染（PixelPerfectCamera2D）
 
 在主相机实体上加 **PixelPerfectCamera2D**（正交相机才生效）：
 

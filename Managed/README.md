@@ -429,3 +429,33 @@ Sequence.Create().Append(a).AppendCallback(Foo).Append(b).Play(); // queue
 - Tweens tick inside the script frame update in lifecycle context; they end
   automatically when their owner entity dies or Play stops, and later writes to dead
   objects are skipped. `Sequence.Play()` returns its driver tween.
+
+
+### State-object machines (StateMachine)
+
+Character AI and gameplay state switching without enum-plus-switch. States are
+objects with lifecycle hooks; one entity can run several machines side by side.
+
+```csharp
+private readonly StateMachine _fsm = new("ai");
+
+void Awake()
+{
+    _fsm.AddState("patrol", onEnter: () => { }, onUpdate: dt => { /* waypoints */ });
+    _fsm.AddState(new ChaseState());                        // FsmState subclass
+    _fsm.AddTransition("patrol", "chase", () => _health < 5f);
+    _fsm.SetInitialState("patrol");
+}
+
+void Update() => _fsm.Update(Time.deltaTime);               // guards poll after this
+void FixedUpdate() => _fsm.FixedUpdate(Time.fixedDeltaTime);
+```
+
+- `FsmState` subclasses implement `Enter/Update/FixedUpdate/Exit` and request
+  transitions with `Change(name)`; delegate states cover the quick cases.
+- `AddTransition(from, to, guard)` polls after each Update in registration
+  order; `RequestChange` switches immediately, and requests made from inside a
+  lifecycle callback apply after that switch completes (no re-entry).
+- Debug surface: `CurrentName`, `PreviousName`, `TimeInState`, `TicksInState`,
+  bounded `History`, `ToString()` and `LogTransitions`; `Reset()` restarts from
+  the initial state and `Stop()` freezes the machine.

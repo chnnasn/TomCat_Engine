@@ -169,6 +169,7 @@ internal static unsafe partial class Program
 			VerifySceneStreamingCapability();
 			VerifyTextureAssetsCapability();
 			VerifyTweenRuntime();
+		VerifyStateMachineRuntime();
 			ScriptDomain primary = BeginRuntimeUnload(assembly, pdb);
 			Check(PollUntilUnloaded(primary), "primary collectible ALC leaked");
 			ScriptDomain projectB = BeginProjectBSwitchUnload(assemblyB, pdbB);
@@ -5355,6 +5356,131 @@ internal static unsafe partial class Program
 		}
 
 		TweenRunner.ClearAll();
+	}
+
+	private sealed class PatrolState : TomCat.FsmState
+	{
+		public int EnterCount;
+		public int ExitCount;
+		public float TotalUpdate;
+		public string? Next;
+
+		public override void Enter() => ++EnterCount;
+		public override void Exit() => ++ExitCount;
+		public override void Update(float deltaTime)
+		{
+			TotalUpdate += deltaTime;
+			if (Next is not null)
+			{
+				string target = Next;
+				Next = null;
+				Change(target);
+			}
+		}
+	}
+
+	private static void VerifyStateMachineRuntime()
+	{
+		// Delegate states: lifecycle order, ticking and explicit requests.
+		var events = new System.Collections.Generic.List<string>();
+		float patrolTime = 0.0f;
+		var machine = new TomCat.StateMachine("locomotion");
+		machine.AddState("idle", onEnter: () => events.Add("idle.enter"),
+			onUpdate: _ => events.Add("idle.update"), onExit: () => events.Add("idle.exit"));
+		machine.AddState("walk", onEnter: () => events.Add("walk.enter"),
+			onUpdate: deltaTime => patrolTime += deltaTime,
+			onExit: () => events.Add("walk.exit"));
+		machine.SetInitialState("idle");
+		Check(!machine.IsRunning && machine.CurrentName == "", "machine idles before Start");
+
+		machine.Start();
+		Check(machine.IsRunning && machine.CurrentName == "idle",
+			"Start enters the configured initial state");
+		Check(machine.Current?.Name == "idle",
+			"current state object exposes its registered name");
+
+		machine.Update(0.1f);
+		machine.Update(0.1f);
+		Equal(0.2f, machine.TimeInState, "TimeInState accumulates Update deltas");
+		Equal(2, machine.TicksInState, "TicksInState counts completed Update ticks");
+		Equal("idle.enter,idle.update,idle.update", string.Join(",", events),
+			"only the current state's hooks ran, in lifecycle order");
+
+		// Guarded transition polled after Update.
+		bool canWalk = false;
+		machine.AddTransition("idle", "walk", () => canWalk);
+		machine.Update(0.1f);
+		Check(machine.CurrentName == "idle", "guard blocks the transition while false");
+		canWalk = true;
+		machine.Update(0.1f);
+		Check(machine.CurrentName == "walk" && machine.PreviousName == "idle",
+			"the first true guard switches states and records the previous one");
+		Equal(0.0f, machine.TimeInState, "entering a state resets TimeInState");
+		Equal("idle.enter,idle.update,idle.update,idle.update,idle.update,idle.exit,walk.enter",
+			string.Join(",", events),
+			"the old state's Exit and the new state's Enter ran in switch order");
+
+		machine.Update(0.25f);
+		Equal(0.25f, patrolTime, "the new state's Update hook receives deltas");
+
+		// Unknown or self targets are rejected without disturbing the machine.
+		Check(!machine.RequestChange("missing"), "unknown states are rejected");
+		Check(!machine.RequestChange("walk"), "switching to the current state is a no-op");
+		Check(machine.CurrentName == "walk", "rejected requests keep the current state");
+
+		// Class states change through the state object itself, and a request
+		// made from inside Enter defers until that transition completes.
+		var patrol = new PatrolState();
+		string enteredFrom = "";
+		machine.AddState("patrol", patrol);
+		machine.AddState("retreat", onEnter: () => enteredFrom = machine.PreviousName);
+		machine.RequestChange("patrol");
+		Check(machine.CurrentName == "patrol" && patrol.EnterCount == 1,
+			"RequestChange switches immediately outside callbacks");
+		patrol.Next = "retreat";
+		machine.Update(0.1f);
+		Check(machine.CurrentName == "retreat" && patrol.ExitCount == 1,
+			"states can drive their own transitions");
+		Equal("patrol", enteredFrom, "PreviousName is visible to the new state");
+		Equal(0.1f, patrol.TotalUpdate, "class states receive Update deltas");
+
+		// History and ToString give gameplay-side debugging surfaces.
+		Check(machine.History.Count >= 4, "history records the walked states");
+		Check(machine.ToString().Contains("patrol"),
+			"ToString names the current state for logging");
+
+		machine.Reset();
+		Check(machine.CurrentName == "idle" && machine.IsRunning,
+			"Reset restarts from the initial state");
+		Check(machine.History.Count == 1 && machine.History[0] == "idle",
+			"Reset clears history and records the initial entry");
+		machine.Stop();
+		Check(!machine.IsRunning, "Stop freezes the machine");
+		Check(!machine.RequestChange("walk"), "a stopped machine rejects transitions");
+
+		// Double states and unnamed registrations are contract violations.
+		Throws<InvalidOperationException>(static () =>
+		{
+			var duplicate = new TomCat.StateMachine();
+			duplicate.AddState("a");
+			duplicate.AddState("a");
+		}, "registering a duplicate state name must throw");
+		Throws<ArgumentException>(static () =>
+		{
+			var empty = new TomCat.StateMachine();
+			empty.AddState("");
+		}, "registering an unnamed state must throw");
+
+		// Fixed-step hook ticks through the machine.
+		float fixedTotal = 0.0f;
+		var fixedMachine = new TomCat.StateMachine();
+		fixedMachine.AddState("physics", onEnter: null, onUpdate: null,
+			onFixedUpdate: dt => fixedTotal += dt, onExit: null);
+		fixedMachine.SetInitialState("physics");
+		fixedMachine.Start();
+		fixedMachine.FixedUpdate(0.02f);
+		fixedMachine.FixedUpdate(0.02f);
+		Equal(0.04f, fixedTotal, "FixedUpdate ticks the fixed-step hook");
 	}
 
 	private sealed class ConstructorLogProbe : MonoBehaviour

@@ -1869,6 +1869,20 @@ public sealed class ScriptLookupProbe : MonoBehaviour
         Transform.DOMove(Transform.Position, 0.25f)
             .SetEase(Ease.OutQuad)
             .OnComplete(() => { });
+        // FSM smoke: a delegate state machine must run inside the scene's
+        // Update dispatch and switch through its guarded transition.
+        {
+            bool walking = false;
+            var fsm = new StateMachine("smoke");
+            fsm.AddState("idle", onUpdate: _ => { });
+            fsm.AddState("walk", onEnter: () => walking = true);
+            fsm.AddTransition("idle", "walk", () => true);
+            fsm.SetInitialState("idle");
+            fsm.Start();
+            fsm.Update(1.0f / 60.0f);
+            if (!walking || fsm.CurrentName != "walk")
+                throw new System.InvalidOperationException("FSM smoke failed");
+        }
         Entity.Tag = "script-lookup-ok";
     }
 }
