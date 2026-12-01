@@ -133,6 +133,13 @@ namespace TomCat {
 			AssetLoadOptions options = {});
 		[[nodiscard]] std::future<AssetLoadResult> LoadArtifactAsync(
 			AssetHandle handle, AssetLoadOptions options = {});
+		// Locates the embedded artifact bytes of a cached entry without loading
+		// them. DDC entries store the TCIMP envelope, and the returned range
+		// points at the artifact payload inside it so file-range consumers such
+		// as audio streaming can read the artifact directly from disk.
+		[[nodiscard]] bool TryGetArtifactByteRange(const std::string& artifactKey,
+			std::filesystem::path& path, uint64_t& artifactOffset,
+			uint64_t& artifactSize) const;
 
 		// Registry operations used by the file monitor share the same gate as
 		// metadata reads and sub-asset publication performed by imports.

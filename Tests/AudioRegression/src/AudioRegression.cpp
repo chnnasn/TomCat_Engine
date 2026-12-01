@@ -863,6 +863,209 @@ Buses:
 			"inactive hierarchy did not stop and reset AudioSource");
 	}
 
+	void TestWaveFootprintProbe()
+	{
+		std::string error;
+		const std::vector<uint8_t> wave = MakeWave(2, 48000, 100);
+		TomCat::AudioWaveProbe probe;
+		Require(TomCat::ProbeWaveBytes(wave, probe, error) && error.empty(),
+			"WAV byte probe failed on a canonical wave");
+		Require(probe.Format.Channels == 2 && probe.Format.SampleRate == 48000
+			&& probe.Format.BitsPerSample == 16 && probe.FrameCount == 100
+			&& probe.DecodedByteCount == 100 * 4,
+			"WAV byte probe reported the wrong format or decoded footprint");
+		const std::vector<uint8_t> ogg{ 'O','g','g','S', 0, 0, 0, 0,
+			0, 0, 0, 0 };
+		Require(!TomCat::ProbeWaveBytes(ogg, probe, error),
+			"probe accepted an OGG payload that can never stream");
+		const std::vector<uint8_t> truncated(wave.begin(), wave.begin() + 10);
+		Require(!TomCat::ProbeWaveBytes(truncated, probe, error),
+			"probe accepted a truncated wave");
+
+		const std::vector<uint8_t> packagePrefix(37, 0x5A);
+		const std::filesystem::path path = std::filesystem::temp_directory_path()
+			/ ("TomCatAudioRegression-probe-" + std::to_string(
+				std::chrono::steady_clock::now().time_since_epoch().count())
+				+ ".wav");
+		struct Cleanup
+		{
+			std::filesystem::path Path;
+			~Cleanup() { std::error_code ignored; std::filesystem::remove(Path, ignored); }
+		} cleanup{ path };
+		{
+			std::ofstream output(path, std::ios::binary | std::ios::trunc);
+			output.write(reinterpret_cast<const char*>(packagePrefix.data()),
+				static_cast<std::streamsize>(packagePrefix.size()));
+			output.write(reinterpret_cast<const char*>(wave.data()),
+				static_cast<std::streamsize>(wave.size()));
+			Require(static_cast<bool>(output), "probe fixture could not be written");
+		}
+		Require(TomCat::ProbeWaveFileRange(path, packagePrefix.size(),
+			wave.size(), probe, error) && error.empty(),
+			"file-range probe failed on a prefixed wave");
+		Require(probe.Format.Channels == 2 && probe.FrameCount == 100
+			&& probe.DecodedByteCount == 100 * 4,
+			"file-range probe reported the wrong footprint");
+		Require(!TomCat::ProbeWaveFileRange(path, packagePrefix.size(),
+			wave.size() + 1, probe, error),
+			"probe accepted a file range beyond the file size");
+	}
+
+	void TestAutoStreamingPolicy()
+	{
+		Require(TomCat::AudioEngine::AutoStreamingDecodedByteThreshold
+			== 16ULL * 1024 * 1024,
+			"auto-streaming threshold drifted from the documented 16 MiB");
+
+		TemporaryProject project;
+		TomCat::AssetManager& assets = TomCat::AssetManager::Get();
+		assets.Shutdown();
+		Require(assets.Initialize(project.Assets, project.Library),
+			"auto-streaming test could not initialize the asset manager");
+		struct AssetsShutdown
+		{
+			~AssetsShutdown() { TomCat::AssetManager::Get().Shutdown(); }
+		} assetsShutdown;
+
+		// One frame past 16 MiB of stereo 44.1 kHz PCM16, plus a small clip.
+		const uint32_t bigFrames = 4194304 + 4;
+		const std::vector<uint8_t> bigWave = MakeWave(2, 44100, bigFrames);
+		const std::filesystem::path bigPath = project.Assets / "long-bgm.wav";
+		{
+			std::ofstream file(bigPath, std::ios::binary);
+			file.write(reinterpret_cast<const char*>(bigWave.data()),
+				static_cast<std::streamsize>(bigWave.size()));
+			Require(static_cast<bool>(file), "long BGM fixture could not be written");
+		}
+		const std::vector<uint8_t> smallWave = MakeWave(1, 8000, 800);
+		const std::filesystem::path smallPath = project.Assets / "tick.wav";
+		{
+			std::ofstream file(smallPath, std::ios::binary);
+			file.write(reinterpret_cast<const char*>(smallWave.data()),
+				static_cast<std::streamsize>(smallWave.size()));
+			Require(static_cast<bool>(file), "small clip fixture could not be written");
+		}
+		const TomCat::AssetHandle big = assets.ImportAsset(bigPath);
+		const TomCat::AssetHandle small = assets.ImportAsset(smallPath);
+		Require(static_cast<uint64_t>(big) != 0
+			&& static_cast<uint64_t>(small) != 0,
+			"auto-streaming fixtures did not import");
+
+		TomCat::AudioEngine& engine = TomCat::AudioEngine::Get();
+		engine.Shutdown();
+		struct EngineShutdown
+		{
+			~EngineShutdown() { TomCat::AudioEngine::Get().Shutdown(); }
+		} engineShutdown;
+		std::string error;
+		Require(engine.Initialize(TomCat::CreateNullAudioDevice(), error),
+			"auto-streaming test could not initialize the audio engine");
+
+		Require(engine.ShouldAutoStream(big) && !engine.ShouldAutoStream(small),
+			"auto-stream decision did not follow the decoded footprint");
+
+		TomCat::AudioVoiceSettings settings;
+		const TomCat::AudioVoiceHandle streamed = engine.CreateVoice(big,
+			TomCat::AudioMixerGroup::Music, settings, error);
+		Require(streamed != 0 && error.empty() && engine.IsVoiceStreaming(streamed),
+			"large clip did not play through the streaming path automatically");
+		const TomCat::AudioVoiceHandle resident = engine.CreateVoice(small,
+			TomCat::AudioMixerGroup::SFX, settings, error);
+		Require(resident != 0 && !engine.IsVoiceStreaming(resident),
+			"small clip must keep the resident decode path");
+
+		// Scene reconciliation must not rebuild an auto-streamed voice per frame.
+		TomCat::Scene scene;
+		TomCat::Entity entity = scene.CreateEntity("Bgm");
+		auto& source = entity.AddComponent<TomCat::AudioSource>();
+		source.Clip = big;
+		Require(TomCat::AudioSceneRuntime::Play(entity, &error) && error.empty(),
+			"scene audio did not start on a large clip");
+		Require(source.RuntimeVoice != 0 && source.RuntimeStreaming
+			&& !source.Streaming,
+			"scene audio did not record the auto-streamed voice");
+		const uint64_t streamedSceneVoice = source.RuntimeVoice;
+		TomCat::AudioSceneRuntime::Update(scene, 1.0 / 60.0);
+		TomCat::AudioSceneRuntime::Update(scene, 1.0 / 60.0);
+		Require(source.RuntimeVoice == streamedSceneVoice,
+			"auto-streamed scene voice was rebuilt by per-frame reconciliation");
+
+		// A resident clip takes precedence once decoded.
+		engine.ReleaseAllClips();
+		const TomCat::Ref<TomCat::AudioClip> preloaded = engine.LoadClip(big,
+			error);
+		Require(preloaded && error.empty(),
+			"pre-decoding the large clip failed");
+		const TomCat::AudioVoiceHandle residentBig = engine.CreateVoice(big,
+			TomCat::AudioMixerGroup::Music, settings, error);
+		Require(residentBig != 0 && !engine.IsVoiceStreaming(residentBig),
+			"resident clip must take precedence over the auto-stream decision");
+
+		// Backends without streaming (Web) fall back to a decoded clip.
+		class RejectingStreamingDevice final : public TomCat::IAudioDevice
+		{
+		public:
+			bool Initialize(std::string& error) override
+			{
+				m_Inner = TomCat::CreateNullAudioDevice();
+				return m_Inner && m_Inner->Initialize(error);
+			}
+			void Shutdown() override { m_Inner.reset(); }
+			bool IsHardwareAvailable() const override { return false; }
+			bool IsOperational() const override
+			{ return m_Inner && m_Inner->IsOperational(); }
+			const char* GetBackendName() const override
+			{ return "RejectingStreamingDevice"; }
+			TomCat::AudioVoiceHandle CreateVoice(TomCat::Ref<TomCat::AudioClip> clip,
+				const TomCat::AudioVoiceSettings& settings,
+				std::string& error) override
+			{ return m_Inner->CreateVoice(std::move(clip), settings, error); }
+			TomCat::AudioVoiceHandle CreateStreamingVoice(
+				std::unique_ptr<TomCat::IAudioStream>,
+				const TomCat::AudioVoiceSettings&,
+				std::string& error) override
+			{
+				error = "streaming is not supported by this backend";
+				return 0;
+			}
+			bool DestroyVoice(TomCat::AudioVoiceHandle voice) override
+			{ return m_Inner->DestroyVoice(voice); }
+			bool Play(TomCat::AudioVoiceHandle voice) override
+			{ return m_Inner->Play(voice); }
+			bool Pause(TomCat::AudioVoiceHandle voice) override
+			{ return m_Inner->Pause(voice); }
+			bool Stop(TomCat::AudioVoiceHandle voice) override
+			{ return m_Inner->Stop(voice); }
+			bool SetLoop(TomCat::AudioVoiceHandle voice, bool loop) override
+			{ return m_Inner->SetLoop(voice, loop); }
+			bool SetVolume(TomCat::AudioVoiceHandle voice, float volume) override
+			{ return m_Inner->SetVolume(voice, volume); }
+			bool SetPitch(TomCat::AudioVoiceHandle voice, float pitch) override
+			{ return m_Inner->SetPitch(voice, pitch); }
+			bool SetSpatial(TomCat::AudioVoiceHandle voice,
+				const TomCat::AudioSpatialSettings& value) override
+			{ return m_Inner->SetSpatial(voice, value); }
+			TomCat::AudioPlaybackState GetState(
+				TomCat::AudioVoiceHandle voice) const override
+			{ return m_Inner->GetState(voice); }
+			double GetPlaybackSeconds(TomCat::AudioVoiceHandle voice) const override
+			{ return m_Inner->GetPlaybackSeconds(voice); }
+			void Update(double deltaSeconds) override
+			{ m_Inner->Update(deltaSeconds); }
+		private:
+			std::unique_ptr<TomCat::IAudioDevice> m_Inner;
+		};
+		engine.ReleaseAllClips();
+		engine.Shutdown();
+		Require(engine.Initialize(std::make_unique<RejectingStreamingDevice>(),
+			error),
+			"rejecting device test could not initialize the audio engine");
+		const TomCat::AudioVoiceHandle fallback = engine.CreateVoice(big,
+			TomCat::AudioMixerGroup::Music, settings, error);
+		Require(fallback != 0 && !engine.IsVoiceStreaming(fallback),
+			"backend without streaming must fall back to a decoded clip");
+	}
+
 }
 
 int main()
@@ -885,6 +1088,8 @@ int main()
 		TestTransactionalAudioComponentMutation();
 		TestInactiveHierarchyStopsAudio();
 		TestOneShotVoiceLifecycle();
+		TestWaveFootprintProbe();
+		TestAutoStreamingPolicy();
 		std::cout << "AudioRegression: PASS\n";
 		return 0;
 	}

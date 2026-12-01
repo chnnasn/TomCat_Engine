@@ -62,6 +62,7 @@ namespace TomCat {
 		m_Voices.clear();
 		m_ClipCache.clear();
 		m_StreamCache.clear();
+		m_AutoStream.clear();
 		if (m_Device)
 			m_Device->Shutdown();
 		m_Device.reset();
@@ -152,8 +153,11 @@ namespace TomCat {
 			std::filesystem::path artifactPath;
 			uint64_t artifactOffset = 0;
 			uint64_t artifactSize = 0;
-			if (assets.GetDatabase().GetCache().TryGetPayloadRange(
-				imported.Artifact.ArtifactKey, artifactPath, artifactOffset, artifactSize))
+			// DDC entries wrap the artifact in a TCIMP envelope; the byte range
+			// skips it so the stream reads the raw canonical WAV from disk.
+			if (assets.GetDatabase().TryGetArtifactByteRange(
+				imported.Artifact.ArtifactKey, artifactPath, artifactOffset,
+				artifactSize))
 			{
 				source = AudioStreamSource::OpenFileRange(artifactPath,
 					artifactOffset, artifactSize, error,
@@ -176,12 +180,75 @@ namespace TomCat {
 	{
 		m_ClipCache.erase(handle);
 		m_StreamCache.erase(handle);
+		m_AutoStream.erase(handle);
 	}
 
 	void AudioEngine::ReleaseAllClips()
 	{
 		m_ClipCache.clear();
 		m_StreamCache.clear();
+		m_AutoStream.clear();
+	}
+
+	bool AudioEngine::ShouldAutoStream(AssetHandle handle)
+	{
+		if (static_cast<uint64_t>(handle) == 0)
+			return false;
+		// A resident clip already paid for decoding; play it back directly.
+		if (m_ClipCache.contains(handle))
+			return false;
+		const auto cached = m_AutoStream.find(handle);
+		if (cached != m_AutoStream.end())
+			return cached->second;
+		bool decision = false;
+		std::string probeError;
+		AssetManager& assets = AssetManager::Get();
+		if (assets.IsCookedPackageMounted())
+		{
+			// Header-only probe against the package range; no digest walk and
+			// no artifact bytes are loaded for the decision.
+			CookedAssetRange range;
+			if (assets.TryGetCookedAssetRange(handle, range)
+				&& range.Type == AssetType::Audio)
+			{
+				AudioWaveProbe probe;
+				if (ProbeWaveFileRange(range.PackagePath, range.Offset,
+					range.Size, probe, probeError))
+					decision = probe.DecodedByteCount
+						>= AutoStreamingDecodedByteThreshold;
+			}
+		}
+		else
+		{
+			const AssetMetadata* metadata =
+				assets.GetRegistry().GetMetadata(handle);
+			if (metadata && !metadata->IsMissing
+				&& metadata->Type == AssetType::Audio)
+			{
+				// Authoring has no metadata-only artifact key, so the probe
+				// loads the artifact once; the bytes are released immediately
+				// and the decision is cached for later reconciles.
+				AssetLoadResult imported = assets.LoadImportedArtifact(handle);
+				if (imported.Succeeded()
+					&& imported.Artifact.Type == AssetType::Audio)
+				{
+					AudioWaveProbe probe;
+					if (ProbeWaveBytes(imported.Artifact.Bytes, probe,
+						probeError))
+						decision = probe.DecodedByteCount
+							>= AutoStreamingDecodedByteThreshold;
+				}
+			}
+		}
+		m_AutoStream.emplace(handle, decision);
+		return decision;
+	}
+
+	bool AudioEngine::IsVoiceStreaming(AudioVoiceHandle voice) const
+	{
+		const auto iterator = m_Voices.find(voice);
+		return iterator != m_Voices.end()
+			&& iterator->second.StreamSource != nullptr;
 	}
 
 	AudioVoiceHandle AudioEngine::AllocateVoiceHandle()
@@ -233,6 +300,21 @@ namespace TomCat {
 		AudioMixerGroup group, const AudioVoiceSettings& settings,
 		std::string& error)
 	{
+		// Large clips play through the streaming path even without an
+		// explicit opt-in, so BGM and long voice-over never decode into
+		// resident memory by accident. Backends without streaming (Web)
+		// reject the streaming voice and fall back to a decoded clip here.
+		if (!m_ClipCache.contains(clipHandle) && ShouldAutoStream(clipHandle))
+		{
+			std::string streamError;
+			const AudioVoiceHandle streamed = CreateStreamingVoice(clipHandle,
+				group, settings, streamError);
+			if (streamed != 0)
+				return streamed;
+			TC_Core_Warn("Auto-streaming audio asset {0} failed ({1});"
+				" decoding a resident clip instead",
+				static_cast<uint64_t>(clipHandle), streamError);
+		}
 		Ref<AudioClip> clip = LoadClip(clipHandle, error);
 		return clip ? CreateVoice(std::move(clip), group, settings, error) : 0;
 	}

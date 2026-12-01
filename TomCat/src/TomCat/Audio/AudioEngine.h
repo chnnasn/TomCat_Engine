@@ -55,6 +55,20 @@ namespace TomCat {
 		void ReleaseClip(AssetHandle handle);
 		void ReleaseAllClips();
 
+		// Decoded PCM footprints at or above this size play through the
+		// streaming path even when the caller did not opt in, so BGM and long
+		// voice-over never decode into resident memory by accident. 16 MiB is
+		// roughly 95 seconds of stereo 44.1 kHz PCM16.
+		static constexpr uint64_t AutoStreamingDecodedByteThreshold =
+			16ULL * 1024 * 1024;
+		// Whether a voice for this audio asset would stream instead of
+		// decoding a resident clip. Explicitly streamed sources and clips
+		// whose decoded footprint reaches the threshold return true. The
+		// probe reads only the WAV header and its decision is cached.
+		bool ShouldAutoStream(AssetHandle handle);
+		// Reports how a live voice plays; used by tests and diagnostics.
+		bool IsVoiceStreaming(AudioVoiceHandle voice) const;
+
 		AudioVoiceHandle CreateVoice(Ref<AudioClip> clip,
 			AudioMixerGroup group, const AudioVoiceSettings& settings,
 			std::string& error);
@@ -138,6 +152,7 @@ namespace TomCat {
 		std::string m_FallbackReason;
 		std::unordered_map<AssetHandle, Ref<AudioClip>> m_ClipCache;
 		std::unordered_map<AssetHandle, Ref<AudioStreamSource>> m_StreamCache;
+		std::unordered_map<AssetHandle, bool> m_AutoStream;
 		std::unordered_map<AudioVoiceHandle, VoiceRecord> m_Voices;
 		std::vector<AudioVoiceHandle> m_OneShotVoices;
 		AudioBusGraph m_BusGraph;

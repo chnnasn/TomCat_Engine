@@ -383,6 +383,113 @@ namespace TomCat {
 
 	}
 
+	bool AssetDatabase::TryGetArtifactByteRange(const std::string& artifactKey,
+		std::filesystem::path& path, uint64_t& artifactOffset,
+		uint64_t& artifactSize) const
+	{
+		path.clear();
+		artifactOffset = 0;
+		artifactSize = 0;
+		std::filesystem::path entryPath;
+		uint64_t envelopeOffset = 0;
+		uint64_t envelopeSize = 0;
+		if (!m_Cache.TryGetPayloadRange(artifactKey, entryPath,
+			envelopeOffset, envelopeSize))
+			return false;
+		std::ifstream input(entryPath, std::ios::binary);
+		if (!input)
+			return false;
+		// Walk the same TCIMP envelope prefix DeserializeArtifact parses, but
+		// only to locate the embedded payload; strings are bounds-checked and
+		// skipped instead of read.
+		const auto readAt = [&input, envelopeOffset, envelopeSize](
+			uint64_t offset, std::span<uint8_t> output)
+		{
+			if (offset > envelopeSize || output.size() > envelopeSize - offset)
+				return false;
+			input.clear();
+			input.seekg(static_cast<std::streamoff>(envelopeOffset + offset));
+			if (!input)
+				return false;
+			input.read(reinterpret_cast<char*>(output.data()),
+				static_cast<std::streamsize>(output.size()));
+			return input.good()
+				|| static_cast<size_t>(input.gcount()) == output.size();
+		};
+		uint64_t cursor = 0;
+		auto readChunk = [&](std::span<uint8_t> output)
+		{
+			if (!readAt(cursor, output))
+				return false;
+			cursor += output.size();
+			return true;
+		};
+		auto skipString = [&]() -> bool
+		{
+			std::array<uint8_t, 4> lengthBytes{};
+			if (!readChunk(lengthBytes))
+				return false;
+			size_t lengthCursor = 0;
+			uint32_t length = 0;
+			if (!ReadU32(lengthBytes, lengthCursor, length)
+				|| length > kMaximumStringBytes
+				|| length > envelopeSize - cursor)
+				return false;
+			cursor += length;
+			return true;
+		};
+		std::array<uint8_t, 8> magic{};
+		if (!readChunk(magic) || !std::equal(kArtifactMagic.begin(),
+			kArtifactMagic.end(), magic.begin()))
+			return false;
+		std::array<uint8_t, 4> versionBytes{};
+		if (!readChunk(versionBytes))
+			return false;
+		size_t versionCursor = 0;
+		uint32_t version = 0;
+		if (!ReadU32(versionBytes, versionCursor, version)
+			|| version != kArtifactEnvelopeVersion)
+			return false;
+		std::array<uint8_t, 2> typeBytes{};
+		if (!readChunk(typeBytes))
+			return false;
+		size_t typeCursor = 0;
+		uint16_t rawType = 0;
+		(void)ReadU16(typeBytes, typeCursor, rawType);
+		if (!skipString())
+			return false;
+		std::array<uint8_t, 4> childCountBytes{};
+		if (!readChunk(childCountBytes))
+			return false;
+		size_t childCountCursor = 0;
+		uint32_t childCount = 0;
+		if (!ReadU32(childCountBytes, childCountCursor, childCount)
+			|| childCount > kMaximumSubAssets)
+			return false;
+		constexpr uint64_t kSubAssetTailBytes = 2 + 4 * 4 + 4 * 4;
+		for (uint32_t child = 0; child < childCount; ++child)
+		{
+			if (!skipString() || !skipString())
+				return false;
+			if (kSubAssetTailBytes > envelopeSize - cursor)
+				return false;
+			cursor += kSubAssetTailBytes;
+		}
+		std::array<uint8_t, 8> byteCountBytes{};
+		if (!readChunk(byteCountBytes))
+			return false;
+		size_t byteCountCursor = 0;
+		uint64_t byteCount = 0;
+		if (!ReadU64(byteCountBytes, byteCountCursor, byteCount)
+			|| byteCount > kMaximumArtifactBytes
+			|| envelopeSize - cursor != byteCount)
+			return false;
+		path = entryPath;
+		artifactOffset = envelopeOffset + cursor;
+		artifactSize = byteCount;
+		return true;
+	}
+
 	bool AssetDatabase::Initialize(AssetRegistry& registry,
 		const std::filesystem::path& libraryDirectory)
 	{

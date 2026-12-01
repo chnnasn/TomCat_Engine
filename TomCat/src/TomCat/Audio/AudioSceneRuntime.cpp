@@ -59,6 +59,14 @@ namespace TomCat {
 			return static_cast<AudioMixerGroup>(value);
 		}
 
+		// Explicit opt-in or the engine's large-clip auto policy; must match
+		// how AudioSceneRuntime::Play created the voice.
+		bool EffectiveStreaming(const AudioSource& source)
+		{
+			return source.Streaming
+				|| AudioEngine::Get().ShouldAutoStream(source.Clip);
+		}
+
 		std::vector<Entity> CollectEntities(Scene& scene)
 		{
 			std::vector<Entity> result;
@@ -173,7 +181,7 @@ namespace TomCat {
 			}
 			if (!source.Enabled || source.RuntimeClipHandle != source.Clip
 				|| (source.RuntimeVoice != 0
-					&& source.RuntimeStreaming != source.Streaming)
+					&& source.RuntimeStreaming != EffectiveStreaming(source))
 				|| !ValidSource(source))
 			{
 				DestroySource(entity);
@@ -230,7 +238,8 @@ namespace TomCat {
 			settings.Volume = source.Volume;
 			settings.Pitch = source.Pitch;
 			std::string createError;
-			source.RuntimeVoice = source.Streaming
+			const bool streaming = EffectiveStreaming(source);
+			source.RuntimeVoice = streaming
 				? engine.CreateStreamingVoice(source.Clip,
 					ToMixerGroup(source.MixerGroup), settings, createError)
 				: engine.CreateVoice(source.Clip,
@@ -242,7 +251,7 @@ namespace TomCat {
 				return false;
 			}
 			source.RuntimeClipHandle = source.Clip;
-			source.RuntimeStreaming = source.Streaming;
+			source.RuntimeStreaming = streaming;
 		}
 		if (!ApplySettings(entity) || !engine.Play(source.RuntimeVoice))
 		{

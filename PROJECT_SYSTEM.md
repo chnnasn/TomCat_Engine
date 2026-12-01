@@ -184,7 +184,7 @@ Hierarchy 中实体可以拖到目标节点的上部、中部或下部，分别�
 
 ## P0 音频运行时
 
-`AudioSource` 支持 Play/Stop/Pause、Loop、Pitch、Volume、Streaming、Mixer Group，以及 `SpatialBlend`、Min/Max Distance；`AudioListener` 提供场景中的主监听者。短 PCM WAV 作为内存 Clip 解码，Streaming WAV 则使用每 Voice 独立游标和固定大小缓冲队列按需读取，不保留随音频时长增长的完整驻留副本。Authoring 模式直接读取 Registry 解析出的 WAV 源文件区间，因为 P0 Audio Importer 仍是逐字节透传；Cooked Player 从已校验的 TCPAK Offset/Size 区间读取。若未来 Importer 引入转码，Authoring Streaming 必须切换到验证后的 DDC Payload 区间。
+`AudioSource` 支持 Play/Stop/Pause、Loop、Pitch、Volume、Streaming、Mixer Group，以及 `SpatialBlend`、Min/Max Distance；`AudioListener` 提供场景中的主监听者。短 PCM WAV 作为内存 Clip 解码，Streaming WAV 则使用每 Voice 独立游标和固定大小缓冲队列按需读取，不保留随音频时长增长的完整驻留副本。解码体积 ≥16 MiB 的 Clip 即使未勾选 Streaming 也自动走流式路径（`AudioEngine::AutoStreamingDecodedByteThreshold`；决策探针只读 WAV 头并按句柄缓存，Cooked 探针直接解析 TCPAK 区间头部、不加载工件字节；Web 等无流式后端拒绝时回退整段解码并告警）。Authoring 模式优先读取 DDC Payload 文件区间，无法定位区间时退回内存工件；Cooked Player 从已校验的 TCPAK Offset/Size 区间读取。导入器已把所有音频源规范化为可直接流式的 PCM16 WAV 工件（`audio/wav-pcm16-stream-v1`），源格式（wav/ogg/mp3）不影响流式可用性。
 
 `AudioSource.PlayOneShot(clip, volumeScale)` 在现有 AudioSource 上叠加一次性的 fire-and-forget 音效：按该 Source 的 MixerGroup/Bus/空间设置即时播放，音量为 `Volume * clamp(volumeScale, 0, 1)`，不打断 Source 自己的 Voice，也不占用 `RuntimeVoice`。引擎在内部为每次调用创建独立瞬时 Voice 并在播放结束后自动回收，重复快速触发（脚步、受击、UI 点击）无需手搓音效池；能力经可选 TomCat.AudioOneShotApiV1 暴露，不修改冻结的 AudioApiV1。
 

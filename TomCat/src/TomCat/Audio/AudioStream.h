@@ -46,6 +46,27 @@ namespace TomCat {
 		}
 	};
 
+	// Header-only WAV footprint probe. DecodedByteCount is the resident PCM
+	// size a fully decoded AudioClip would occupy.
+	struct AudioWaveProbe
+	{
+		AudioStreamFormat Format;
+		uint64_t FrameCount = 0;
+		uint64_t DecodedByteCount = 0;
+	};
+
+	// Parse only the RIFF/WAVE header of an in-memory payload. Returns false
+	// for non-WAVE sources; compressed artifacts are decoded, never streamed.
+	bool ProbeWaveBytes(std::span<const uint8_t> bytes,
+		AudioWaveProbe& probe, std::string& error);
+
+	// Parse only the RIFF/WAVE header of a byte range inside a file. Reads a
+	// few header bytes, never the data chunk, and does not verify the range
+	// digest; the streaming source opened later still verifies it.
+	bool ProbeWaveFileRange(const std::filesystem::path& path,
+		uint64_t rangeOffset, uint64_t rangeSize,
+		AudioWaveProbe& probe, std::string& error);
+
 	// Immutable encoded source shared by independent stream readers. PCM WAV is
 	// read directly from its data chunk. OGG remains an explicit extension point
 	// until a real Vorbis decoder is linked into the engine.

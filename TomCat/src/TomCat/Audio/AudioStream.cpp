@@ -238,6 +238,71 @@ namespace TomCat {
 
 	}
 
+	bool ProbeWaveBytes(std::span<const uint8_t> bytes,
+		AudioWaveProbe& probe, std::string& error)
+	{
+		const auto read = [&bytes](uint64_t offset, std::span<uint8_t> output)
+		{
+			if (offset > bytes.size() || output.size() > bytes.size() - offset)
+				return false;
+			if (!output.empty())
+				std::memcpy(output.data(), bytes.data() + static_cast<size_t>(offset),
+					output.size());
+			return true;
+		};
+		ParsedWave parsed;
+		if (!ParseWave(bytes.size(), read, parsed, error, {}))
+			return false;
+		probe.Format = parsed.Format;
+		probe.FrameCount = parsed.FrameCount;
+		probe.DecodedByteCount = parsed.FrameCount * parsed.Format.BlockAlign;
+		return true;
+	}
+
+	bool ProbeWaveFileRange(const std::filesystem::path& path,
+		uint64_t rangeOffset, uint64_t rangeSize,
+		AudioWaveProbe& probe, std::string& error)
+	{
+		error.clear();
+		std::error_code fileError;
+		const uint64_t fileSize = std::filesystem::file_size(path, fileError);
+		if (fileError || rangeOffset > fileSize || rangeSize > fileSize - rangeOffset)
+		{
+			error = "probe file range is unavailable or out of bounds";
+			return false;
+		}
+		std::ifstream input(path, std::ios::binary);
+		if (!input)
+		{
+			error = "probe file could not be opened";
+			return false;
+		}
+		const auto read = [&input, rangeOffset, rangeSize](uint64_t offset,
+			std::span<uint8_t> output)
+		{
+			const uint64_t maximumStreamOffset = static_cast<uint64_t>(
+				(std::numeric_limits<std::streamoff>::max)());
+			if (offset > rangeSize || output.size() > rangeSize - offset
+				|| rangeOffset > maximumStreamOffset
+				|| offset > maximumStreamOffset - rangeOffset)
+				return false;
+			const uint64_t absoluteOffset = rangeOffset + offset;
+			input.clear();
+			input.seekg(static_cast<std::streamoff>(absoluteOffset));
+			if (!input) return false;
+			input.read(reinterpret_cast<char*>(output.data()),
+				static_cast<std::streamsize>(output.size()));
+			return input.good() || static_cast<size_t>(input.gcount()) == output.size();
+		};
+		ParsedWave parsed;
+		if (!ParseWave(rangeSize, read, parsed, error, {}))
+			return false;
+		probe.Format = parsed.Format;
+		probe.FrameCount = parsed.FrameCount;
+		probe.DecodedByteCount = parsed.FrameCount * parsed.Format.BlockAlign;
+		return true;
+	}
+
 	Ref<AudioStreamSource> AudioStreamSource::Open(std::vector<uint8_t> bytes,
 		std::string& error, std::string_view sourceName)
 	{

@@ -2893,6 +2893,7 @@ namespace TomCat {
 			if (ImGui::Checkbox("Play On Start", &component.PlayOnStart)) m_Shared.MarkModified();
 			if (ImGui::Checkbox("Loop", &component.Loop)) m_Shared.MarkModified();
 			if (ImGui::Checkbox("Streaming", &component.Streaming)) m_Shared.MarkModified();
+			ImGui::TextDisabled("Clips decoding to 16 MiB or more stream automatically; Streaming forces it for smaller clips.");
 			float volume = component.Volume;
 			if (ImGui::DragFloat("Volume", &volume, 0.01f, 0.0f, 4.0f,
 				"%.2f", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(volume))

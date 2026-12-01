@@ -75,9 +75,12 @@ Sprite.tile_0_0.Border: 0,0,0,0
 
 ### 2.3 音频 / 字体
 
-- 支持 wav / ogg / oga / mp3。mp3 由内置 minimp3 解码为 PCM，限制与 ogg 相同
-  （单/双声道、≤384 kHz、源文件 ≤256 MiB），不再需要离线转成 ogg。和 ogg 一样
-  整段解码，不支持流式播放。
+- 支持 wav / ogg / oga / mp3。导入时统一规范化为可直接流式的 PCM16 WAV 工件
+  （mp3 由内置 minimp3 解码，限制与 ogg 相同：单/双声道、≤384 kHz、源文件
+  ≤256 MiB，不再需要离线转码）。播放两条路：小音频解码后驻留内存；AudioSource
+  勾选 Streaming、或解码体积 ≥16 MiB（约 95 秒立体声 44.1 kHz PCM16）时走流式
+  ——cooked 包内按文件区间零驻留读取（带 SHA-256 校验），桌面端 4×64 KiB
+  环形泵推进，长 BGM/语音不再占常驻内存。Web 端无流式，自动回退整段解码。
 - Font：ttf/otf/ttc 直接导入。引擎内置 **Noto Sans SC (CJK Fallback)**：在
   TextRenderer/UIText 的 FallbackFont 里选它，或点 UIText 检查器里的
   "Use built-in CJK fallback"。只有被场景引用时才进包（约 8 MB）。
@@ -480,7 +483,8 @@ TomCatPlayer --package Game.tcpak --headless --fixed-delta 0.0166667 `
 ## 11. 已知限制 / 待改进
 
 - PixelPerfectCamera2D 只吸附 sprite/tile 的平移；旋转的 sprite、粒子不会落到像素网格上。
-- mp3/ogg 都是整段解码，不支持流式播放。
+- Web 端没有流式音频路径（WebAudio 拒绝流式 voice），≥16 MiB 的大音频在 Web
+  上自动回退为整段解码；桌面与编辑器默认自动流式，不依赖勾选 Streaming。
 - 本文档若与 `TomCat/src/TomCat` 实现冲突，以实现为准（该仓库
   `docs/README.md` 为索引）。
 
