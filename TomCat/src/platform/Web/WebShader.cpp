@@ -50,6 +50,23 @@ OpenGLShader::OpenGLShader(const std::string& name, const std::string& vertex, c
         if (index != GL_INVALID_INDEX) glUniformBlockBinding(m_RendererID, index, std::stoul((*it)[1].str()));
       }
     }
+    const std::regex sampler(R"(layout\s*\([^)]*\bbinding\s*=\s*([0-9]+)[^)]*\)\s*uniform\s+sampler2D\s+(\w+)\s*;)");
+    GLint previousProgram = 0;
+    bool boundForSamplers = false;
+    for (const auto* source : {&vertex, &fragment}) {
+      for (std::sregex_iterator it(source->begin(), source->end(), sampler), end; it != end; ++it) {
+        const GLint location = glGetUniformLocation(m_RendererID, (*it)[2].str().c_str());
+        if (location != -1) {
+          if (!boundForSamplers) {
+            glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
+            glUseProgram(m_RendererID);
+            boundForSamplers = true;
+          }
+          glUniform1i(location, std::stoi((*it)[1].str()));
+        }
+      }
+    }
+    if (boundForSamplers) glUseProgram(previousProgram);
   } catch (...) { glDeleteShader(vs); if (fs) glDeleteShader(fs); if (m_RendererID) glDeleteProgram(m_RendererID); throw; }
   glDeleteShader(vs); glDeleteShader(fs);
 }
