@@ -171,6 +171,7 @@ internal static unsafe partial class Program
 			VerifyTweenRuntime();
 			VerifyTweenSafetyRegression();
 			VerifyStateMachineRuntime();
+			VerifyStateMachineLifecycleRegression();
 			ScriptDomain primary = BeginRuntimeUnload(assembly, pdb);
 			Check(PollUntilUnloaded(primary), "primary collectible ALC leaked");
 			ScriptDomain projectB = BeginProjectBSwitchUnload(assemblyB, pdbB);

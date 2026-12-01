@@ -86,6 +86,8 @@ namespace TomCat
 			}
 		}
 
+		private const int MaxChainedTransitions = 32;
+
 		private readonly string _name;
 		private readonly Dictionary<string, FsmState> _states = new();
 		private readonly Dictionary<string, List<Transition>> _transitions = new();
@@ -132,7 +134,12 @@ namespace TomCat
 		public int MaxHistory
 		{
 			get => _maxHistory;
-			set => _maxHistory = Math.Clamp(value, 0, 64);
+			set
+			{
+				_maxHistory = Math.Clamp(value, 0, 64);
+				while (_history.Count > _maxHistory)
+					_history.Dequeue();
+			}
 		}
 
 		/// <summary>When true, every transition logs through Debug.Log.</summary>
@@ -236,10 +243,11 @@ namespace TomCat
 				throw new InvalidOperationException("SetInitialState was never called.");
 			if (IsRunning)
 				Stop();
+			_pendingChange = null;
 			IsRunning = true;
 			_timeInState = 0f;
 			TicksInState = 0;
-			ApplyTransition(_initial);
+			ApplyTransition(_initial, exitCurrent: false);
 			FlushPendingChange();
 		}
 
@@ -249,6 +257,7 @@ namespace TomCat
 			if (!IsRunning)
 				return;
 			IsRunning = false;
+			_pendingChange = null;
 			ExitCurrent();
 		}
 
@@ -259,26 +268,20 @@ namespace TomCat
 			_history.Clear();
 			_timeInState = 0f;
 			TicksInState = 0;
-			PreviousName = "";
 			Start();
 		}
 
 		/// <summary>
-		/// Ticks the machine. The first tick starts the initial state; afterwards
-		/// the current state's Update runs, then its guarded transitions poll.
+		/// Ticks the machine while running: runs the current state's Update,
+		/// applies any deferred state change, and then polls guarded transitions.
 		/// </summary>
 		public void Update(float deltaTime)
 		{
 			if (deltaTime < 0f || !float.IsFinite(deltaTime))
 				throw new ArgumentOutOfRangeException(nameof(deltaTime),
 					"deltaTime must be finite and non-negative.");
-			if (!IsRunning)
+			if (!IsRunning || _current is null)
 				return;
-			if (_current is null)
-			{
-				Start();
-				return;
-			}
 			try
 			{
 				_switching = true;
@@ -288,6 +291,8 @@ namespace TomCat
 			{
 				_switching = false;
 			}
+			if (!IsRunning)
+				return;
 			_timeInState += deltaTime;
 			++TicksInState;
 			FlushPendingChange();
@@ -316,7 +321,8 @@ namespace TomCat
 
 		private void PollTransitions()
 		{
-			if (_current is null || !_transitions.TryGetValue(_current.RegisteredName, out var list))
+			if (!IsRunning || _current is null
+				|| !_transitions.TryGetValue(_current.RegisteredName, out var list))
 				return;
 			foreach (Transition transition in list)
 			{
@@ -328,9 +334,10 @@ namespace TomCat
 			}
 		}
 
-		private void ApplyTransition(FsmState next)
+		private void ApplyTransition(FsmState next, bool exitCurrent = true)
 		{
-			ExitCurrent();
+			if (exitCurrent)
+				ExitCurrent();
 			PreviousName = _current?.RegisteredName ?? "";
 			_current = next;
 			_timeInState = 0f;
@@ -366,11 +373,22 @@ namespace TomCat
 
 		private void FlushPendingChange()
 		{
-			if (_pendingChange is null)
-				return;
-			string target = _pendingChange;
+			int transitions = 0;
+			while (_pendingChange is not null && IsRunning)
+			{
+				string target = _pendingChange;
+				_pendingChange = null;
+				if (!_states.TryGetValue(target, out var next) || ReferenceEquals(_current, next))
+					continue;
+				if (++transitions > MaxChainedTransitions)
+				{
+					throw new InvalidOperationException(
+						$"StateMachine '{_name}' exceeded {MaxChainedTransitions} chained transitions " +
+						$"while switching to '{target}'.");
+				}
+				ApplyTransition(next);
+			}
 			_pendingChange = null;
-			RequestChange(target);
 		}
 
 		private void RecordHistory(string name)
