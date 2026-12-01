@@ -2,6 +2,7 @@
 
 #include "platform/OpenGL/OpenGLRendererAPI.h"
 #include "TomCat/Renderer/Framebuffer.h"
+#include "TomCat/Renderer/PostProcessPipeline.h"
 
 #include <glad/glad.h>
 #include <array>
@@ -144,7 +145,8 @@ inline void Run() {
     glEnable(GL_DEPTH_TEST); glEnable(GL_BLEND); glEnable(GL_SCISSOR_TEST); glEnable(GL_STENCIL_TEST);
 
     Calls calls;
-    struct GradeRenderer : OpenGLRendererAPI { ~GradeRenderer(){ReleaseColorGrade();} } renderer;
+    OpenGLRendererAPI renderer;
+    PostProcessPipeline pipeline(renderer);
     renderer.Init();
     Require(calls.CapQueries==1,"color grade did not cache context draw-buffer capability at Init");
     const auto clear=[&] {
@@ -162,7 +164,7 @@ inline void Run() {
     const auto grade=[&](bool expectGraded=true) {
         clear();
         const auto before=State::Capture(maxBuffers);
-        renderer.ApplyColorGrade(-1,0,0);
+        pipeline.ApplyColorGrade(-1,0,0);
         Require(before==State::Capture(maxBuffers),"color grade changed caller GL state");
         const auto rgba=pixel();
         if (expectGraded) {
@@ -194,14 +196,14 @@ inline void Run() {
     grade();
     Require(calls.Checks==4,"recovered color grade did not reuse completeness");
 
-    renderer.ReleaseColorGrade(); grade();
+    pipeline.Release(); grade();
     Require(calls.Attachments==5 && calls.Checks==5 && calls.Images==5 && calls.CapQueries==1,
         "released color grade reused stale resources/completeness or requeried the same context capability");
 
     // Exercise the common read==draw path as well as the distinct read bindings above.
     target->Bind(); glReadBuffer(GL_COLOR_ATTACHMENT0); grade(); grade();
     Require(calls.Checks==6 && calls.CapQueries==1,"same-framebuffer grading did not cache resized storage");
-    renderer.ReleaseColorGrade();
+    pipeline.Release();
     renderer.Init();
     Require(calls.CapQueries==2,"renderer reinitialization did not refresh context capabilities");
 }
@@ -221,7 +223,8 @@ inline void RunPaletteAndMaskPasses() {
     glViewport(0,0,64,64);
 
     Calls calls;
-    struct PassRenderer : OpenGLRendererAPI { ~PassRenderer(){ReleaseColorGrade();} } renderer;
+    OpenGLRendererAPI renderer;
+    PostProcessPipeline pipeline(renderer);
     renderer.Init();
 
     const auto clear=[&](float r,float g,float b,float a) {
@@ -246,7 +249,7 @@ inline void RunPaletteAndMaskPasses() {
     const glm::vec4 newColors[4]={{0.1f,0.9f,0.3f,1.0f},{0.05f,0.05f,0.6f,1.0f},
         {0.7f,0.15f,0.2f,1.0f},{0.25f,0.5f,0.75f,1.0f}};
     clear(0.8f,0.2f,0.1f,1.0f);
-    preserve([&]{ renderer.ApplyPaletteSwap(oldColors,newColors,0.02f); },
+    preserve([&]{ pipeline.ApplyPaletteSwap(oldColors,newColors,0.02f); },
         "palette pass changed caller GL state");
     {
         const auto rgba=pixel();
@@ -256,7 +259,7 @@ inline void RunPaletteAndMaskPasses() {
         Require(glGetError()==GL_NO_ERROR,"palette pass generated a GL error");
     }
     clear(0.5f,0.5f,0.5f,1.0f);
-    renderer.ApplyPaletteSwap(oldColors,newColors,0.02f);
+    pipeline.ApplyPaletteSwap(oldColors,newColors,0.02f);
     {
         const auto rgba=pixel();
         Require(std::abs(int(rgba[0])-128)<=1 && std::abs(int(rgba[1])-128)<=1,
@@ -264,18 +267,18 @@ inline void RunPaletteAndMaskPasses() {
     }
     // Tolerance: slightly drifted source color still matches.
     clear(0.81f,0.19f,0.09f,1.0f);
-    renderer.ApplyPaletteSwap(oldColors,newColors,0.02f);
+    pipeline.ApplyPaletteSwap(oldColors,newColors,0.02f);
     Require(std::abs(int(pixel()[1])-230)<=1,"palette threshold did not absorb the drift");
     // Steady state: one storage allocation, one attachment, one completeness check.
     Require(calls.Attachments==1 && calls.Checks==1 && calls.Images==1,
         "first palette pass did not allocate exactly one copy target");
     const unsigned paletteBaseAttachments=calls.Attachments, paletteBaseChecks=calls.Checks;
-    renderer.ApplyPaletteSwap(oldColors,newColors,0.02f);
+    pipeline.ApplyPaletteSwap(oldColors,newColors,0.02f);
     Require(calls.Attachments==paletteBaseAttachments && calls.Checks==paletteBaseChecks,
         "steady palette pass revalidated its copy target");
     // Resize: storage revalidated once, then reused.
     glViewport(0,0,48,40);
-    renderer.ApplyPaletteSwap(oldColors,newColors,0.02f);
+    pipeline.ApplyPaletteSwap(oldColors,newColors,0.02f);
     Require(calls.Attachments==2 && calls.Checks==2 && calls.Images==2,
         "resized palette pass did not revalidate storage");
     glViewport(0,0,64,64);
@@ -289,7 +292,7 @@ inline void RunPaletteAndMaskPasses() {
     }
     mask->SetData(maskBytes.data(),static_cast<uint32_t>(maskBytes.size()));
     clear(0.8f,0.2f,0.1f,1.0f);
-    preserve([&]{ renderer.ApplyMaskTransition(mask,0.4f,glm::vec4(0.0f,0.0f,0.0f,1.0f)); },
+    preserve([&]{ pipeline.ApplyMaskTransition(mask,0.4f,glm::vec4(0.0f,0.0f,0.0f,1.0f)); },
         "mask pass changed caller GL state");
     {
         const auto rgba=pixel();
@@ -297,7 +300,7 @@ inline void RunPaletteAndMaskPasses() {
             "mask pass covered pixels its mask kept visible (progress below mask alpha)");
         Require(glGetError()==GL_NO_ERROR,"mask pass generated a GL error");
     }
-    renderer.ApplyMaskTransition(mask,0.7f,glm::vec4(0.0f,0.0f,0.0f,1.0f));
+    pipeline.ApplyMaskTransition(mask,0.7f,glm::vec4(0.0f,0.0f,0.0f,1.0f));
     {
         const auto rgba=pixel();
         Require(rgba[0]<=2 && rgba[1]<=2 && rgba[2]<=2,
@@ -305,7 +308,7 @@ inline void RunPaletteAndMaskPasses() {
     }
     // Neutral progress leaves the source untouched.
     clear(0.25f,0.5f,0.75f,1.0f);
-    renderer.ApplyMaskTransition(mask,0.0f,glm::vec4(1.0f,1.0f,1.0f,1.0f));
+    pipeline.ApplyMaskTransition(mask,0.0f,glm::vec4(1.0f,1.0f,1.0f,1.0f));
     {
         const auto rgba=pixel();
         Require(std::abs(int(rgba[0])-64)<=2 && std::abs(int(rgba[2])-191)<=2,
@@ -313,22 +316,22 @@ inline void RunPaletteAndMaskPasses() {
     }
     // A missing mask never runs the pass.
     clear(0.25f,0.5f,0.75f,1.0f);
-    renderer.ApplyMaskTransition(nullptr,1.0f,glm::vec4(0.0f,0.0f,0.0f,1.0f));
+    pipeline.ApplyMaskTransition(nullptr,1.0f,glm::vec4(0.0f,0.0f,0.0f,1.0f));
     {
         const auto rgba=pixel();
         Require(std::abs(int(rgba[0])-64)<=2,"missing-mask pass modified the source");
     }
     // Steady state: the mask copy target is allocated once and then reused.
     const unsigned steadyAttachments=calls.Attachments, steadyChecks=calls.Checks, steadyImages=calls.Images;
-    renderer.ApplyMaskTransition(mask,0.7f,glm::vec4(0.0f,0.0f,0.0f,1.0f));
+    pipeline.ApplyMaskTransition(mask,0.7f,glm::vec4(0.0f,0.0f,0.0f,1.0f));
     Require(calls.Attachments==steadyAttachments && calls.Checks==steadyChecks
         && calls.Images==steadyImages,
         "steady mask pass revalidated its copy target");
     Require(steadyAttachments>paletteBaseAttachments && steadyChecks>paletteBaseChecks,
         "first masked pass did not allocate its own copy target");
     // Zero progress and the missing mask never touch GL resources.
-    renderer.ApplyMaskTransition(mask,0.0f,glm::vec4(1.0f,1.0f,1.0f,1.0f));
-    renderer.ApplyMaskTransition(nullptr,1.0f,glm::vec4(0.0f,0.0f,0.0f,1.0f));
+    pipeline.ApplyMaskTransition(mask,0.0f,glm::vec4(1.0f,1.0f,1.0f,1.0f));
+    pipeline.ApplyMaskTransition(nullptr,1.0f,glm::vec4(0.0f,0.0f,0.0f,1.0f));
     Require(calls.Attachments==steadyAttachments && calls.Checks==steadyChecks
         && calls.Images==steadyImages,
         "neutral mask passes allocated or revalidated resources");

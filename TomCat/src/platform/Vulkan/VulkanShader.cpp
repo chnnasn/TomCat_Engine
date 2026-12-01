@@ -149,11 +149,11 @@ VkFormat VertexFormat(ShaderDataType type) {
     }
 }
 }
-VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& target, bool indexed, bool colorGrade) const {
+VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& target, bool indexed, bool colorOnly) const {
     std::vector<VkVertexInputBindingDescription> bindings;
     std::vector<VkVertexInputAttributeDescription> attributes;
     std::ostringstream key;
-    key << indexed << ':' << m_Device->DepthTest << ':' << colorGrade << ':'
+    key << indexed << ':' << m_Device->DepthTest << ':' << colorOnly << ':'
         << m_Device->DepthWrite << ':' << m_Device->DepthLessEqual << ':'
         << m_Device->Blending << ':' << m_Device->CullFaces << ':';
     uint32_t location = 0;
@@ -179,19 +179,19 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     viewport.viewportCount = viewport.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = m_Device->CullFaces ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    raster.cullMode = !colorOnly && m_Device->CullFaces ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
     raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; raster.lineWidth = 1;
     VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    depth.depthTestEnable = !colorGrade && m_Device->DepthTest && target.Depth();
+    depth.depthTestEnable = !colorOnly && m_Device->DepthTest && target.Depth();
     depth.depthWriteEnable = depth.depthTestEnable && m_Device->DepthWrite;
     depth.depthCompareOp = m_Device->DepthLessEqual ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_LESS;
     std::vector<VkPipelineColorBlendAttachmentState> blends;
     for (auto& color : target.Colors()) {
         VkPipelineColorBlendAttachmentState blend{};
-        blend.colorWriteMask = colorGrade && !blends.empty() ? 0 : 0xf;
-        blend.blendEnable = !colorGrade && m_Device->Blending && color->Format != VK_FORMAT_R32_SINT;
+        blend.colorWriteMask = colorOnly && !blends.empty() ? 0 : 0xf;
+        blend.blendEnable = !colorOnly && m_Device->Blending && color->Format != VK_FORMAT_R32_SINT;
         blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         blend.dstColorBlendFactor = blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -212,11 +212,11 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     VulkanCheck(vkCreateGraphicsPipelines(m_Device->Device, VK_NULL_HANDLE, 1, &create, nullptr, &pipeline), "Create graphics pipeline");
     m_Pipelines.emplace(key.str(), pipeline); return pipeline;
 }
-void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool indexed, bool colorGrade) const {
+void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool indexed, bool colorOnly) const {
     auto* target = m_Device->Target ? m_Device->Target : m_Device->DefaultTarget;
     if (!array || !target || !count) return;
     m_Device->PrepareDraw();
-    auto pipeline = Pipeline(*array, *target, indexed, colorGrade);
+    auto pipeline = Pipeline(*array, *target, indexed, colorOnly);
     std::vector<VkBuffer> buffers;
     std::vector<VkDeviceSize> offsets;
     for (auto& vertex : array->GetVertexBuffers()) {

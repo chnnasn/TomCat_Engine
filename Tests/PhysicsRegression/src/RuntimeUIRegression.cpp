@@ -2070,7 +2070,7 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
         RequireUI(capture(std::span(&edge,1))<5,"occluder did not shadow fragment");
         RequireUI(glGetError()==GL_NO_ERROR,"fragment lighting GL error");
         RenderCommand::SetClearColor({.8f,.2f,.1f,1}); RenderCommand::Clear();
-        RenderCommand::ApplyColorGrade(-1,0,0);
+        PostProcessPipeline::Get().ApplyColorGrade(-1,0,0);
         std::array<uint8_t,4> gray{}; glReadBuffer(GL_COLOR_ATTACHMENT0); glReadPixels(32,32,1,1,GL_RGBA,GL_UNSIGNED_BYTE,gray.data());
         RequireUI(std::abs(int(gray[0])-int(gray[1]))<=1 && std::abs(int(gray[1])-int(gray[2]))<=1 && gray[0]>20 && gray[0]<60,"postprocess exposure/saturation pixel mismatch");
         RequireUI(glGetError()==GL_NO_ERROR,"postprocess GL state error");

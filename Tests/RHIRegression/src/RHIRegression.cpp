@@ -2,6 +2,7 @@
 #include "TomCat/Core/Application.h"
 #include "TomCat/Renderer/Renderer.h"
 #include "TomCat/Renderer/Renderer2D.h"
+#include "TomCat/Renderer/PostProcessPipeline.h"
 #include "TomCat/Renderer/Framebuffer.h"
 #include "TomCat/Renderer/Shader.h"
 #include "TomCat/RHI/RenderDevice.h"
@@ -594,12 +595,10 @@ void Run(const BackendOptions& options) {
     if (Renderer::GetAPI() == RendererAPI::API::Vulkan) {
         auto flat = Shader::Create("Packages/Shaders/FlatColor.glsl");
         flat->SetMat4("u_ViewProjection", glm::mat4(1)); flat->SetFloat4("u_Color", glm::vec4(1));
-        // Drive the embedded palette/mask post-process programs through their
-        // public entries: each resolves (and therefore compiles) its program,
-        // then safely rejects these invalid arguments without drawing.
+        // Invalid post-process arguments must early-out cleanly without drawing.
         const glm::vec4 palette[4] = {{1,0,0,1},{0,1,0,1},{0,0,1,1},{1,1,0,1}};
-        RenderCommand::ApplyPaletteSwap(palette, palette, std::nanf(""));
-        RenderCommand::ApplyMaskTransition(nullptr, 1.0f, glm::vec4(0,0,0,1));
+        PostProcessPipeline::Get().ApplyPaletteSwap(palette, palette, std::nanf(""));
+        PostProcessPipeline::Get().ApplyMaskTransition(nullptr, 1.0f, glm::vec4(0,0,0,1));
     }
     // Exercise the optimized offline artifact path, including named uniform
     // reflection and different uniform snapshots in the same submission.
@@ -655,9 +654,10 @@ void Run(const BackendOptions& options) {
 
     // Shared scene postprocessing must transform actual pixels on each backend,
     // preserve the picking attachment, and leave normal drawing usable afterward.
+    auto& postProcess = PostProcessPipeline::Get();
     RenderCommand::SetClearColor({0.8f, 0.2f, 0.1f, 0.5f}); RenderCommand::Clear();
     framebuffer->ClearAttachment(1, 122);
-    RenderCommand::ApplyColorGrade(-1, 0, 0);
+    postProcess.ApplyColorGrade(-1, 0, 0);
     const auto gray = ReadColor(framebuffer, 48, 48);
     Require(std::abs(int(gray[0]) - int(gray[1])) <= 1 && std::abs(int(gray[1]) - int(gray[2])) <= 1
         && gray[0] > 38 && gray[0] < 45, "Color grading exposure/saturation pixel mismatch");
@@ -665,10 +665,65 @@ void Run(const BackendOptions& options) {
     Require(framebuffer->ReadPixel(1,48,48) == 122, "Color grading overwrote entity picking");
     RenderCommand::SetClearColor({0.8f, 0.8f, 0.8f, 1}); RenderCommand::Clear();
     framebuffer->ClearAttachment(1, 123);
-    RenderCommand::ApplyColorGrade(0, 1, 1);
+    postProcess.ApplyColorGrade(0, 1, 1);
     Require(ReadColor(framebuffer, 48, 48)[0] > 195 && ReadColor(framebuffer, 0, 0)[0] < 8,
         "Color grading vignette did not darken the corners");
     Require(framebuffer->ReadPixel(1,0,0) == 123, "Vignette overwrote entity picking");
+
+    // Palette swap and mask transition run through the same backend-neutral
+    // PostProcessPipeline on both OpenGL and Vulkan.
+    {
+        const glm::vec4 oldColors[4] = {{0.8f,0.2f,0.1f,1.0f},{0.15f,0.25f,0.35f,1.0f},
+            {0.4f,0.5f,0.6f,1.0f},{0.9f,0.8f,0.7f,1.0f}};
+        const glm::vec4 newColors[4] = {{0.1f,0.9f,0.3f,1.0f},{0.05f,0.05f,0.6f,1.0f},
+            {0.7f,0.15f,0.2f,1.0f},{0.25f,0.5f,0.75f,1.0f}};
+        RenderCommand::SetClearColor({0.8f, 0.2f, 0.1f, 1.0f}); RenderCommand::Clear();
+        framebuffer->ClearAttachment(1, 125);
+        postProcess.ApplyPaletteSwap(oldColors, newColors, 0.02f);
+        const auto swapped = ReadColor(framebuffer, 48, 48);
+        Require(std::abs(int(swapped[0]) - 26) <= 2 && std::abs(int(swapped[1]) - 230) <= 2
+            && std::abs(int(swapped[2]) - 77) <= 2,
+            "PostProcessPipeline palette swap pixel mismatch");
+        Require(framebuffer->ReadPixel(1, 48, 48) == 125, "Palette swap overwrote entity picking");
+
+        auto mask = Texture2D::Create(16, 16);
+        std::vector<uint8_t> maskBytes(16 * 16 * 4, 255);
+        for (size_t i = 0; i < 16 * 16; ++i)
+            maskBytes[i * 4 + 3] = 128;
+        mask->SetData(maskBytes.data(), static_cast<uint32_t>(maskBytes.size()));
+        RenderCommand::SetClearColor({0.8f, 0.2f, 0.1f, 1.0f}); RenderCommand::Clear();
+        framebuffer->ClearAttachment(1, 126);
+        postProcess.ApplyMaskTransition(mask, 0.4f, glm::vec4(0, 0, 0, 1));
+        const auto uncovered = ReadColor(framebuffer, 48, 48);
+        Require(std::abs(int(uncovered[0]) - 204) <= 2 && std::abs(int(uncovered[1]) - 51) <= 2,
+            "PostProcessPipeline mask transition covered pixels below threshold");
+        postProcess.ApplyMaskTransition(mask, 0.7f, glm::vec4(0, 0, 0, 1));
+        const auto covered = ReadColor(framebuffer, 48, 48);
+        Require(covered[0] <= 2 && covered[1] <= 2 && covered[2] <= 2,
+            "PostProcessPipeline mask transition did not cover pixels above threshold");
+        Require(framebuffer->ReadPixel(1, 48, 48) == 126, "Mask transition overwrote entity picking");
+
+        // Custom fullscreen pass through PostProcessPipeline::ExecutePass works
+        // identically on OpenGL and Vulkan without touching RendererAPI.
+        PostProcessPipeline::PassResources customInvert;
+        const glm::vec4 strength{1.0f, 0.0f, 0.0f, 0.0f};
+        RenderCommand::SetClearColor({0.2f, 0.4f, 0.8f, 1.0f}); RenderCommand::Clear();
+        framebuffer->ClearAttachment(1, 127);
+        Require(postProcess.ExecutePass(customInvert, "TomCat.TestInvert", R"(#version 450 core
+layout(location=0) in vec2 v_UV;
+layout(location=0) out vec4 o_Color;
+layout(binding=0) uniform sampler2D u_Source;
+layout(std140,binding=2) uniform InvertParams { vec4 u_Strength; };
+void main(){ vec4 c = texture(u_Source, v_UV); o_Color = vec4(mix(c.rgb, 1.0 - c.rgb, u_Strength.x), c.a); }
+)", TextureFilterMode::Nearest, &strength, static_cast<uint32_t>(sizeof(strength))),
+            "Custom PostProcessPipeline pass failed to execute");
+        const auto inverted = ReadColor(framebuffer, 48, 48);
+        Require(std::abs(int(inverted[0]) - 204) <= 2 && std::abs(int(inverted[1]) - 153) <= 2
+            && std::abs(int(inverted[2]) - 51) <= 2,
+            "Custom PostProcessPipeline pass pixel mismatch");
+        Require(framebuffer->ReadPixel(1, 48, 48) == 127, "Custom post-process pass overwrote entity picking");
+    }
+
     Renderer2D::BeginScene(camera, glm::mat4(1));
     Renderer2D::DrawQuad(glm::mat4(1), glm::vec4(1), 124); Renderer2D::EndScene();
     Require(framebuffer->ReadPixel(1,48,48) == 124 && ReadColor(framebuffer, 48, 48)[0] > 250,

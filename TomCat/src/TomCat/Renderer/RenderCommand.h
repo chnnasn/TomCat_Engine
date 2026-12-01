@@ -8,25 +8,14 @@ namespace TomCat {
 	{
 	public:
 
-		static void ApplyColorGrade(float exposure, float saturation, float vignette) { s_RendererAPI->ApplyColorGrade(exposure, saturation, vignette); }
-		static void ApplyPaletteSwap(const glm::vec4 (&oldColors)[4],
-			const glm::vec4 (&newColors)[4], float threshold)
-		{
-			s_RendererAPI->ApplyPaletteSwap(oldColors, newColors, threshold);
-		}
-		static void ApplyMaskTransition(const Ref<Texture2D>& mask, float progress,
-			const glm::vec4& coverColor, bool rotatingIris = false)
-		{
-			s_RendererAPI->ApplyMaskTransition(mask, progress, coverColor, rotatingIris);
-		}
-        static void ReleaseColorGrade() { s_RendererAPI->ReleaseColorGrade(); }
-
         inline static void Init()
 		{
 			s_RendererAPI = RendererAPI::Create();
 			s_RendererAPI->Init();
 		}
 		inline static void Shutdown() { s_RendererAPI.reset(); }
+		static RendererAPI& GetRendererAPI() { return *s_RendererAPI; }
+		static bool HasRendererAPI() { return s_RendererAPI != nullptr; }
 
 		inline static void SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
 		{
@@ -52,6 +41,12 @@ namespace TomCat {
 		static void SetBlending(bool enabled) { s_RendererAPI->SetBlending(enabled); }
 		static void SetCullFaces(bool enabled) { s_RendererAPI->SetCullFaces(enabled); }
 		static Scope<RenderState> CaptureState() { return s_RendererAPI->CaptureState(); }
+		static Scope<ColorTargetCopy> CreateColorTargetCopy(
+			TextureFilterMode filter = TextureFilterMode::Linear)
+		{
+			return s_RendererAPI->CreateColorTargetCopy(filter);
+		}
+		static void DrawFullscreenColorPass() { s_RendererAPI->DrawFullscreenColorPass(); }
 
 		inline static void DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t count = 0)
 		{

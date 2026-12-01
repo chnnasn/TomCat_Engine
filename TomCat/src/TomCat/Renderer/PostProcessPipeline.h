@@ -1,0 +1,90 @@
+#pragma once
+
+#include "TomCat/Core/Base.h"
+#include "TomCat/Renderer/RendererAPI.h"
+#include "TomCat/Renderer/Shader.h"
+#include "TomCat/Renderer/Texture.h"
+#include "TomCat/Renderer/TextureSampling.h"
+#include "TomCat/Renderer/UniformBuffer.h"
+
+#include <glm/glm.hpp>
+
+#include <cstdint>
+
+namespace TomCat {
+
+	// High-level fullscreen post-processing pipeline built strictly on top of
+	// backend-neutral RHI resources (Shader, UniformBuffer, Texture2D,
+	// RenderState, ColorTargetCopy) and RendererAPI::DrawFullscreenColorPass.
+	//
+	// Each pass captures a viewport snapshot of color attachment 0, filters it
+	// through a shared GLSL 450 shader, and writes back exclusively to color
+	// attachment 0 so entity picking, depth, and caller state stay intact.
+	// UI rendered after post-processing is never affected.
+	class PostProcessPipeline
+	{
+	public:
+		// Uniform buffer binding shared by fullscreen post-process passes
+		// (layout(std140, binding = 2)).
+		static constexpr uint32_t ParametersUniformBinding = 2;
+
+		// Cached RHI resources for one fullscreen post-process pass.
+		struct PassResources
+		{
+			Ref<Shader> ShaderProgram;
+			Ref<UniformBuffer> ParametersBuffer;
+			Scope<ColorTargetCopy> CopyTarget;
+
+			void Reset();
+		};
+
+		// Constructs a pipeline targeting a specific RendererAPI instance
+		// (useful both for the global Renderer and isolated backend tests).
+		explicit PostProcessPipeline(RendererAPI& rendererAPI);
+		~PostProcessPipeline();
+
+		PostProcessPipeline(const PostProcessPipeline&) = delete;
+		PostProcessPipeline& operator=(const PostProcessPipeline&) = delete;
+
+		// Built-in fullscreen post-process effects. Neutral or non-finite
+		// parameters early-out without touching GPU resources.
+		void ApplyColorGrade(float exposure, float saturation, float vignette);
+
+		// Exact four-pair palette swap; samples the captured target with
+		// TextureFilterMode::Nearest so neighboring pixels are not blended.
+		void ApplyPaletteSwap(const glm::vec4 (&oldColors)[4],
+			const glm::vec4 (&newColors)[4], float threshold);
+
+		// Mask / rotating-iris transition: pixels whose mask alpha is below
+		// progress are covered with coverColor.
+		void ApplyMaskTransition(const Ref<Texture2D>& mask, float progress,
+			const glm::vec4& coverColor, bool rotatingIris = false);
+
+		// Generic fullscreen pass executor shared by built-in and future
+		// post-process effects. Fragment shaders read `u_Source` (binding 0),
+		// optional `auxiliaryTexture` (binding 1), and a `std140` uniform block
+		// at `ParametersUniformBinding` (binding 2).
+		bool ExecutePass(PassResources& pass,
+			const char* shaderName,
+			const char* fragmentSource,
+			TextureFilterMode copyFilter,
+			const void* uniformData,
+			uint32_t uniformSize,
+			const Ref<Texture2D>& auxiliaryTexture = nullptr);
+
+		// Releases all cached shaders, uniform buffers, and target snapshots.
+		void Release();
+
+		// Engine-wide pipeline bound to RenderCommand's active RendererAPI.
+		static void Init();
+		static void Shutdown();
+		static PostProcessPipeline& Get();
+
+	private:
+		RendererAPI& m_RendererAPI;
+		PassResources m_ColorGrade;
+		PassResources m_PaletteSwap;
+		PassResources m_MaskTransition;
+	};
+
+}

@@ -12,6 +12,7 @@
 #include "TomCat/Scripting/ScriptEngine.h"
 #include "TomCat/Renderer/Renderer2D.h"
 #include "TomCat/Renderer/Renderer3D.h"
+#include "TomCat/Renderer/PostProcessPipeline.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/RenderCommand.h"
 #include "TomCat/Runtime/RuntimeUI.h"
@@ -5384,7 +5385,8 @@ void Scene::SynchronizeRuntimeTransforms()
 			Renderer2D::EndScene();
 			RenderCommand::SetDepthLessEqual(false);
 			Renderer2D::SetPixelSnap(0.0f);
-			RenderCommand::ApplyColorGrade(camera.Exposure,camera.Saturation,camera.Vignette);
+			PostProcessPipeline::Get().ApplyColorGrade(
+				camera.Exposure, camera.Saturation, camera.Vignette);
 			// PostProcess2D extends the camera's built-in grade with engine
 			// built-in full-screen passes. The fixed order is grade, palette
 			// swap, mask transition, mirroring repaint-then-cover semantics;
@@ -5407,7 +5409,7 @@ void Scene::SynchronizeRuntimeTransforms()
 							postProcess.PaletteNewLight,
 							postProcess.PaletteNewPrimary,
 							postProcess.PaletteNewSecondary };
-						RenderCommand::ApplyPaletteSwap(oldColors, newColors,
+						PostProcessPipeline::Get().ApplyPaletteSwap(oldColors, newColors,
 							postProcess.PaletteMatchThreshold);
 					}
 					if (postProcess.MaskEnabled)
@@ -5418,8 +5420,8 @@ void Scene::SynchronizeRuntimeTransforms()
 								postProcess.MaskSprite)
 							: Ref<Texture2D>();
 						// A missing mask asset skips the pass; a resolved one
-						// with zero progress early-outs inside the API.
-						RenderCommand::ApplyMaskTransition(mask,
+						// with zero progress early-outs inside the pipeline.
+						PostProcessPipeline::Get().ApplyMaskTransition(mask,
 							postProcess.MaskProgress, postProcess.MaskColor, postProcess.RotatingIris);
 					}
 				}

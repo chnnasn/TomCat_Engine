@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #include "Renderer.h"
 #include "Renderer2D.h"
+#include "PostProcessPipeline.h"
 #include "TomCat/RHI/RenderDevice.h"
 #include "Renderer3D.h"
 
@@ -13,10 +14,12 @@ namespace TomCat {
 		try
 		{
 			RenderCommand::Init();
+			PostProcessPipeline::Init();
 			Renderer2D::Init();
 		}
 		catch (...)
 		{
+			PostProcessPipeline::Shutdown();
 			Renderer2D::Shutdown();
 			RenderCommand::Shutdown();
 			RHI::RenderDevice::Shutdown();
@@ -26,7 +29,7 @@ namespace TomCat {
 
 	void Renderer::Shutdown()
 	{
-		RenderCommand::ReleaseColorGrade();
+		PostProcessPipeline::Shutdown();
 		RHI::RenderDevice::Get().ShutdownProfiling();
 		Renderer2D::Shutdown();
 		Renderer3D::Shutdown();

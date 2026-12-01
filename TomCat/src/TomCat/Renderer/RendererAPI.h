@@ -3,6 +3,7 @@
 #include "glm/glm.hpp"
 #include "VertexArray.h"
 #include "Texture.h"
+#include "TextureSampling.h"
 
 namespace TomCat {
 
@@ -11,6 +12,23 @@ namespace TomCat {
 	public:
 		virtual ~RenderState() = default;
 		virtual void RestoreTarget() = 0;
+	};
+
+	// Reusable backend-owned RGBA8 snapshot of the active draw target's
+	// primary color attachment inside the current viewport. Lets higher-level
+	// fullscreen passes sample the scene without aliasing the target they write
+	// to or disturbing auxiliary attachments (entity picking, depth).
+	class ColorTargetCopy
+	{
+	public:
+		virtual ~ColorTargetCopy() = default;
+		// Copies color attachment 0 (or the default back buffer) within the
+		// active viewport into this snapshot, lazily allocating or resizing its
+		// backing storage. Returns false if the active target/viewport is empty,
+		// out of bounds, or storage allocation failed. Preserves caller state.
+		virtual bool CaptureCurrentTarget() = 0;
+		// Binds the captured snapshot as a 2D texture at the given sampler slot.
+		virtual void Bind(uint32_t slot = 0) const = 0;
 	};
 
 	class RendererAPI
@@ -26,20 +44,6 @@ namespace TomCat {
 		};
 	public:
 		virtual void Init() = 0;
-        // Full-screen post-process passes. Each one copies the current draw
-        // target into a private texture, filters it with an embedded engine
-        // shader, and draws the result back; UI rendered afterwards is never
-        // affected. All passes early out on their neutral parameters.
-        virtual void ApplyColorGrade(float exposure, float saturation, float vignette) = 0;
-        // Exact four-pair palette swap; source sampling must stay NEAREST so
-        // neighboring colors are not interpolated before the match.
-        virtual void ApplyPaletteSwap(const glm::vec4 (&oldColors)[4],
-            const glm::vec4 (&newColors)[4], float threshold) = 0;
-        // Iris transition: pixels whose mask alpha is below progress are
-        // covered with coverColor. A null mask covers the whole target.
-        virtual void ApplyMaskTransition(const Ref<Texture2D>& mask, float progress,
-            const glm::vec4& coverColor, bool rotatingIris = false) = 0;
-        virtual void ReleaseColorGrade() = 0;
 
 		virtual void SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height) = 0;
 		virtual void SetClearColor(const glm::vec4& color) = 0;
@@ -51,6 +55,18 @@ namespace TomCat {
 		virtual void SetCullFaces(bool enabled) = 0;
 		// Restores the target, pipeline and resource bindings when destroyed.
 		virtual Scope<RenderState> CaptureState() = 0;
+
+		// Creates a reusable offscreen snapshot target for copying the active
+		// color attachment. Use TextureFilterMode::Nearest when exact texel
+		// sampling is required, or TextureFilterMode::Linear otherwise.
+		virtual Scope<ColorTargetCopy> CreateColorTargetCopy(
+			TextureFilterMode filter = TextureFilterMode::Linear) = 0;
+		// Draws a 3-vertex fullscreen triangle (positions generated from
+		// gl_VertexIndex; no vertex buffer required) using the currently bound
+		// shader, writing exclusively to color attachment 0 (or the default
+		// back buffer) with depth/blend/stencil/scissor/culling disabled so
+		// auxiliary attachments (entity picking, depth) remain untouched.
+		virtual void DrawFullscreenColorPass() = 0;
 
 		virtual void DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t indexCount = 0) = 0;
 		virtual void DrawLines(const Ref<VertexArray>& vertexArray, uint32_t vertexCount) = 0;
