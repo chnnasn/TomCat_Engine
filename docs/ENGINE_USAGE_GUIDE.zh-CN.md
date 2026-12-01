@@ -277,6 +277,14 @@ rb.LinearVelocity; rb.ApplyLinearImpulse(v);
 StartCoroutine(IEnum());                     // 只能从本脚本的回调里启动
 door.StartDetachedCoroutine(door.Open());    // 从别的脚本启动，下一帧以 door 身份执行
 yield return null / Yield.Seconds(s) / Yield.Frames(n) / Yield.While(fn);
+// Tween（属性动画，每显示帧按 Time.deltaTime 推进）
+Entity.Transform.DOMove(new Vector3(5, 0, 0), 0.5f).SetEase(Ease.OutQuad);
+Entity.Transform.DOScale(Vector3.one * 2, 0.3f).SetDelay(0.1f);
+GetComponent<Camera>().DOShakePosition(0.4f, 0.3f);          // 相机震动
+GetComponent<SpriteRenderer>().DOColor(Color.red, 0.2f);      // 受击闪红
+Tween.To(() => fill, v => fill = v, 1f, 0.5f).OnComplete(Foo);  // 任意 float
+Sequence.Create().Append(a).AppendCallback(Bar).Append(b).Play(); // 队列
+// SetEase/SetDelay/SetLoops/OnComplete/Kill()/Complete()；实体死亡或场景停止自动结束
 // 音频、输入、存档
 AudioSystem.ApplySnapshot(master, music, sfx, fade, mutedMask, soloMask);
 Input.GetKey(KeyCode.Space);                 // KeyCode=GLFW 码

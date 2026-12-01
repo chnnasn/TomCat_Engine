@@ -406,3 +406,26 @@ public class Enemy : MonoBehaviour
 - `ListenerCount` reports the authored listener count. Use a plain C# `event` for
   runtime code-side subscriptions; the two do not interact. Parameterized methods
   are not supported in v1 — store the data on the target script and trigger it.
+
+
+### Property tweens (Tween)
+
+Attribute animation advanced per displayed frame with `Time.deltaTime`; no manual
+lerp code for UI motion, doors, hit flashes or camera shake.
+
+```csharp
+transform.DOMove(new Vector3(5, 0, 0), 0.5f).SetEase(Ease.OutQuad).OnComplete(Open);
+camera.DOShakePosition(0.4f, 0.3f);                      // camera shake
+GetComponent<SpriteRenderer>().DOColor(Color.red, 0.2f); // hit flash
+Tween.To(() => fill, v => fill = v, 1f, 0.5f);          // any float property
+Sequence.Create().Append(a).AppendCallback(Foo).Append(b).Play(); // queue
+```
+
+- `Ease` covers Linear plus Quad/Cubic/Quart/Quint in In/Out/InOut and `OutBack`;
+  the default is `Ease.OutQuad`. Chain `SetEase/SetDelay/SetLoops/OnComplete`.
+- `SetLoops(1)` (the default) plays once; `<= 0` loops until killed; `> 1` repeats
+  that many times. `Kill()` aborts, `Complete()` jumps to the end value and fires the
+  callback, `IsAlive` reports liveness.
+- Tweens tick inside the script frame update in lifecycle context; they end
+  automatically when their owner entity dies or Play stops, and later writes to dead
+  objects are skipped. `Sequence.Play()` returns its driver tween.

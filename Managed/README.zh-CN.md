@@ -395,3 +395,24 @@ public Entity? ControlTarget;
 ```
 
 从 Hierarchy 拖入目标实体，或从 Inspector 的 Script 行拖入目标脚本所属的实体。字段保存场景 UUID。类型列表按具体脚本类型匹配，省略列表时可引用任意实体。默认允许留空。填写了 UUID 后，Inspector 和 cook 都会检查目标是否存在并带有所声明的脚本。cook 会在写包前报告场景路径、源实体、脚本字段和失败原因。
+
+
+### 属性 Tween（Tween）
+
+按显示帧以 `Time.deltaTime` 推进的属性动画，UI 动效、开门、受击闪白、相机震动
+不再需要手写 lerp。
+
+```csharp
+transform.DOMove(new Vector3(5, 0, 0), 0.5f).SetEase(Ease.OutQuad).OnComplete(Open);
+camera.DOShakePosition(0.4f, 0.3f);                      // 相机震动
+GetComponent<SpriteRenderer>().DOColor(Color.red, 0.2f); // 受击闪红
+Tween.To(() => fill, v => fill = v, 1f, 0.5f);          // 任意 float 属性
+Sequence.Create().Append(a).AppendCallback(Foo).Append(b).Play(); // 队列
+```
+
+- `Ease` 覆盖 Linear 与 Quad/Cubic/Quart/Quint 的 In/Out/InOut 及 `OutBack`，
+  默认 `Ease.OutQuad`；链式 `SetEase/SetDelay/SetLoops/OnComplete`。
+- `SetLoops(1)`（默认）播放一次；`<= 0` 循环到 Kill；`> 1` 重复指定次数。
+  `Kill()` 中止，`Complete()` 跳到终值并触发回调，`IsAlive` 查询存活。
+- Tween 在脚本帧更新的生命周期上下文里推进；宿主实体销毁或 Play 停止时自动
+  结束，之后对已销毁对象的写入会被跳过。`Sequence.Play()` 返回驱动它的 tween。

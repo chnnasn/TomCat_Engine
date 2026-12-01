@@ -453,7 +453,17 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
     {
         ValidateDispatch(deltaTime, nameof(deltaTime));
 		TimeRuntime.BeginFrame(deltaTime);
-        PumpTasks(false);
+		// Tweens advance on scaled display time before Update dispatch, so
+		// scripts observe post-tween transforms in the same frame. The dispatch
+		// context is required: tween ticking touches Entity.IsValid and the
+		// transform bridge, exactly like a lifecycle callback.
+		if (_instances.Count != 0)
+		{
+			using var tweenScope = ScriptExecutionContext.Enter(
+				_instances[0].Attachment.Entity, _domainCancellation);
+			TweenRunner.Tick(SceneSessionId, Time.deltaTime);
+		}
+		PumpTasks(false);
 		if (_instances.Count != 0)
 		{
 			using var inputScope = ScriptExecutionContext.Enter(
@@ -617,6 +627,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 		_instances.Clear();
         _instancesByAttachment.Clear();
 		InputActionRuntime.DisableDomain(_domainCancellation);
+		TweenRunner.Clear(SceneSessionId);
 		_onDestroyed();
 	}
 

@@ -1864,6 +1864,11 @@ public sealed class ScriptLookupProbe : MonoBehaviour
         if (World.Find<TriggerProbe>("Trigger receiver") is null
             || World.FindAll<LifecycleProbe>().Count != 1)
             throw new System.InvalidOperationException("named World script lookup failed");
+        // Tween smoke: DOMove to the current position is a no-op motion, and
+        // the runner must survive the scene's Update dispatch.
+        Transform.DOMove(Transform.Position, 0.25f)
+            .SetEase(Ease.OutQuad)
+            .OnComplete(() => { });
         Entity.Tag = "script-lookup-ok";
     }
 }

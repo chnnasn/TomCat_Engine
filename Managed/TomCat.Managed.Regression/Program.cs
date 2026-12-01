@@ -168,6 +168,7 @@ internal static unsafe partial class Program
 			VerifyBootstrapAbi(assembly, pdb);
 			VerifySceneStreamingCapability();
 			VerifyTextureAssetsCapability();
+			VerifyTweenRuntime();
 			ScriptDomain primary = BeginRuntimeUnload(assembly, pdb);
 			Check(PollUntilUnloaded(primary), "primary collectible ALC leaked");
 			ScriptDomain projectB = BeginProjectBSwitchUnload(assemblyB, pdbB);
@@ -5268,6 +5269,92 @@ internal static unsafe partial class Program
 				&& MathF.Abs(audio.MinDistance - 2.0f) < 1.0e-6f
 				&& MathF.Abs(audio.MaxDistance - 80.0f) < 1.0e-6f;
 		}
+	}
+
+
+	private static void VerifyTweenRuntime()
+	{
+		// Easing math.
+		Equal(0.75f, TomCat.Tween.EvaluateEase(TomCat.Ease.OutQuad, 0.5f), "OutQuad ease at half progress");
+		Equal(0.125f, TomCat.Tween.EvaluateEase(TomCat.Ease.InCubic, 0.5f), "InCubic ease at half progress");
+		Check(TomCat.Tween.EvaluateEase(TomCat.Ease.OutBack, 0.8f) > 1.0f, "OutBack must overshoot past 1");
+		Equal(1.0f, TomCat.Tween.EvaluateEase(TomCat.Ease.Linear, 1.5f), "ease clamps above 1");
+
+		Entity contextEntity = new(SceneSession, 900, RuntimeGeneration);
+		using (ScriptExecutionContext.Scope scope = ScriptExecutionContext.Enter(
+			contextEntity, CancellationToken.None))
+		{
+			ulong session = contextEntity.SceneSessionId;
+
+			// Value tween advances on the session tick and completes once.
+			float value = 0.0f;
+			int completions = 0;
+			Tween tween = TomCat.Tween.To(() => value, current => value = current,
+				10.0f, 1.0f)
+				.SetEase(TomCat.Ease.Linear)
+				.OnComplete(() => ++completions);
+			TweenRunner.Tick(session, 0.25f);
+			Equal(2.5f, value, "linear tween advanced by the scaled tick");
+			TweenRunner.Tick(session, 0.75f);
+			Equal(10.0f, value, "tween reached its end value");
+			Check(!tween.IsAlive, "finished tween is no longer alive");
+			Equal(1, completions, "OnComplete fired exactly once");
+			TweenRunner.Tick(session, 1.0f);
+			Equal(1, completions, "finished tween does not complete twice");
+
+			// Kill stops without reaching the end value.
+			float killed = 0.0f;
+			Tween second = TomCat.Tween.To(() => killed,
+				current => killed = current, 5.0f, 1.0f);
+			second.Kill();
+			TweenRunner.Tick(session, 0.5f);
+			Equal(0.0f, killed, "killed tween must not apply values");
+			Check(!second.IsAlive, "killed tween is no longer alive");
+
+			// Loops repeat from the captured start value.
+			float looped = 0.0f;
+			Tween loopTween = TomCat.Tween.To(() => looped,
+				current => looped = current, 4.0f, 0.5f)
+				.SetLoops(2);
+			TweenRunner.Tick(session, 0.5f);
+			Equal(4.0f, looped, "first loop reached the end");
+			TweenRunner.Tick(session, 0.25f);
+			Equal(3.0f, looped, "second loop restarted with the eased progress");
+			TweenRunner.Tick(session, 0.25f);
+			Equal(4.0f, looped, "second loop reached the end");
+			Check(!loopTween.IsAlive, "looping tween finished after both loops");
+
+			// Sequence queues tweens and callbacks in order.
+			float animated = 0.0f;
+			List<string> order = [];
+			Tween firstStep = TomCat.Tween.To(() => animated,
+				current => animated = current, 1.0f, 0.5f);
+			Tween laterStep = TomCat.Tween.To(() => animated,
+				current => animated = current, 2.0f, 0.5f);
+			Tween driver = TomCat.Sequence.Create()
+				.Append(firstStep)
+				.AppendCallback(() => order.Add("mid"))
+				.Append(laterStep)
+				.Play();
+			TweenRunner.Tick(session, 0.5f);
+			Equal(1.0f, animated, "first sequence step reached its end");
+			Check(order.Count == 0, "queued callback must not run early");;
+			TweenRunner.Tick(session, 0.25f);
+			Check(order.Count == 1 && order[0] == "mid",
+				"queued callback fired in step order");
+			TweenRunner.Tick(session, 0.25f);
+			Equal(2.0f, animated, "second sequence step completed at the boundary");
+			Check(!driver.IsAlive, "sequence driver finished with its timeline");
+
+			// Clearing the session drops its pending tweens.
+			float cleared = 0.0f;
+			TomCat.Tween.To(() => cleared, current => cleared = current, 3.0f, 1.0f);
+			TweenRunner.Clear(session);
+			TweenRunner.Tick(session, 1.0f);
+			Equal(0.0f, cleared, "cleared session no longer ticks tweens");
+		}
+
+		TweenRunner.ClearAll();
 	}
 
 	private sealed class ConstructorLogProbe : MonoBehaviour

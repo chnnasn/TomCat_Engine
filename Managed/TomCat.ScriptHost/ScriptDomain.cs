@@ -115,6 +115,9 @@ public sealed class ScriptDomain : IDisposable
 		foreach (ScriptSceneRuntime scene in _scenes.Values.ToArray())
 			scene.DestroyAll();
 		_scenes.Clear();
+		// Defensively drop every tween: no static may keep delegates into the
+		// collectible project assembly alive across domain unloads.
+		TweenRunner.ClearAll();
 		CancellationTokenSource? cancellation = _domainCancellation;
 		_domainCancellation = null;
 		if (cancellation is not null)
