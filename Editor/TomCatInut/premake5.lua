@@ -79,8 +79,12 @@ project "TomCatInut"
 			"if not exist \"$(ProjectDir)Packages\\Resources\\Sprites\\TomCat\\Circle.tga\" (echo ERROR: Required package asset is missing: Resources\\Sprites\\TomCat\\Circle.tga & exit /b 1)",
 			"if not exist \"$(ProjectDir)Packages\\Resources\\Sprites\\TomCat\\Square.tga\" (echo ERROR: Required package asset is missing: Resources\\Sprites\\TomCat\\Square.tga & exit /b 1)",
 			"if not exist \"$(ProjectDir)Packages\\fonts\\opensans\\OpenSans-Regular.ttf\" (echo ERROR: Required package asset is missing: fonts\\opensans\\OpenSans-Regular.ttf & exit /b 1)",
-			"if not exist \"$(ProjectDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" (echo ERROR: Required package asset is missing: fonts\\noto\\NotoSansSC-Regular.otf & exit /b 1)",
+			"if not exist \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" (echo ERROR: Required package asset is missing: Web\\fonts\\NotoSansSC-Regular.otf & exit /b 1)",
 			"if exist \"$(ProjectDir)Packages\" xcopy /E /Y /I \"$(ProjectDir)Packages\" \"$(OutDir)Packages\\\" > nul",
+			-- The CJK fallback font is stored once, in Web/fonts; stage it beside
+			-- the OFL notice that Packages/fonts/noto already carries.
+			"if not exist \"$(OutDir)Packages\\fonts\\noto\" mkdir \"$(OutDir)Packages\\fonts\\noto\"",
+			"copy /Y \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" \"$(OutDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" > nul",
 			"if exist \"$(OutDir)Packages\\Resources\\Icons\\TomCat\\Asset\\assets-root.png\" del /Q \"$(OutDir)Packages\\Resources\\Icons\\TomCat\\Asset\\assets-root.png\"",
 			"copy /Y \"$(ProjectDir)imgui.ini\" \"$(OutDir)imgui.ini\" > nul",
 		}
@@ -94,8 +98,12 @@ project "TomCatInut"
 			"if not exist \"$(ProjectDir)Packages\\Resources\\Sprites\\TomCat\\Circle.tga\" (echo ERROR: Required package asset is missing: Resources\\Sprites\\TomCat\\Circle.tga & exit /b 1)",
 			"if not exist \"$(ProjectDir)Packages\\Resources\\Sprites\\TomCat\\Square.tga\" (echo ERROR: Required package asset is missing: Resources\\Sprites\\TomCat\\Square.tga & exit /b 1)",
 			"if not exist \"$(ProjectDir)Packages\\fonts\\opensans\\OpenSans-Regular.ttf\" (echo ERROR: Required package asset is missing: fonts\\opensans\\OpenSans-Regular.ttf & exit /b 1)",
-			"if not exist \"$(ProjectDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" (echo ERROR: Required package asset is missing: fonts\\noto\\NotoSansSC-Regular.otf & exit /b 1)",
+			"if not exist \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" (echo ERROR: Required package asset is missing: Web\\fonts\\NotoSansSC-Regular.otf & exit /b 1)",
 			"if exist \"$(ProjectDir)Packages\" xcopy /E /Y /I \"$(ProjectDir)Packages\" \"$(OutDir)Packages\\\" > nul",
+			-- The CJK fallback font is stored once, in Web/fonts; stage it beside
+			-- the OFL notice that Packages/fonts/noto already carries.
+			"if not exist \"$(OutDir)Packages\\fonts\\noto\" mkdir \"$(OutDir)Packages\\fonts\\noto\"",
+			"copy /Y \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" \"$(OutDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" > nul",
 			"if exist \"$(OutDir)Packages\\Resources\\Icons\\TomCat\\Asset\\assets-root.png\" del /Q \"$(OutDir)Packages\\Resources\\Icons\\TomCat\\Asset\\assets-root.png\"",
 			"copy /Y \"$(ProjectDir)imgui.ini\" \"$(OutDir)imgui.ini\" > nul",
 		}
@@ -109,8 +117,12 @@ project "TomCatInut"
 			"if not exist \"$(ProjectDir)Packages\\Resources\\Sprites\\TomCat\\Circle.tga\" (echo ERROR: Required package asset is missing: Resources\\Sprites\\TomCat\\Circle.tga & exit /b 1)",
 			"if not exist \"$(ProjectDir)Packages\\Resources\\Sprites\\TomCat\\Square.tga\" (echo ERROR: Required package asset is missing: Resources\\Sprites\\TomCat\\Square.tga & exit /b 1)",
 			"if not exist \"$(ProjectDir)Packages\\fonts\\opensans\\OpenSans-Regular.ttf\" (echo ERROR: Required package asset is missing: fonts\\opensans\\OpenSans-Regular.ttf & exit /b 1)",
-			"if not exist \"$(ProjectDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" (echo ERROR: Required package asset is missing: fonts\\noto\\NotoSansSC-Regular.otf & exit /b 1)",
+			"if not exist \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" (echo ERROR: Required package asset is missing: Web\\fonts\\NotoSansSC-Regular.otf & exit /b 1)",
 			"if exist \"$(ProjectDir)Packages\" xcopy /E /Y /I \"$(ProjectDir)Packages\" \"$(OutDir)Packages\\\" > nul",
+			-- The CJK fallback font is stored once, in Web/fonts; stage it beside
+			-- the OFL notice that Packages/fonts/noto already carries.
+			"if not exist \"$(OutDir)Packages\\fonts\\noto\" mkdir \"$(OutDir)Packages\\fonts\\noto\"",
+			"copy /Y \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" \"$(OutDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" > nul",
 			"if exist \"$(OutDir)Packages\\Resources\\Icons\\TomCat\\Asset\\assets-root.png\" del /Q \"$(OutDir)Packages\\Resources\\Icons\\TomCat\\Asset\\assets-root.png\"",
 			"copy /Y \"$(ProjectDir)imgui.ini\" \"$(OutDir)imgui.ini\" > nul",
 		}

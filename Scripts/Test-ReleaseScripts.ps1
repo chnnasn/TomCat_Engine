@@ -164,16 +164,33 @@ $requiredPackageAssets = @(
     'fonts\opensans\OpenSans-Regular.ttf',
     'fonts\noto\NotoSansSC-Regular.otf'
 )
+# Assets stored outside Editor\TomCatInut\Packages and staged into the output
+# Packages tree at build time. The CJK fallback font has one checked-in copy in
+# Web\fonts, shared by the Web, Linux and Windows builds.
+$externalPackageAssetSources = @{
+    'fonts\noto\NotoSansSC-Regular.otf' = 'Web\fonts\NotoSansSC-Regular.otf'
+}
 foreach ($requiredPackageAsset in $requiredPackageAssets) {
     if ($localPackageScript -notmatch [regex]::Escape($requiredPackageAsset)) {
         throw "Local Editor packaging does not require built-in package asset '$requiredPackageAsset'."
     }
     $premakeAsset = $requiredPackageAsset.Replace('\', '\\')
-    $premakeGuard = 'if not exist \"$(ProjectDir)Packages\\' + $premakeAsset + '\"'
-    if ([regex]::Matches($editorPremake, [regex]::Escape($premakeGuard)).Count -ne 3) {
-        throw "Every Editor build configuration must require built-in package asset '$requiredPackageAsset'."
+    if ($externalPackageAssetSources.ContainsKey($requiredPackageAsset)) {
+        $sourceAsset = $externalPackageAssetSources[$requiredPackageAsset].Replace('\', '\\')
+        $premakeGuard = 'if not exist \"$(ProjectDir)..\\..\\' + $sourceAsset + '\"'
+        $premakeStage = '\"$(OutDir)Packages\\' + $premakeAsset + '\"'
+        if ([regex]::Matches($editorPremake, [regex]::Escape($premakeGuard)).Count -ne 3 -or
+            [regex]::Matches($editorPremake, [regex]::Escape($premakeStage)).Count -ne 3) {
+            throw "Every Editor build configuration must require and stage built-in package asset '$requiredPackageAsset'."
+        }
+        $cliAsset = $sourceAsset
+    } else {
+        $premakeGuard = 'if not exist \"$(ProjectDir)Packages\\' + $premakeAsset + '\"'
+        if ([regex]::Matches($editorPremake, [regex]::Escape($premakeGuard)).Count -ne 3) {
+            throw "Every Editor build configuration must require built-in package asset '$requiredPackageAsset'."
+        }
+        $cliAsset = ('Editor\TomCatInut\Packages\' + $requiredPackageAsset).Replace('\', '\\')
     }
-    $cliAsset = ('Editor\TomCatInut\Packages\' + $requiredPackageAsset).Replace('\', '\\')
     if ([regex]::Matches($cliPremake, [regex]::Escape($cliAsset)).Count -lt 2) {
         throw "The development TomCatCLI build does not copy built-in package asset '$requiredPackageAsset'."
     }

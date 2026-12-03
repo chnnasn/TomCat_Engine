@@ -63,6 +63,10 @@
     <WasmFilesToIncludeInFileSystem Include="$(TomCatRepositoryRoot)/Editor/TomCatInut/Packages/**/*">
       <TargetPath>Packages/%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
     </WasmFilesToIncludeInFileSystem>
+    <!-- The runtime CJK fallback font is stored once in Web/fonts. -->
+    <WasmFilesToIncludeInFileSystem Include="$(TomCatRepositoryRoot)/Web/fonts/NotoSansSC-Regular.otf">
+      <TargetPath>Packages/fonts/noto/NotoSansSC-Regular.otf</TargetPath>
+    </WasmFilesToIncludeInFileSystem>
     <WasmFilesToIncludeInFileSystem Include="$(TomCatRepositoryRoot)/Web/fonts/**/*">
       <TargetPath>WebFonts/%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
     </WasmFilesToIncludeInFileSystem>

@@ -63,7 +63,8 @@ project "PhysicsRegression"
 		postbuildcommands {
 			"if exist \"$(ProjectDir)..\\..\\vendor\\VulkanSDK\\Bin\\shaderc_sharedd.dll\" copy /Y \"$(ProjectDir)..\\..\\vendor\\VulkanSDK\\Bin\\shaderc_sharedd.dll\" \"%{cfg.targetdir}\\\" > nul",
 			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\opensans\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\opensans\" \"$(OutDir)Packages\\fonts\\opensans\\\" > nul",
-			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" \"$(OutDir)Packages\\fonts\\noto\\\" > nul"
+			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" \"$(OutDir)Packages\\fonts\\noto\\\" > nul",
+			"copy /Y \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" \"$(OutDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" > nul"
 		}
 
 	filter "configurations:Release"
@@ -74,7 +75,8 @@ project "PhysicsRegression"
 		postbuildcommands {
 			"if exist \"$(ProjectDir)..\\..\\vendor\\VulkanSDK\\Bin\\shaderc_shared.dll\" copy /Y \"$(ProjectDir)..\\..\\vendor\\VulkanSDK\\Bin\\shaderc_shared.dll\" \"%{cfg.targetdir}\\\" > nul",
 			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\opensans\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\opensans\" \"$(OutDir)Packages\\fonts\\opensans\\\" > nul",
-			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" \"$(OutDir)Packages\\fonts\\noto\\\" > nul"
+			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" \"$(OutDir)Packages\\fonts\\noto\\\" > nul",
+			"copy /Y \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" \"$(OutDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" > nul"
 		}
 
 	filter "configurations:Dist"
@@ -85,5 +87,6 @@ project "PhysicsRegression"
 		postbuildcommands {
 			"if exist \"$(ProjectDir)..\\..\\vendor\\VulkanSDK\\Bin\\shaderc_shared.dll\" copy /Y \"$(ProjectDir)..\\..\\vendor\\VulkanSDK\\Bin\\shaderc_shared.dll\" \"%{cfg.targetdir}\\\" > nul",
 			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\opensans\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\opensans\" \"$(OutDir)Packages\\fonts\\opensans\\\" > nul",
-			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" \"$(OutDir)Packages\\fonts\\noto\\\" > nul"
+			"if exist \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" xcopy /E /Y /I \"$(ProjectDir)..\\..\\Editor\\TomCatInut\\Packages\\fonts\\noto\" \"$(OutDir)Packages\\fonts\\noto\\\" > nul",
+			"copy /Y \"$(ProjectDir)..\\..\\Web\\fonts\\NotoSansSC-Regular.otf\" \"$(OutDir)Packages\\fonts\\noto\\NotoSansSC-Regular.otf\" > nul"
 		}
