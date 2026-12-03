@@ -894,6 +894,11 @@ void main()
 		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= Renderer2DData::MaxTextureSlots))
 			NextBatch();
 
+		// Both values are identical for every vertex of this quad. NormalTextureIndex
+		// may claim a slot, so it must run after the batch-capacity check above.
+		const float normalIndex = NormalTextureIndex(lit);
+		const glm::vec4 normalBasis = NormalBasis(transform);
+
 		for (size_t i = 0; i < quadVertexCount; i++)
 		{
 			const glm::vec3 worldPosition = glm::vec3(
@@ -902,8 +907,8 @@ void main()
 			s_Data.QuadVertexBufferPtr->Color = color;
             s_Data.QuadVertexBufferPtr->Lit =
                 (lit && s_Data.SceneLightingActive) ? 1.f : 0.f;
-            s_Data.QuadVertexBufferPtr->NormalIndex = NormalTextureIndex(lit);
-            s_Data.QuadVertexBufferPtr->NormalBasis = NormalBasis(transform);
+            s_Data.QuadVertexBufferPtr->NormalIndex = normalIndex;
+            s_Data.QuadVertexBufferPtr->NormalBasis = normalBasis;
 			s_Data.QuadVertexBufferPtr->TexCoord = textureCoords[i];
 			s_Data.QuadVertexBufferPtr->TexIndex = textureIndex;
 			s_Data.QuadVertexBufferPtr->TilingFactor = tilingFactor;
@@ -964,6 +969,11 @@ void main()
 			s_Data.TextureSlotIndex++;
 		}
 
+		// Computed once for the quad; NormalTextureIndex may claim a slot, so it
+		// must run after the batch-capacity check above.
+		const float normalIndex = NormalTextureIndex(lit);
+		const glm::vec4 normalBasis = NormalBasis(transform);
+
 		for (size_t i = 0; i < quadVertexCount; i++)
 		{
 			const glm::vec3 worldPosition = glm::vec3(
@@ -972,8 +982,8 @@ void main()
 			s_Data.QuadVertexBufferPtr->Color = tintColor;
             s_Data.QuadVertexBufferPtr->Lit =
                 (lit && s_Data.SceneLightingActive) ? 1.f : 0.f;
-            s_Data.QuadVertexBufferPtr->NormalIndex = NormalTextureIndex(lit);
-            s_Data.QuadVertexBufferPtr->NormalBasis = NormalBasis(transform);
+            s_Data.QuadVertexBufferPtr->NormalIndex = normalIndex;
+            s_Data.QuadVertexBufferPtr->NormalBasis = normalBasis;
 			s_Data.QuadVertexBufferPtr->TexCoord = textureCoords[i];
 			s_Data.QuadVertexBufferPtr->TexIndex = textureIndex;
 			s_Data.QuadVertexBufferPtr->TilingFactor = tilingFactor;
@@ -1037,6 +1047,14 @@ void main()
 			s_Data.TextureSlots[s_Data.TextureSlotIndex++] = resolvedTexture;
 		}
 
+		// Computed once for the quad; NormalTextureIndex may claim a slot, so it
+		// must run after the batch-capacity check above.
+		const float normalIndex = NormalTextureIndex(lit);
+		const glm::vec4 normalBasis = NormalBasis(glm::mat4(
+			glm::vec4(positions[1] - positions[0], 0),
+			glm::vec4(positions[3] - positions[0], 0),
+			glm::vec4(0, 0, 1, 0), glm::vec4(0, 0, 0, 1)));
+
 		for (size_t index = 0; index < 4; ++index)
 		{
 			const glm::vec3 worldPosition = positions[index];
@@ -1044,8 +1062,8 @@ void main()
 			s_Data.QuadVertexBufferPtr->Color = tintColor;
             s_Data.QuadVertexBufferPtr->Lit =
                 (lit && s_Data.SceneLightingActive) ? 1.f : 0.f;
-            s_Data.QuadVertexBufferPtr->NormalIndex = NormalTextureIndex(lit);
-            s_Data.QuadVertexBufferPtr->NormalBasis = NormalBasis(glm::mat4(glm::vec4(positions[1] - positions[0], 0), glm::vec4(positions[3] - positions[0], 0), glm::vec4(0,0,1,0), glm::vec4(0,0,0,1)));
+            s_Data.QuadVertexBufferPtr->NormalIndex = normalIndex;
+            s_Data.QuadVertexBufferPtr->NormalBasis = normalBasis;
 			s_Data.QuadVertexBufferPtr->TexCoord = textureCoordinates[index];
 			s_Data.QuadVertexBufferPtr->TexIndex = textureIndex;
 			s_Data.QuadVertexBufferPtr->TilingFactor = 1.0f;
