@@ -2,6 +2,8 @@
 
 #include "TomCat/Renderer/GraphicsContext.h"
 
+#include <cstdint>
+
 struct GLFWwindow;
 
 namespace TomCat {
@@ -16,8 +18,14 @@ namespace TomCat {
 		virtual void SwapBuffers() override;
 		void SetVSync(bool enabled) override;
 
+		// Fragment-stage texture units reported by the driver. Renderer2D sizes
+		// its sampler array from this instead of assuming the 32 slots most
+		// desktop drivers happen to expose.
+		static uint32_t GetMaxTextureImageUnits();
+
 
 	private:
+		static uint32_t s_MaxTextureImageUnits;
 		GLFWwindow* m_WindowHandle;
 	};
 

@@ -8,6 +8,7 @@
 #include "platform/OpenGL/OpenGLShader.h"
 #include "platform/OpenGL/OpenGLFramebuffer.h"
 #include "platform/OpenGL/OpenGLRendererAPI.h"
+#include "platform/OpenGL/OpenGLContext.h"
 #include "platform/OpenGL/OpenGLProfiler.h"
 #include "platform/OpenGL/OpenGLApi.h"
 #ifndef TC_PLATFORM_WEB
@@ -23,9 +24,11 @@ public:
     void WaitIdle() override { glFinish(); }
     DeviceCapabilities Capabilities() const override {
 #ifdef TC_PLATFORM_WEB
+        // WebGL2 guarantees 16 fragment texture units; WebShader shrinks the
+        // embedded engine shaders to match.
         return {"WebGL2", 16, false};
 #else
-        return {"OpenGL", 32, OpenGLProfiler::IsSupported()};
+        return {"OpenGL", OpenGLContext::GetMaxTextureImageUnits(), OpenGLProfiler::IsSupported()};
 #endif
     }
     Scope<RendererAPI> CreateCommands() override { return CreateScope<OpenGLRendererAPI>(); }
@@ -51,7 +54,15 @@ class VulkanRenderDevice final : public RenderDevice {
 public:
     void WaitIdle() override { auto d = VulkanDevice::Current(); d->SubmitAndWait(); VulkanCheck(vkDeviceWaitIdle(d->Device), "Wait for device"); }
     uint32_t ValidationErrors() const override { return VulkanDevice::Current()->ValidationErrors.load(); }
-    DeviceCapabilities Capabilities() const override { auto d = VulkanDevice::Current(); return {d->Properties.deviceName, 32, d->SupportsProfiling()}; }
+    DeviceCapabilities Capabilities() const override {
+        auto d = VulkanDevice::Current();
+        const auto& limits = d->Properties.limits;
+        // Report what the device can actually bind rather than the 32-slot
+        // ceiling the engine previously assumed.
+        const uint32_t slots = std::min({limits.maxPerStageDescriptorSamplers,
+            limits.maxDescriptorSetSamplers, 32u});
+        return {d->Properties.deviceName, slots, d->SupportsProfiling()};
+    }
     Scope<RendererAPI> CreateCommands() override { return CreateScope<VulkanRendererAPI>(); }
     Ref<VertexBuffer> CreateVertexBuffer(uint32_t size, const void* data) override {
         auto buffer = CreateRef<VulkanVertexBuffer>(size); if (data) buffer->SetData(data, size); return buffer;

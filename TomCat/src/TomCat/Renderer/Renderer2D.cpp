@@ -5,6 +5,7 @@
 #include "TomCat/Renderer/Shader.h"
 #include "TomCat/Renderer/UniformBuffer.h"
 #include "TomCat/Renderer/RenderCommand.h"
+#include "TomCat/RHI/RenderDevice.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Asset/SpriteAsset.h"
 #include <glm/gtc/type_ptr.hpp>
@@ -16,6 +17,7 @@
 #include <atomic>
 #include <mutex>
 #include <unordered_set>
+#include <string_view>
 #include <vector>
 
 namespace TomCat {
@@ -90,11 +92,12 @@ namespace TomCat {
 		static const uint32_t MaxQuads = 20000;
 		static const uint32_t MaxVertices = MaxQuads * 4;
 		static const uint32_t MaxIndices = MaxQuads * 6;
-#ifdef TC_PLATFORM_WEB
-		static const uint32_t MaxTextureSlots = 16; // WebGL2 minimum fragment texture units.
-#else
-		static const uint32_t MaxTextureSlots = 32; // TODO: RenderCaps
-#endif
+		// Compile-time ceiling for the staging array and the generated shader.
+		// ActiveTextureSlots is the backend's real fragment texture-unit budget,
+		// resolved once in Init, so devices below 32 never see an oversized
+		// sampler array.
+		static const uint32_t MaxTextureSlots = 32;
+		uint32_t ActiveTextureSlots = MaxTextureSlots;
 
 		Ref<VertexArray> QuadVertexArray;
 		Ref<VertexBuffer> QuadVertexBuffer;
@@ -172,7 +175,7 @@ namespace TomCat {
         if (!lit || !s_Data.SpriteNormal || !s_Data.SpriteNormal->IsLoaded()) return -1.f;
         for (uint32_t i = 1; i < s_Data.TextureSlotIndex; ++i)
             if (*s_Data.TextureSlots[i] == *s_Data.SpriteNormal) return static_cast<float>(i);
-        if (s_Data.TextureSlotIndex >= Renderer2DData::MaxTextureSlots) return -1.f;
+        if (s_Data.TextureSlotIndex >= s_Data.ActiveTextureSlots) return -1.f;
         const uint32_t slot = s_Data.TextureSlotIndex++;
         s_Data.TextureSlots[slot] = s_Data.SpriteNormal; return static_cast<float>(slot);
     }
@@ -512,7 +515,7 @@ void main()
 		uint32_t unit = 1;
 		for (const MaterialTextureBinding& binding : material.Textures)
 		{
-			if (unit >= Renderer2DData::MaxTextureSlots)
+			if (unit >= s_Data.ActiveTextureSlots)
 				break;
 			Ref<Texture2D> texture = static_cast<uint64_t>(binding.Texture) != 0
 				? AssetManager::Get().LoadTexture(binding.Texture) : nullptr;
@@ -557,7 +560,7 @@ void main()
 		if ((materialChanged || textureChanged) && s_Data.QuadIndexCount > 0)
 		{
 			Renderer2D::Flush();
-			for (uint32_t slot = 1; slot < Renderer2DData::MaxTextureSlots; ++slot)
+			for (uint32_t slot = 1; slot < s_Data.ActiveTextureSlots; ++slot)
 				s_Data.TextureSlots[slot].reset();
 			s_Data.TextureSlotIndex = 1;
 		}
@@ -572,9 +575,79 @@ void main()
 		return 0.0f;
 	}
 
+	// The embedded shader declares the full compile-time slot ceiling, but a
+	// backend may expose fewer fragment texture units (WebGL2 guarantees 16).
+	// Shrink the sampler array and drop switch arms above the device budget;
+	// every indexed sampler still has to be declared, so this cannot stay at 32.
+	static std::string LimitQuadFragmentShader(uint32_t slotCount)
+	{
+		std::string shader = s_QuadFragmentShader;
+		if (slotCount >= Renderer2DData::MaxTextureSlots)
+			return shader;
+
+		const std::string ceiling = "u_Textures["
+			+ std::to_string(Renderer2DData::MaxTextureSlots) + "]";
+		const std::string reduced = "u_Textures[" + std::to_string(slotCount) + "]";
+		for (size_t at = shader.find(ceiling); at != std::string::npos;
+			at = shader.find(ceiling, at + reduced.size()))
+			shader.replace(at, ceiling.size(), reduced);
+
+		std::string filtered;
+		filtered.reserve(shader.size());
+		size_t lineStart = 0;
+		while (lineStart < shader.size())
+		{
+			const size_t lineEnd = shader.find('\n', lineStart);
+			const size_t end = lineEnd == std::string::npos
+				? shader.size() : lineEnd;
+			const std::string_view line(shader.data() + lineStart, end - lineStart);
+			bool drop = false;
+			if (const size_t caseAt = line.find("case");
+				caseAt != std::string_view::npos)
+			{
+				// Arms are formatted both as "case  0:" and "case 10:"; skip the
+				// padding before reading the constant index.
+				size_t cursor = caseAt + 4;
+				while (cursor < line.size()
+					&& (line[cursor] == ' ' || line[cursor] == '\t'))
+					++cursor;
+				uint32_t index = 0;
+				bool parsed = false;
+				while (cursor < line.size()
+					&& line[cursor] >= '0' && line[cursor] <= '9')
+				{
+					index = index * 10 + static_cast<uint32_t>(line[cursor] - '0');
+					parsed = true;
+					++cursor;
+				}
+				drop = parsed && cursor < line.size() && line[cursor] == ':'
+					&& index >= slotCount;
+			}
+			if (!drop)
+			{
+				filtered.append(line);
+				if (lineEnd != std::string::npos)
+					filtered.push_back('\n');
+			}
+			lineStart = end + 1;
+		}
+		return filtered;
+	}
+
 	void Renderer2D::Init()
 	{
 		TC_PROFILE_FUNCTION();
+
+		// The quad shader declares one sampler per batch slot, so the slot count
+		// must match the device's fragment texture-unit budget. OpenGL 4.5 only
+		// guarantees 16 units even though most desktop drivers expose 32.
+		const uint32_t reportedSlots = RHI::RenderDevice::Get()
+			.Capabilities().MaxTextureSlots;
+		s_Data.ActiveTextureSlots = std::clamp(reportedSlots, 1u,
+			Renderer2DData::MaxTextureSlots);
+		if (s_Data.ActiveTextureSlots < Renderer2DData::MaxTextureSlots)
+			TC_Core_Warn("Renderer2D: backend reports {0} fragment texture units; batching with {1} slots",
+				reportedSlots, s_Data.ActiveTextureSlots);
 
 		s_Data.QuadVertexArray = VertexArray::Create();
 
@@ -642,14 +715,15 @@ void main()
 		uint32_t whiteTextureData = 0xffffffff;
 		s_Data.WhiteTexture->SetData(&whiteTextureData, sizeof(uint32_t));
 
-		int32_t samplers[s_Data.MaxTextureSlots];
-		for (uint32_t i = 0; i < s_Data.MaxTextureSlots; i++)
-			samplers[i] = i;
+		std::array<int32_t, Renderer2DData::MaxTextureSlots> samplers{};
+		for (uint32_t i = 0; i < Renderer2DData::MaxTextureSlots; i++)
+			samplers[i] = static_cast<int32_t>(i);
 
 		s_Data.QuadShader = Shader::Create("TomCat.Renderer2D.Quad",
-			s_QuadVertexShader, s_QuadFragmentShader);
+			s_QuadVertexShader, LimitQuadFragmentShader(s_Data.ActiveTextureSlots));
 		s_Data.QuadShader->Bind();
-		s_Data.QuadShader->SetIntArray("u_Textures", samplers, s_Data.MaxTextureSlots);
+		s_Data.QuadShader->SetIntArray("u_Textures", samplers.data(),
+			s_Data.ActiveTextureSlots);
 
 		s_Data.CircleShader = Shader::Create("TomCat.Renderer2D.Circle",
 			s_CircleVertexShader, s_CircleFragmentShader);
@@ -891,7 +965,7 @@ void main()
 		const float tilingFactor = 1.0f;
 
 		(void)SyncQuadMaterial(s_Data.WhiteTexture);
-		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= Renderer2DData::MaxTextureSlots))
+		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= s_Data.ActiveTextureSlots))
 			NextBatch();
 
 		// Both values are identical for every vertex of this quad. NormalTextureIndex
@@ -944,7 +1018,7 @@ void main()
 		const Ref<Texture2D>& resolvedTexture = texture && texture->IsLoaded() ? texture : s_Data.WhiteTexture;
 
 		const float materialTextureIndex = SyncQuadMaterial(resolvedTexture);
-		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= Renderer2DData::MaxTextureSlots))
+		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= s_Data.ActiveTextureSlots))
 			NextBatch();
 
 		float textureIndex = 0.0f;
@@ -961,7 +1035,7 @@ void main()
 
 		if (!usesWhiteTexture && textureIndex == 0.0f)
 		{
-			if (s_Data.TextureSlotIndex >= Renderer2DData::MaxTextureSlots)
+			if (s_Data.TextureSlotIndex >= s_Data.ActiveTextureSlots)
 				NextBatch();
 
 			textureIndex = (float)s_Data.TextureSlotIndex;
@@ -1024,7 +1098,7 @@ void main()
 		const Ref<Texture2D>& resolvedTexture = texture && texture->IsLoaded()
 			? texture : s_Data.WhiteTexture;
 		const float materialTextureIndex = SyncQuadMaterial(resolvedTexture);
-		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= Renderer2DData::MaxTextureSlots))
+		if (s_Data.QuadIndexCount >= Renderer2DData::MaxIndices || (s_Data.SpriteNormal && s_Data.TextureSlotIndex + 2 >= s_Data.ActiveTextureSlots))
 			NextBatch();
 
 		float textureIndex = 0.0f;
@@ -1041,7 +1115,7 @@ void main()
 		}
 		if (!usesWhiteTexture && textureIndex == 0.0f)
 		{
-			if (s_Data.TextureSlotIndex >= Renderer2DData::MaxTextureSlots)
+			if (s_Data.TextureSlotIndex >= s_Data.ActiveTextureSlots)
 				NextBatch();
 			textureIndex = static_cast<float>(s_Data.TextureSlotIndex);
 			s_Data.TextureSlots[s_Data.TextureSlotIndex++] = resolvedTexture;
