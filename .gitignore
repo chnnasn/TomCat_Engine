@@ -47,8 +47,10 @@ bin-int/
 obj/
 .codemap/
 
+# Local build trees, CI/regression logs and tool output (CMake, Web, soak runs)
+/build/
+
 # CMake/MSBuild generated metadata
-/build/linux/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
@@ -101,14 +103,4 @@ Editor/TomCatInut/Packages/cache/
 # Packaged releases
 dist/
 
-# Managed Web intermediate and published output
-/build/web-managed-native/
-/build/web-managed/
-
 /Web/tests/node_modules/
-/build/web-smoke-results/
-
-/build/production-soak/
-/build/hud-editor/
-/build/hud-validation/
-/build/startup-dark-preview/
