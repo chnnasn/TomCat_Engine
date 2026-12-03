@@ -5180,11 +5180,42 @@ void Scene::SynchronizeRuntimeTransforms()
 		if (render) RenderRuntimeScene();
 	}
 
+	Scene::RenderTransformCacheScope::RenderTransformCacheScope(
+		const Scene& scene) : m_Scene(scene)
+	{
+		if (m_Scene.m_RuntimeRenderTransformCacheDepth++ == 0)
+			m_Scene.m_RuntimeRenderTransformCache.clear();
+	}
+
+	Scene::RenderTransformCacheScope::~RenderTransformCacheScope()
+	{
+		if (--m_Scene.m_RuntimeRenderTransformCacheDepth == 0)
+			m_Scene.m_RuntimeRenderTransformCache.clear();
+	}
+
 	glm::mat4 Scene::GetRuntimeRenderTransform(UUID entityID) const
 	{
-		std::unordered_set<UUID> visited;
-		auto resolve = [this, &visited](auto&& self, UUID uuid) -> glm::mat4
+		const bool cacheEnabled = m_RuntimeRenderTransformCacheDepth > 0;
+		if (cacheEnabled)
 		{
+			const auto cached = m_RuntimeRenderTransformCache.find(entityID);
+			if (cached != m_RuntimeRenderTransformCache.end())
+				return cached->second;
+		}
+
+		// Single-threaded render resolution: reuse the visited set instead of
+		// allocating one per cache miss. Nested calls are not expected; the set is
+		// only alive for the duration of this traversal.
+		std::unordered_set<UUID>& visited = m_RuntimeRenderTransformVisitScratch;
+		visited.clear();
+		auto resolve = [this, &visited, cacheEnabled](auto&& self, UUID uuid) -> glm::mat4
+		{
+			if (cacheEnabled)
+			{
+				const auto cached = m_RuntimeRenderTransformCache.find(uuid);
+				if (cached != m_RuntimeRenderTransformCache.end())
+					return cached->second;
+			}
 			auto entityIt = m_EntityMap.find(uuid);
 			if (entityIt == m_EntityMap.end() || !m_Registry.valid(entityIt->second)
 				|| !m_Registry.all_of<Transform>(entityIt->second))
@@ -5193,6 +5224,8 @@ void Scene::SynchronizeRuntimeTransforms()
 			if (!visited.emplace(uuid).second)
 				return transform.GetTransform();
 
+			glm::mat4 world;
+			bool poseResolved = false;
 			if (m_RuntimeRunning)
 			{
 				auto poseIt = m_RuntimePhysicsPoses.find(uuid);
@@ -5210,16 +5243,25 @@ void Scene::SynchronizeRuntimeTransforms()
 					translation.x = position.x;
 					translation.y = position.y;
 					rotation.z = pose.PreviousAngle + angleDelta * alpha;
-					return Math::ComposeTransform(translation, rotation,
+					world = Math::ComposeTransform(translation, rotation,
 						transform._Scale);
+					poseResolved = true;
 				}
 			}
 
-			auto parentIt = m_ParentMap.find(uuid);
-			if (parentIt != m_ParentMap.end()
-				&& m_EntityMap.find(parentIt->second) != m_EntityMap.end())
-				return self(self, parentIt->second) * transform.GetLocalTransform();
-			return transform.GetTransform();
+			if (!poseResolved)
+			{
+				auto parentIt = m_ParentMap.find(uuid);
+				if (parentIt != m_ParentMap.end()
+					&& m_EntityMap.find(parentIt->second) != m_EntityMap.end())
+					world = self(self, parentIt->second) * transform.GetLocalTransform();
+				else
+					world = transform.GetTransform();
+			}
+
+			if (cacheEnabled)
+				m_RuntimeRenderTransformCache.emplace(uuid, world);
+			return world;
 		};
 		return resolve(resolve, entityID);
 	}
@@ -5351,6 +5393,7 @@ void Scene::SynchronizeRuntimeTransforms()
 	void Scene::RenderRuntimeScene()
 	{
 		TC_PROFILE_SCOPE("Scene Runtime Render");
+		RenderTransformCacheScope transformCache(*this);
 		Entity mainCameraEntity = GetPrimaryCameraEntity();
 		if (mainCameraEntity)
 		{
@@ -5494,6 +5537,7 @@ void Scene::SynchronizeRuntimeTransforms()
 	void Scene::OnUpdateEditor(Timestep ts, const RenderCameraView& view)
 	{
 		TC_PROFILE_SCOPE("Scene Editor Render");
+		RenderTransformCacheScope transformCache(*this);
 		if (!m_RuntimeRunning)
 			UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds());
 		Renderer3D::BeginScene(view);

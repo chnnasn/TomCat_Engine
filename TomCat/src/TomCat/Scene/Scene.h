@@ -352,6 +352,21 @@ namespace TomCat {
 		// Internal bulk-copy path: caller has validated UUID uniqueness and owns
 		// the exact name. Public authoring creation still resolves unique names.
 		Entity CreateEntityIdentity(UUID uuid, const std::string& name);
+		// Per-render-pass cache for GetRuntimeRenderTransform. Resolving a sprite
+		// otherwise allocates a visited set and re-walks shared ancestors once per
+		// submitted item; the guard clears the cache when the pass ends so a stale
+		// pose can never outlive the frame. Nesting is supported for calls that
+		// render more than one view through the same Scene.
+		class RenderTransformCacheScope
+		{
+		public:
+			explicit RenderTransformCacheScope(const Scene& scene);
+			~RenderTransformCacheScope();
+			RenderTransformCacheScope(const RenderTransformCacheScope&) = delete;
+			RenderTransformCacheScope& operator=(const RenderTransformCacheScope&) = delete;
+		private:
+			const Scene& m_Scene;
+		};
 	private:
 		entt::registry m_Registry;
 		std::string m_SceneName = "Untitled";
@@ -393,6 +408,11 @@ namespace TomCat {
 			float CurrentAngle = 0.0f;
 		};
 		std::unordered_map<UUID, RuntimePhysicsPose> m_RuntimePhysicsPoses;
+		mutable std::unordered_map<UUID, glm::mat4> m_RuntimeRenderTransformCache;
+		// Reused per top-level resolution so a cache miss does not allocate a
+		// visited set per entity. Rendering resolves transforms on one thread.
+		mutable std::unordered_set<UUID> m_RuntimeRenderTransformVisitScratch;
+		mutable uint32_t m_RuntimeRenderTransformCacheDepth = 0;
 		struct SuspendedRuntimeBodyState
 		{
 			float LinearVelocityX = 0.0f;
