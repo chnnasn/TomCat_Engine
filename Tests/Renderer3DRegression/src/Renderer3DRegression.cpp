@@ -273,6 +273,11 @@ static void WriteProductionScene(const std::filesystem::path& path) {
     auto rig=scene->CreateEntityWithUUID(UUID(705),"Animated armature");
     auto& mesh=rig.AddComponent<SkinnedMeshComponent>();mesh.MeshHandle=AssetHandle(RobotMesh);mesh.Skeleton=AssetHandle(RobotRig);
     auto& animator=rig.AddComponent<Animator3DComponent>();animator.Clip=AssetHandle(WalkClip);
+    {
+        CSharpScriptEntry entry;entry.AttachmentID=UUID(810000000000000010ULL);
+        entry.ScriptAsset=AssetHandle(RobotMesh+7);entry.LastKnownClassName="ArmatureDemo";
+        rig.AddComponent<CSharpScripts>().Scripts.push_back(std::move(entry));
+    }
     auto socket=scene->CreateEntityWithUUID(UUID(706),"Hand light");
     auto& attachment=socket.AddComponent<BoneAttachmentComponent>();attachment.Target=rig.GetUUID();attachment.Bone="Hand";attachment.Offset.x=.5f;
     auto& sparks=socket.AddComponent<ParticleSystem3D>();sparks.Preview=true;sparks.Shape=3;sparks.Rate=20;sparks.Radius=.08f;sparks.StartSize=.08f;
@@ -282,6 +287,18 @@ static void WriteProductionScene(const std::filesystem::path& path) {
     auto& sphere=glass.AddComponent<MeshComponent>();sphere.PrimitiveType=3;sphere.MaterialSlots={AssetHandle(RobotMesh+5)};
     glass.GetComponent<Transform>()._Translation={-1.3f,.15f,.3f};
     auto& audio=glass.AddComponent<AudioSource>();audio.Clip=AssetHandle(RobotMesh+6);audio.SpatialMode=2;audio.SpatialBlend=1;audio.Volume=.2f;
+    for(int row=0;row<2;++row) for(int col=0;col<4;++col) {
+        auto ball=scene->CreateEntityWithUUID(UUID(710+4*row+col),"PBR sphere "+std::to_string(4*row+col));
+        auto& surface=ball.AddComponent<MeshComponent>();surface.PrimitiveType=3;
+        surface.Metallic=float(row);surface.Roughness=.08f+col*.28f;
+        surface.Color=row?glm::vec4(.86f,.54f,.2f,1):glm::vec4(.17f,.46f,.72f,1);
+        auto& transform=ball.GetComponent<Transform>();
+        transform._Translation={(col-1.5f)*1.35f,0,2.5f+2.f*row};transform._Scale=glm::vec3(.8f);
+    }
+    for(auto raw:scene->GetRegistry().view<Transform>()) {
+        auto& t=scene->GetRegistry().get<Transform>(raw);
+        t._LocalTranslation=t._Translation;t._LocalRotation=t._Rotation;t._LocalScale=t._Scale;
+    }
     Check(scene->SyncTransformHierarchy(),"Production hierarchy failed");
     std::string document,error;Check(SceneArchiveCodec::Encode(scene,document,error),error);
     std::ofstream output(path);output<<document;Check(bool(output),"Production scene write failed");
@@ -308,11 +325,51 @@ static void TestSamples()
         const auto root = fixture.Root / name;
         std::filesystem::create_directories(root);
         std::filesystem::copy(project->GetAssetPath(), root / "Assets", std::filesystem::copy_options::recursive);
+        // The native-only cook fixture runs without a C# project build. The published sample exercises the script host.
+        if(std::string_view(name)=="Production3D") {
+            const auto path=root/"Assets/Scene/sample.tomcat";
+            std::ifstream file(path,std::ios::binary);
+            std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};file.close();
+            auto authored=CreateRef<Scene>();
+            Check(SceneArchiveCodec::Decode(bytes,authored,path,false),"Production source scene did not decode");
+            auto robot=authored->FindEntityByUUID(UUID(705));
+            Check(robot && robot.HasComponent<CSharpScripts>() && robot.GetComponent<CSharpScripts>().Scripts.size()==1,
+                "Packaged script missing from authored armature");
+            robot.RemoveComponent<CSharpScripts>();
+            std::string nativeScene,error;
+            Check(SceneArchiveCodec::Encode(authored,nativeScene,error),error);
+            std::ofstream output(path);output<<nativeScene;Check(bool(output),"Native cook fixture write failed");
+        }
         Check(assets.Initialize(root / "Assets", root / "Library"), "Sample asset initialization failed");
         const bool production=std::string_view(name)=="Production3D";
         if(production) {
+            const auto fbx=root/"Assets/Armature.fbx";
+            std::filesystem::copy_file("Tests/Renderer3DRegression/fixtures/Armature.fbx",fbx);
+            auto fbxHandle=assets.ImportAsset(fbx);
+            auto imported=assets.LoadMesh(fbxHandle);
+            Check(imported.Succeeded() && imported.Asset.GetSkeleton().FindBone("Hand")>=0 &&
+                imported.Asset.GetSkeleton().Clips.size()==3 && !imported.Asset.GetSkeleton().Skin.empty(),
+                "FBX skin/clip import failed: "+imported.Error);
+            std::ifstream input(fbx,std::ios::binary);std::string text{std::istreambuf_iterator<char>(input),{}};input.close();
+            const std::string original="AnimStack::Walk";
+            auto at=text.find(original);Check(at!=std::string::npos,"FBX fixture is missing Walk");
+            text.replace(at,original.size(),"AnimStack::Sprint");
+            {std::ofstream changed(fbx,std::ios::binary);changed<<text;}
+            Check(assets.ImportAsset(fbx)==fbxHandle,"FBX hot reload replaced the parent asset handle");
+            auto updated=assets.LoadMesh(fbxHandle);
+            Check(updated.Succeeded() && updated.Asset.GetSkeleton().FindClip("Sprint")>=0 &&
+                updated.Asset.GetSkeleton().FindClip("Walk")<0,"FBX hot reload retained stale clip data");
             auto mesh=assets.LoadMesh(AssetHandle(RobotMesh));
             Check(mesh.Succeeded(),"Skinned glTF import failed: "+mesh.Error);
+            const auto& part=mesh.Asset.GetParts().front();
+            std::string mapError;
+            auto checkMap=[&](const std::vector<uint8_t>& bytes,bool srgb) {
+                TextureArtifactView map;
+                Check(ParseTextureArtifact(bytes,map,mapError) && map.SRGB==srgb && !map.Mips.empty(),
+                    "Cooked PBR texture color space or mip chain was lost: "+mapError);
+            };
+            checkMap(part.Texture,true);
+            for(size_t map=0;map<part.Material.Maps.size();++map) checkMap(part.Material.Maps[map],map==3);
             const auto& rig=mesh.Asset.GetSkeleton();
             Check(rig.Bones.size()>=2 && rig.FindBone("Hand")>=0 && rig.Clips.size()==3
                 && rig.Skin.size()==mesh.Asset.GetVertexCount(),"Missing cooked bones, vertex weights or animation tracks");
@@ -329,6 +386,11 @@ static void TestSamples()
         Check(!scene->GetRegistry().view<MeshComponent>().empty()
             && !scene->GetRegistry().view<Light3D>().empty()
             && !scene->GetRegistry().view<Environment3D>().empty(), "Sample lost its 3D components");
+        if(production) {
+            auto camera=scene->FindEntityByUUID(UUID(701));
+            Check(camera && camera.GetComponent<Transform>()._Translation.z < -4 &&
+                scene->FindEntityByUUID(UUID(717)), "Production camera placement or PBR sphere matrix lost on reload");
+        }
         const auto entityCount = scene->GetEntityOrder().size();
         const auto package = root / "sample.tcpak";
         Check(assets.CookToPackage(package, sceneHandle), "Sample cook failed");
@@ -463,6 +525,10 @@ static void TestIndirectScene(const Ref<Framebuffer> &buffer, const Ref<Mesh> &g
         Renderer3D::DrawMesh(grid, pose({20, 0, 45}, {1, 1, 1}), nullptr, glm::vec4(1), false, 101);
         for (int i = 2; i < 100000; ++i)
             Renderer3D::DrawMesh(cube, i < 50002 ? hidden : outside, nullptr, glm::vec4(1), false, 200 + i);
+        Renderer3D::Surface glass;
+        glass.Material=CreateRef<PBRMaterial3D>();glass.Material->Mode=RenderMode3D::Transparent;
+        glass.Material->DoubleSided=true;Renderer3D::SetSurface(glass);
+        Renderer3D::DrawMesh(cube,pose({-1,0,3},{.15f,.15f,.15f}),{},glm::vec4(1,1,1,.5f),false,901);
         Renderer3D::EndScene();
         const auto stats = Renderer3D::GetStats();
         std::cout << "Indirect 100k frame " << frame << " draws=" << stats.IndirectDrawCalls
@@ -473,7 +539,7 @@ static void TestIndirectScene(const Ref<Framebuffer> &buffer, const Ref<Mesh> &g
             return;
         }
         Check(stats.IndirectDrawCalls > 0 && stats.MainLodCounts[3] == 1, "GPU indirect/LOD path was bypassed");
-        Check(stats.MainVisibleCount == (frame >= 2 ? 50001 : 2), "GPU frustum, occlusion or disocclusion mismatch");
+        Check(stats.MainVisibleCount == (frame >= 2 ? 50002 : 3), "GPU frustum, occlusion or disocclusion mismatch");
         Check(stats.GpuObjectUpdates == (frame == 0   ? 100000
                                          : frame == 2 ? 1
                                                       : 0),
@@ -894,20 +960,84 @@ static void TestRiggedScene(const Ref<Framebuffer>& buffer) {
             occupied+=buffer->ReadPixel(1,x,y)==int(uint32_t(robot));
         return occupied;
     };
+    auto& glass=scene.CreateEntity("Material instance").AddComponent<MeshComponent>();
+    glass.PrimitiveType=3;glass.MaterialSlots={AssetHandle(RobotMesh+5)};glass.Enabled=false;
+    Check(scene.SetMaterialInstanceValue(glass,0,2,glm::vec4(.75f),AssetHandle(0)) &&
+        glass.SlotMaterial(0)->Roughness==.75f && glass.ResolvedMaterials.front()->Roughness!=.75f,
+        "Material instance modified the shared material");
+    Check(!scene.SetMaterialInstanceValue(glass,1,2,glm::vec4(.2f),AssetHandle(0)) &&
+        !scene.SetMaterialInstanceValue(glass,0,2,glm::vec4(-1),AssetHandle(0)),"Invalid material instance edit accepted");
     int rest=draw(0);auto before=child.GetComponent<Transform>()._Translation;
     int swung=draw(.5f);auto after=child.GetComponent<Transform>()._Translation;
+    // Aim at a triangle attached to the moving hand, using its displayed skin palette.
+    const auto source=AssetManager::Get().LoadMesh(AssetHandle(RobotMesh));
+    const auto& weights=source.Asset.GetSkeleton().Skin;
+    const auto hand=mesh.Model->GetSkeleton().FindBone("Hand");
+    bool tracedWrist=false;
+    for(uint32_t i=0;i+2<source.Asset.GetIndexCount() && !tracedWrist;i+=3) {
+        glm::vec3 points[3]{};
+        bool wrist=false;
+        for(uint32_t j=0;j<3;++j) {
+            uint32_t index; MeshArtifactVertex v;
+            Check(source.Asset.DecodeIndex(i+j,index) && source.Asset.DecodeVertex(index,v),"Invalid wrist test mesh");
+            for(int k=0;k<4;++k) {
+                const auto bone=weights[index].Bones[k];const float weight=weights[index].Weights[k];
+                wrist|=weight>.5f && bone==hand;
+                points[j]+=weight*glm::vec3((*mesh.Palette)[bone]*glm::vec4(v.Position[0],v.Position[1],v.Position[2],1));
+            }
+        }
+        if(!wrist) continue;
+        const auto center=(points[0]+points[1]+points[2])/3.f;
+        const auto normal=glm::normalize(glm::cross(points[1]-points[0],points[2]-points[0]));
+        const auto hit=scene.RaycastMesh(center+normal*.01f,-normal,.02f);
+        tracedWrist=hit && hit->EntityID==robot.GetUUID();
+    }
+    Check(tracedWrist,"BVH ray missed the displayed skinned wrist");
     Check(rest!=swung && glm::distance(before,after)>.4f,"GPU silhouette, integer picking or animated socket failed");
     animator.ClipName="Idle";animator.BlendDuration=.2f;draw(0);
     Check(glm::distance(after,child.GetComponent<Transform>()._Translation)<.001f,"Crossfade snapped on transition");
     draw(.2f);
     Check(glm::distance(after,child.GetComponent<Transform>()._Translation)>.3f,"Crossfade did not finish");
+    SceneCamera shadowCamera;shadowCamera.SetViewportSize(128,128);shadowCamera.SetOrthographic(3,.1f,15);
+    auto plane=Mesh::CreatePlane();
+    auto plate=glm::rotate(glm::translate(glm::mat4(1),glm::vec3(0,0,2)),glm::pi<float>(),glm::vec3(0,1,0))*
+        glm::scale(glm::mat4(1),glm::vec3(8));
+    auto mask=[&](float time) {
+        const auto& rig=mesh.Model->GetSkeleton();
+        std::vector<BonePose> pose;std::vector<glm::mat4> globals;
+        auto palette=CreateRef<std::vector<glm::mat4>>();
+        rig.Sample(rig.FindClip("Attack"),time,pose);rig.Matrices(pose,globals,*palette);
+        std::vector<uint8_t> pixels[2];
+        for(int cast=0;cast<2;++cast) {
+            buffer->Bind();RenderCommand::Clear();
+            Renderer3D::BeginScene(shadowCamera,glm::translate(glm::mat4(1),glm::vec3(0,0,-3)));
+            Renderer3D::Light sun;sun.Direction={.6f,.15f,1};sun.ShadowExtent=8;
+            Renderer3D::SetLighting({sun},{});Renderer3D::SetSurface({});
+            Renderer3D::DrawMesh(plane,plate,{},glm::vec4(.8f),false,31);
+            Renderer3D::Surface character;character.Skin=palette;character.CastShadows=cast!=0;character.ReceiveShadows=false;
+            Renderer3D::SetSurface(character);Renderer3D::DrawModel(mesh.Model,glm::mat4(1),32);
+            Renderer3D::EndScene();
+            Check(buffer->ReadColorAttachment(0,pixels[cast]),"Skinned shadow readback failed");
+        }
+        std::vector<bool> result;
+        for(size_t i=0;i<pixels[0].size();i+=4)
+            result.push_back(int(pixels[0][i])-pixels[1][i]>10);
+        return result;
+    };
+    const auto restShadow=mask(0), swungShadow=mask(.5f);
+    size_t changedPixels=0;
+    for(size_t i=0;i<restShadow.size();++i) changedPixels+=restShadow[i]!=swungShadow[i];
+    Check(std::count(restShadow.begin(),restShadow.end(),true)>15 &&
+        std::count(swungShadow.begin(),swungShadow.end(),true)>15 && changedPixels>10,
+        "Skinned depth pass did not move the projected shadow");
+
 }
 
 static void TestParticleEmitter(const Ref<Framebuffer>& buffer) {
     Scene scene;
     auto entity=scene.CreateEntity("3D particles");
     auto& e=entity.AddComponent<ParticleSystem3D>();
-    e.Preview=true;e.Burst=64;e.Rate=0;e.MaxParticles=64;e.Gravity={0,0,0};
+    scene.SetEditorPreviewEntity(entity.GetUUID());e.Burst=64;e.Rate=0;e.MaxParticles=64;e.Gravity={0,0,0};
     e.StartColor={1,.2f,.1f,1};e.EndColor=e.StartColor;
     buffer->Bind();RenderCommand::Clear();buffer->ClearAttachment(1,71);
     Renderer3D::ResetStats();
@@ -960,6 +1090,23 @@ static void TestMaterialQueues(const Ref<Framebuffer>& buffer)
     Check(render(false, .08f) != render(true, 0.f), "Low-alpha surface lost color coverage");
 }
 
+static void TestCascadeStability() {
+    SceneCamera camera;camera.SetViewportSize(128,128);camera.SetPerspective(glm::radians(60.f),.1f,150.f);
+    Renderer3D::Light sun;sun.Direction={0,-1,0};sun.ShadowExtent=40;
+    Renderer3D::Light spot;spot.Type=2;spot.Direction={0,0,1};
+    auto matrices=[&](float x) {
+        Renderer3D::BeginScene(camera,glm::translate(glm::mat4(1),glm::vec3(x,0,0)));
+        Renderer3D::SetLighting({sun,spot,spot,spot},{});
+        auto views=Renderer3D::GetShadowViewProjections();Renderer3D::EndScene();return views;
+    };
+    auto a=matrices(0),b=matrices(.0001f);
+    Check(a.size()==6 && b.size()==6,"Four directional cascades and two spot shadows required");
+    for(int c=0;c<4;++c) for(int column=0;column<4;++column)
+        Check(glm::length(glm::vec2(a[c][column]-b[c][column]))<.000001f,"Subtexel movement shifted cascade XY");
+    Check(Frustum(a[3]).Intersects(RenderBounds::Transform(glm::vec3(-1),glm::vec3(1),
+        glm::translate(glm::mat4(1),glm::vec3(0,0,100)))),"Far cascade lost 100m geometry");
+}
+
 static void TestLightingPixels(const Ref<Framebuffer>& buffer)
 {
     SceneCamera camera; camera.SetViewportSize(128,128); camera.SetPerspective(glm::radians(60.0f),.1f,100);
@@ -968,10 +1115,14 @@ static void TestLightingPixels(const Ref<Framebuffer>& buffer)
     Renderer3D::Light light; light.Direction = glm::normalize(glm::vec3(.6f,.2f,1)); light.ShadowExtent = 8;
     Renderer3D::Surface surface;
     auto planeTransform = glm::translate(glm::mat4(1),glm::vec3(0,0,5)) * glm::rotate(glm::mat4(1),glm::pi<float>(),glm::vec3(0,1,0)) * glm::scale(glm::mat4(1),glm::vec3(4));
-    auto render = [&](bool blocker, const std::vector<Renderer3D::Light>& lights) {
+    auto render = [&](bool blocker, const std::vector<Renderer3D::Light>& lights, bool cutout=false) {
         buffer->Bind(); RenderCommand::Clear(); buffer->ClearAttachment(1,-1);
         Renderer3D::BeginScene(camera,glm::mat4(1)); Renderer3D::SetLighting(lights,environment); Renderer3D::SetSurface(surface);
         Renderer3D::DrawMesh(plane,planeTransform,nullptr,glm::vec4(.7f,.4f,.2f,1),false,200);
+        if(cutout) {
+            Renderer3D::Surface mask; mask.Material=CreateRef<PBRMaterial3D>();mask.Material->Mode=RenderMode3D::AlphaCutout;
+            mask.Material->BaseColor.a=.1f; Renderer3D::SetSurface(mask);
+        }
         if(blocker) Renderer3D::DrawMesh(cube,glm::translate(glm::mat4(1),glm::vec3(0,0,3)),nullptr,glm::vec4(1),false,201);
         Renderer3D::EndScene();
         std::vector<uint8_t> pixels;
@@ -979,6 +1130,7 @@ static void TestLightingPixels(const Ref<Framebuffer>& buffer)
             "3D color attachment readback failed");
         return pixels;
     };
+    Check(render(true,{light},true)==render(false,{light}),"Alpha-cutout shadow or color discarded incorrectly");
     auto shadowed = render(true,{light}); light.CastShadows = false; auto unshadowed = render(true,{light});
     int shadowPixels = 0;
     for (size_t pixel = 0; pixel < 128 * 128; ++pixel)
@@ -1173,6 +1325,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         TestParticleEmitter(buffer);
         TestMaterialQueues(buffer);
         TestLightingPixels(buffer);
+        TestCascadeStability();
         TestOffscreenShadow(buffer);
         TestImportedLods(buffer);
         TestLargeScene(buffer);
