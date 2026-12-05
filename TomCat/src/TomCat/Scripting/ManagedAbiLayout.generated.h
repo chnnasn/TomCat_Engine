@@ -315,6 +315,12 @@ TC_ABI_FIELD(NativeInputEventsApiV1, CopyEvents, 16, int32_t(*)(NativeInputEvent
 TC_ABI_STRUCT(NativeMatrix4, 64)
 TC_ABI_FIELD(NativeMatrix4, Values, 0, float[16])
 
+TC_ABI_STRUCT(NativeMeshRayHit, 56)
+TC_ABI_FIELD(NativeMeshRayHit, Entity, 0, EntityHandleV1)
+TC_ABI_FIELD(NativeMeshRayHit, Point, 24, NativeVector3)
+TC_ABI_FIELD(NativeMeshRayHit, Normal, 36, NativeVector3)
+TC_ABI_FIELD(NativeMeshRayHit, Distance, 48, float)
+
 TC_ABI_STRUCT(NativeMouseInjectionApiV1, 40)
 TC_ABI_FIELD(NativeMouseInjectionApiV1, Version, 0, uint32_t)
 TC_ABI_FIELD(NativeMouseInjectionApiV1, Size, 4, uint32_t)
@@ -409,6 +415,12 @@ TC_ABI_FIELD(NativeSceneApiV1, SetAllowActivation, 48, int32_t(*)(int32_t))
 TC_ABI_FIELD(NativeSceneApiV1, CancelLoad, 56, int32_t(*)())
 TC_ABI_FIELD(NativeSceneApiV1, GetLoadedScenes, 64, int32_t(*)(uint64_t*, uint32_t, uint32_t*))
 TC_ABI_FIELD(NativeSceneApiV1, GetLastError, 72, int32_t(*)(uint8_t*, uint32_t, uint32_t*))
+
+TC_ABI_STRUCT(NativeSceneQueriesApiV1, 24)
+TC_ABI_FIELD(NativeSceneQueriesApiV1, Version, 0, uint32_t)
+TC_ABI_FIELD(NativeSceneQueriesApiV1, Size, 4, uint32_t)
+TC_ABI_FIELD(NativeSceneQueriesApiV1, ScreenRay, 8, int32_t(*)(EntityHandleV1, NativeVector2, NativeVector3*, NativeVector3*))
+TC_ABI_FIELD(NativeSceneQueriesApiV1, Raycast, 16, int32_t(*)(EntityHandleV1, NativeVector3, NativeVector3, float, NativeMeshRayHit*))
 
 TC_ABI_STRUCT(NativeScriptAttachmentV1, 48)
 TC_ABI_FIELD(NativeScriptAttachmentV1, Entity, 0, EntityHandleV1)

@@ -2,6 +2,9 @@ namespace TomCat;
 
 public sealed partial class Camera
 {
+    /// <summary>Builds a world ray from the near plane through a top-left-origin window pixel.</summary>
+    public Ray3D ScreenPointToRay(Vector2 screenPoint) => NativeBridge.ScreenRay(Entity, screenPoint);
+
     /// <summary>
     /// The same value as <see cref="OrthographicSize"/>: the distance from the
     /// camera to the top (or bottom) edge of the view in world units. Retained

@@ -3676,6 +3676,40 @@ namespace TomCat::Scripting {
 					std::memcpy(output, &api, sizeof(api));
 					return Code(ScriptStatus::Success);
 				}
+                if (capability == "TomCat.SceneQueriesApiV1")
+                {
+                    NativeSceneQueriesApiV1 api;
+                    api.ScreenRay = +[](EntityHandleV1 camera, NativeVector2 point, NativeVector3* origin, NativeVector3* direction) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!origin || !direction) return Code(ScriptStatus::InvalidArgument);
+                            auto scene=ResolveScene(camera);
+                            auto entity=Resolve(camera);
+                            if (!scene || !entity) return Code(ScriptStatus::NotFound);
+                            glm::vec3 a,b;
+                            if (!scene->ScreenPointToRay(entity,ToGlm(point),a,b)) return Code(ScriptStatus::InvalidState);
+                            *origin=ToNative(a); *direction=ToNative(b);
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.Raycast = +[](EntityHandleV1 context, NativeVector3 origin, NativeVector3 direction, float maxDistance, NativeMeshRayHit* result) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!result) return Code(ScriptStatus::InvalidArgument);
+                            auto scene=ResolveScene(context);
+                            if (!scene || !Resolve(context)) return Code(ScriptStatus::NotFound);
+                            *result={};
+                            if (auto hit=scene->RaycastMesh(ToGlm(origin),ToGlm(direction),maxDistance))
+                                *result={ToHandle(context,scene->FindEntityByUUID(hit->EntityID)),ToNative(hit->Point),ToNative(hit->Normal),hit->Distance};
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    *required=sizeof(api);
+                    if (minimumVersion>api.Version) return Code(ScriptStatus::VersionMismatch);
+                    if (!output || capacity<sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+                    std::memcpy(output,&api,sizeof(api));
+                    return Code(ScriptStatus::Success);
+                }
 				if (capability == SceneCapabilityName)
 				{
 					const NativeSceneApiV1 api = BuildSceneApiV1();

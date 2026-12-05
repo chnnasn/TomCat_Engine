@@ -209,6 +209,22 @@ public unsafe struct NativeTextureAssetsApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public struct NativeMeshRayHit
+{
+    public NativeEntityHandleV1 Entity;
+    public NativeVector3 Point, Normal;
+    public float Distance;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeSceneQueriesApiV1
+{
+    public uint Version, Size;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector2, NativeVector3*, NativeVector3*, int> ScreenRay;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, float, NativeMeshRayHit*, int> Raycast;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeSceneApiV1
 {
     public uint Version;

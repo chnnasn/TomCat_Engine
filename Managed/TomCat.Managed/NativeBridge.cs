@@ -81,6 +81,9 @@ internal static unsafe partial class NativeBridge
 		NativeApiV1 candidate = *api;
 		if (!HasRequiredCallbacks(candidate))
 			return NativeUnavailable;
+        bool hasQueries = TryQueryCapability(api,"TomCat.SceneQueriesApiV1", out NativeSceneQueriesApiV1 queries)
+            && queries.Version == 1 && queries.Size >= sizeof(NativeSceneQueriesApiV1)
+            && queries.ScreenRay != null && queries.Raycast != null;
 		NativeSceneApiV1 sceneCandidate = default;
 		bool hasSceneCandidate = TryReadSceneCapability(api, out sceneCandidate);
 		bool hasTextureAssetsCandidate = TryReadTextureAssetsCapability(api, out var textureAssetsCandidate);
@@ -141,6 +144,10 @@ internal static unsafe partial class NativeBridge
 				s_textureAssetsApi = textureAssetsCandidate;
 				Volatile.Write(ref s_textureAssetsBound, true);
 			}
+            if (hasQueries && !s_queriesBound) {
+                s_queries=queries;
+                Volatile.Write(ref s_queriesBound,true);
+            }
 			if (hasSceneCandidate && !s_sceneBound)
 			{
 				s_sceneApi = sceneCandidate;
