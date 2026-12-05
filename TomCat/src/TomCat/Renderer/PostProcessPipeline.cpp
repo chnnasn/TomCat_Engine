@@ -162,6 +162,7 @@ void main(){
     void PostProcessPipeline::Apply3D(RenderState& target, const glm::mat4& vp,const glm::mat4& inverseVP,
         float exposure,float saturation,float bloomStrength,float aoStrength)
     {
+        TC_PROFILE_SCOPE("HDR 3D post-processing");
         const auto size=m_RendererAPI.GetViewportSize();
         if(!size.x || !size.y) return;
         // Descriptors are rebound for each pass; the only draw to the scene target
@@ -212,13 +213,15 @@ void main(){
   vec4 c=vp*vec4(q,1);if(c.w<=0.)continue;
   vec3 uvz=c.xyz/c.w*.5+.5;if(any(lessThan(uvz,vec3(0)))||any(greaterThan(uvz,vec3(1))))continue;
   float surface=texture(depthTex,uvz.xy).r;
+  if(surface>=uvz.z) continue;
   vec3 nearest=position(uvz.xy,surface);
-  if(surface<uvz.z && dot(nearest-p,n)>.012) occ+=1.-smoothstep(.1,.65,length(nearest-p));
+  if(dot(nearest-p,n)>.012) occ+=1.-smoothstep(.1,.65,length(nearest-p));
  }
  color=vec4(1.-settings.w*occ/16.,d,0,1);
 })GLSL",
 R"GLSL(layout(binding=0) uniform sampler2D sourceTex;
 void main(){vec2 px=1./vec2(textureSize(sourceTex,0));float center=rgb(sourceTex,v_UV).g,sum=0.,w=0.;
+ if(center>=1.){color=vec4(1.,center,0,1);return;}
  for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){
  vec2 v=rgb(sourceTex,v_UV+vec2(x,y)*px).rg;
  float k=exp(-.28*float(x*x+y*y)-abs(center-v.y)*1000.);sum+=k*v.x;w+=k;
@@ -241,15 +244,16 @@ void main(){vec4 scene=texture(sourceTex,v_UV);vec3 c=max(vec3(0),(scene.rgb*rgb
  c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);
  c=mix(vec3(luma(c)),c,settings.y);color=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),scene.a);})GLSL",
 R"GLSL(layout(binding=0) uniform sampler2D sourceTex;
-void main(){vec2 px=1./vec2(textureSize(sourceTex,0));vec3 c=rgb(sourceTex,v_UV);
+void main(){vec2 px=1./vec2(textureSize(sourceTex,0));vec4 center=texture(sourceTex,v_UV);vec3 c=center.rgb;
  float nw=luma(rgb(sourceTex,v_UV-px)),ne=luma(rgb(sourceTex,v_UV+px*vec2(1,-1)));
  float sw=luma(rgb(sourceTex,v_UV+px*vec2(-1,1))),se=luma(rgb(sourceTex,v_UV+px));
  float lo=min(luma(c),min(min(nw,ne),min(sw,se))),hi=max(luma(c),max(max(nw,ne),max(sw,se)));
+ if(hi-lo<max(.0312,hi*.125)){color=center;return;}
  vec2 dir=vec2(sw+se-nw-ne,nw+sw-ne-se);
  dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+max(.0078125,(nw+ne+sw+se)/32.)),-8.,8.)*px;
  vec3 a=.5*(rgb(sourceTex,v_UV-dir/6.)+rgb(sourceTex,v_UV+dir/6.));
  vec3 b=.5*a+.25*(rgb(sourceTex,v_UV-.5*dir)+rgb(sourceTex,v_UV+.5*dir));
- color=vec4(hi-lo<max(.0312,hi*.125)?c:(luma(b)<lo||luma(b)>hi?a:b),texture(sourceTex,v_UV).a);})GLSL"};
+ color=vec4(luma(b)<lo||luma(b)>hi?a:b,center.a);})GLSL"};
         static const char* names[]={"SSAO","BilateralAO","BloomDown","BloomUp","ToneMap","FXAA"};
         auto draw=[&](size_t i,const Ref<Framebuffer>& destination) {
             if(destination) destination->Bind(); else target.RestoreTarget();

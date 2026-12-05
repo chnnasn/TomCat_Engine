@@ -48,6 +48,7 @@ namespace TomCat {
 #endif
 		void UpdatePresentation(Window& window);
         Ref<Framebuffer> m_PresentationTarget;
+        bool m_Presentation3D = false;
         uint32_t m_PresentX = 0, m_PresentY = 0, m_PresentWidth = 0, m_PresentHeight = 0;
         uint32_t m_RenderWidth = 0, m_RenderHeight = 0;
         bool m_NativeResolution = false;

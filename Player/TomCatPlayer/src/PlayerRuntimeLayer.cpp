@@ -452,15 +452,27 @@ namespace TomCat {
             m_RenderHeight = rh;
             m_SceneManager->SetViewportSize(rw, rh);
         }
-        if (rw != w || rh != h)
+        const auto scene = m_SceneManager->GetActiveScene();
+        const bool scene3D = scene && (
+            !scene->GetRegistry().view<MeshComponent>().empty() ||
+            !scene->GetRegistry().view<SkinnedMeshComponent>().empty() ||
+            !scene->GetRegistry().view<Environment3D>().empty() ||
+            !scene->GetRegistry().view<ParticleSystem3D>().empty());
+        if (scene3D || rw != w || rh != h || !m_ScreenshotPath.empty())
         {
-            if (!m_PresentationTarget)
+            if (!m_PresentationTarget || scene3D != m_Presentation3D)
             {
                 FramebufferSpecification spec;
-                spec.Width = rw; spec.Height = rh;
-                spec.Attachments = {FramebufferTextureFormat::RGBA8, FramebufferTextureFormat::Depth};
+                spec.Width = rw;
+                spec.Height = rh;
+                spec.Attachments = {scene3D ? Framebuffer::SceneColorFormat() : FramebufferTextureFormat::RGBA8,
+                    FramebufferTextureFormat::RED_INTEGER, FramebufferTextureFormat::Depth};
                 m_PresentationTarget = Framebuffer::Create(spec);
+                m_Presentation3D = scene3D;
             }
+            else if (m_PresentationTarget->GetSpecification().Width != rw ||
+                m_PresentationTarget->GetSpecification().Height != rh)
+                m_PresentationTarget->Resize(rw, rh);
         }
         else if (m_PresentationTarget)
         {
@@ -488,48 +500,16 @@ namespace TomCat {
 
 	bool PlayerRuntimeLayer::WriteScreenshot(std::string& error)
 	{
-		const Ref<Scene> scene = m_SceneManager ? m_SceneManager->GetActiveScene() : nullptr;
-		if (!scene || !Application::Get().HasWindow())
+		if (!m_PresentationTarget)
 		{
-			error = "no active scene or graphics context";
+			error = "no rendered frame is available";
 			return false;
 		}
-		const uint32_t width = m_RenderWidth;
-		const uint32_t height = m_RenderHeight;
-		if (width == 0 || height == 0)
-		{
-			error = "the window framebuffer is empty (minimized?)";
-			return false;
-		}
-		// Re-render the frame that was just simulated into an offscreen target:
-		// back-buffer readback is not portable across OpenGL and Vulkan, and an
-		// offscreen target is immune to window occlusion and DPI capture issues.
-		FramebufferSpecification specification;
-		specification.Attachments = { Framebuffer::SceneColorFormat(),
-			FramebufferTextureFormat::Depth };
-		specification.Width = width;
-		specification.Height = height;
-		const Ref<Framebuffer> target = Framebuffer::Create(specification);
-		if (!target)
-		{
-			error = "could not create a capture framebuffer";
-			return false;
-		}
+		const auto& specification = m_PresentationTarget->GetSpecification();
+		const auto width = specification.Width;
+		const auto height = specification.Height;
 		std::vector<uint8_t> pixels;
-		target->Bind();
-		bool read = false;
-		try
-		{
-			scene->OnRenderRuntime();
-			read = target->ReadColorAttachment(0, pixels);
-		}
-		catch (...)
-		{
-			target->Unbind();
-			throw;
-		}
-		target->Unbind();
-		if (!read)
+		if (!m_PresentationTarget->ReadColorAttachment(0, pixels))
 		{
 			error = "framebuffer readback failed";
 			return false;

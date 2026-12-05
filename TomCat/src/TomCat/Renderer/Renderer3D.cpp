@@ -272,7 +272,10 @@ void main() {
  if(u_Entity.y<0){color=vec4(displayColor(base.rgb),base.a);entity=-1;return;}
  vec3 n=normalize(v_Normal), v=normalize(u_CameraPosition.xyz-v_Position);
  if(u_MaterialParams.z==1.0 && base.a<u_MaterialParams.y) discard;
- if(u_MaterialParams.w>0.5 && base.a<=0.1) discard;
+ if(u_MaterialParams.w>0.5) {
+  if(base.a<=0.1) discard;
+  entity=u_Entity.x; color=vec4(0); return;
+ }
  if(u_Maps.x>=0){
   vec3 t=v_Tangent.xyz-n*dot(n,v_Tangent.xyz);
   if(dot(t,t)>1e-10){
@@ -298,7 +301,9 @@ void main() {
    if(light.positionType.w>1.5)
     atten*=smoothstep(light.cone.y,light.cone.x,dot(-l,light.directionRange.xyz));
   }
-  float nl=max(dot(n,l),0.0); vec3 h=normalize(v+l);
+  float nl=max(dot(n,l),0.0);
+  if(nl==0.0 || atten==0.0) continue;
+  vec3 h=normalize(v+l);
   float nh=max(dot(n,h),0.0), hv=max(dot(h,v),0.0);
   float denom=nh*nh*(a2-1.0)+1.0;
   float d=a2/max(PI*denom*denom,0.000001);
@@ -1087,17 +1092,6 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         state->RestoreTarget();
         {
             DrawGroup mainPass;
-            if (env.ShowSky)
-            {
-                RenderCommand::SetDepthLessEqual(true);
-                RenderCommand::SetDepthWrite(false);
-                s.Sky->Bind();
-                BindEnvironment(s.Sky);
-                RenderCommand::DrawIndexed(s.SkyArray, 3);
-                s.Stats.DrawCalls++;
-                RenderCommand::SetDepthLessEqual(false);
-                RenderCommand::SetDepthWrite(true);
-            }
             s.Lit->Bind();
             BindEnvironment(s.Lit);
             if (s.IBL.Source) {
@@ -1119,6 +1113,17 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 s.Lit->SetInt("u_SpotMap",s.AlbedoSlots+5);
             }
             DrawPass(s.Camera.VP, false);
+            if (env.ShowSky)
+            {
+                RenderCommand::SetDepthLessEqual(true);
+                RenderCommand::SetDepthWrite(false);
+                s.Sky->Bind();
+                BindEnvironment(s.Sky);
+                RenderCommand::DrawIndexed(s.SkyArray, 3);
+                s.Stats.DrawCalls++;
+                RenderCommand::SetDepthLessEqual(false);
+                RenderCommand::SetDepthWrite(true);
+            }
             if(s.HasTransparent) {
                 RenderCommand::SetDepthWrite(false);RenderCommand::SetBlending(true);
                 state->SelectOutputs(true,false);
