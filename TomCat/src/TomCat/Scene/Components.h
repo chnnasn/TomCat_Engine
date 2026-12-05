@@ -41,7 +41,12 @@ namespace TomCat {
 		bool CastShadows = true;
 		bool ReceiveShadows = true;
         std::vector<AssetHandle> MaterialSlots, ResolvedMaterialSlots;
-        std::vector<Ref<PBRMaterial3D>> ResolvedMaterials;
+        std::vector<Ref<PBRMaterial3D>> ResolvedMaterials, InstanceMaterials;
+        Ref<PBRMaterial3D> SlotMaterial(size_t index) const {
+            if(index<InstanceMaterials.size() && InstanceMaterials[index]) return InstanceMaterials[index];
+            return index<ResolvedMaterials.size()?ResolvedMaterials[index]:nullptr;
+        }
+        uint64_t MaterialOverrideRevision=~uint64_t(0);
         uint64_t MaterialRevision=~uint64_t(0), MaterialTextureRevision=~uint64_t(0);
 		Ref<Mesh> MeshAsset;
 		Ref<Texture2D> AlbedoTexture;
@@ -58,6 +63,8 @@ namespace TomCat {
         float BoundsPadding=1;
         Ref<std::vector<glm::mat4>> Palette;
         std::vector<glm::mat4> Bones;
+        AssetHandle CheckedSkeleton{0}, SkeletonOwner{0};
+        uint64_t SkeletonRevision=~uint64_t(0);
     };
     struct Animator3DComponent {
         bool Enabled=true,Playing=true,Loop=true,AlwaysUpdate=false;
@@ -66,6 +73,9 @@ namespace TomCat {
         std::string ClipName;
         struct State {
             const Model* ModelIdentity=nullptr;
+            AssetHandle CheckedClip{0},ClipOwner{0};
+            std::string ResolvedClipName;
+            uint64_t ClipRevision=~uint64_t(0);
             int Current=-1,Previous=-1;
             float Time=0,PreviousTime=0,BlendTime=0;
             uint64_t Restart=0,AppliedRestart=0;

@@ -34,6 +34,11 @@ internal static unsafe partial class NativeBridge
         EnsureMainThread();Require(s_queries.SetMaterialSlot != null,"SetMaterialSlot");
         Check(s_queries.SetMaterialSlot(ToNative(entity),slot,material.Handle),"SetMaterialSlot");
     }
+    internal static void SetInstanceValue(Entity entity,uint slot,int field,Vector4 value,ulong texture=0)
+    {
+        EnsureMainThread();Require(s_queries.SetInstanceValue!=null,"MaterialInstance");
+        Check(s_queries.SetInstanceValue(ToNative(entity),slot,field,new NativeVector4{X=value.X,Y=value.Y,Z=value.Z,W=value.W},texture),"MaterialInstance");
+    }
     internal static Ray3D ScreenRay(Entity camera, Vector2 screen)
     {
         EnsureMainThread();

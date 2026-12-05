@@ -35,8 +35,12 @@ namespace TomCat {
             m_RenderCache.ResolveGeometry(mesh);
             if(!mesh.Model || mesh.Model->GetSkeleton().Bones.empty())continue;
             if(uint64_t(mesh.Skeleton)){
-                AssetHandle owner(0);std::string name;
-                if(!assets.ResolveRigChild(mesh.Skeleton,AssetType::Skeleton,owner,name) || owner!=mesh.MeshHandle)continue;
+                if(mesh.CheckedSkeleton!=mesh.Skeleton || mesh.SkeletonRevision!=assets.GetImportRevision()) {
+                    std::string name;
+                    assets.ResolveRigChild(mesh.Skeleton,AssetType::Skeleton,mesh.SkeletonOwner,name);
+                    mesh.CheckedSkeleton=mesh.Skeleton;mesh.SkeletonRevision=assets.GetImportRevision();
+                }
+                if(mesh.SkeletonOwner!=mesh.MeshHandle) continue;
             }
             const auto& rig=mesh.Model->GetSkeleton();
             auto* a=m_Registry.try_get<Animator3DComponent>(raw);
@@ -51,9 +55,12 @@ namespace TomCat {
             std::vector<BonePose> pose;
             if(a && a->Enabled){
                 auto& state=a->Runtime;
-                std::string name=a->ClipName;
-                AssetHandle owner(0);
-                bool valid=!uint64_t(a->Clip) || (assets.ResolveRigChild(a->Clip,AssetType::SkeletalClip,owner,name) && owner==mesh.MeshHandle);
+                if(uint64_t(a->Clip) && (state.CheckedClip!=a->Clip || state.ClipRevision!=assets.GetImportRevision())) {
+                    assets.ResolveRigChild(a->Clip,AssetType::SkeletalClip,state.ClipOwner,state.ResolvedClipName);
+                    state.CheckedClip=a->Clip;state.ClipRevision=assets.GetImportRevision();
+                }
+                const auto& name=uint64_t(a->Clip)?state.ResolvedClipName:a->ClipName;
+                const bool valid=!uint64_t(a->Clip) || state.ClipOwner==mesh.MeshHandle;
                 const int current=valid?(name.empty() && !rig.Clips.empty()?0:rig.FindClip(name)):-1;
                 if(state.ModelIdentity!=mesh.Model.get()){
                     state.ModelIdentity=mesh.Model.get();state.Current=current;state.Previous=-1;
@@ -81,7 +88,7 @@ namespace TomCat {
                 Renderer3D::Surface surface;
                 surface.CastShadows=mesh.CastShadows;surface.ReceiveShadows=mesh.ReceiveShadows;
                 surface.BoundsPadding=mesh.BoundsPadding;surface.Skin=mesh.Palette;
-                const auto override=i<mesh.ResolvedMaterials.size()?mesh.ResolvedMaterials[i]:nullptr;
+                const auto override=mesh.SlotMaterial(i);
                 surface.Material=override?override:part.Material;
                 Renderer3D::SetSurface(surface);
                 Renderer3D::DrawMesh(part.Mesh,world,override?nullptr:part.DiffuseTexture,

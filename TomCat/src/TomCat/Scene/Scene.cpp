@@ -5391,6 +5391,23 @@ void Scene::SynchronizeRuntimeTransforms()
 			}
 		}
 
+        auto record=[&](entt::entity raw,AssetHandle asset,const std::string& property) {
+            if(asset!=handle) return;
+            AssetReference ref;ref.ReferencedAsset=handle;
+            ref.PropertyPath="Entity "+std::to_string(uint64_t(m_Registry.get<ID>(raw).id))+"."+property;
+            references.push_back(std::move(ref));
+        };
+        for(auto raw:m_Registry.view<ID,SkinnedMeshComponent>()) {
+            const auto& mesh=m_Registry.get<SkinnedMeshComponent>(raw);
+            record(raw,mesh.MeshHandle,"SkinnedMesh.Mesh");record(raw,mesh.Skeleton,"SkinnedMesh.Skeleton");
+            for(size_t slot=0;slot<mesh.MaterialSlots.size();++slot)
+                record(raw,mesh.MaterialSlots[slot],"SkinnedMesh.MaterialSlots["+std::to_string(slot)+"]");
+        }
+        for(auto raw:m_Registry.view<ID,Animator3DComponent>()) record(raw,m_Registry.get<Animator3DComponent>(raw).Clip,"Animator3D.Clip");
+        for(auto raw:m_Registry.view<ID,ParticleSystem3D>()) {
+            const auto& emitter=m_Registry.get<ParticleSystem3D>(raw);
+            record(raw,emitter.Texture,"ParticleSystem3D.Texture");record(raw,emitter.MeshAsset,"ParticleSystem3D.Mesh");
+        }
 		for (auto raw : m_Registry.view<ID, Environment3D>()) {
             if (m_Registry.get<Environment3D>(raw).Panorama != handle) continue;
             AssetReference reference; reference.ReferencedAsset = handle;

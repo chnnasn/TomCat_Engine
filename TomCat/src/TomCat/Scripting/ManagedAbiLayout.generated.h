@@ -416,7 +416,7 @@ TC_ABI_FIELD(NativeSceneApiV1, CancelLoad, 56, int32_t(*)())
 TC_ABI_FIELD(NativeSceneApiV1, GetLoadedScenes, 64, int32_t(*)(uint64_t*, uint32_t, uint32_t*))
 TC_ABI_FIELD(NativeSceneApiV1, GetLastError, 72, int32_t(*)(uint8_t*, uint32_t, uint32_t*))
 
-TC_ABI_STRUCT(NativeSceneQueriesApiV1, 48)
+TC_ABI_STRUCT(NativeSceneQueriesApiV1, 56)
 TC_ABI_FIELD(NativeSceneQueriesApiV1, Version, 0, uint32_t)
 TC_ABI_FIELD(NativeSceneQueriesApiV1, Size, 4, uint32_t)
 TC_ABI_FIELD(NativeSceneQueriesApiV1, ScreenRay, 8, int32_t(*)(EntityHandleV1, NativeVector2, NativeVector3*, NativeVector3*))
@@ -424,6 +424,7 @@ TC_ABI_FIELD(NativeSceneQueriesApiV1, Raycast, 16, int32_t(*)(EntityHandleV1, Na
 TC_ABI_FIELD(NativeSceneQueriesApiV1, PlayClip, 24, int32_t(*)(EntityHandleV1, uint64_t, NativeUtf8View, float))
 TC_ABI_FIELD(NativeSceneQueriesApiV1, ClipClock, 32, int32_t(*)(EntityHandleV1, int32_t*, uint64_t*, NativeVector3*))
 TC_ABI_FIELD(NativeSceneQueriesApiV1, SetMaterialSlot, 40, int32_t(*)(EntityHandleV1, uint32_t, uint64_t))
+TC_ABI_FIELD(NativeSceneQueriesApiV1, SetInstanceValue, 48, int32_t(*)(EntityHandleV1, uint32_t, int32_t, NativeVector4, uint64_t))
 
 TC_ABI_STRUCT(NativeScriptAttachmentV1, 48)
 TC_ABI_FIELD(NativeScriptAttachmentV1, Entity, 0, EntityHandleV1)

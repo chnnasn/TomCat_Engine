@@ -505,7 +505,7 @@ namespace TomCat {
 		// back-buffer readback is not portable across OpenGL and Vulkan, and an
 		// offscreen target is immune to window occlusion and DPI capture issues.
 		FramebufferSpecification specification;
-		specification.Attachments = { Framebuffer::SceneColorFormat,
+		specification.Attachments = { Framebuffer::SceneColorFormat(),
 			FramebufferTextureFormat::Depth };
 		specification.Width = width;
 		specification.Height = height;

@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include "TomCat/Asset/MeshArtifact.h"
+#include "TomCat/Asset/AssetManager.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
 
@@ -103,21 +104,43 @@ namespace TomCat {
 	}
 
 #endif
-	Ref<Model> Model::FromArtifact(const MeshArtifact& artifact)
-	{
-		std::vector<Vertex> vertices(artifact.GetVertexCount());
-		for (uint32_t i = 0; i < vertices.size(); ++i) {
-			MeshArtifactVertex v;
-			if (!artifact.DecodeVertex(i, v)) return nullptr;
-			vertices[i] = {{v.Position[0],v.Position[1],v.Position[2]},
-				{v.Normal[0],v.Normal[1],v.Normal[2]}, {v.TexCoord[0], v.TexCoord[1]},
-                {v.Tangent[0], v.Tangent[1], v.Tangent[2], v.Tangent[3]}};
-		}
+    static bool DecodeVertices(const MeshArtifact& artifact,std::vector<Vertex>& vertices)
+    {
+        vertices.resize(artifact.GetVertexCount());
+        for(uint32_t i=0;i<vertices.size();++i) {
+            MeshArtifactVertex v;
+            if(!artifact.DecodeVertex(i,v)) return false;
+            vertices[i]={{v.Position[0],v.Position[1],v.Position[2]},{v.Normal[0],v.Normal[1],v.Normal[2]},
+                {v.TexCoord[0],v.TexCoord[1]},{v.Tangent[0],v.Tangent[1],v.Tangent[2],v.Tangent[3]}};
+        }
+        return true;
+    }
+
+    Ref<Mesh> Model::GetParticleGeometry(AssetHandle source)
+    {
+        if(m_Submeshes.empty()) return {};
+        if(m_Submeshes.size()==1) return m_Submeshes.front().Mesh;
+        if(!m_ParticleGeometry) {
+            auto loaded=AssetManager::Get().LoadMesh(source);
+            std::vector<Vertex> vertices;
+            if(!loaded.Succeeded() || !DecodeVertices(loaded.Asset,vertices)) return {};
+            std::vector<uint32_t> indices(loaded.Asset.GetIndexCount());
+            for(uint32_t i=0;i<indices.size();++i)
+                if(!loaded.Asset.DecodeIndex(i,indices[i])) return {};
+            m_ParticleGeometry=Mesh::Create(vertices,indices);
+        }
+        return m_ParticleGeometry;
+    }
+
+    Ref<Model> Model::FromArtifact(const MeshArtifact& artifact)
+    {
+        std::vector<Vertex> vertices;
+        if(!DecodeVertices(artifact,vertices)) return {};
 		auto model = CreateRef<Model>();
         Ref<VertexBuffer> weights;
         if(!artifact.GetSkeleton().Bones.empty()) {
             const auto& rig=artifact.GetSkeleton();
-            model->m_Rig.Bones=rig.Bones; model->m_Rig.Clips=rig.Clips;
+            model->m_Rig=rig;
             struct GPUWeight {glm::ivec4 Bones;glm::vec4 Weights;};
             std::vector<GPUWeight> buffer;buffer.reserve(rig.Skin.size());
             for(const auto& s:rig.Skin) buffer.push_back({{s.Bones[0],s.Bones[1],s.Bones[2],s.Bones[3]},s.Weights});

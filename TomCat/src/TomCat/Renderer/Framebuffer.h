@@ -54,11 +54,7 @@ namespace TomCat {
 	class  Framebuffer
 	{
 	public:
-#if defined(TC_PLATFORM_WEB)
-        static constexpr auto SceneColorFormat=FramebufferTextureFormat::RGBA8;
-#else
-        static constexpr auto SceneColorFormat=FramebufferTextureFormat::RGBA16F;
-#endif
+        static FramebufferTextureFormat SceneColorFormat();
 		static constexpr uint32_t MaxFramebufferSize = 8192;
 
 		virtual ~Framebuffer() = default;

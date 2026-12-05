@@ -2,10 +2,12 @@ namespace TomCat;
 
 public sealed partial class SkinnedMesh
 {
+    public MaterialInstance3D MaterialInstance(uint slot=0) => new(Entity,slot);
     public void SetMaterialSlot(uint slot, AssetRef<MaterialAsset> material) => NativeBridge.SetMaterialSlot(Entity,slot,material);
 }
 public sealed partial class MeshRenderer
 {
+    public MaterialInstance3D MaterialInstance(uint slot=0) => new(Entity,slot);
     public void SetMaterialSlot(uint slot, AssetRef<MaterialAsset> material) => NativeBridge.SetMaterialSlot(Entity,slot,material);
 }
 public sealed partial class Animator3D

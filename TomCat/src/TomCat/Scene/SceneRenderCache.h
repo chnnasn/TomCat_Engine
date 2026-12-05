@@ -39,7 +39,8 @@ namespace TomCat {
             int Primitive = -1, Leaf = -1;
             const Mesh* Geometry = nullptr;
             const Model* Imported = nullptr;
-            bool Active = false, Dynamic = false;
+            bool Active = false, Dynamic = false, Skinned = false;
+            float Padding=0;
         };
         struct Node {
             RenderBounds Bounds;

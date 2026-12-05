@@ -14,7 +14,8 @@ namespace TomCat {
             m_Revision = revision;
         }
         const auto textureRevision = assets.GetTextureCacheRevision();
-        if (mesh.MaterialSlots!=mesh.ResolvedMaterialSlots || mesh.MaterialRevision!=revision || mesh.MaterialTextureRevision!=textureRevision) {
+        if (mesh.MaterialOverrideRevision!=assets.GetMaterialOverrideRevision() || mesh.MaterialSlots!=mesh.ResolvedMaterialSlots || mesh.MaterialRevision!=revision || mesh.MaterialTextureRevision!=textureRevision) {
+            mesh.MaterialOverrideRevision=assets.GetMaterialOverrideRevision();
             mesh.ResolvedMaterials.clear();
             for(auto slot:mesh.MaterialSlots) mesh.ResolvedMaterials.push_back(m_Materials.Resolve(slot));
             mesh.ResolvedMaterialSlots=mesh.MaterialSlots;

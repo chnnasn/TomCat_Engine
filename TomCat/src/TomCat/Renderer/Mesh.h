@@ -2,6 +2,7 @@
 
 #include <glm/glm.hpp>
 #include <array>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@
 
 namespace TomCat {
 
+    struct SkinWeights;
 	struct Vertex
 	{
 		glm::vec3 Position{ 0.0f };
@@ -61,7 +63,8 @@ namespace TomCat {
 		uint32_t GetIndexCount(unsigned lod = 0) const { return lod ? m_LodBuffers.at(lod - 1)->GetCount() : m_IndexCount; }
         // direction is the world unit ray transformed into local space. Keeping its
         // length preserves hit distances under nonuniform scale.
-        bool IntersectRay(glm::dvec3 origin, glm::dvec3 direction, double& distance, glm::dvec3& normal) const;
+        bool IntersectRay(glm::dvec3 origin, glm::dvec3 direction, double& distance, glm::dvec3& normal,
+            std::span<const SkinWeights> skin={}, std::span<const glm::mat4> palette={}) const;
         bool GetBounds(glm::vec3& minimum, glm::vec3& maximum) const
         {
             if (m_IndexCount == 0) return false;

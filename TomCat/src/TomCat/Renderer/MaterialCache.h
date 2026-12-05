@@ -18,7 +18,7 @@ namespace TomCat {
     public:
         Ref<PBRMaterial3D> Resolve(AssetHandle handle);
     private:
-        uint64_t m_Revision=~uint64_t(0), m_TextureRevision=~uint64_t(0);
+        uint64_t m_Revision=~uint64_t(0), m_TextureRevision=~uint64_t(0), m_OverrideRevision=~uint64_t(0);
         std::unordered_map<uint64_t,std::weak_ptr<PBRMaterial3D>> m_Materials;
     };
 }

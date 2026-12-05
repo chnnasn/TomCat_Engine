@@ -85,7 +85,7 @@ namespace TomCat {
 			component.AlbedoTexture.reset();
 			component.ResolvedHandle = AssetHandle(0);
 			component.ResolvedPrimitive = -1;
-            component.ResolvedMaterials.clear(); component.ResolvedMaterialSlots.clear();
+            component.InstanceMaterials.clear(); component.ResolvedMaterials.clear(); component.ResolvedMaterialSlots.clear();
             component.MaterialRevision=component.MaterialTextureRevision=~uint64_t(0);
 			component.ResolvedAlbedoHandle = AssetHandle(0);
 			component.AlbedoImportRevision = ~uint64_t(0);
@@ -112,7 +112,7 @@ namespace TomCat {
 
         void ResetRuntime(SkinnedMeshComponent& component) {
             ResetRuntime(static_cast<MeshComponent&>(component));
-            component.Palette.reset();component.Bones.clear();
+            component.Palette.reset();component.Bones.clear();component.SkeletonRevision=~uint64_t(0);
         }
 
 		template<typename Component>

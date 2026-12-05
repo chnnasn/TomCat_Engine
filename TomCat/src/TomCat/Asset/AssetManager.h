@@ -196,6 +196,7 @@ namespace TomCat {
 		bool SetMaterialTextureOverride(AssetHandle handle, std::string_view name,
 			AssetHandle texture, std::string& error);
 		void ClearMaterialOverrides();
+        uint64_t GetMaterialOverrideRevision() const { return m_MaterialOverrideRevision; }
         DecodedMaterialLoadResult LoadMaterial(AssetHandle handle,
 			AssetLoadOptions options = {});
 		std::future<DecodedMaterialLoadResult> LoadMaterialAsync(AssetHandle handle,
@@ -415,6 +416,7 @@ namespace TomCat {
 		// cooked package serializes its entry and ordered enabled-scene handles.
 		std::weak_ptr<Project> m_AuthoringProject;
 		bool m_UsesProjectConfiguration = false;
+		uint64_t m_MaterialOverrideRevision=0;
 		std::optional<ManagedPackagePayload> m_ManagedCookPayloadOverride;
 	};
 

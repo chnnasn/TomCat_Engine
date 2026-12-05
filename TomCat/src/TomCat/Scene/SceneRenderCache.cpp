@@ -93,37 +93,38 @@ namespace TomCat {
         bool rebuild = false;
         // Native callers may write component fields directly. Compare authored data before
         // querying either view so an offscreen object can move into view on this same frame.
-        for (auto raw : view) {
+        auto refresh=[&](entt::entity raw,MeshComponent& mesh,bool skinned,float padding) {
             if (index == m_Proxies.size()) m_Proxies.emplace_back();
             auto& p = m_Proxies[index++];
-            const bool fresh = p.Entity != raw;
+            const bool fresh = p.Entity != raw || p.Skinned!=skinned;
             if (fresh) {
                 p = {};
                 p.Entity = raw;
+                p.Skinned=skinned;
                 rebuild = true;
             }
-            auto& mesh = view.get<MeshComponent>(raw);
             const Entity entity(raw, &scene);
             const bool active = mesh.Enabled && (editor ? scene.IsVisibleInEditorScene(entity) : scene.IsActiveInHierarchy(entity));
             if (p.Active != active) rebuild = true;
             p.Active = active;
-            if (!active) continue;
+            if (!active) return;
             m_Geometry.Resolve(mesh);
-            const bool geometryChanged = fresh || p.Handle != mesh.MeshHandle || p.Primitive != mesh.PrimitiveType
+            const bool geometryChanged = fresh || padding!=p.Padding || p.Handle != mesh.MeshHandle || p.Primitive != mesh.PrimitiveType
                 || p.Revision != mesh.ImportRevision || p.Geometry != mesh.MeshAsset.get() || p.Imported != mesh.Model.get();
             if (geometryChanged) {
                 p.Handle = mesh.MeshHandle;
                 p.Primitive = mesh.PrimitiveType;
+                p.Padding=padding;
                 p.Revision = mesh.ImportRevision;
                 p.Geometry = mesh.MeshAsset.get();
                 p.Imported = mesh.Model.get();
                 glm::vec3 lo, hi;
                 p.Local = {};
                 if (p.Imported ? p.Imported->GetBounds(lo, hi) : (p.Geometry && p.Geometry->GetBounds(lo, hi)))
-                    p.Local = {(lo+hi)*.5f, (hi-lo)*.5f, true};
+                    p.Local = {(lo+hi)*.5f, (hi-lo)*.5f+glm::vec3(padding), true};
             }
-            const bool moved = p.Pose.Update(scene, view.get<ID>(raw).id, view.get<Transform>(raw));
-            if (!moved && !geometryChanged) continue;
+            const bool moved = p.Pose.Update(scene, registry.get<ID>(raw).id, registry.get<Transform>(raw));
+            if (!moved && !geometryChanged) return;
             const bool wasBounded = p.World.Valid;
             p.World = p.Local.Valid ? RenderBounds::Transform(p.Local.Center-p.Local.Extent,
                 p.Local.Center+p.Local.Extent, p.Pose.World) : RenderBounds{};
@@ -137,6 +138,12 @@ namespace TomCat {
                 if (p.Dynamic) m_Dynamic.Refit(p.Leaf, p.World);
                 else rebuild = true;
             }
+        };
+        for(auto raw:view) refresh(raw,view.get<MeshComponent>(raw),false,0);
+        auto characters=registry.view<ID,Transform,SkinnedMeshComponent>();
+        for(auto raw:characters) {
+            auto& mesh=characters.get<SkinnedMeshComponent>(raw);
+            refresh(raw,mesh,true,std::max(0.f,mesh.BoundsPadding));
         }
         if (index < 100000 && m_GpuScene.Stream) m_GpuScene = {};
         if (m_Proxies.size() != index) { m_Proxies.resize(index); rebuild = true; }
@@ -169,9 +176,16 @@ namespace TomCat {
             const double det=glm::determinant(glm::dmat3(world));
             if (!std::isfinite(det) || det==0) return;
             const auto inverse=glm::inverse(world);
+            std::span<const SkinWeights> skin;
+            std::span<const glm::mat4> palette;
+            if(proxy.Skinned && proxy.Imported) {
+                const auto& m=scene.GetRegistry().get<SkinnedMeshComponent>(proxy.Entity);
+                skin=proxy.Imported->GetSkeleton().Skin;
+                if(m.Palette) palette=*m.Palette;
+            }
             auto testMesh=[&](const Mesh* mesh) {
                 glm::dvec3 normal;
-                if (!mesh || !mesh->IntersectRay(inverse*glm::dvec4(origin,1),inverse*glm::dvec4(ray,0),nearest,normal)) return;
+                if (!mesh || !mesh->IntersectRay(inverse*glm::dvec4(origin,1),inverse*glm::dvec4(ray,0),nearest,normal,skin,palette)) return;
                 normal=glm::normalize(glm::transpose(glm::dmat3(inverse))*normal)*(det<0?-1.:1.);
                 result=MeshRayHit{scene.GetRegistry().get<ID>(proxy.Entity).id,glm::vec3(glm::dvec3(origin)+nearest*ray),
                     glm::vec3(normal),static_cast<float>(nearest)};
@@ -227,6 +241,7 @@ namespace TomCat {
         std::sort(m_Candidates.begin(), m_Candidates.end());
         for (size_t i : m_Candidates) {
             const auto& p = m_Proxies[i];
+            if(p.Skinned) continue;
             const auto& mesh = registry.get<MeshComponent>(p.Entity);
             Renderer3D::Surface surface;
             surface.Metallic = mesh.Metallic; surface.Roughness = mesh.Roughness;
@@ -237,7 +252,7 @@ namespace TomCat {
                 const auto& parts=mesh.Model->GetSubmeshes();
                 for(size_t j=0;j<parts.size();++j) {
                     const auto& part=parts[j];
-                    const auto override=j<mesh.ResolvedMaterials.size()?mesh.ResolvedMaterials[j]:nullptr;
+                    const auto override=mesh.SlotMaterial(j);
                     surface.Material=override?override:part.Material;
                     Renderer3D::SetSurface(surface);
                     auto texture=mesh.AlbedoTexture?mesh.AlbedoTexture:(override?nullptr:part.DiffuseTexture);
@@ -245,7 +260,7 @@ namespace TomCat {
                         bool(texture),static_cast<int>(p.Entity));
                 }
             } else {
-                if(!mesh.ResolvedMaterials.empty())surface.Material=mesh.ResolvedMaterials.front();
+                surface.Material=mesh.SlotMaterial(0);
                 Renderer3D::SetSurface(surface);
                 Renderer3D::DrawMesh(mesh.MeshAsset,p.Pose.World,mesh.AlbedoTexture,mesh.Color,mesh.UseTexture,static_cast<int>(p.Entity));
             }

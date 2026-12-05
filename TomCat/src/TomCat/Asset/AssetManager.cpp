@@ -2358,6 +2358,7 @@ namespace TomCat {
 		found->RawValue = rawValue;
 		m_MaterialCache[handle] = std::move(updated);
 		m_OverriddenMaterials.insert(handle);
+        ++m_MaterialOverrideRevision;
 		return true;
 	}
 
@@ -2384,11 +2385,13 @@ namespace TomCat {
 			found->Texture = texture;
 		m_MaterialCache[handle] = std::move(updated);
 		m_OverriddenMaterials.insert(handle);
+        ++m_MaterialOverrideRevision;
 		return true;
 	}
 
 	void AssetManager::ClearMaterialOverrides()
 	{
+        if (!m_OverriddenMaterials.empty()) ++m_MaterialOverrideRevision;
 		for (const AssetHandle handle : m_OverriddenMaterials)
 			m_MaterialCache.erase(handle);
 		m_OverriddenMaterials.clear();

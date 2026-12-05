@@ -241,6 +241,7 @@ namespace TomCat::Scripting {
         int32_t(TC_SCRIPT_CALL* PlayClip)(EntityHandleV1,uint64_t,NativeUtf8View,float)=nullptr;
         int32_t(TC_SCRIPT_CALL* ClipClock)(EntityHandleV1,int32_t*,uint64_t*,NativeVector3*)=nullptr;
         int32_t(TC_SCRIPT_CALL* SetMaterialSlot)(EntityHandleV1,uint32_t,uint64_t)=nullptr;
+        int32_t(TC_SCRIPT_CALL* SetInstanceValue)(EntityHandleV1,uint32_t,int32_t,NativeVector4,uint64_t)=nullptr;
     };
 	inline constexpr std::string_view SceneCapabilityName = "TomCat.SceneApiV1";
 	struct NativeSceneApiV1

@@ -16,6 +16,7 @@ struct DeviceCapabilities {
     std::string Name;
     uint32_t MaxTextureSlots = 0;
     bool GpuTimestamps = false;
+    bool FloatRenderTargets = true;
 };
 
 // Backend-neutral resource/command factory. Renderer2D owns batching and scene

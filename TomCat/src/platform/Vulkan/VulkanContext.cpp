@@ -79,7 +79,10 @@ void VulkanContext::Recreate(uint32_t width, uint32_t height) {
     }
     m_MinImages = std::max(2u, caps.minImageCount);
     VkSwapchainCreateInfoKHR create{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
-    create.surface = m_Surface; create.minImageCount = m_MinImages; create.imageFormat = m_Format; create.imageColorSpace = chosen->colorSpace;
+    // Two frames may be queued while the presentation engine owns the displayed image.
+    uint32_t imageCount=std::max(m_MinImages,static_cast<uint32_t>(m_Frames.size()+1));
+    if(caps.maxImageCount) imageCount=std::min(imageCount,caps.maxImageCount);
+    create.surface = m_Surface; create.minImageCount = imageCount; create.imageFormat = m_Format; create.imageColorSpace = chosen->colorSpace;
     create.imageExtent = extent; create.imageArrayLayers = 1;
     create.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     create.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE; create.preTransform = caps.currentTransform;

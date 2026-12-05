@@ -49,12 +49,20 @@ namespace TomCat {
 		m_VertexArray->SetIndexBuffer(indexBuffer);
 	}
 
-    bool Mesh::IntersectRay(glm::dvec3 origin, glm::dvec3 direction, double& distance, glm::dvec3& normal) const {
+    bool Mesh::IntersectRay(glm::dvec3 origin, glm::dvec3 direction, double& distance, glm::dvec3& normal,
+        std::span<const SkinWeights> skin, std::span<const glm::mat4> palette) const {
+        auto position=[&](uint32_t i)->glm::dvec3 {
+            if(palette.empty() || skin.size()!=m_Positions.size()) return m_Positions[i];
+            glm::vec4 point(0);
+            for(int j=0;j<4;++j) if(skin[i].Weights[j]>0 && skin[i].Bones[j]<palette.size())
+                point+=skin[i].Weights[j]*(palette[skin[i].Bones[j]]*glm::vec4(m_Positions[i],1));
+            return glm::vec3(point);
+        };
         bool hit = false;
         for (size_t i=0;i+2<m_TriangleIndices.size();i+=3) {
-            const glm::dvec3 a=m_Positions[m_TriangleIndices[i]];
-            const glm::dvec3 e1=glm::dvec3(m_Positions[m_TriangleIndices[i+1]])-a;
-            const glm::dvec3 e2=glm::dvec3(m_Positions[m_TriangleIndices[i+2]])-a;
+            const glm::dvec3 a=position(m_TriangleIndices[i]);
+            const glm::dvec3 e1=position(m_TriangleIndices[i+1])-a;
+            const glm::dvec3 e2=position(m_TriangleIndices[i+2])-a;
             const auto p=glm::cross(direction,e2);
             const double det=glm::dot(e1,p);
             if (std::abs(det)<=1e-12*glm::length(e1)*glm::length(p)) continue;

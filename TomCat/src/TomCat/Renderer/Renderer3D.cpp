@@ -77,7 +77,7 @@ namespace TomCat
             Renderer3D::Environment Environment;
             Renderer3D::Surface Surface;
             std::vector<Renderer3D::Light> Lights;
-            std::vector<Submission> Queue;
+            std::vector<Submission> Queue, MaterialQueue;
             GpuSceneCache* GpuCache = nullptr;
             struct Batch {
                 uint32_t First{}, Count{}, Slots{};
@@ -87,6 +87,7 @@ namespace TomCat
             std::vector<Batch> GpuBatches;
             std::vector<std::pair<bool,GpuCountReadback>> PendingCounts;
             bool GpuReady = false;
+            size_t GpuCount=0;
             Renderer3D::Statistics Stats;
             struct IBLCache {
                 Ref<Framebuffer> Irradiance, Prefilter, Brdf;
@@ -511,11 +512,55 @@ void main() {
 
         bool PrepareGpuScene() {
             auto *cache = s.GpuCache;
-            if (!cache || s.HasMaterial || cache->Unavailable || s.Queue.size() < 100000)
+            if (!cache || cache->Unavailable || s.Queue.size() < 100000)
                 return false;
+            s.GpuCount=s.Queue.size();
+            if(s.HasMaterial) {
+                auto simple=[](const Submission& item) {
+                    if(item.Skin || item.Particle) return false;
+                    const auto& m=item.Material;
+                    return !m || (m->Mode==RenderMode3D::Opaque && !m->Normal && !m->MetallicRoughness &&
+                        !m->Occlusion && !m->Emissive && m->UVScaleOffset==glm::vec4(1,1,0,0));
+                };
+                s.MaterialQueue.clear();
+                size_t count=0;
+                for(size_t i=0;i<s.Queue.size();++i) {
+                    if(!simple(s.Queue[i])) s.MaterialQueue.push_back(std::move(s.Queue[i]));
+                    else {
+                        if(i!=count) s.Queue[count]=std::move(s.Queue[i]);
+                        ++count;
+                    }
+                }
+                s.GpuCount=count;
+                for(auto& item:s.MaterialQueue) s.Queue[count++]=std::move(item);
+                s.MaterialQueue.clear();
+                if(!s.GpuCount) return false;
+            }
             if (!cache->Stream) {
                 cache->Stream = GpuDrawStream::Create();
-                if (!cache->Stream) {
+                s.GpuCount=s.Queue.size();
+            if(s.HasMaterial) {
+                auto simple=[](const Submission& item) {
+                    if(item.Skin || item.Particle) return false;
+                    const auto& m=item.Material;
+                    return !m || (m->Mode==RenderMode3D::Opaque && !m->Normal && !m->MetallicRoughness &&
+                        !m->Occlusion && !m->Emissive && m->UVScaleOffset==glm::vec4(1,1,0,0));
+                };
+                s.MaterialQueue.clear();
+                size_t count=0;
+                for(size_t i=0;i<s.Queue.size();++i) {
+                    if(!simple(s.Queue[i])) s.MaterialQueue.push_back(std::move(s.Queue[i]));
+                    else {
+                        if(i!=count) s.Queue[count]=std::move(s.Queue[i]);
+                        ++count;
+                    }
+                }
+                s.GpuCount=count;
+                for(auto& item:s.MaterialQueue) s.Queue[count++]=std::move(item);
+                s.MaterialQueue.clear();
+                if(!s.GpuCount) return false;
+            }
+            if (!cache->Stream) {
                     cache->Unavailable = true;
                     return false;
                 }
@@ -523,7 +568,7 @@ void main() {
             std::vector<GpuGeometry> geometry;
             std::unordered_map<const Mesh *, size_t> lookup;
             size_t vertices = 0, indices = 0;
-            for (const auto &item : s.Queue) {
+            for (const auto &item : std::span(s.Queue).first(s.GpuCount)) {
                 const auto &mesh = item.Geometry;
                 if (!lookup.emplace(mesh.get(), geometry.size()).second)
                     continue;
@@ -538,7 +583,7 @@ void main() {
                 geometry.push_back(range);
             }
             auto &stream = *cache->Stream;
-            if (!stream.Supports(s.Queue.size(), vertices, indices))
+            if (!stream.Supports(s.GpuCount, vertices, indices))
                 return false;
             if (geometry.size() != cache->Geometry.size() ||
                 !std::equal(geometry.begin(), geometry.end(), cache->Geometry.begin(),
@@ -549,7 +594,7 @@ void main() {
                 stream.Pack(geometry, vertices, indices);
                 cache->Geometry = std::move(geometry);
             }
-            const size_t n = s.Queue.size();
+            const size_t n = s.GpuCount;
             const bool resize = cache->Objects.size() != n;
             if (resize) {
                 stream.Resize(n);
@@ -671,11 +716,11 @@ void main() {
             GpuCullView view;
             view.VP = vp;
             const auto size = RenderCommand::GetRendererAPI().GetViewportSize();
-            view.Info = {std::max(1u, size.x), std::max(1u, size.y), static_cast<unsigned>(s.Queue.size()),
+            view.Info = {std::max(1u, size.x), std::max(1u, size.y), static_cast<unsigned>(s.GpuCount),
                          shadow ? 1u : 0u};
             // Rank by approximate projected radius first; only project faces of the largest cubes.
             std::array<std::pair<float, const Submission *>, 16> candidates{};
-            for (const auto &item : s.Queue) {
+            for (const auto &item : std::span(s.Queue).first(s.GpuCount)) {
                 if (!item.Geometry->IsSolidCube() || !item.Bounds.Valid || (shadow && !item.Cast))
                     continue;
                 const auto clip = vp * glm::vec4(item.Bounds.Center, 1);
@@ -713,19 +758,22 @@ void main() {
         }
 
         void DrawPass(const glm::mat4 &vp, bool shadow, bool transparent=false, bool picking=false) {
-            if (s.GpuReady) {
+            if (s.GpuReady && !transparent) {
+                (shadow?s.Depth:s.Lit)->Bind();
+                MaterialData material;
+                s.MaterialUBO->SetData(&material,sizeof(material));
                 DrawGpuScene(vp, shadow);
-                return;
             }
+            if(s.GpuReady && s.Queue.size()==s.GpuCount) return;
             const Frustum frustum(vp);
             const bool clockwise = glm::determinant(vp) > 0;
             s.Visible.clear();
             glm::uvec2 viewport{};
-            for (auto &item : s.Queue) {
+            for (auto &item : std::span(s.Queue).subspan(s.GpuReady?s.GpuCount:0)) {
                 if ((picking && item.Particle) || (shadow && !item.Cast) || ((!shadow) && (bool(item.Material && item.Material->Mode==RenderMode3D::Transparent)!=transparent)) || !frustum.Intersects(item.Bounds))
                     continue;
                 const unsigned levels = item.Geometry->GetLodCount();
-                if (levels > 1) {
+                if (levels > 1 && !item.Particle) {
                     if (!viewport.x)
                         viewport = RenderCommand::GetRendererAPI().GetViewportSize();
                     item.Lod = SelectLod(item.Bounds, vp, viewport, levels);
@@ -841,10 +889,11 @@ void main() {
         if (s.Lit)
             return;
         constexpr uint32_t reservedTextureSlots = 2; // Shadow map and environment panorama.
-        const uint32_t maxTextureSlots = RHI::RenderDevice::Get().Capabilities().MaxTextureSlots;
+        const auto capabilities=RHI::RenderDevice::Get().Capabilities();
+        const uint32_t maxTextureSlots=capabilities.MaxTextureSlots;
         if (maxTextureSlots <= reservedTextureSlots)
             throw std::runtime_error("Renderer3D requires at least 3 texture slots for shadow, environment and albedo");
-        bool bakedIBL = maxTextureSlots >= 10;
+        bool bakedIBL = capabilities.FloatRenderTargets && maxTextureSlots >= 10;
 #ifdef __EMSCRIPTEN__
         bakedIBL = false;
 #endif

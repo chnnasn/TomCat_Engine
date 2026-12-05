@@ -26,7 +26,7 @@ public:
 #ifdef TC_PLATFORM_WEB
         // WebGL2 guarantees 16 fragment texture units; WebShader shrinks the
         // embedded engine shaders to match.
-        return {"WebGL2", 16, false};
+        return {"WebGL2", 16, false, false};
 #else
         return {"OpenGL", OpenGLContext::GetMaxTextureImageUnits(), OpenGLProfiler::IsSupported()};
 #endif
@@ -61,7 +61,15 @@ public:
         // ceiling the engine previously assumed.
         const uint32_t slots = std::min({limits.maxPerStageDescriptorSamplers,
             limits.maxDescriptorSetSamplers, 32u});
-        return {d->Properties.deviceName, slots, d->SupportsProfiling()};
+        constexpr VkFormatFeatureFlags required=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT|VK_FORMAT_FEATURE_BLIT_SRC_BIT|VK_FORMAT_FEATURE_BLIT_DST_BIT;
+        bool floating=true;
+        for(VkFormat format:{VK_FORMAT_R16G16B16A16_SFLOAT,VK_FORMAT_R16G16_SFLOAT}) {
+            VkFormatProperties properties{};
+            vkGetPhysicalDeviceFormatProperties(d->PhysicalDevice,format,&properties);
+            floating &= (properties.optimalTilingFeatures & required)==required;
+        }
+        return {d->Properties.deviceName, slots, d->SupportsProfiling(),floating};
     }
     Scope<RendererAPI> CreateCommands() override { return CreateScope<VulkanRendererAPI>(); }
     Ref<VertexBuffer> CreateVertexBuffer(uint32_t size, const void* data) override {

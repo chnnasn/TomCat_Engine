@@ -3713,7 +3713,20 @@ namespace TomCat::Scripting {
                                 e.HasComponent<MeshComponent>()?&e.GetComponent<MeshComponent>():nullptr;
                             if(!m)return Code(ScriptStatus::NotFound);
                             if(m->MaterialSlots.size()<=index)m->MaterialSlots.resize(index+1,AssetHandle(0));
+                            if(index<m->InstanceMaterials.size())m->InstanceMaterials[index].reset();
                             m->MaterialSlots[index]=AssetHandle(handle);return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.SetInstanceValue=+[](EntityHandleV1 h,uint32_t slot,int32_t field,NativeVector4 v,uint64_t tex) noexcept {
+                        return Guard([&](){
+                            if(!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            auto scene=ResolveScene(h);auto e=Resolve(h);
+                            if(!scene || !e) return Code(ScriptStatus::NotFound);
+                            auto* mesh=e.HasComponent<SkinnedMeshComponent>()?static_cast<MeshComponent*>(&e.GetComponent<SkinnedMeshComponent>()):
+                                e.HasComponent<MeshComponent>()?&e.GetComponent<MeshComponent>():nullptr;
+                            if(!mesh) return Code(ScriptStatus::NotFound);
+                            return Code(scene->SetMaterialInstanceValue(*mesh,slot,field,{v.X,v.Y,v.Z,v.W},AssetHandle(tex))?
+                                ScriptStatus::Success:ScriptStatus::InvalidArgument);
                         });
                     };
                     api.ScreenRay = +[](EntityHandleV1 camera, NativeVector2 point, NativeVector3* origin, NativeVector3* direction) noexcept {

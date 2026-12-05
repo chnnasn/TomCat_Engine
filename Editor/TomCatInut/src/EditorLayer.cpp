@@ -1194,7 +1194,7 @@ namespace TomCat {
 		}
 
 		FramebufferSpecification fbSpec;
-		fbSpec.Attachments = { Framebuffer::SceneColorFormat, FramebufferTextureFormat::RED_INTEGER, FramebufferTextureFormat::Depth };
+		fbSpec.Attachments = { Framebuffer::SceneColorFormat(), FramebufferTextureFormat::RED_INTEGER, FramebufferTextureFormat::Depth };
 		fbSpec.Width = 1280;
 		fbSpec.Height = 720;
 		m_Framebuffer = Framebuffer::Create(fbSpec);
@@ -1658,7 +1658,11 @@ namespace TomCat {
         m_LastRenderedScene = m_ActiveScene.get(); m_LastRenderHistory = history;
         m_LastRenderImport = importRevision; m_LastRenderSelection = selection;
         m_LastEditorViewProjection = viewProjection; m_LastSceneRenderSize = sceneRenderSize; m_LastGameRenderSize = gameRenderSize;
-        m_SceneViewDirty |= changed || animated || IsSceneRunning();
+        m_ActiveScene->SetEditorPreviewEntity(UUID(selection));
+        const bool particlePreview = (selected && selected.HasComponent<ParticleSystem3D>()) ||
+            std::any_of(m_ActiveScene->GetRegistry().view<ParticleSystem3D>().begin(), m_ActiveScene->GetRegistry().view<ParticleSystem3D>().end(),
+                [&](auto raw) { return m_ActiveScene->GetRegistry().get<ParticleSystem3D>(raw).Preview; });
+        m_SceneViewDirty |= changed || animated || particlePreview || IsSceneRunning();
         m_GameViewDirty |= changed || animated || IsSceneRunning();
         const bool sceneVisible = m_ShowScenePanel && m_SceneViewVisible;
         const bool renderGame = m_ShowGamePanel && m_GameViewVisible && m_GameViewDirty;

@@ -205,6 +205,7 @@ namespace TomCat {
 		// Screen-space Canvas content is rendered on its reference-resolution
 		// authoring plane in Scene view, observed by an editor camera view. Runtime and
 		// Game view rendering continue to map the same content to the real viewport.
+		void SetEditorPreviewEntity(UUID entity) { m_EditorPreviewEntity=entity; }
 		void OnUpdateEditor(Timestep ts, const RenderCameraView& view);
 		// Accumulates display-frame time and advances scripts and physics in fixed
 		// increments. Rendering occurs once per display frame unless a headless
@@ -244,6 +245,7 @@ namespace TomCat {
 		// space as Input mouse position, mapped through the runtime UI viewport
 		// metrics. ScreenToWorld returns the hit on the world z = 0 plane.
         bool ScreenPointToRay(Entity camera, const glm::vec2& screen, glm::vec3& origin, glm::vec3& direction);
+        bool SetMaterialInstanceValue(MeshComponent&, uint32_t slot, int field, glm::vec4 value, AssetHandle texture);
         std::optional<MeshRayHit> RaycastMesh(glm::vec3 origin, glm::vec3 direction, float maxDistance);
 		bool ScreenToWorld(Entity cameraEntity, const glm::vec2& screen,
 			glm::vec3& world);
@@ -384,6 +386,7 @@ namespace TomCat {
         void Render2DComponents(const glm::mat4& viewProjection, RuntimeUIVisibilityMode visibility);
 		SceneRenderCache m_RenderCache;
         SceneChunkCache m_ChunkCache;
+		UUID m_EditorPreviewEntity{0};
 		entt::registry m_Registry;
 		std::string m_SceneName = "Untitled";
 		uint32_t m_ViewportWidth = 0, m_ViewportHeight = 0;

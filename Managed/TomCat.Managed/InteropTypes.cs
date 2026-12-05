@@ -225,6 +225,7 @@ public unsafe struct NativeSceneQueriesApiV1
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, NativeUtf8View, float, int> PlayClip;
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int*, ulong*, NativeVector3*, int> ClipClock;
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, uint, ulong, int> SetMaterialSlot;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1,uint,int,NativeVector4,ulong,int> SetInstanceValue;
 }
 
 [StructLayout(LayoutKind.Sequential)]

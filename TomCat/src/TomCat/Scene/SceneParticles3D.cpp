@@ -35,7 +35,7 @@ namespace TomCat {
         for(auto raw:m_Registry.view<ParticleSystem3D>()) {
             auto& e=m_Registry.get<ParticleSystem3D>(raw);
             Entity entity(raw,this);
-            if(!e.Enabled || (editor ? (!e.Preview || !IsVisibleInEditorScene(entity)) : !IsActiveInHierarchy(entity))) continue;
+            if(!e.Enabled || (editor ? ((!e.Preview && entity.GetUUID()!=m_EditorPreviewEntity) || !IsVisibleInEditorScene(entity)) : !IsActiveInHierarchy(entity))) continue;
             auto& state=e.Runtime;
             const float dt=editor?std::min(delta,.1f):delta;
             const auto limit=static_cast<size_t>(std::clamp(e.MaxParticles,0,100000));
@@ -69,7 +69,7 @@ namespace TomCat {
         for(auto raw:view) {
             auto& e=view.get<ParticleSystem3D>(raw);
             Entity entity(raw,this);
-            if(!e.Enabled || (editor?(!e.Preview || !IsVisibleInEditorScene(entity)):!IsActiveInHierarchy(entity))) continue;
+            if(!e.Enabled || (editor?((!e.Preview && entity.GetUUID()!=m_EditorPreviewEntity) || !IsVisibleInEditorScene(entity)):!IsActiveInHierarchy(entity))) continue;
             auto& runtime=e.Runtime;
             if(runtime.Live.empty()) continue;
             if(!runtime.Material) runtime.Material=CreateRef<PBRMaterial3D>();
@@ -84,8 +84,8 @@ namespace TomCat {
                 runtime.Geometry.PrimitiveType=int(MeshPrimitive::Cube);
                 m_RenderCache.ResolveGeometry(runtime.Geometry);
                 geometry=runtime.Geometry.MeshAsset;
-                if(!geometry && runtime.Geometry.Model && !runtime.Geometry.Model->GetSubmeshes().empty())
-                    geometry=runtime.Geometry.Model->GetSubmeshes().front().Mesh;
+                if(!geometry && runtime.Geometry.Model)
+                    geometry=runtime.Geometry.Model->GetParticleGeometry(e.MeshAsset);
             } else geometry=Mesh::GetSharedPrimitive(MeshPrimitive::Quad);
             if(!geometry) continue;
             const auto world=GetRuntimeRenderTransform(entity.GetUUID());

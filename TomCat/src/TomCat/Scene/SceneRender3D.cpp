@@ -2,9 +2,62 @@
 #include "Scene.h"
 #include "Entity.h"
 #include "TomCat/Renderer/Renderer3D.h"
+#include "TomCat/Renderer/MaterialCache.h"
+#include "TomCat/Renderer/Model.h"
 #include "TomCat/Asset/AssetManager.h"
 
 namespace TomCat {
+    bool Scene::SetMaterialInstanceValue(MeshComponent& mesh,uint32_t slot,int field,glm::vec4 value,AssetHandle texture)
+    {
+        if(slot>=4096 || field<0 || field>14) return false;
+        for(int i=0;i<4;++i) if(!std::isfinite(value[i])) return false;
+        if((field>=1 && field<=3 || field==5) && (value.x<0 || value.x>1)) return false;
+        if(field==6 && value.x<0) return false;
+        if(field==8 && (value.x<0 || value.x>2 || std::floor(value.x)!=value.x)) return false;
+        Ref<Texture2D> map;
+        if(field>=10 && uint64_t(texture)) {
+            map=AssetManager::Get().LoadTexture(texture);
+            if(!map) return false;
+        }
+        m_RenderCache.ResolveGeometry(mesh);
+        if(slot>=(mesh.Model?mesh.Model->GetSubmeshes().size():1)) return false;
+        if(mesh.InstanceMaterials.size()<=slot) mesh.InstanceMaterials.resize(slot+1);
+        auto& instance=mesh.InstanceMaterials[slot];
+        if(!instance) {
+            auto base=mesh.SlotMaterial(slot);
+            const bool imported=!base && mesh.Model;
+            if(imported) base=mesh.Model->GetSubmeshes()[slot].Material;
+            instance=base?CreateRef<PBRMaterial3D>(*base):CreateRef<PBRMaterial3D>();
+            if(!base) {
+                instance->Metallic=mesh.Metallic;instance->Roughness=mesh.Roughness;
+                instance->AO=mesh.AmbientOcclusion;instance->Emission=glm::vec3(mesh.Emission)*mesh.EmissionIntensity;
+            }
+            if(imported) {
+                const auto& part=mesh.Model->GetSubmeshes()[slot];
+                instance->BaseColor*=part.DiffuseColor;
+                if(!instance->Albedo) instance->Albedo=part.DiffuseTexture;
+            }
+        }
+        switch(field) {
+        case 0: instance->BaseColor=value;break;
+        case 1: instance->Metallic=value.x;break;
+        case 2: instance->Roughness=value.x;break;
+        case 3: instance->AO=value.x;break;
+        case 4: instance->Emission=value;break;
+        case 5: instance->AlphaCutoff=value.x;break;
+        case 6: instance->NormalScale=value.x;break;
+        case 7: instance->UVScaleOffset=value;break;
+        case 8: instance->Mode=RenderMode3D(int(value.x));break;
+        case 9: instance->DoubleSided=value.x!=0;break;
+        case 10: instance->Albedo=map;break;
+        case 11: instance->Normal=map;break;
+        case 12: instance->MetallicRoughness=map;break;
+        case 13: instance->Occlusion=map;break;
+        case 14: instance->Emissive=map;break;
+        }
+        return true;
+    }
+
 		void Scene::Render3DComponents(bool editor)
 		{
 			TC_PROFILE_SCOPE("Scene 3D Meshes");
