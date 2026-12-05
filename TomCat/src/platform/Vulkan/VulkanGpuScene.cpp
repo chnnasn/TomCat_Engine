@@ -1,0 +1,194 @@
+#include "tcpch.h"
+#ifndef TC_PLATFORM_WEB
+#include "TomCat/Renderer/GpuScene.h"
+#include "VulkanShader.h"
+#include <shaderc/shaderc.hpp>
+
+namespace TomCat {
+namespace {
+struct Kernels {
+    VkDevice Device;
+    VkDescriptorSetLayout Descriptors{};
+    VkPipelineLayout Layout{};
+    VkPipeline Pyramid{}, Cull{};
+    explicit Kernels(VkDevice device) : Device(device) {}
+    ~Kernels() {
+        vkDestroyPipeline(Device, Cull, nullptr);
+        vkDestroyPipeline(Device, Pyramid, nullptr);
+        vkDestroyPipelineLayout(Device, Layout, nullptr);
+        vkDestroyDescriptorSetLayout(Device, Descriptors, nullptr);
+    }
+    VkPipeline Compile(const char *source) {
+        shaderc::Compiler compiler;
+        auto result = compiler.CompileGlslToSpv(source, shaderc_compute_shader, "TomCat.GpuScene");
+        if (result.GetCompilationStatus() != shaderc_compilation_status_success)
+            throw std::runtime_error(result.GetErrorMessage());
+        std::vector<uint32_t> code(result.cbegin(), result.cend());
+        VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        moduleInfo.codeSize = code.size() * 4;
+        moduleInfo.pCode = code.data();
+        VkShaderModule module{};
+        VulkanCheck(vkCreateShaderModule(Device, &moduleInfo, nullptr, &module), "Create scene compute shader");
+        VkComputePipelineCreateInfo pipeline{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        pipeline.layout = Layout;
+        pipeline.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        pipeline.stage.pName = "main";
+        pipeline.stage.module = module;
+        VkPipeline handle{};
+        const auto status = vkCreateComputePipelines(Device, VK_NULL_HANDLE, 1, &pipeline, nullptr, &handle);
+        vkDestroyShaderModule(Device, module, nullptr);
+        VulkanCheck(status, "Create scene compute pipeline");
+        return handle;
+    }
+    void Init() {
+        VkDescriptorSetLayoutBinding bindings[5]{};
+        for (uint32_t i = 0; i < 5; ++i)
+            bindings[i] = {i, i == 3 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+                           VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        set.bindingCount = 5;
+        set.pBindings = bindings;
+        VulkanCheck(vkCreateDescriptorSetLayout(Device, &set, nullptr, &Descriptors),
+                    "Create scene compute descriptors");
+        VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        layout.setLayoutCount = 1;
+        layout.pSetLayouts = &Descriptors;
+        VulkanCheck(vkCreatePipelineLayout(Device, &layout, nullptr, &Layout), "Create scene compute layout");
+        Pyramid = Compile(GpuPyramidKernel());
+        Cull = Compile(GpuCullKernel());
+    }
+};
+using Allocation = std::shared_ptr<VulkanBufferAllocation>;
+class VKStream final : public GpuDrawStream {
+    std::shared_ptr<VulkanDevice> Device;
+    std::shared_ptr<Kernels> Programs;
+    Allocation Vertices, Indices, Objects, Commands, Pyramid;
+    Ref<VertexArray> Format;
+
+  public:
+    explicit VKStream(std::shared_ptr<VulkanDevice> device)
+        : Device(std::move(device)), Programs(std::make_shared<Kernels>(Device->Device)) {
+        Programs->Init();
+        Pyramid = Device->Buffer(1365 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        Format = CreateRef<VulkanVertexArray>();
+        auto mesh = CreateRef<VulkanVertexBuffer>(1);
+        mesh->SetLayout(
+            {{ShaderDataType::Float3, "position"}, {ShaderDataType::Float3, "normal"}, {ShaderDataType::Float2, "uv"}});
+        Format->AddVertexBuffer(mesh);
+        auto objects = CreateRef<VulkanVertexBuffer>(1);
+        objects->SetLayout({{ShaderDataType::Mat4, "model", false, true},
+                            {ShaderDataType::Float4, "color", false, true},
+                            {ShaderDataType::Float4, "params", false, true},
+                            {ShaderDataType::Float4, "emission", false, true},
+                            {ShaderDataType::Int4, "entity", false, true},
+                            {ShaderDataType::Float4, "center", false, true},
+                            {ShaderDataType::Float4, "extent", false, true},
+                            {ShaderDataType::Int4, "first", false, true},
+                            {ShaderDataType::Int4, "count", false, true},
+                            {ShaderDataType::Int4, "draw", false, true}});
+        Format->AddVertexBuffer(objects);
+    }
+    bool Supports(size_t n, size_t v, size_t i) const override {
+        auto &limits = Device->Properties.limits;
+        return n <= limits.maxStorageBufferRange / sizeof(GpuObject) &&
+               (n + 63) / 64 <= limits.maxComputeWorkGroupCount[0] && v <= INT32_MAX && i <= UINT32_MAX;
+    }
+    void Pack(std::span<const GpuGeometry> meshes, size_t nv, size_t ni) override {
+        Vertices = Device->Buffer(nv * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        Indices = Device->Buffer(ni * 4, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+        for (auto &entry : meshes) {
+            const auto source = entry.Geometry.lock();
+            auto &m = *source;
+            auto data = static_cast<VulkanVertexBuffer *>(m.GetVertexArray()->GetVertexBuffers().front().get())->Data();
+            std::memcpy(static_cast<uint8_t *>(Vertices->Mapped) + size_t(entry.BaseVertex) * sizeof(Vertex),
+                        data.data(), data.size());
+            for (unsigned l = 0; l < m.GetLodCount(); ++l) {
+                auto indices = static_cast<VulkanIndexBuffer *>(m.GetLodBuffer(l).get())->Data();
+                std::memcpy(static_cast<uint32_t *>(Indices->Mapped) + entry.First[l], indices.data(),
+                            indices.size_bytes());
+            }
+        }
+    }
+    void Resize(size_t n) override {
+        Objects = Device->Buffer(n * sizeof(GpuObject), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                            VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        Commands = Device->Buffer(n * sizeof(VkDrawIndexedIndirectCommand),
+                                  VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    }
+    void Update(size_t first, std::span<const GpuObject> data) override {
+        auto stage = Device->Buffer(data.size_bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data.data());
+        Device->Barrier();
+        VkBufferCopy copy{0, first * sizeof(GpuObject), data.size_bytes()};
+        vkCmdCopyBuffer(Device->Commands(), stage->Buffer, Objects->Buffer, 1, &copy);
+        Device->Keep(stage);
+        Device->Keep(Objects);
+    }
+    GpuCountReadback Dispatch(const GpuCullView &view) override {
+        Device->Barrier();
+        auto params = Device->Buffer(sizeof(view), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &view);
+        GpuCullCounts zero{};
+        auto stats = Device->Buffer(sizeof(zero), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &zero);
+        auto set = Device->AllocateDescriptor(Programs->Descriptors);
+        Allocation allocations[] = {Objects, Commands, Pyramid, params, stats};
+        VkDescriptorBufferInfo buffers[5]{};
+        VkWriteDescriptorSet writes[5]{};
+        for (uint32_t i = 0; i < 5; ++i) {
+            Device->Keep(allocations[i]);
+            buffers[i] = {allocations[i]->Buffer, 0, allocations[i]->Size};
+            writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].dstSet = set;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = i == 3 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo = &buffers[i];
+        }
+        vkUpdateDescriptorSets(Device->Device, 5, writes, 0, nullptr);
+        Device->Keep(Programs);
+        auto cb = Device->Commands();
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Layout, 0, 1, &set, 0, nullptr);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Pyramid);
+        vkCmdDispatch(cb, 1, 1, 1);
+        Device->Barrier();
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Cull);
+        vkCmdDispatch(cb, (view.Info.z + 63) / 64, 1, 1);
+        Device->Barrier();
+        return [device = Device, stats,
+                serial = Device->CurrentSubmissionSerial()](bool wait) -> std::optional<GpuCullCounts> {
+            if (!wait && !device->PollSubmission(serial))
+                return {};
+            if (wait)
+                device->WaitForReadback(serial);
+            GpuCullCounts result;
+            std::memcpy(&result, stats->Mapped, sizeof(result));
+            return result;
+        };
+    }
+    uint32_t Draw(uint32_t first, uint32_t count) override {
+        uint32_t calls = 0;
+        while (count) {
+            const auto chunk = std::min(count, Device->Properties.limits.maxDrawIndirectCount);
+            VulkanIndirectBatch batch{Vertices->Buffer, Objects->Buffer, Indices->Buffer,
+                                      Commands->Buffer, first,           chunk};
+            Device->Shader->Draw(Format, 1, true, false, 1, 0, &batch);
+            Device->Keep(Vertices);
+            Device->Keep(Indices);
+            Device->Keep(Objects);
+            Device->Keep(Commands);
+            first += chunk;
+            count -= chunk;
+            ++calls;
+        }
+        return calls;
+    }
+};
+} // namespace
+Ref<GpuDrawStream> CreateVulkanDrawStream() {
+    auto device = VulkanDevice::Current();
+    return device->ComputeQueue && device->Features.multiDrawIndirect && device->Features.drawIndirectFirstInstance
+               ? std::make_shared<VKStream>(device)
+               : nullptr;
+}
+} // namespace TomCat
+#endif

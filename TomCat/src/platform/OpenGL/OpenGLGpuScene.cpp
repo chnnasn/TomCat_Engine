@@ -1,0 +1,226 @@
+#include "tcpch.h"
+#ifndef TC_PLATFORM_WEB
+#include "TomCat/Renderer/GpuScene.h"
+#include "OpenGLApi.h"
+#include "OpenGLBuffer.h"
+#include <stdexcept>
+
+namespace TomCat {
+namespace {
+struct Buffer {
+    GLuint Id = 0;
+    Buffer() {
+        glGenBuffers(1, &Id);
+    }
+    ~Buffer() {
+        glDeleteBuffers(1, &Id);
+    }
+    Buffer(const Buffer &) = delete;
+};
+struct BufferBinding {
+    GLenum Target;
+    GLint Old;
+    BufferBinding(GLenum target, GLenum binding) : Target(target) {
+        glGetIntegerv(binding, &Old);
+    }
+    ~BufferBinding() {
+        glBindBuffer(Target, Old);
+    }
+};
+struct IndexedBinding {
+    GLenum Target;
+    GLuint Slot;
+    GLint Old;
+    GLint64 Offset, Size;
+    IndexedBinding(GLenum target, GLuint slot, GLenum binding, GLenum offset, GLenum size)
+        : Target(target), Slot(slot) {
+        glGetIntegeri_v(binding, slot, &Old);
+        glGetInteger64i_v(offset, slot, &Offset);
+        glGetInteger64i_v(size, slot, &Size);
+    }
+    ~IndexedBinding() {
+        if (Old && Size)
+            glBindBufferRange(Target, Slot, Old, Offset, Size);
+        else
+            glBindBufferBase(Target, Slot, Old);
+    }
+};
+struct Program {
+    GLuint Id;
+    explicit Program(const char *text) {
+        auto shader = glCreateShader(GL_COMPUTE_SHADER);
+        glShaderSource(shader, 1, &text, nullptr);
+        glCompileShader(shader);
+        GLint ok;
+        char log[2048]{};
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+            glDeleteShader(shader);
+            throw std::runtime_error(log);
+        }
+        Id = glCreateProgram();
+        glAttachShader(Id, shader);
+        glLinkProgram(Id);
+        glDeleteShader(shader);
+        glGetProgramiv(Id, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            glGetProgramInfoLog(Id, sizeof(log), nullptr, log);
+            glDeleteProgram(Id);
+            throw std::runtime_error(log);
+        }
+    }
+    ~Program() {
+        glDeleteProgram(Id);
+    }
+};
+class GLStream final : public GpuDrawStream {
+    Buffer Vertices, Indices, Objects, Commands, Pyramid, View;
+    Program BuildDepth{GpuPyramidKernel()}, Cull{GpuCullKernel()};
+    GLuint Array = 0;
+    GLint64 MaxBlock = 0;
+    GLint MaxGroups = 0;
+
+  public:
+    GLStream() {
+        glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &MaxBlock);
+        glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &MaxGroups);
+        glGenVertexArrays(1, &Array);
+        BufferBinding guard(GL_COPY_WRITE_BUFFER, GL_COPY_WRITE_BUFFER_BINDING);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, Pyramid.Id);
+        glBufferData(GL_COPY_WRITE_BUFFER, 1365 * sizeof(float), nullptr, GL_DYNAMIC_COPY);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, View.Id);
+        glBufferData(GL_COPY_WRITE_BUFFER, sizeof(GpuCullView), nullptr, GL_DYNAMIC_DRAW);
+    }
+    ~GLStream() override {
+        glDeleteVertexArrays(1, &Array);
+    }
+    bool Supports(size_t n, size_t v, size_t i) const override {
+        return n <= size_t(MaxBlock) / sizeof(GpuObject) && (n + 63) / 64 <= size_t(MaxGroups) && v <= INT32_MAX &&
+               i <= UINT32_MAX;
+    }
+    void Pack(std::span<const GpuGeometry> meshes, size_t nv, size_t ni) override {
+        BufferBinding r(GL_COPY_READ_BUFFER, GL_COPY_READ_BUFFER_BINDING),
+            w(GL_COPY_WRITE_BUFFER, GL_COPY_WRITE_BUFFER_BINDING);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, Vertices.Id);
+        glBufferData(GL_COPY_WRITE_BUFFER, nv * sizeof(Vertex), nullptr, GL_STATIC_DRAW);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, Indices.Id);
+        glBufferData(GL_COPY_WRITE_BUFFER, ni * 4, nullptr, GL_STATIC_DRAW);
+        for (auto &mesh : meshes) {
+            const auto source = mesh.Geometry.lock();
+            auto &m = *source;
+            const auto &vb = m.GetVertexArray()->GetVertexBuffers().front();
+            glBindBuffer(GL_COPY_READ_BUFFER, static_cast<OpenGLVertexBuffer *>(vb.get())->NativeBuffer());
+            glBindBuffer(GL_COPY_WRITE_BUFFER, Vertices.Id);
+            glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, size_t(mesh.BaseVertex) * sizeof(Vertex),
+                                size_t(m.GetVertexCount()) * sizeof(Vertex));
+            for (unsigned l = 0; l < m.GetLodCount(); ++l) {
+                glBindBuffer(GL_COPY_READ_BUFFER,
+                             static_cast<OpenGLIndexBuffer *>(m.GetLodBuffer(l).get())->NativeBuffer());
+                glBindBuffer(GL_COPY_WRITE_BUFFER, Indices.Id);
+                glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, size_t(mesh.First[l]) * 4,
+                                    size_t(mesh.Count[l]) * 4);
+            }
+        }
+    }
+    void Resize(size_t n) override {
+        GLint oldArray;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldArray);
+        BufferBinding a(GL_ARRAY_BUFFER, GL_ARRAY_BUFFER_BINDING),
+            w(GL_COPY_WRITE_BUFFER, GL_COPY_WRITE_BUFFER_BINDING);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, Objects.Id);
+        glBufferData(GL_COPY_WRITE_BUFFER, n * sizeof(GpuObject), nullptr, GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, Commands.Id);
+        glBufferData(GL_COPY_WRITE_BUFFER, n * 20, nullptr, GL_DYNAMIC_COPY);
+        glBindVertexArray(Array);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, Indices.Id);
+        glBindBuffer(GL_ARRAY_BUFFER, Vertices.Id);
+        for (unsigned i = 0; i < 3; ++i) {
+            glEnableVertexAttribArray(i);
+            glVertexAttribPointer(i, i == 2 ? 2 : 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                                  reinterpret_cast<void *>(i * 3 * sizeof(float)));
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, Objects.Id);
+        for (unsigned i = 3; i <= 10; ++i) {
+            glEnableVertexAttribArray(i);
+            const auto offset = reinterpret_cast<void *>(size_t(i - 3) * 16);
+            if (i == 10)
+                glVertexAttribIPointer(i, 4, GL_INT, sizeof(GpuObject), offset);
+            else
+                glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(GpuObject), offset);
+            glVertexAttribDivisor(i, 1);
+        }
+        glBindVertexArray(oldArray);
+    }
+    void Update(size_t first, std::span<const GpuObject> span) override {
+        BufferBinding w(GL_COPY_WRITE_BUFFER, GL_COPY_WRITE_BUFFER_BINDING);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, Objects.Id);
+        glBufferSubData(GL_COPY_WRITE_BUFFER, first * sizeof(GpuObject), span.size_bytes(), span.data());
+    }
+    GpuCountReadback Dispatch(const GpuCullView &view) override {
+        GLint program;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+        BufferBinding s(GL_SHADER_STORAGE_BUFFER, GL_SHADER_STORAGE_BUFFER_BINDING),
+            u(GL_UNIFORM_BUFFER, GL_UNIFORM_BUFFER_BINDING);
+        auto storage = [](unsigned slot) {
+            return IndexedBinding(GL_SHADER_STORAGE_BUFFER, slot, GL_SHADER_STORAGE_BUFFER_BINDING,
+                                  GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        };
+        auto a = storage(0), b = storage(1), c = storage(2), d = storage(4);
+        IndexedBinding e(GL_UNIFORM_BUFFER, 3, GL_UNIFORM_BUFFER_BINDING, GL_UNIFORM_BUFFER_START,
+                         GL_UNIFORM_BUFFER_SIZE);
+        auto stats = std::make_shared<Buffer>();
+        GpuCullCounts zero{};
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats->Id);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(zero), &zero, GL_STREAM_READ);
+        glBindBuffer(GL_UNIFORM_BUFFER, View.Id);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(view), &view);
+        glBindBufferBase(GL_UNIFORM_BUFFER, 3, View.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, Objects.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, Commands.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, Pyramid.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, stats->Id);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+        glUseProgram(BuildDepth.Id);
+        glDispatchCompute(1, 1, 1);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+        glUseProgram(Cull.Id);
+        glDispatchCompute((view.Info.z + 63) / 64, 1, 1);
+        glMemoryBarrier(GL_COMMAND_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+        glUseProgram(program);
+        struct Fence {
+            GLsync Sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            ~Fence() {
+                glDeleteSync(Sync);
+            }
+        };
+        auto fence = std::make_shared<Fence>();
+        return [stats, fence](bool wait) -> std::optional<GpuCullCounts> {
+            if (!wait && glClientWaitSync(fence->Sync, 0, 0) == GL_TIMEOUT_EXPIRED)
+                return {};
+            GpuCullCounts result;
+            BufferBinding r(GL_COPY_READ_BUFFER, GL_COPY_READ_BUFFER_BINDING);
+            glBindBuffer(GL_COPY_READ_BUFFER, stats->Id);
+            glGetBufferSubData(GL_COPY_READ_BUFFER, 0, sizeof(result), &result);
+            return result;
+        };
+    }
+    uint32_t Draw(uint32_t first, uint32_t count) override {
+        GLint oldArray;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldArray);
+        BufferBinding d(GL_DRAW_INDIRECT_BUFFER, GL_DRAW_INDIRECT_BUFFER_BINDING);
+        glBindVertexArray(Array);
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, Commands.Id);
+        glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, reinterpret_cast<void *>(size_t(first) * 20), count,
+                                    0);
+        glBindVertexArray(oldArray);
+        FrameProfiler::Get().RecordDraw(0);
+        return 1;
+    }
+};
+} // namespace
+Ref<GpuDrawStream> CreateOpenGLDrawStream() {
+    return GLAD_GL_VERSION_4_5 ? std::make_shared<GLStream>() : nullptr;
+}
+} // namespace TomCat
+#endif

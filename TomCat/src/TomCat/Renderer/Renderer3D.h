@@ -8,10 +8,12 @@
 
 #include <glm/glm.hpp>
 #include <vector>
+#include <optional>
 
 namespace TomCat {
 
 	class Model;
+    struct GpuSceneCache;
 
 	class Renderer3D
 	{
@@ -35,11 +37,14 @@ namespace TomCat {
 		{
 			float Metallic = 0, Roughness = 0.5f, AmbientOcclusion = 1;
 			glm::vec3 Emission{0};
-			bool CastShadows = true, ReceiveShadows = true;
+			bool CastShadows = true, ReceiveShadows = true, DoubleSided = false;
 		};
 		// Call between BeginScene and submission. An empty list intentionally disables direct light.
 		static void SetLighting(const std::vector<Light>& lights, const Environment& environment);
-		static void SetSurface(const Surface& surface);
+		static void SetGpuSceneCache(GpuSceneCache* cache);
+        static void SetSurface(const Surface& surface);
+        static const glm::mat4& GetViewProjection();
+        static std::optional<glm::mat4> GetShadowViewProjection();
 		static void Init();
 		static void Shutdown();
 
@@ -57,6 +62,12 @@ namespace TomCat {
 		{
 			uint32_t DrawCalls = 0;
 			uint32_t MeshCount = 0;
+            uint64_t MainTriangles = 0, ShadowTriangles = 0;
+            uint32_t MainLodCounts[4]{};
+            uint32_t IndirectDrawCalls = 0, GpuObjectUpdates = 0;
+            uint32_t SubmittedSubmeshes = 0, MainVisibleCount = 0, ShadowVisibleCount = 0;
+            uint32_t MainDrawCalls = 0, ShadowDrawCalls = 0, InstancedBatches = 0;
+            float CpuSubmitMs = 0, CpuFlushMs = 0;
 		};
 
 		static void ResetStats();
