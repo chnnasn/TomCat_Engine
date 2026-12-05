@@ -1,6 +1,7 @@
 #pragma once
 #include "TomCat/Asset/Asset.h"
 #include "TomCat/Renderer/Mesh.h"
+#include "MaterialCache.h"
 #include <unordered_map>
 
 namespace TomCat {
@@ -11,6 +12,7 @@ namespace TomCat {
     public:
         void Resolve(MeshComponent& component);
     private:
+        MaterialCache m_Materials;
         struct Entry {
             std::weak_ptr<Mesh> Geometry;
             std::weak_ptr<Model> ImportedModel;

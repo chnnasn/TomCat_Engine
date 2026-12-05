@@ -896,291 +896,6 @@ namespace TomCat {
 			return visited.size() == entityOrder.size();
 		}
 
-		void Render3DComponents(Scene& scene, entt::registry& registry, SceneRenderCache& cache, bool editor)
-		{
-			TC_PROFILE_SCOPE("Scene 3D Meshes");
-            auto visible = [&](entt::entity raw) {
-                Entity e(raw, &scene);
-                return editor ? scene.IsVisibleInEditorScene(e) : scene.IsActiveInHierarchy(e);
-            };
-            std::vector<std::pair<uint64_t, Renderer3D::Light>> orderedLights;
-            auto lights = registry.view<ID, Transform, Light3D>();
-            for (auto raw : lights) {
-                const auto& light = lights.get<Light3D>(raw);
-                if (!light.Enabled || !visible(raw)) continue;
-                const auto transform = scene.GetRuntimeRenderTransform(lights.get<ID>(raw).id);
-                Renderer3D::Light l;
-                l.Position = glm::vec3(transform[3]); l.Direction = glm::vec3(transform * glm::vec4(0, 0, 1, 0));
-                l.Type = light.Type; l.Color = glm::vec3(light.Color); l.Intensity = light.Intensity;
-                l.Range = light.Range; l.InnerAngle = light.InnerAngle; l.OuterAngle = light.OuterAngle;
-                l.CastShadows = light.CastShadows; l.ShadowBias = light.ShadowBias; l.ShadowExtent = light.ShadowExtent;
-                orderedLights.emplace_back(static_cast<uint64_t>(lights.get<ID>(raw).id), l);
-            }
-            std::sort(orderedLights.begin(), orderedLights.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-            std::vector<Renderer3D::Light> renderLights;
-            for (const auto& [id, l] : orderedLights) renderLights.push_back(l);
-            // Legacy scenes without light components retain a default directional light.
-            // Once a component exists, disabling every light deliberately leaves only the environment.
-            if ((lights.begin() == lights.end())) renderLights.emplace_back();
-            Renderer3D::Environment environment;
-            auto environments = registry.view<ID, Environment3D>();
-            uint64_t chosen = UINT64_MAX;
-            for (auto raw : environments) {
-                const auto& e = environments.get<Environment3D>(raw);
-                auto id = static_cast<uint64_t>(environments.get<ID>(raw).id);
-                if (!e.Enabled || !visible(raw) || id >= chosen) continue;
-                chosen = id; environment.ShowSky = e.ShowSky;
-                environment.Panorama = static_cast<uint64_t>(e.Panorama) ? AssetManager::Get().LoadTexture(e.Panorama) : nullptr;
-                environment.SkyColor = glm::vec3(e.SkyColor); environment.GroundColor = glm::vec3(e.GroundColor);
-                environment.Intensity = e.Intensity; environment.AmbientIntensity = e.AmbientIntensity;
-                environment.Rotation = e.Rotation; environment.Exposure = e.Exposure;
-            }
-            if ((environments.begin() != environments.end()) && chosen == UINT64_MAX) environment.AmbientIntensity = 0;
-            Renderer3D::SetLighting(renderLights, environment);
-			cache.SubmitMeshes(scene, editor);
-		}
-
-		void Render2DComponents(Scene& scene, entt::registry& registry, SceneChunkCache& chunks,
-			const glm::mat4& viewProjection,
-			RuntimeUIVisibilityMode visibility)
-		{
-			auto isVisible = [&scene, visibility](entt::entity value)
-			{
-				Entity entity(value, &scene);
-				return visibility == RuntimeUIVisibilityMode::Editor
-					? scene.IsVisibleInEditorScene(entity)
-					: scene.IsActiveInHierarchy(entity);
-			};
-			glm::vec3 ambientLight(1.0f);
-			std::vector<Renderer2D::PointLightData> pointLights;
-			bool hasLighting = false;
-			auto lightView = registry.view<Transform, Light2D>();
-			for (const entt::entity entity : lightView)
-			{
-				const Light2D& light = lightView.get<Light2D>(entity);
-				if (!isVisible(entity) || !light.Enabled || light.Intensity <= 0.0f)
-					continue;
-				if (!hasLighting)
-				{
-					hasLighting = true;
-					ambientLight = glm::vec3(0.05f);
-				}
-				if (light.Type == Light2DType::Global)
-				{
-					ambientLight += glm::vec3(light.Color) * light.Intensity;
-					continue;
-				}
-				const glm::mat4 lightTransform = scene.GetRuntimeRenderTransform(
-					registry.get<ID>(entity).id);
-				Renderer2D::PointLightData point;
-				point.Position = glm::vec3(lightTransform * glm::vec4(0, 0, 0, 1));
-				point.Color = glm::vec3(light.Color);
-				point.Intensity = light.Intensity;
-				point.Radius = light.Radius;
-				point.Falloff = light.Falloff;
-				pointLights.push_back(point);
-			}
-			std::vector<Renderer2D::ShadowEdge> shadowEdges;
-            for (auto value : registry.view<Transform, SpriteRenderer>()) {
-                const auto& sprite = registry.get<SpriteRenderer>(value);
-                if (!sprite.Enabled || !sprite.CastShadows || !isVisible(value)) continue;
-                if (shadowEdges.size() >= 64) break;
-                const auto matrix = scene.GetRuntimeRenderTransform(registry.get<ID>(value).id)
-                    * Renderer2D::GetSpriteLocalTransform(sprite.SpriteHandle);
-                constexpr glm::vec2 corners[] = {{-.5f,-.5f},{.5f,-.5f},{.5f,.5f},{-.5f,.5f}};
-                for (int edge=0; edge<4; ++edge) shadowEdges.push_back({glm::vec2(matrix*glm::vec4(corners[edge],0,1)), glm::vec2(matrix*glm::vec4(corners[(edge+1)%4],0,1)),static_cast<int>(value)});
-            }
-            Renderer2D::Set2DLighting(ambientLight, pointLights, shadowEdges);
-
-			// Counters behind --render-diag. They are cheap enough to keep on;
-			// the per-item draw order is only captured while diagnostics are on.
-			Renderer2D::SceneRenderDiagnostics diagnostics;
-			const bool captureDrawOrder = Renderer2D::IsSceneDiagnosticsEnabled();
-			struct SpriteRenderItem
-			{
-				Renderer2D::SpriteSortKey SortKey;
-				glm::mat4 WorldTransform{ 1.0f };
-				SpriteRenderer Renderer;
-				glm::vec4 Color{ 1.0f };
-				int EntityID = -1;
-				bool ColoredQuad = false;
-			};
-			std::vector<SpriteRenderItem> sprites;
-            const auto& visibleSprites = chunks.SelectSprites(scene, viewProjection, visibility == RuntimeUIVisibilityMode::Editor, diagnostics);
-            sprites.reserve(visibleSprites.size());
-            for (const auto& visible : visibleSprites)
-            {
-                const auto entity = visible.Entity;
-                const auto& sprite = registry.get<SpriteRenderer>(entity);
-                const auto& worldTransform = visible.World;
-                const uint64_t sortableEntityID = uint64_t(registry.get<ID>(entity).id);
-				sprites.push_back({ Renderer2D::MakeSpriteSortKey(sprite,
-					sortableEntityID), worldTransform, sprite, sprite._Color,
-					static_cast<int>(entity), false });
-			}
-
-			auto stableChildID = [](uint64_t entityID, int32_t x, int32_t y,
-				uint64_t salt)
-			{
-				uint64_t hash = entityID ^ salt;
-				hash ^= static_cast<uint32_t>(x) + 0x9e3779b9ULL + (hash << 6)
-					+ (hash >> 2);
-				hash ^= static_cast<uint32_t>(y) + 0x9e3779b9ULL + (hash << 6)
-					+ (hash >> 2);
-				return hash;
-			};
-			chunks.PruneTilemaps(registry);
-			auto tilemapView = registry.view<Transform, Tilemap2D>();
-			for (const entt::entity entity : tilemapView)
-			{
-				const Tilemap2D& tilemap = tilemapView.get<Tilemap2D>(entity);
-				const TilemapRenderer2D* tileRenderer =
-					registry.try_get<TilemapRenderer2D>(entity);
-				if (!isVisible(entity) || !tilemap.Enabled
-					|| (tileRenderer && !tileRenderer->Enabled))
-					continue;
-				const UUID entityUUID = registry.get<ID>(entity).id;
-				const uint64_t sortableEntityID = static_cast<uint64_t>(entityUUID);
-				const Entity tilemapEntity(entity, &scene);
-				const Entity gridEntity = scene.GetParent(tilemapEntity);
-				const Grid2D* grid = gridEntity && gridEntity.HasComponent<Grid2D>()
-					? &gridEntity.GetComponent<Grid2D>() : nullptr;
-				const glm::mat4 rootTransform =
-					scene.GetRuntimeRenderTransform(entityUUID);
-                const auto& visibleCells = chunks.SelectTiles(entity, tilemap, grid, viewProjection * rootTransform, diagnostics);
-                for (const auto& visible : visibleCells)
-                {
-                    const auto& cell = tilemap.Cells[visible.Index];
-                    const glm::mat4 worldTransform = rootTransform * visible.Local;
-					SpriteRenderer renderer;
-					renderer.SpriteHandle = cell.SpriteHandle;
-					renderer._Color = cell.Tint;
-					renderer.SortingLayer = tileRenderer
-						? tileRenderer->SortingLayer : tilemap.SortingLayer;
-					renderer.OrderInLayer = tileRenderer
-						? tileRenderer->OrderInLayer : tilemap.OrderInLayer;
-					sprites.push_back({
-						Renderer2D::MakeSpriteSortKey(renderer,
-							sortableEntityID,
-							tileRenderer ? Tilemap2DRuntime::GetCellRenderOrder(
-								cell.Coordinate, tileRenderer->SortOrder) : 0),
-						worldTransform, std::move(renderer), cell.Tint,
-						static_cast<int>(entity), false });
-				}
-			}
-
-			auto particleView = registry.view<Transform, ParticleSystem2D>();
-			for (const entt::entity entity : particleView)
-			{
-				const ParticleSystem2D& system = particleView.get<ParticleSystem2D>(entity);
-				if (!isVisible(entity) || !system.Enabled)
-					continue;
-				const UUID entityUUID = registry.get<ID>(entity).id;
-				const uint64_t sortableEntityID = static_cast<uint64_t>(entityUUID);
-				const glm::mat4 rootTransform =
-					scene.GetRuntimeRenderTransform(entityUUID);
-				for (size_t index = 0; index < system.RuntimeParticles.size(); ++index)
-				{
-					const Particle2D& particle = system.RuntimeParticles[index];
-					const float size = ParticleSystem2DRuntime::EvaluateSize(particle);
-					if (size <= 0.0f)
-						continue;
-					const glm::mat4 worldTransform = rootTransform
-						* glm::translate(glm::mat4(1.0f), glm::vec3(particle.Position, 0.0f))
-						* glm::scale(glm::mat4(1.0f), glm::vec3(size, size, 1.0f));
-					if (!Renderer2D::IsQuadVisible(worldTransform, viewProjection))
-						continue;
-					SpriteRenderer renderer;
-					renderer.SpriteHandle = system.SpriteHandle;
-					renderer._Color = ParticleSystem2DRuntime::EvaluateColor(system,
-						particle);
-					renderer.SortingLayer = system.SortingLayer;
-					renderer.OrderInLayer = system.OrderInLayer;
-					sprites.push_back({
-						Renderer2D::MakeSpriteSortKey(renderer,
-							stableChildID(sortableEntityID, static_cast<int32_t>(index),
-								0, 0x50415254ULL)),
-						worldTransform, renderer, renderer._Color,
-						static_cast<int>(entity),
-						static_cast<uint64_t>(system.SpriteHandle) == 0 });
-				}
-			}
-			std::sort(sprites.begin(), sprites.end(),
-				[](const SpriteRenderItem& left, const SpriteRenderItem& right)
-				{
-					return Renderer2D::SpriteSortLess(left.SortKey, right.SortKey);
-				});
-			for (const SpriteRenderItem& item : sprites)
-			{
-				if (item.ColoredQuad)
-					Renderer2D::DrawLitQuad(item.WorldTransform, item.Color,
-						item.EntityID);
-				else
-				{
-					SpriteRenderer renderer = item.Renderer;
-					Renderer2D::DrawSprite(item.WorldTransform, renderer,
-						item.EntityID);
-				}
-			}
-
-			{
-				const glm::mat4 inverseVP = glm::inverse(viewProjection);
-				glm::vec2 minimum(std::numeric_limits<float>::max());
-				glm::vec2 maximum(std::numeric_limits<float>::lowest());
-				for (const glm::vec2 ndc : { glm::vec2(-1, -1), glm::vec2(1, 1),
-					glm::vec2(-1, 1), glm::vec2(1, -1) })
-				{
-					glm::vec4 world = inverseVP * glm::vec4(ndc, 0.0f, 1.0f);
-					if (world.w != 0.0f)
-						world /= world.w;
-					minimum = glm::min(minimum, glm::vec2(world));
-					maximum = glm::max(maximum, glm::vec2(world));
-				}
-				diagnostics.ViewMin = minimum;
-				diagnostics.ViewMax = maximum;
-				if (captureDrawOrder)
-				{
-					const size_t captured = std::min(sprites.size(),
-						Renderer2D::SceneRenderDiagnostics::MaxDrawOrderItems);
-					diagnostics.DrawOrder.reserve(captured);
-					for (size_t index = 0; index < captured; ++index)
-					{
-						const SpriteRenderItem& item = sprites[index];
-						diagnostics.DrawOrder.push_back({ item.SortKey.SortingLayer,
-							item.SortKey.OrderInLayer, item.SortKey.EntityID,
-							static_cast<uint64_t>(item.Renderer.SpriteHandle),
-							item.ColoredQuad });
-					}
-				}
-				Renderer2D::SubmitSceneDiagnostics(std::move(diagnostics));
-			}
-
-			const float previousLineWidth = Renderer2D::GetLineWidth();
-			bool renderedLine = false;
-			auto lineView = registry.view<Transform, LineRenderer>();
-			for (const entt::entity entity : lineView)
-			{
-				auto [transform, line] = lineView.get<Transform, LineRenderer>(entity);
-				if (!isVisible(entity)
-					|| !line.Enabled
-					|| !std::isfinite(line.Width) || line.Width <= 0.0f)
-					continue;
-
-				const glm::mat4 worldTransform = scene.GetRuntimeRenderTransform(
-					registry.get<ID>(entity).id);
-				const glm::vec3 worldStart = glm::vec3(worldTransform * glm::vec4(line.Start, 1.0f));
-				const glm::vec3 worldEnd = glm::vec3(worldTransform * glm::vec4(line.End, 1.0f));
-				Renderer2D::SetLineWidth(line.Width);
-				Renderer2D::DrawLine(worldStart, worldEnd, line._Color, static_cast<int>(entity));
-				renderedLine = true;
-			}
-
-			if (renderedLine)
-				Renderer2D::SetLineWidth(previousLineWidth);
-
-			RuntimeUISystem::RenderWorldText(scene, registry, visibility);
-		}
-
 		void HydrateSpriteAnimatorController(SpriteAnimator& animator)
 		{
 			if (static_cast<uint64_t>(animator.ControllerHandle) != 0)
@@ -5108,97 +4823,6 @@ void Scene::SynchronizeRuntimeTransforms()
 		if (render) RenderRuntimeScene();
 	}
 
-	Scene::RenderTransformCacheScope::RenderTransformCacheScope(
-		const Scene& scene) : m_Scene(scene)
-	{
-		if (m_Scene.m_RuntimeRenderTransformCacheDepth++ == 0) ++m_Scene.m_RenderGeneration;
-	}
-
-	Scene::RenderTransformCacheScope::~RenderTransformCacheScope()
-	{
-		--m_Scene.m_RuntimeRenderTransformCacheDepth;
-	}
-
-	glm::mat4 Scene::GetRuntimeRenderTransform(UUID entityID) const
-	{
-		const bool cacheEnabled = m_RuntimeRenderTransformCacheDepth > 0;
-		// Single-threaded render resolution: reuse the visited set instead of
-		// allocating one per cache miss. Nested calls are not expected; the set is
-		// only alive for the duration of this traversal.
-		std::unordered_set<UUID>& visited = m_RuntimeRenderTransformVisitScratch;
-		visited.clear();
-		auto resolve = [this, &visited, cacheEnabled](auto&& self, UUID uuid) -> glm::mat4
-		{
-			if (cacheEnabled)
-			{
-				const auto cached = m_RuntimeRenderTransformCache.find(uuid);
-				if (cached != m_RuntimeRenderTransformCache.end() && cached->second.Generation == m_RenderGeneration)
-					return cached->second.World;
-			}
-			auto entityIt = m_EntityMap.find(uuid);
-			if (entityIt == m_EntityMap.end() || !m_Registry.valid(entityIt->second)
-				|| !m_Registry.all_of<Transform>(entityIt->second))
-				return glm::mat4(1.0f);
-			const auto& transform = m_Registry.get<Transform>(entityIt->second);
-			if (!visited.emplace(uuid).second)
-				return transform.GetTransform();
-
-			glm::mat4 world;
-			bool poseResolved = false;
-			if (m_RuntimeRunning)
-			{
-				auto poseIt = m_RuntimePhysicsPoses.find(uuid);
-				if (poseIt != m_RuntimePhysicsPoses.end())
-				{
-					const RuntimePhysicsPose& pose = poseIt->second;
-					const float alpha = std::clamp(m_RuntimeInterpolationAlpha,
-						0.0f, 1.0f);
-					const glm::vec2 position = glm::mix(pose.PreviousPosition,
-						pose.CurrentPosition, alpha);
-					const float angleDelta = std::remainder(
-						pose.CurrentAngle - pose.PreviousAngle, 2.0f * b2_pi);
-					glm::vec3 translation = transform._Translation;
-					glm::vec3 rotation = transform._Rotation;
-					translation.x = position.x;
-					translation.y = position.y;
-					rotation.z = pose.PreviousAngle + angleDelta * alpha;
-					world = Math::ComposeTransform(translation, rotation,
-						transform._Scale);
-					poseResolved = true;
-				}
-			}
-
-            if (!poseResolved) {
-                const auto parentIt = m_ParentMap.find(uuid);
-                const bool child = parentIt != m_ParentMap.end() && m_EntityMap.contains(parentIt->second);
-                const auto parent = child ? self(self, parentIt->second) : glm::mat4(1);
-                const auto& t = child ? transform._LocalTranslation : transform._Translation;
-                const auto& r = child ? transform._LocalRotation : transform._Rotation;
-                const auto& scale = child ? transform._LocalScale : transform._Scale;
-                if (cacheEnabled) {
-                    auto& entry = m_RuntimeRenderTransformCache[uuid];
-                    if (!entry.Authored || entry.Translation != t || entry.Rotation != r
-                        || entry.Scale != scale || entry.Parent != parent) {
-                        entry.Parent = parent;
-                        entry.Translation = t; entry.Rotation = r; entry.Scale = scale;
-                        entry.World = parent * Math::ComposeTransform(t, r, scale);
-                        entry.Authored = true;
-                    }
-                    entry.Generation = m_RenderGeneration;
-                    return entry.World;
-                }
-                world = parent * Math::ComposeTransform(t, r, scale);
-            } else if (cacheEnabled) {
-                auto& entry = m_RuntimeRenderTransformCache[uuid];
-                entry.World = world;
-                entry.Authored = false;
-                entry.Generation = m_RenderGeneration;
-            }
-			return world;
-		};
-		return resolve(resolve, entityID);
-	}
-
 	glm::mat4 Scene::GetRuntimeCameraTransform(UUID entityID) const
 	{
 		auto entityIt = m_EntityMap.find(entityID);
@@ -5277,52 +4901,6 @@ void Scene::SynchronizeRuntimeTransforms()
 		return { pixel.x, static_cast<float>(m_ViewportHeight) - pixel.y };
 	}
 
-	bool Scene::ScreenToWorld(Entity cameraEntity, const glm::vec2& screen,
-		glm::vec3& world)
-	{
-		glm::mat4 viewProjection(1.0f);
-		if (!std::isfinite(screen.x) || !std::isfinite(screen.y)
-			|| !GetRuntimeCameraViewProjection(cameraEntity, viewProjection))
-			return false;
-		// Same mapping as runtime UI pointer input: window coordinates (top-left
-		// origin) -> framebuffer pixels -> NDC. The projection already carries
-		// any PixelPerfectCamera2D zoom and letterbox, so this matches what is
-		// drawn rather than the camera's authored OrthographicSize.
-		const glm::vec2 pixel = MapScreenToFramebuffer(screen);
-		const float ndcX = pixel.x / static_cast<float>(m_ViewportWidth) * 2.0f - 1.0f;
-		const float ndcY = 1.0f - pixel.y / static_cast<float>(m_ViewportHeight) * 2.0f;
-		const glm::mat4 inverse = glm::inverse(viewProjection);
-		glm::vec4 nearPoint = inverse * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
-		glm::vec4 farPoint = inverse * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
-		if (std::abs(nearPoint.w) < 1e-12f || std::abs(farPoint.w) < 1e-12f)
-			return false;
-		const glm::vec3 a = glm::vec3(nearPoint) / nearPoint.w;
-		const glm::vec3 b = glm::vec3(farPoint) / farPoint.w;
-		// Intersect the pick ray with the z = 0 world plane that 2D content uses.
-		const float dz = b.z - a.z;
-		world = std::abs(dz) > 1e-12f ? a + (b - a) * (-a.z / dz)
-			: glm::vec3(a.x, a.y, 0.0f);
-		return std::isfinite(world.x) && std::isfinite(world.y)
-			&& std::isfinite(world.z);
-	}
-
-	bool Scene::WorldToScreen(Entity cameraEntity, const glm::vec3& world,
-		glm::vec2& screen)
-	{
-		glm::mat4 viewProjection(1.0f);
-		if (!std::isfinite(world.x) || !std::isfinite(world.y) || !std::isfinite(world.z)
-			|| !GetRuntimeCameraViewProjection(cameraEntity, viewProjection))
-			return false;
-		const glm::vec4 clip = viewProjection * glm::vec4(world, 1.0f);
-		if (std::abs(clip.w) < 1e-12f)
-			return false;
-		const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-		const glm::vec2 pixel((ndc.x + 1.0f) * 0.5f * static_cast<float>(m_ViewportWidth),
-			(1.0f - ndc.y) * 0.5f * static_cast<float>(m_ViewportHeight));
-		screen = pixel / m_RuntimeUIScreenToFramebufferScale + m_RuntimeUIViewportOrigin;
-		return std::isfinite(screen.x) && std::isfinite(screen.y);
-	}
-
 	void Scene::RenderRuntimeScene()
 	{
 		TC_PROFILE_SCOPE("Scene Runtime Render");
@@ -5347,7 +4925,7 @@ void Scene::SynchronizeRuntimeTransforms()
 				Renderer3D::BeginScene(view);
 			else
 				Renderer3D::BeginScene(camera._Camera, cameraTransform);
-			Render3DComponents(*this, m_Registry, m_RenderCache, false);
+			Render3DComponents(false);
 			Renderer3D::EndScene();
 			if (pixelFrame.Valid)
 				Renderer2D::BeginScene(view);
@@ -5356,7 +4934,7 @@ void Scene::SynchronizeRuntimeTransforms()
 			Renderer2D::SetPixelSnap(pixelFrame.Valid ? pixelFrame.WorldUnitsPerPixel : 0.0f);
 			// Allow later sorted sprites and text to paint over coplanar fragments.
 			RenderCommand::SetDepthLessEqual(true);
-			Render2DComponents(*this, m_Registry, m_ChunkCache, viewProjection,
+			Render2DComponents(viewProjection,
 				RuntimeUIVisibilityMode::Gameplay);
 			Renderer2D::EndScene();
 			RenderCommand::SetDepthLessEqual(false);
@@ -5474,13 +5052,13 @@ void Scene::SynchronizeRuntimeTransforms()
 		if (!m_RuntimeRunning)
 			UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds());
 		Renderer3D::BeginScene(view);
-		Render3DComponents(*this, m_Registry, m_RenderCache, true);
+		Render3DComponents(true);
 		Renderer3D::EndScene();
 		Renderer2D::BeginScene(view);
 
 		// Allow later sorted sprites and text to paint over coplanar fragments.
 		RenderCommand::SetDepthLessEqual(true);
-		Render2DComponents(*this, m_Registry, m_ChunkCache, view.ViewProjection,
+		Render2DComponents(view.ViewProjection,
 			RuntimeUIVisibilityMode::Editor);
 
 		Renderer2D::EndScene();
@@ -5796,6 +5374,11 @@ void Scene::SynchronizeRuntimeTransforms()
 
 		for (const auto raw : m_Registry.view<ID, MeshComponent>()) {
 			const auto& mesh = m_Registry.get<MeshComponent>(raw);
+            for(size_t i=0;i<mesh.MaterialSlots.size();++i) if(mesh.MaterialSlots[i]==handle) {
+                AssetReference ref;ref.ReferencedAsset=handle;
+                ref.PropertyPath="Entity "+std::to_string(uint64_t(m_Registry.get<ID>(raw).id))+".MeshRenderer.MaterialSlots["+std::to_string(i)+"]";
+                references.push_back(std::move(ref));
+            }
 			for (const auto& [value, name] : { std::pair{mesh.MeshHandle, "Mesh"}, std::pair{mesh.AlbedoHandle, "Albedo"} }) {
 				if (value != handle) continue;
 				AssetReference reference;

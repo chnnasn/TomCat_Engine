@@ -85,9 +85,8 @@ namespace TomCat {
         }
     }
 
-    void SceneRenderCache::SubmitMeshes(Scene& scene, bool editor)
+    void SceneRenderCache::Refresh(Scene& scene, bool editor)
     {
-        Renderer3D::SetGpuSceneCache(&m_GpuScene);
         auto& registry = scene.GetRegistry();
         auto view = registry.view<ID, Transform, MeshComponent>();
         size_t index = 0;
@@ -155,9 +154,64 @@ namespace TomCat {
                 if (!tree->Items.empty()) tree->Build(m_Proxies, 0, tree->Items.size(), -1, tree == &m_Dynamic);
             }
         }
+    }
+
+    std::optional<MeshRayHit> SceneRenderCache::Raycast(Scene& scene, glm::vec3 origin, glm::vec3 direction, float maxDistance) {
+        const double length=glm::length(glm::dvec3(direction));
+        if (!std::isfinite(length) || length==0 || std::isnan(maxDistance) || maxDistance<0
+            || !std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) return {};
+        const glm::dvec3 ray=glm::dvec3(direction)/length;
+        Refresh(scene,false);
+        std::optional<MeshRayHit> result;
+        double nearest=maxDistance;
+        auto testProxy = [&](const Proxy& proxy) {
+            const glm::dmat4 world=proxy.Pose.World;
+            const double det=glm::determinant(glm::dmat3(world));
+            if (!std::isfinite(det) || det==0) return;
+            const auto inverse=glm::inverse(world);
+            auto testMesh=[&](const Mesh* mesh) {
+                glm::dvec3 normal;
+                if (!mesh || !mesh->IntersectRay(inverse*glm::dvec4(origin,1),inverse*glm::dvec4(ray,0),nearest,normal)) return;
+                normal=glm::normalize(glm::transpose(glm::dmat3(inverse))*normal)*(det<0?-1.:1.);
+                result=MeshRayHit{scene.GetRegistry().get<ID>(proxy.Entity).id,glm::vec3(glm::dvec3(origin)+nearest*ray),
+                    glm::vec3(normal),static_cast<float>(nearest)};
+            };
+            if (proxy.Imported) {
+                for(const auto& part : proxy.Imported->GetSubmeshes()) testMesh(part.Mesh.get());
+            } else testMesh(proxy.Geometry);
+        };
+        auto intersects=[&](const RenderBounds& bounds) {
+            double first=0,last=nearest;
+            for(int axis=0;axis<3;++axis) {
+                const double lo=double(bounds.Center[axis])-bounds.Extent[axis], hi=double(bounds.Center[axis])+bounds.Extent[axis];
+                if(ray[axis]==0) {if(origin[axis]<lo || origin[axis]>hi) return false; continue;}
+                const auto a=(lo-origin[axis])/ray[axis], b=(hi-origin[axis])/ray[axis];
+                first=std::max(first,std::min(a,b));last=std::min(last,std::max(a,b));
+                if(first>last) return false;
+            }
+            return true;
+        };
+        for(const auto* tree : {&m_Static,&m_Dynamic}) {
+            if(tree->Nodes.empty()) continue;
+            m_Stack.push_back(0);
+            while(!m_Stack.empty()) {
+                const auto& n=tree->Nodes[m_Stack.back()];
+                m_Stack.pop_back();
+                if(!intersects(n.Bounds)) continue;
+                if(n.Left<0) testProxy(m_Proxies[n.Item]);
+                else {m_Stack.push_back(n.Left);m_Stack.push_back(n.Right);}
+            }
+        }
+        return result;
+    }
+
+    void SceneRenderCache::SubmitMeshes(Scene& scene, bool editor) {
+        Refresh(scene,editor);
+        Renderer3D::SetGpuSceneCache(&m_GpuScene);
+        auto& registry=scene.GetRegistry();
         const Frustum main(Renderer3D::GetViewProjection());
-        std::optional<Frustum> shadow;
-        if (auto vp = Renderer3D::GetShadowViewProjection()) shadow.emplace(*vp);
+        std::vector<Frustum> shadows;
+        for (const auto& vp : Renderer3D::GetShadowViewProjections()) shadows.emplace_back(vp);
         m_Candidates.assign(m_Unbounded.begin(), m_Unbounded.end());
         for (const auto* tree : {&m_Static, &m_Dynamic}) {
             if (tree->Nodes.empty()) continue;
@@ -165,7 +219,7 @@ namespace TomCat {
             while (!m_Stack.empty()) {
                 const auto& n = tree->Nodes[m_Stack.back()];
                 m_Stack.pop_back();
-                if (!main.Intersects(n.Bounds) && (!shadow || !shadow->Intersects(n.Bounds))) continue;
+                if (!main.Intersects(n.Bounds) && std::none_of(shadows.begin(),shadows.end(),[&](const Frustum& f){return f.Intersects(n.Bounds);})) continue;
                 if (n.Left < 0) m_Candidates.push_back(n.Item);
                 else { m_Stack.push_back(n.Left); m_Stack.push_back(n.Right); }
             }
@@ -179,9 +233,22 @@ namespace TomCat {
             surface.AmbientOcclusion = mesh.AmbientOcclusion;
             surface.Emission = glm::vec3(mesh.Emission) * mesh.EmissionIntensity;
             surface.CastShadows = mesh.CastShadows; surface.ReceiveShadows = mesh.ReceiveShadows;
-            Renderer3D::SetSurface(surface);
-            if (mesh.Model) Renderer3D::DrawModel(mesh.Model, p.Pose.World, static_cast<int>(p.Entity), mesh.Color, mesh.AlbedoTexture);
-            else Renderer3D::DrawMesh(mesh.MeshAsset, p.Pose.World, mesh.AlbedoTexture, mesh.Color, mesh.UseTexture, static_cast<int>(p.Entity));
+            if(mesh.Model) {
+                const auto& parts=mesh.Model->GetSubmeshes();
+                for(size_t j=0;j<parts.size();++j) {
+                    const auto& part=parts[j];
+                    const auto override=j<mesh.ResolvedMaterials.size()?mesh.ResolvedMaterials[j]:nullptr;
+                    surface.Material=override?override:part.Material;
+                    Renderer3D::SetSurface(surface);
+                    auto texture=mesh.AlbedoTexture?mesh.AlbedoTexture:(override?nullptr:part.DiffuseTexture);
+                    Renderer3D::DrawMesh(part.Mesh,p.Pose.World,texture,override?mesh.Color:mesh.Color*part.DiffuseColor,
+                        bool(texture),static_cast<int>(p.Entity));
+                }
+            } else {
+                if(!mesh.ResolvedMaterials.empty())surface.Material=mesh.ResolvedMaterials.front();
+                Renderer3D::SetSurface(surface);
+                Renderer3D::DrawMesh(mesh.MeshAsset,p.Pose.World,mesh.AlbedoTexture,mesh.Color,mesh.UseTexture,static_cast<int>(p.Entity));
+            }
         }
     }
 }

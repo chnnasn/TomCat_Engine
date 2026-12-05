@@ -4,7 +4,9 @@
 #include "TomCat/Renderer/Shader.h"
 #include "TomCat/Renderer/UniformBuffer.h"
 #include "TomCat/Renderer/Model.h"
+#include "TomCat/Renderer/MaterialCache.h"
 #include "TomCat/Renderer/Framebuffer.h"
+#include "TomCat/Renderer/PostProcessPipeline.h"
 #include "TomCat/Renderer/Frustum.h"
 #include "TomCat/Renderer/GpuScene.h"
 #include "TomCat/RHI/RenderDevice.h"
@@ -41,10 +43,15 @@ namespace TomCat
             glm::vec4 Shadow{0, .002f, 1.0f / ShadowSize, 0}; // enabled, bias, texel, light index
             glm::ivec4 Counts{0};
             GPULight Lights[MaxLights]{};
+            glm::mat4 Cascades[4]{}, Spots[2]{};
+            glm::vec4 Splits{}, ViewDepth{};
+            glm::ivec4 SpotIndices{-1};
         };
         struct Submission
         {
             Ref<Mesh> Geometry;
+            Ref<PBRMaterial3D> Material;
+            float SortDepth=0;
             Ref<Texture2D> Texture;
             InstanceData Instance;
             RenderBounds Bounds;
@@ -55,7 +62,8 @@ namespace TomCat
         struct Data
         {
             Ref<Shader> Lit, Depth, Sky;
-            Ref<UniformBuffer> CameraUBO, LightingUBO;
+            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO;
+            bool HasMaterial=false, HasTransparent=false;
             Ref<VertexBuffer> InstanceBuffer;
             size_t InstanceCapacity = 0;
             uint32_t AlbedoSlots = 0;
@@ -78,7 +86,14 @@ namespace TomCat
             std::vector<std::pair<bool,GpuCountReadback>> PendingCounts;
             bool GpuReady = false;
             Renderer3D::Statistics Stats;
-            Ref<Framebuffer> ShadowTarget;
+            struct IBLCache {
+                Ref<Framebuffer> Irradiance, Prefilter, Brdf;
+                std::vector<Ref<Framebuffer>> RoughnessLevels;
+                Ref<Shader> Bake;
+                std::optional<Renderer3D::Environment> Source;
+                uint64_t PanoramaRevision = 0;
+            } IBL;
+            Ref<Framebuffer> ShadowTarget, SpotTarget;
             Ref<VertexArray> SkyArray;
             Ref<Texture2D> WhiteTexture;
         } s;
@@ -88,12 +103,13 @@ layout(std140, binding=0) uniform Camera { mat4 u_VP; mat4 u_InverseVP; vec4 u_C
 struct Light { vec4 positionType; vec4 directionRange; vec4 colorIntensity; vec4 cone; };
 layout(std140, binding=2) uniform Lighting {
  mat4 u_ShadowVP; vec4 u_Sky; vec4 u_Ground; vec4 u_Environment; vec4 u_Shadow;
- ivec4 u_Counts; Light u_Lights[16];
+ ivec4 u_Counts; Light u_Lights[16]; mat4 u_Cascades[4],u_Spots[2]; vec4 u_Splits,u_ViewDepth; ivec4 u_SpotIndices;
 };
 )GLSL";
         const std::string EnvironmentFunctions = R"GLSL(
 layout(binding=1) uniform sampler2D u_Panorama;
 const float PI=3.14159265359;
+vec2 envUV(vec3 d) { return vec2(atan(d.z,d.x)/(2.0*PI)+0.5, asin(clamp(d.y,-1.0,1.0))/PI+0.5); }
 vec3 environment(vec3 d) {
  float c=cos(u_Environment.x), s=sin(u_Environment.x);
  d=vec3(c*d.x+s*d.z,d.y,-s*d.x+c*d.z);
@@ -104,6 +120,7 @@ vec3 environment(vec3 d) {
  return mix(u_Ground.rgb,u_Sky.rgb,smoothstep(-0.2,0.6,d.y))*u_Sky.a;
 }
 vec3 displayColor(vec3 linearColor) {
+ if(u_Counts.y!=0) return linearColor;
  vec3 x=max(linearColor*u_Environment.y,vec3(0));
  // ACES fitted tone curve, followed by explicit display gamma (scene target is RGBA8).
  x=clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);
@@ -114,15 +131,60 @@ vec3 basisDirection(vec3 n,vec3 v) {
  vec3 t=normalize(cross(up,n)); return t*v.x+cross(n,t)*v.y+n*v.z;
 }
 )GLSL";
+        const std::string BakeIBL = R"GLSL(
+layout(location=0) in vec2 uv;
+layout(location=0) out vec4 color;
+void main() {
+ const uint count=128u;
+ float mode=u_Environment.w;
+ float phi=(uv.x-0.5)*2.0*PI, lat=(uv.y-0.5)*PI;
+ vec3 n=vec3(cos(lat)*cos(phi),sin(lat),cos(lat)*sin(phi));
+ float rough=mode < -1.5 ? uv.y : clamp(mode,0.0,1.0);
+ float nv=clamp(uv.x,0.0001,1.0), a=rough*rough;
+ vec3 v=vec3(sqrt(max(0.0,1.0-nv*nv)),0,nv);
+ vec3 sum=vec3(0); float weight=0.0;
+ for (uint i=0u;i<count;++i) {
+  vec2 xi=vec2(float(i)/float(count),float(bitfieldReverse(i))*2.3283064365386963e-10);
+  float az=2.0*PI*xi.x;
+  float ct=mode == -1.0 ? sqrt(1.0-xi.y) : sqrt((1.0-xi.y)/(1.0+(a*a-1.0)*xi.y));
+  float st=sqrt(max(0.0,1.0-ct*ct));
+  vec3 h=vec3(cos(az)*st,sin(az)*st,ct);
+  if (mode < -1.5) {
+   float vh=max(dot(v,h),0.0);
+   float nl=max(2.0*vh*h.z-nv,0.0);
+   float k=a*0.5;
+   float vis=nl*vh/max((nv*(1.0-k)+k)*(nl*(1.0-k)+k)*h.z,0.000001);
+   float fc=pow(1.0-vh,5.0);
+   sum.xy+=vec2(1.0-fc,fc)*vis;
+   weight+=1.0;
+  } else if(mode < 0.0) {
+   sum+=environment(basisDirection(n,h)); weight+=1.0;
+  } else {
+   vec3 l=reflect(-n,basisDirection(n,h));
+   float nl=max(dot(n,l),0.0);
+   sum+=environment(l)*nl; weight+=nl;
+  }
+ }
+ color=vec4(sum/max(weight,0.0001),1);
+}
+)GLSL";
+        struct alignas(16) MaterialData {
+            glm::vec4 UV{1,1,0,0}, Params{1,.5f,0,0};
+            glm::ivec4 Maps{-1};
+        };
+        const std::string MaterialBlock=R"GLSL(
+layout(std140,binding=3) uniform Material3D { vec4 u_UVScaleOffset,u_MaterialParams; ivec4 u_Maps; };
+)GLSL";
         const std::string MeshVertex = R"GLSL(
 layout(location=0) in vec3 a_Position;
 layout(location=1) in vec3 a_Normal;
 layout(location=2) in vec2 a_UV;
-layout(location=3) in mat4 a_Model;
-layout(location=7) in vec4 a_Color;
-layout(location=8) in vec4 a_Params;
-layout(location=9) in vec4 a_Emission;
-layout(location=10) in ivec4 a_Entity;
+layout(location=3) in vec4 a_Tangent;
+layout(location=4) in mat4 a_Model;
+layout(location=8) in vec4 a_Color;
+layout(location=9) in vec4 a_Params;
+layout(location=10) in vec4 a_Emission;
+layout(location=11) in ivec4 a_Entity;
 layout(location=3) flat out vec4 u_Color;
 layout(location=4) flat out vec4 u_Params;
 layout(location=5) flat out vec4 u_Emission;
@@ -130,11 +192,13 @@ layout(location=6) flat out ivec4 u_Entity;
 layout(location=0) out vec3 v_Position;
 layout(location=1) out vec3 v_Normal;
 layout(location=2) out vec2 v_UV;
+layout(location=7) out vec4 v_Tangent;
 void main() {
  vec4 w=a_Model*vec4(a_Position,1);
  mat3 basis=mat3(a_Model);
  v_Normal=abs(determinant(basis))>1e-8 ? transpose(inverse(basis))*a_Normal : a_Normal;
- v_Position=w.xyz; v_UV=a_UV;
+ v_Position=w.xyz; v_UV=a_UV*u_UVScaleOffset.xy+u_UVScaleOffset.zw;
+ v_Tangent=vec4(basis*a_Tangent.xyz,a_Tangent.w*(determinant(basis)<0.0?-1.0:1.0));
  u_Color=a_Color; u_Params=a_Params; u_Emission=a_Emission; u_Entity=a_Entity;
  gl_Position=u_VP*w;
 }
@@ -143,6 +207,7 @@ void main() {
 layout(location=0) in vec3 v_Position;
 layout(location=1) in vec3 v_Normal;
 layout(location=2) in vec2 v_UV;
+layout(location=7) in vec4 v_Tangent;
 layout(location=0) out vec4 color;
 layout(location=1) out int entity;
 layout(location=3) flat in vec4 u_Color;
@@ -151,25 +216,60 @@ layout(location=5) flat in vec4 u_Emission;
 layout(location=6) flat in ivec4 u_Entity;
 layout(binding=0) uniform sampler2D u_ShadowMap;
 vec3 fresnel(float h,vec3 f0) { return f0+(1.0-f0)*pow(1.0-clamp(h,0.0,1.0),5.0); }
-float visibility(vec3 n,vec3 l) {
- if(u_Shadow.x<0.5 || u_Entity.y==0) return 1.0;
- vec4 clip=u_ShadowVP*vec4(v_Position,1);
+float shadowTile(sampler2D atlas,mat4 vp,vec2 offset,vec2 scale,float bias) {
+ vec4 clip=vp*vec4(v_Position,1);
+ if(clip.w<=0.0) return 1.0;
  vec3 p=clip.xyz/clip.w*0.5+0.5;
  if(any(lessThan(p,vec3(0)))||any(greaterThan(p,vec3(1)))) return 1.0;
- float bias=u_Shadow.y*max(0.2,1.0-dot(n,l)), sum=0.0;
- for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
-  vec2 uv=p.xy+vec2(x,y)*u_Shadow.z;
-  sum += (any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1)))) ? 1.0 :
-    (p.z-bias<=texture(u_ShadowMap,uv).r ? 1.0:0.0);
+ vec2 texel=1.0/vec2(textureSize(atlas,0));
+ float sum=0.0;
+ for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+  vec2 uv=clamp(offset+p.xy*scale+vec2(x,y)*texel,offset+0.5*texel,offset+scale-0.5*texel);
+  sum+=p.z-bias<=texture(atlas,uv).r?1.0:0.0;
  }
  return sum/9.0;
+}
+float cascade(int c,float bias) {
+ return shadowTile(u_ShadowMap,u_Cascades[c],0.5*vec2(c%2,c/2),vec2(0.5),bias);
+}
+float visibility(int index,vec3 n,vec3 l) {
+ if(u_Entity.y==0) return 1.0;
+ float slope=max(0.2,1.0-dot(n,l));
+ if(u_Shadow.x>0.5 && index==int(u_Shadow.w)) {
+  float d=dot(vec4(v_Position,1),u_ViewDepth);
+  int c=int(d>u_Splits.x)+int(d>u_Splits.y)+int(d>u_Splits.z);
+  if(d>u_Splits.w) return 1.0;
+  float current=cascade(c,u_Shadow.y*slope);
+  float prev=c==0?0.0:u_Splits[c-1];
+  float blend=smoothstep(mix(prev,u_Splits[c],0.9),u_Splits[c],d);
+  if(blend>0.0 && c<3) return mix(current,cascade(c+1,u_Shadow.y*slope),blend);
+  return current;
+ }
+#ifdef TC_SPOT_SHADOWS
+ for(int k=0;k<2;k++) if(index==u_SpotIndices[k])
+  return shadowTile(u_SpotMap,u_Spots[k],vec2(float(k)*0.5,0),vec2(0.5,1),u_Lights[index].cone.z*slope);
+#endif
+ return 1.0;
 }
 void main() {
  vec4 base=u_Color;
  vec2 uvDx=dFdx(v_UV), uvDy=dFdy(v_UV);
  if(u_Params.w>=0.0) base*=sampleAlbedo(int(u_Params.w),v_UV,uvDx,uvDy);
  vec3 n=normalize(v_Normal), v=normalize(u_CameraPosition.xyz-v_Position);
- float nv=max(dot(n,v),0.001), metal=clamp(u_Params.x,0.0,1.0), rough=clamp(u_Params.y,0.045,1.0);
+ if(u_MaterialParams.z==1.0 && base.a<u_MaterialParams.y) discard;
+ if(u_MaterialParams.w>0.5 && base.a<=0.1) discard;
+ if(u_Maps.x>=0){
+  vec3 t=v_Tangent.xyz-n*dot(n,v_Tangent.xyz);
+  if(dot(t,t)>1e-10){
+   t=normalize(t); vec3 b=cross(n,t)*v_Tangent.w;
+   vec3 local=sampleAlbedo(u_Maps.x,v_UV,uvDx,uvDy).xyz*2.0-1.0;
+   local.xy*=u_MaterialParams.x; n=normalize(mat3(t,b,n)*local);
+  }
+ }
+ vec4 mr=u_Maps.y>=0?sampleAlbedo(u_Maps.y,v_UV,uvDx,uvDy):vec4(1);
+ float ao=u_Params.z*(u_Maps.z>=0?sampleAlbedo(u_Maps.z,v_UV,uvDx,uvDy).r:1.0);
+ vec3 emissive=u_Emission.rgb*(u_Maps.w>=0?sampleAlbedo(u_Maps.w,v_UV,uvDx,uvDy).rgb:vec3(1));
+ float nv=max(dot(n,v),0.001), metal=clamp(u_Params.x*mr.b,0.0,1.0), rough=clamp(u_Params.y*mr.g,0.045,1.0);
  float a=rough*rough, a2=a*a;
  vec3 f0=mix(vec3(0.04),base.rgb,metal), result=vec3(0);
  for(int i=0;i<16;i++) {
@@ -191,30 +291,19 @@ void main() {
   float g=(nv/(nv*(1.0-k)+k))*(nl/(nl*(1.0-k)+k));
   vec3 f=fresnel(hv,f0);
   vec3 brdf=(1.0-f)*(1.0-metal)*base.rgb/PI + d*g*f/max(4.0*nv*nl,0.0001);
-  float shadow=i==int(u_Shadow.w)?visibility(n,l):1.0;
+  float shadow=visibility(i,n,l);
   result+=brdf*light.colorIntensity.rgb*light.colorIntensity.a*nl*atten*shadow;
  }
- // Deterministic cosine / GGX importance sampling of the environment. No stale probe cache
- // when a panorama, its import revision, rotation or procedural sky changes in the editor.
- vec3 diffuse=vec3(0), specular=vec3(0);
- for(int i=0;i<32;i++) {
-  float x=(float(i)+0.5)/32.0, y=fract(float(i)*0.61803398875);
-  float phi=2.0*PI*y;
-  vec3 l=basisDirection(n,vec3(sqrt(x)*cos(phi),sqrt(x)*sin(phi),sqrt(1.0-x)));
-  diffuse+=environment(l);
-  float ct=sqrt((1.0-x)/(1.0+(a2-1.0)*x)), st=sqrt(max(0.0,1.0-ct*ct));
-  vec3 h=basisDirection(n,vec3(st*cos(phi),st*sin(phi),ct));
-  l=reflect(-v,h);
-  float nl=max(dot(n,l),0.0), nh=max(dot(n,h),0.0001), vh=max(dot(v,h),0.0);
-  if(nl>0.0) {
-   float k=a*0.5;
-   float g=(nv/(nv*(1.0-k)+k))*(nl/(nl*(1.0-k)+k));
-   specular+=environment(l)*fresnel(vh,f0)*g*vh/max(nh*nv,0.0001);
-  }
- }
  vec3 f=fresnel(nv,f0);
- result+=((1.0-f)*(1.0-metal)*base.rgb*diffuse+specular)/32.0*u_Ground.a*u_Params.z;
- result+=u_Emission.rgb;
+#ifdef TC_BAKED_IBL
+ vec3 diffuse=texture(u_Irradiance,envUV(n)).rgb;
+ vec3 specular=textureLod(u_Prefilter,envUV(reflect(-v,n)),rough*4.0).rgb;
+ vec2 brdf=texture(u_Brdf,vec2(nv,rough)).rg;
+ result+=((1.0-f)*(1.0-metal)*base.rgb*diffuse+specular*(f0*brdf.x+brdf.y))*u_Ground.a*ao;
+#else
+ result+=((1.0-f)*(1.0-metal)*base.rgb*environment(n)+f*environment(reflect(-v,n)))*u_Ground.a*ao;
+#endif
+ result+=emissive;
  color=vec4(displayColor(result),base.a); entity=u_Entity.x;
 }
 )GLSL";
@@ -248,23 +337,110 @@ void main() {
             s.GpuReady = false;
             s.Camera = {vp, glm::inverse(vp), glm::vec4(position, 1)};
             s.Queue.clear();
+            s.HasMaterial=s.HasTransparent=false;
             s.Lights = {Renderer3D::Light{}};
             s.Environment = {};
             s.Surface = {};
         }
-        glm::mat4 ShadowProjection(const Renderer3D::Light& light)
-        {
-            const float extent = std::max(light.ShadowExtent, 1.f);
-            const glm::vec3 center(s.Camera.Position);
-            const glm::vec3 direction = glm::length(light.Direction) > 1e-6f ? glm::normalize(light.Direction) : glm::vec3(0,-1,0);
-            const glm::vec3 up = std::abs(direction.y) > .99f ? glm::vec3(1,0,0) : glm::vec3(0,1,0);
-            return glm::ortho(-extent, extent, -extent, extent, .1f, extent * 4)
-                * glm::lookAt(center - direction * extent * 2.f, center, up);
+        struct ShadowViews {
+            std::vector<glm::mat4> Matrices;
+            glm::vec4 Splits{}, Depth{};
+        };
+        ShadowViews BuildShadowViews(const Renderer3D::Light& light) {
+            ShadowViews result;
+            glm::vec3 direction=glm::length(light.Direction)>1e-6f?glm::normalize(light.Direction):glm::vec3(0,-1,0);
+            const auto up=std::abs(direction.y)>.99f?glm::vec3(1,0,0):glm::vec3(0,1,0);
+            if(light.Type==2) {
+                const float range=std::max(light.Range,.01f);
+                result.Matrices.push_back(glm::perspective(glm::radians(2.f*glm::clamp(light.OuterAngle,.1f,89.f)),1.f,
+                    std::min(.05f,range*.01f),range)*glm::lookAt(light.Position,light.Position+direction,up));
+                return result;
+            }
+            std::array<glm::vec3,4> nearCorners,farCorners;
+            for (int i=0;i<4;++i) {
+                const glm::vec2 xy{float((i&1)*2-1),float((i>>1)*2-1)};
+                const auto a=s.Camera.InverseVP*glm::vec4(xy,-1,1);
+                const auto b=s.Camera.InverseVP*glm::vec4(xy,1,1);
+                if(std::abs(a.w)<1e-10f || std::abs(b.w)<1e-10f) return {};
+                nearCorners[i]=glm::vec3(a)/a.w; farCorners[i]=glm::vec3(b)/b.w;
+            }
+            const auto nearCenter=(nearCorners[0]+nearCorners[3])*.5f;
+            const auto farCenter=(farCorners[0]+farCorners[3])*.5f;
+            const auto forward=glm::normalize(farCenter-nearCenter);
+            result.Depth={forward,-glm::dot(forward,glm::vec3(s.Camera.Position))};
+            const float realNear=glm::dot(forward,nearCenter)+result.Depth.w;
+            const float nearDepth=std::max(.001f,realNear);
+            const float depthRange=glm::length(farCenter-nearCenter);
+            const float extent=std::max(1.f,light.ShadowExtent);
+            const float farDepth=std::min(realNear+depthRange,nearDepth+extent*4);
+            if(!(farDepth>nearDepth)) return {};
+            const auto rotation=glm::lookAt(glm::vec3(0),direction,up);
+            float previous=realNear;
+            for(int c=0;c<4;++c) {
+                const float fraction=float(c+1)/4;
+                const float split=glm::mix(glm::mix(nearDepth,farDepth,fraction),
+                    nearDepth*std::pow(farDepth/nearDepth,fraction),.7f);
+                result.Splits[c]=split;
+                const float begin=(previous-realNear)/depthRange, end=(split-realNear)/depthRange;
+                const auto center=glm::mix(nearCenter,farCenter,(begin+end)*.5f);
+                float radius=0;
+                for(int i=0;i<4;++i)
+                    for(float t : {begin,end}) radius=std::max(radius,glm::distance(center,glm::mix(nearCorners[i],farCorners[i],t)));
+                radius=std::ceil(std::max(.0625f,radius)*16.f)/16.f;
+                const float texel=2.f*radius/(ShadowSize/2);
+                const glm::vec3 viewCenter=rotation*glm::vec4(center,1);
+                const auto snap=glm::round(glm::vec2(viewCenter)/texel)*texel;
+                const float z=-viewCenter.z;
+                result.Matrices.push_back(glm::ortho(snap.x-radius,snap.x+radius,snap.y-radius,snap.y+radius,
+                    z-radius-extent*2.f,z+radius+extent)*rotation);
+                previous=split-(split-previous)*.1f;
+            }
+            return result;
         }
         void BindEnvironment(const Ref<Shader>& shader)
         {
             shader->SetInt("u_Panorama", 1);
             (s.Environment.Panorama ? s.Environment.Panorama : s.WhiteTexture)->Bind(1);
+        }
+        void UpdateIBL() {
+            auto& cache = s.IBL;
+            if (!cache.Bake) return;
+            const auto& env = s.Environment;
+            const uint64_t revision = env.Panorama ? env.Panorama->GetContentRevision() : 0;
+            if (cache.Source && cache.Source->Panorama == env.Panorama && cache.PanoramaRevision == revision
+                && cache.Source->SkyColor == env.SkyColor && cache.Source->GroundColor == env.GroundColor
+                && cache.Source->Intensity == env.Intensity && cache.Source->Rotation == env.Rotation) return;
+            auto state = RenderCommand::CaptureState();
+            auto target = [](uint32_t w, uint32_t h, FramebufferTextureFormat format) {
+                FramebufferSpecification spec;
+                spec.Width=w; spec.Height=h; spec.Attachments={format};
+                return Framebuffer::Create(spec);
+            };
+            auto bake = [&](const Ref<Framebuffer>& destination, float mode) {
+                destination->Bind();
+                s.Lighting.Environment.w=mode;
+                s.LightingUBO->SetData(&s.Lighting, sizeof(s.Lighting));
+                cache.Bake->Bind();
+                BindEnvironment(cache.Bake);
+                RenderCommand::DrawFullscreenColorPass();
+            };
+            if (!cache.Brdf) {
+                cache.Brdf=target(256,256,FramebufferTextureFormat::RG16F);
+                bake(cache.Brdf,-2.f);
+                cache.Irradiance=target(64,32,FramebufferTextureFormat::RGBA16F);
+                cache.Prefilter=target(256,128,FramebufferTextureFormat::RGBA16F);
+                for (uint32_t i=1;i<=4;++i)
+                    cache.RoughnessLevels.push_back(target(256>>i,128>>i,FramebufferTextureFormat::RGBA16F));
+            }
+            bake(cache.Irradiance,-1.f);
+            bake(cache.Prefilter,0.f);
+            for (size_t i=0;i<cache.RoughnessLevels.size();++i)
+                bake(cache.RoughnessLevels[i],float(i+1)/4.f);
+            cache.Prefilter->SetColorMipChain(cache.RoughnessLevels);
+            cache.Source=env;
+            cache.PanoramaRevision=revision;
+            ++s.Stats.EnvironmentBakes;
+            s.Lighting.Environment.w=0;
         }
         std::string AlbedoSampler(uint32_t count)
         {
@@ -321,7 +497,7 @@ void main() {
 
         bool PrepareGpuScene() {
             auto *cache = s.GpuCache;
-            if (!cache || cache->Unavailable || s.Queue.size() < 100000)
+            if (!cache || s.HasMaterial || cache->Unavailable || s.Queue.size() < 100000)
                 return false;
             if (!cache->Stream) {
                 cache->Stream = GpuDrawStream::Create();
@@ -522,7 +698,7 @@ void main() {
             RenderCommand::SetCullFaces(false);
         }
 
-        void DrawPass(const glm::mat4 &vp, bool shadow) {
+        void DrawPass(const glm::mat4 &vp, bool shadow, bool transparent=false, bool picking=false) {
             if (s.GpuReady) {
                 DrawGpuScene(vp, shadow);
                 return;
@@ -532,7 +708,7 @@ void main() {
             s.Visible.clear();
             glm::uvec2 viewport{};
             for (auto &item : s.Queue) {
-                if ((shadow && !item.Cast) || !frustum.Intersects(item.Bounds))
+                if ((shadow && !item.Cast) || ((!shadow) && (bool(item.Material && item.Material->Mode==RenderMode3D::Transparent)!=transparent)) || !frustum.Intersects(item.Bounds))
                     continue;
                 const unsigned levels = item.Geometry->GetLodCount();
                 if (levels > 1) {
@@ -542,23 +718,25 @@ void main() {
                     if (item.Lod == levels)
                         continue;
                 }
-                if (!shadow)
+                if (!shadow && !picking)
                     ++s.Stats.MainLodCounts[item.Lod];
                 s.Visible.push_back(&item);
             }
             const auto count = static_cast<uint32_t>(s.Visible.size());
             if (shadow)
                 s.Stats.ShadowVisibleCount += count;
-            else {
+            else if (!picking) {
                 s.Stats.MainVisibleCount += count;
                 s.Stats.MeshCount += count;
             }
             auto group = [shadow](const Submission *item) {
                 const bool cull = shadow ? item->Cull : item->MainCull;
-                return std::tuple{cull, cull && item->Mirrored, reinterpret_cast<uintptr_t>(item->Geometry.get()),
-                                  item->Lod};
+                const auto mode = item->Material ? item->Material->Mode : RenderMode3D::Opaque;
+                return std::tuple{mode, cull, cull && item->Mirrored, reinterpret_cast<uintptr_t>(item->Geometry.get()),
+                                  item->Lod,reinterpret_cast<uintptr_t>(item->Material.get())};
             };
             std::stable_sort(s.Visible.begin(), s.Visible.end(), [&](const Submission *a, const Submission *b) {
+                if (transparent) return a->SortDepth>b->SortDepth;
                 if (group(a) != group(b))
                     return group(a) < group(b);
                 if (shadow)
@@ -567,24 +745,44 @@ void main() {
                     return std::less<Texture2D *>{}(a->Texture.get(), b->Texture.get());
                 return a->Depth < b->Depth;
             });
-            if (!shadow && count)
+            if (count)
                 for (uint32_t i = 0; i < s.AlbedoSlots; ++i)
                     s.WhiteTexture->Bind(i + 2);
             for (size_t begin = 0; begin < s.Visible.size();) {
                 const auto *first = s.Visible[begin];
                 uint32_t used = 0;
                 std::array<Texture2D *, 16> textures{};
+                MaterialData data;
+                if(auto material=first->Material) {
+                    data.UV=material->UVScaleOffset;
+                    data.Params={material->NormalScale,material->AlphaCutoff,float(material->Mode),picking?1.f:0.f};
+                    if(!shadow) {
+                        const Ref<Texture2D> maps[]={material->Normal,material->MetallicRoughness,material->Occlusion,material->Emissive};
+                        for(int j=0;j<4;++j) if(maps[j]) {
+                            auto it=std::find(textures.begin(),textures.begin()+used,maps[j].get());
+                            const auto slot=uint32_t(it-textures.begin());
+                            if(slot==used) {
+                                if (used>=s.AlbedoSlots) throw std::runtime_error("Material texture set exceeds device limits");
+                                textures[used++]=maps[j].get();
+                            }
+                            data.Maps[j]=static_cast<int>(slot);
+                        }
+                    }
+                }
+                s.MaterialUBO->SetData(&data,sizeof(data));
                 s.Instances.clear();
                 size_t end = begin;
                 while (end < s.Visible.size() && group(s.Visible[end]) == group(first)) {
                     const auto *item = s.Visible[end];
                     int slot = -1;
-                    if (!shadow && item->Texture) {
+                    if ((!shadow || (item->Material && item->Material->Mode==RenderMode3D::AlphaCutout)) && item->Texture) {
                         const auto it = std::find(textures.begin(), textures.begin() + used, item->Texture.get());
                         slot = static_cast<int>(it - textures.begin());
                         if (slot == used) {
-                            if (used == s.AlbedoSlots)
+                            if (used == s.AlbedoSlots) {
+                                if(end==begin) throw std::runtime_error("Material albedo exceeds device texture limits");
                                 break;
+                            }
                             textures[used++] = item->Texture.get();
                         }
                     }
@@ -592,7 +790,7 @@ void main() {
                     s.Instances.back().Params.w = float(slot);
                     ++end;
                 }
-                if (!shadow) {
+                {
                     for (uint32_t i = 0; i < used; ++i)
                         textures[i]->Bind(i + 2);
                 }
@@ -625,17 +823,42 @@ void main() {
         const uint32_t maxTextureSlots = RHI::RenderDevice::Get().Capabilities().MaxTextureSlots;
         if (maxTextureSlots <= reservedTextureSlots)
             throw std::runtime_error("Renderer3D requires at least 3 texture slots for shadow, environment and albedo");
-        s.AlbedoSlots = std::min(16u, maxTextureSlots - reservedTextureSlots);
+        bool bakedIBL = maxTextureSlots >= 10;
+#ifdef __EMSCRIPTEN__
+        bakedIBL = false;
+#endif
+        s.AlbedoSlots = std::min(16u, maxTextureSlots - (bakedIBL ? 6u : reservedTextureSlots));
         auto state = RenderCommand::CaptureState();
         const std::string header = "#version 450 core\n";
-        s.Lit = Shader::Create("TomCat.Renderer3D.PBR", header + Blocks + MeshVertex,
-                               header + Blocks + EnvironmentFunctions + AlbedoSampler(s.AlbedoSlots) + LitFragment);
-        s.Depth = Shader::Create("TomCat.Renderer3D.Shadow", header + Blocks + R"GLSL(
+        std::string iblBindings;
+        if (bakedIBL) {
+            iblBindings = "#define TC_BAKED_IBL\n";
+            const char* names[] = {"u_Irradiance","u_Prefilter","u_Brdf"};
+            for (uint32_t i=0;i<3;++i)
+                iblBindings += "layout(binding=" + std::to_string(s.AlbedoSlots+2+i)
+                    + ") uniform sampler2D " + names[i] + ";\n";
+            iblBindings+="#define TC_SPOT_SHADOWS\nlayout(binding="+std::to_string(s.AlbedoSlots+5)+") uniform sampler2D u_SpotMap;\n";
+            s.IBL.Bake=Shader::Create("TomCat.Renderer3D.BakeIBL", header + R"GLSL(
+layout(location=0) out vec2 uv;
+void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_Position=vec4(uv*2.0-1.0,0,1); }
+)GLSL", header + Blocks + EnvironmentFunctions + BakeIBL);
+        }
+        s.Lit = Shader::Create("TomCat.Renderer3D.PBR", header + Blocks + MaterialBlock + MeshVertex,
+                               header + Blocks + MaterialBlock + EnvironmentFunctions + iblBindings + AlbedoSampler(s.AlbedoSlots) + LitFragment);
+        s.Depth = Shader::Create("TomCat.Renderer3D.Shadow", header + Blocks + MaterialBlock + R"GLSL(
  layout(location=0) in vec3 a_Position;
- layout(location=3) in mat4 a_Model;
- void main(){gl_Position=u_ShadowVP*a_Model*vec4(a_Position,1);}
+ layout(location=4) in mat4 a_Model;
+ layout(location=2) in vec2 a_UV; layout(location=8) in vec4 a_Color; layout(location=9) in vec4 a_Params;
+ layout(location=0) out vec2 v_UV; layout(location=1) flat out vec2 v_Mask;
+ void main(){v_UV=a_UV*u_UVScaleOffset.xy+u_UVScaleOffset.zw;v_Mask=vec2(a_Color.a,a_Params.w);
+ gl_Position=u_ShadowVP*a_Model*vec4(a_Position,1);}
  )GLSL",
-                                 header + "void main(){}\n");
+                                 header + MaterialBlock + AlbedoSampler(s.AlbedoSlots) + R"GLSL(
+ layout(location=0) in vec2 v_UV;layout(location=1) flat in vec2 v_Mask;
+ void main(){if(u_MaterialParams.z==1.0){
+ float alpha=v_Mask.x;if(v_Mask.y>=0.0)alpha*=sampleAlbedo(int(v_Mask.y),v_UV,dFdx(v_UV),dFdy(v_UV)).a;
+ if(alpha<u_MaterialParams.y) discard;}}
+ )GLSL");
         s.Sky = Shader::Create("TomCat.Renderer3D.Sky", header + R"GLSL(
  layout(location=0) out vec2 v_NDC;
  void main(){ vec2 p=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2));
@@ -647,6 +870,7 @@ void main() {
  void main(){vec4 a=u_InverseVP*vec4(v_NDC,-1,1), b=u_InverseVP*vec4(v_NDC,1,1);
  vec3 d=normalize(b.xyz/b.w-a.xyz/a.w);color=vec4(displayColor(environment(d)),1);entity=-1;}
  )GLSL");
+        s.MaterialUBO=UniformBuffer::Create(sizeof(MaterialData),3);
         s.CameraUBO = UniformBuffer::Create(sizeof(CameraData), 0);
         s.LightingUBO = UniformBuffer::Create(sizeof(LightingData), 2);
         s.SkyArray = VertexArray::Create();
@@ -660,6 +884,10 @@ void main() {
         shadow.Width = shadow.Height = ShadowSize;
         shadow.Attachments = {FramebufferTextureFormat::DEPTH32F};
         s.ShadowTarget = Framebuffer::Create(shadow);
+        if(bakedIBL) {
+            shadow.Height=ShadowSize/2;
+            s.SpotTarget=Framebuffer::Create(shadow);
+        }
     }
     void Renderer3D::Shutdown()
     {
@@ -681,13 +909,21 @@ void main() {
     }
     const glm::mat4& Renderer3D::GetViewProjection() { return s.Camera.VP; }
 
-    std::optional<glm::mat4> Renderer3D::GetShadowViewProjection()
+    std::vector<glm::mat4> Renderer3D::GetShadowViewProjections()
     {
-        for (size_t i = 0; i < std::min(s.Lights.size(), size_t(MaxLights)); ++i) {
-            const auto& light = s.Lights[i];
-            if (light.Type == 0 && light.CastShadows && light.Intensity > 0) return ShadowProjection(light);
+        std::vector<glm::mat4> projections;
+        bool directional=false;
+        int spots=0;
+        for(size_t i=0;i<std::min(s.Lights.size(),size_t(MaxLights));++i) {
+            const auto& light=s.Lights[i];
+            if(!light.CastShadows || light.Intensity<=0) continue;
+            if(light.Type==0 && !directional) directional=true;
+            else if(light.Type==2 && spots<2) ++spots;
+            else continue;
+            auto views=BuildShadowViews(light);
+            projections.insert(projections.end(),views.Matrices.begin(),views.Matrices.end());
         }
-        return std::nullopt;
+        return projections;
     }
     void Renderer3D::SetGpuSceneCache(GpuSceneCache* cache) { s.GpuCache = cache; }
     void Renderer3D::SetSurface(const Surface &surface)
@@ -717,8 +953,9 @@ void main() {
         b.Sky = glm::vec4(env.SkyColor, env.Intensity);
         b.Ground = glm::vec4(env.GroundColor, env.AmbientIntensity);
         b.Environment = {glm::radians(env.Rotation), env.Exposure, env.Panorama ? 1.0f : 0.0f, 0};
+        b.Counts.y=state->BindHdrSource(0,1)?1:0;
         b.Counts.x = static_cast<int>(std::min(s.Lights.size(), size_t(MaxLights)));
-        int shadow = -1;
+        int shadow = -1, spotCount=0;
         for (int i = 0; i < b.Counts.x; i++)
         {
             const auto &l = s.Lights[i];
@@ -728,24 +965,47 @@ void main() {
             g.DirectionRange = glm::vec4(direction, std::max(l.Range, 0.01f));
             g.ColorIntensity = glm::vec4(l.Color, std::max(l.Intensity, 0.0f));
             float outer = glm::clamp(l.OuterAngle, 0.1f, 89.0f), inner = glm::clamp(l.InnerAngle, 0.0f, outer - 0.01f);
-            g.Cone = {cos(glm::radians(inner)), cos(glm::radians(outer)), 0, 0};
+            g.Cone = {cos(glm::radians(inner)), cos(glm::radians(outer)), std::max(0.f,l.ShadowBias), 0};
             if (shadow < 0 && l.Type == 0 && l.CastShadows && l.Intensity > 0)
             {
+                auto views=BuildShadowViews(l);
+                if(views.Matrices.size()!=4) continue;
                 shadow = i;
-                b.ShadowVP = ShadowProjection(l);
+                std::copy(views.Matrices.begin(),views.Matrices.end(),b.Cascades);
+                b.Splits=views.Splits; b.ViewDepth=views.Depth;
                 b.Shadow = {1, std::max(l.ShadowBias, 0.0f), 1.0f / ShadowSize, float(i)};
+            } else if(s.SpotTarget && spotCount<2 && l.Type==2 && l.CastShadows && l.Intensity>0) {
+                b.Spots[spotCount]=BuildShadowViews(l).Matrices.front();
+                b.SpotIndices[spotCount++]=i;
             }
         }
         s.CameraUBO->SetData(&s.Camera, sizeof(s.Camera));
+        if (!s.Queue.empty()) UpdateIBL();
         s.LightingUBO->SetData(&b, sizeof(b));
+        MaterialData defaults;
+        s.MaterialUBO->SetData(&defaults,sizeof(defaults));
         s.GpuReady = PrepareGpuScene();
-        if (shadow >= 0 && !s.Queue.empty())
+        if ((shadow >= 0 || spotCount) && !s.Queue.empty())
         {
-            s.ShadowTarget->Bind();
-            s.ShadowTarget->ClearDepth();
+
             s.Depth->Bind();
-            DrawGroup group;
-            DrawPass(b.ShadowVP, true);
+            std::array<int,16> slots{};std::iota(slots.begin(),slots.end(),2);
+            s.Depth->SetIntArray("u_Albedos",slots.data(),s.AlbedoSlots);
+            for(uint32_t i=0;i<s.AlbedoSlots;++i)s.WhiteTexture->Bind(i+2);
+            auto drawAtlas=[&](const Ref<Framebuffer>& target, const glm::mat4* matrices, int count) {
+                target->Bind();
+                target->ClearDepth();
+                DrawGroup group;
+                for(int j=0;j<count;++j) {
+                    constexpr auto size=ShadowSize/2;
+                    RenderCommand::SetViewport((j%2)*size,(j/2)*size,size,size);
+                    b.ShadowVP=matrices[j];
+                    s.LightingUBO->SetData(&b,sizeof(b));
+                    DrawPass(b.ShadowVP,true);
+                }
+            };
+            if(shadow>=0) drawAtlas(s.ShadowTarget,b.Cascades,4);
+            if(spotCount) drawAtlas(s.SpotTarget,b.Spots,spotCount);
         }
         state->RestoreTarget();
         {
@@ -763,12 +1023,37 @@ void main() {
             }
             s.Lit->Bind();
             BindEnvironment(s.Lit);
+            if (s.IBL.Source) {
+                const auto slot = s.AlbedoSlots + 2;
+                s.IBL.Irradiance->BindColorAttachment(slot);
+                s.IBL.Prefilter->BindColorAttachment(slot+1);
+                s.IBL.Brdf->BindColorAttachment(slot+2);
+                s.Lit->SetInt("u_Irradiance",slot);
+                s.Lit->SetInt("u_Prefilter",slot+1);
+                s.Lit->SetInt("u_Brdf",slot+2);
+            }
             std::array<int, 16> slots{};
             std::iota(slots.begin(), slots.end(), 2);
             s.Lit->SetIntArray("u_Albedos", slots.data(), s.AlbedoSlots);
             s.Lit->SetInt("u_ShadowMap", 0);
             s.ShadowTarget->BindDepthAttachment(0);
+            if(s.SpotTarget) {
+                s.SpotTarget->BindDepthAttachment(s.AlbedoSlots+5);
+                s.Lit->SetInt("u_SpotMap",s.AlbedoSlots+5);
+            }
             DrawPass(s.Camera.VP, false);
+            if(s.HasTransparent) {
+                RenderCommand::SetDepthWrite(false);RenderCommand::SetBlending(true);
+                state->SelectOutputs(true,false);
+                DrawPass(s.Camera.VP,false,true);
+                state->SelectOutputs(false,true);
+                RenderCommand::SetBlending(false);
+                DrawPass(s.Camera.VP,false,true,true);
+            }
+        }
+        if(b.Counts.y) {
+            state->RestoreTarget();
+            PostProcessPipeline::Get().Apply3D(*state,s.Camera.VP,s.Camera.InverseVP,env.Exposure,env.Saturation,env.BloomStrength,env.AOStrength);
         }
         state.reset();
         s.Stats.CpuFlushMs += std::chrono::duration<float, std::milli>(Clock::now() - flushStarted).count();
@@ -782,9 +1067,13 @@ void main() {
             return;
         Submission item;
         item.Geometry = mesh;
-        item.Texture = useTexture ? texture : nullptr;
-        item.Cast = s.Surface.CastShadows;
-        item.Cull = mesh->IsClosedPrimitive() && !s.Surface.DoubleSided;
+        item.Material=s.Surface.Material;
+        const auto* material=item.Material.get();
+        s.HasMaterial|=material!=nullptr;
+        s.HasTransparent|=material && material->Mode==RenderMode3D::Transparent;
+        item.Texture = material && material->Albedo ? material->Albedo : (useTexture ? texture : nullptr);
+        item.Cast = s.Surface.CastShadows && (!material || material->Mode!=RenderMode3D::Transparent);
+        item.Cull = (material ? !material->DoubleSided : mesh->IsClosedPrimitive()) && !s.Surface.DoubleSided;
         item.Mirrored = item.Cull && glm::determinant(glm::mat3(transform)) < 0;
         glm::vec3 lo, hi;
         if (mesh->GetBounds(lo, hi)) item.Bounds = RenderBounds::Transform(lo, hi, transform);
@@ -793,23 +1082,29 @@ void main() {
             glm::abs(glm::vec3(s.Camera.Position) - item.Bounds.Center), item.Bounds.Extent));
         const auto clip = s.Camera.VP * glm::vec4(item.Bounds.Center, 1);
         const float depth = clip.w > 0 ? clip.z / clip.w : -1;
+        item.SortDepth=std::isfinite(depth)?depth:0.f;
         item.Depth = std::isfinite(depth) ? uint16_t((glm::clamp(depth, -1.f, 1.f) + 1.f) * 32767.f) : 0;
         ++s.Stats.SubmittedSubmeshes;
         auto &m = item.Instance;
         m.Model = transform;
-        m.Color = color;
+        m.Color = material ? color*material->BaseColor : color;
         m.Params = {s.Surface.Metallic, s.Surface.Roughness, s.Surface.AmbientOcclusion, item.Texture ? 1.0f : 0.0f};
-        m.Emission = glm::vec4(s.Surface.Emission, 0);
+        if(material) {m.Params.x=material->Metallic;m.Params.y=material->Roughness;m.Params.z=material->AO;}
+        m.Emission = glm::vec4(material?material->Emission:s.Surface.Emission, 0);
         m.Entity = {entityID, s.Surface.ReceiveShadows ? 1 : 0, 0, 0};
         s.Queue.push_back(std::move(item));
     }
     void Renderer3D::DrawModel(const Ref<Model> &model, const glm::mat4 &transform, int entityID, const glm::vec4 &tint,
                                const Ref<Texture2D> &texture)
     {
-        if (model)
-            for (const auto &part : model->GetSubmeshes())
-                DrawMesh(part.Mesh, transform, texture ? texture : part.DiffuseTexture, part.DiffuseColor * tint,
-                         texture || part.UseTexture, entityID);
+        if (!model) return;
+        const auto previous = s.Surface.Material;
+        for (const auto &part : model->GetSubmeshes()) {
+            s.Surface.Material = previous ? previous : part.Material;
+            DrawMesh(part.Mesh, transform, texture ? texture : part.DiffuseTexture, part.DiffuseColor * tint,
+                     texture || part.UseTexture, entityID);
+        }
+        s.Surface.Material = previous;
     }
     void Renderer3D::ResetStats()
     {

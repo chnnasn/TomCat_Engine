@@ -107,6 +107,8 @@ void main(){
 
 	void PostProcessPipeline::Release()
 	{
+        m_HDRShaders={}; m_HDRParameters.reset(); m_AO.reset(); m_FilteredAO.reset(); m_Tone.reset();
+        m_BloomDown={}; m_BloomUp={};
 		m_ColorGrade.Reset();
 		m_PaletteSwap.Reset();
 		m_MaskTransition.Reset();
@@ -156,6 +158,124 @@ void main(){
 		m_RendererAPI.DrawFullscreenColorPass();
 		return true;
 	}
+
+    void PostProcessPipeline::Apply3D(RenderState& target, const glm::mat4& vp,const glm::mat4& inverseVP,
+        float exposure,float saturation,float bloomStrength,float aoStrength)
+    {
+        const auto size=m_RendererAPI.GetViewportSize();
+        if(!size.x || !size.y) return;
+        // Descriptors are rebound for each pass; the only draw to the scene target
+        // samples a separate display-space image and writes to color zero.
+        struct Params { glm::mat4 VP,InverseVP; glm::vec4 Settings; } params{vp,inverseVP,{exposure,saturation,bloomStrength,aoStrength}};
+        if(!m_HDRParameters) m_HDRParameters=UniformBuffer::Create(sizeof(params),2);
+        m_HDRParameters->SetData(&params,sizeof(params));
+        auto resize=[](Ref<Framebuffer>& fb,glm::uvec2 extent,FramebufferTextureFormat format) {
+            if(!fb) {
+                FramebufferSpecification spec;spec.Width=extent.x;spec.Height=extent.y;spec.Attachments={format};
+                fb=Framebuffer::Create(spec);
+            } else if(fb->GetSpecification().Width!=extent.x || fb->GetSpecification().Height!=extent.y)
+                fb->Resize(extent.x,extent.y);
+        };
+        const auto half=glm::max(glm::uvec2(1),(size+1u)/2u);
+        resize(m_AO,half,FramebufferTextureFormat::RG16F);
+        resize(m_FilteredAO,half,FramebufferTextureFormat::RG16F);
+        resize(m_Tone,size,FramebufferTextureFormat::RGBA16F);
+        glm::uvec2 extent=half;
+        for(size_t i=0;i<m_BloomDown.size();++i) {
+            resize(m_BloomDown[i],extent,FramebufferTextureFormat::RGBA16F);
+            if(i+1<m_BloomDown.size()) resize(m_BloomUp[i],extent,FramebufferTextureFormat::RGBA16F);
+            extent=glm::max(glm::uvec2(1),(extent+1u)/2u);
+        }
+        static const char* common=R"GLSL(#version 450 core
+layout(location=0) in vec2 v_UV;layout(location=0) out vec4 color;
+layout(std140,binding=2) uniform HDRParams { mat4 vp,invVP;vec4 settings; };
+vec2 bounded(sampler2D t,vec2 uv){vec2 h=0.5/vec2(textureSize(t,0));return clamp(uv,h,1.0-h);}
+vec3 rgb(sampler2D t,vec2 uv){return texture(t,bounded(t,uv)).rgb;}
+float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+)GLSL";
+        static const char* bodies[]={
+R"GLSL(layout(binding=1) uniform sampler2D depthTex;
+vec3 position(vec2 uv,float d){vec4 p=invVP*vec4(uv*2.-1.,d*2.-1.,1);return p.xyz/p.w;}
+void main(){
+ float d=texture(depthTex,v_UV).r;vec3 p=position(v_UV,d);
+ vec3 n=cross(dFdx(p),dFdy(p));float n2=dot(n,n);
+ if(d>=.999999 || n2<1e-15){color=vec4(1,d,0,1);return;}
+ n*=inversesqrt(n2);
+ if(dot(n,position(v_UV,0.)-p)<0.) n=-n;
+ vec3 t=normalize(cross(abs(n.z)<.99?vec3(0,0,1):vec3(0,1,0),n)),b=cross(n,t);
+ ivec2 tile=ivec2(gl_FragCoord.xy)%4;
+ float offset=6.2831853*fract((float(tile.x+4*tile.y)+.5)*.618034), occ=0.;
+ for(int i=0;i<16;i++){
+  float f=(float(i)+.5)/16.,a=float(i)*2.399963+offset;
+  vec3 dir=(t*cos(a)+b*sin(a))*sqrt(f)+n*sqrt(1.-f);
+  vec3 q=p+dir*mix(.04,.65,f*f);
+  vec4 c=vp*vec4(q,1);if(c.w<=0.)continue;
+  vec3 uvz=c.xyz/c.w*.5+.5;if(any(lessThan(uvz,vec3(0)))||any(greaterThan(uvz,vec3(1))))continue;
+  float surface=texture(depthTex,uvz.xy).r;
+  vec3 nearest=position(uvz.xy,surface);
+  if(surface<uvz.z && dot(nearest-p,n)>.012) occ+=1.-smoothstep(.1,.65,length(nearest-p));
+ }
+ color=vec4(1.-settings.w*occ/16.,d,0,1);
+})GLSL",
+R"GLSL(layout(binding=0) uniform sampler2D sourceTex;
+void main(){vec2 px=1./vec2(textureSize(sourceTex,0));float center=rgb(sourceTex,v_UV).g,sum=0.,w=0.;
+ for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){
+ vec2 v=rgb(sourceTex,v_UV+vec2(x,y)*px).rg;
+ float k=exp(-.28*float(x*x+y*y)-abs(center-v.y)*1000.);sum+=k*v.x;w+=k;
+ }color=vec4(sum/w,center,0,1);})GLSL",
+R"GLSL(layout(binding=0) uniform sampler2D sourceTex;
+void main(){vec3 sum=vec3(0);float weight=0.;vec2 px=1./vec2(textureSize(sourceTex,0));
+ for(int y=0;y<2;y++)for(int x=0;x<2;x++){
+ vec3 c=rgb(sourceTex,v_UV+(vec2(x,y)-.5)*px);
+ if(settings.z<0.)c*=max(luma(c)-1.,0.)/max(luma(c),.0001);
+ float k=1./(1.+luma(c));sum+=k*c;weight+=k;}
+ color=vec4(sum/weight,1);})GLSL",
+R"GLSL(layout(binding=0) uniform sampler2D sourceTex;layout(binding=1) uniform sampler2D coarse;
+void main(){vec2 px=1./vec2(textureSize(coarse,0));vec3 tent=vec3(0);
+ for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)
+ tent+=float((2-abs(x))*(2-abs(y)))*rgb(coarse,v_UV+vec2(x,y)*px);
+ color=vec4(rgb(sourceTex,v_UV)+tent/16.,1);})GLSL",
+R"GLSL(layout(binding=0) uniform sampler2D sourceTex;layout(binding=1) uniform sampler2D bloom;
+layout(binding=2) uniform sampler2D ao;
+void main(){vec4 scene=texture(sourceTex,v_UV);vec3 c=max(vec3(0),(scene.rgb*rgb(ao,v_UV).r+rgb(bloom,v_UV)*settings.z)*settings.x);
+ c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);
+ c=mix(vec3(luma(c)),c,settings.y);color=vec4(pow(clamp(c,0.,1.),vec3(1./2.2)),scene.a);})GLSL",
+R"GLSL(layout(binding=0) uniform sampler2D sourceTex;
+void main(){vec2 px=1./vec2(textureSize(sourceTex,0));vec3 c=rgb(sourceTex,v_UV);
+ float nw=luma(rgb(sourceTex,v_UV-px)),ne=luma(rgb(sourceTex,v_UV+px*vec2(1,-1)));
+ float sw=luma(rgb(sourceTex,v_UV+px*vec2(-1,1))),se=luma(rgb(sourceTex,v_UV+px));
+ float lo=min(luma(c),min(min(nw,ne),min(sw,se))),hi=max(luma(c),max(max(nw,ne),max(sw,se)));
+ vec2 dir=vec2(sw+se-nw-ne,nw+sw-ne-se);
+ dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+max(.0078125,(nw+ne+sw+se)/32.)),-8.,8.)*px;
+ vec3 a=.5*(rgb(sourceTex,v_UV-dir/6.)+rgb(sourceTex,v_UV+dir/6.));
+ vec3 b=.5*a+.25*(rgb(sourceTex,v_UV-.5*dir)+rgb(sourceTex,v_UV+.5*dir));
+ color=vec4(hi-lo<max(.0312,hi*.125)?c:(luma(b)<lo||luma(b)>hi?a:b),texture(sourceTex,v_UV).a);})GLSL"};
+        static const char* names[]={"SSAO","BilateralAO","BloomDown","BloomUp","ToneMap","FXAA"};
+        auto draw=[&](size_t i,const Ref<Framebuffer>& destination) {
+            if(destination) destination->Bind(); else target.RestoreTarget();
+            if(!m_HDRShaders[i]) m_HDRShaders[i]=Shader::Create(std::string("TomCat.HDR.")+names[i],kFullscreenVertexShader,std::string(common)+bodies[i]);
+            m_HDRShaders[i]->Bind();
+            m_RendererAPI.DrawFullscreenColorPass();
+        };
+        target.BindHdrSource(0,1);
+        draw(0,m_AO);
+        m_AO->BindColorAttachment(0); draw(1,m_FilteredAO);
+        target.BindHdrSource(0,1);
+        params.Settings.z=-1.f; m_HDRParameters->SetData(&params,sizeof(params));
+        draw(2,m_BloomDown.front());
+        params.Settings.z=bloomStrength; m_HDRParameters->SetData(&params,sizeof(params));
+        for(size_t i=1;i<m_BloomDown.size();++i) {
+            m_BloomDown[i-1]->BindColorAttachment(0);draw(2,m_BloomDown[i]);
+        }
+        auto lower=m_BloomDown.back();
+        for(int i=3;i>=0;--i) {
+            m_BloomDown[i]->BindColorAttachment(0);lower->BindColorAttachment(1);
+            draw(3,m_BloomUp[i]);lower=m_BloomUp[i];
+        }
+        target.BindHdrSource(0,1);lower->BindColorAttachment(1);m_FilteredAO->BindColorAttachment(2);
+        draw(4,m_Tone);
+        m_Tone->BindColorAttachment(0);draw(5,nullptr);
+    }
 
 	void PostProcessPipeline::ApplyColorGrade(float exposure, float saturation, float vignette)
 	{

@@ -27,6 +27,7 @@ class b2Fixture;
 class b2Joint;
 
 namespace TomCat {
+    enum class RuntimeUIVisibilityMode : uint8_t;
 	namespace Scripting { class ScriptEngine; }
 
 	class Entity;
@@ -242,6 +243,8 @@ namespace TomCat {
 		// Screen points use window coordinates with a top-left origin, the same
 		// space as Input mouse position, mapped through the runtime UI viewport
 		// metrics. ScreenToWorld returns the hit on the world z = 0 plane.
+        bool ScreenPointToRay(Entity camera, const glm::vec2& screen, glm::vec3& origin, glm::vec3& direction);
+        std::optional<MeshRayHit> RaycastMesh(glm::vec3 origin, glm::vec3 direction, float maxDistance);
 		bool ScreenToWorld(Entity cameraEntity, const glm::vec2& screen,
 			glm::vec3& world);
 		bool WorldToScreen(Entity cameraEntity, const glm::vec3& world,
@@ -373,6 +376,8 @@ namespace TomCat {
 			const Scene& m_Scene;
 		};
 	private:
+        void Render3DComponents(bool editor);
+        void Render2DComponents(const glm::mat4& viewProjection, RuntimeUIVisibilityMode visibility);
 		SceneRenderCache m_RenderCache;
         SceneChunkCache m_ChunkCache;
 		entt::registry m_Registry;

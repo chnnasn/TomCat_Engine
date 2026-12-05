@@ -280,7 +280,7 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
                     if (!texture || !texture->IsLoaded()) throw std::runtime_error(m_Name + " requires a texture at slot " + std::to_string(slot));
                     image = texture->NativeImage();
                 }
-                images.push_back({image->Sampler, image->View, VK_IMAGE_LAYOUT_GENERAL}); m_Device->Keep(image);
+                images.push_back({image->Sampler, image->SampleView?image->SampleView:image->View, VK_IMAGE_LAYOUT_GENERAL}); m_Device->Keep(image);
             }
             write.pImageInfo = images.data();
         }

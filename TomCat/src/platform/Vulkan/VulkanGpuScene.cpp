@@ -74,7 +74,7 @@ class VKStream final : public GpuDrawStream {
         Format = CreateRef<VulkanVertexArray>();
         auto mesh = CreateRef<VulkanVertexBuffer>(1);
         mesh->SetLayout(
-            {{ShaderDataType::Float3, "position"}, {ShaderDataType::Float3, "normal"}, {ShaderDataType::Float2, "uv"}});
+            {{ShaderDataType::Float3, "position"}, {ShaderDataType::Float3, "normal"}, {ShaderDataType::Float2, "uv"}, {ShaderDataType::Float4, "tangent"}});
         Format->AddVertexBuffer(mesh);
         auto objects = CreateRef<VulkanVertexBuffer>(1);
         objects->SetLayout({{ShaderDataType::Mat4, "model", false, true},

@@ -13,6 +13,7 @@
 namespace TomCat {
 
 	class Model;
+    struct PBRMaterial3D;
     struct GpuSceneCache;
 
 	class Renderer3D
@@ -31,6 +32,7 @@ namespace TomCat {
 			bool ShowSky = false;
 			Ref<Texture2D> Panorama;
 			glm::vec3 SkyColor{0.3f, 0.5f, 0.8f}, GroundColor{0.08f, 0.07f, 0.06f};
+			float Saturation = 1, BloomStrength = .06f, AOStrength = .8f;
 			float Intensity = 1, AmbientIntensity = 0.3f, Rotation = 0, Exposure = 1;
 		};
 		struct Surface
@@ -38,13 +40,14 @@ namespace TomCat {
 			float Metallic = 0, Roughness = 0.5f, AmbientOcclusion = 1;
 			glm::vec3 Emission{0};
 			bool CastShadows = true, ReceiveShadows = true, DoubleSided = false;
+            Ref<PBRMaterial3D> Material;
 		};
 		// Call between BeginScene and submission. An empty list intentionally disables direct light.
 		static void SetLighting(const std::vector<Light>& lights, const Environment& environment);
 		static void SetGpuSceneCache(GpuSceneCache* cache);
         static void SetSurface(const Surface& surface);
         static const glm::mat4& GetViewProjection();
-        static std::optional<glm::mat4> GetShadowViewProjection();
+        static std::vector<glm::mat4> GetShadowViewProjections();
 		static void Init();
 		static void Shutdown();
 
@@ -66,6 +69,7 @@ namespace TomCat {
             uint32_t MainLodCounts[4]{};
             uint32_t IndirectDrawCalls = 0, GpuObjectUpdates = 0;
             uint32_t SubmittedSubmeshes = 0, MainVisibleCount = 0, ShadowVisibleCount = 0;
+            uint32_t EnvironmentBakes = 0;
             uint32_t MainDrawCalls = 0, ShadowDrawCalls = 0, InstancedBatches = 0;
             float CpuSubmitMs = 0, CpuFlushMs = 0;
 		};

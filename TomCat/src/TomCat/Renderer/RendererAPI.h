@@ -12,6 +12,7 @@ namespace TomCat {
 	public:
 		virtual ~RenderState() = default;
 		virtual void RestoreTarget() = 0;
+        virtual bool BindHdrSource(uint32_t colorSlot, uint32_t depthSlot) const = 0;
         virtual void SelectOutputs(bool color, bool picking) = 0;
 	};
 

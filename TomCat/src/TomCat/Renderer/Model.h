@@ -10,11 +10,13 @@
 
 namespace TomCat {
 
+    struct PBRMaterial3D;
 	struct ModelSubmesh
 	{
 		Ref<TomCat::Mesh> Mesh;
 		Ref<Texture2D> DiffuseTexture;
 		glm::vec4 DiffuseColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+		Ref<PBRMaterial3D> Material;
 		bool UseTexture = false;
 	};
 

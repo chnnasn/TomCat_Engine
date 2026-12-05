@@ -443,7 +443,8 @@ namespace TomCat {
 	{
 		pixels.clear();
 		if (!m_RendererID || attachmentIndex >= m_ColorAttachments.size() || m_Specification.Samples != 1
-			|| m_ColorAttachmentSpecifications[attachmentIndex].TextureFormat != FramebufferTextureFormat::RGBA8)
+			|| (m_ColorAttachmentSpecifications[attachmentIndex].TextureFormat != FramebufferTextureFormat::RGBA8
+                && m_ColorAttachmentSpecifications[attachmentIndex].TextureFormat != FramebufferTextureFormat::RGBA16F))
 			return false;
 		pixels.resize(size_t(m_Specification.Width) * m_Specification.Height * 4);
 		GLint previousFramebuffer = 0, previousBuffer = 0, previousPackBuffer = 0;
@@ -476,7 +477,7 @@ namespace TomCat {
 		}
 
 		auto& spec = m_ColorAttachmentSpecifications[attachmentIndex];
-		if (spec.TextureFormat == FramebufferTextureFormat::RGBA8)
+		if (spec.TextureFormat == FramebufferTextureFormat::RGBA8 || spec.TextureFormat == FramebufferTextureFormat::RGBA16F)
 		{
 			const uint8_t channel = static_cast<uint8_t>(std::clamp(value, 0, 255));
 			const uint8_t clearValue[4] = { channel, channel, channel, channel };

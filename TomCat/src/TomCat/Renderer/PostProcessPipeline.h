@@ -10,6 +10,8 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <array>
+#include "TomCat/Renderer/Framebuffer.h"
 
 namespace TomCat {
 
@@ -48,6 +50,8 @@ namespace TomCat {
 
 		// Built-in fullscreen post-process effects. Neutral or non-finite
 		// parameters early-out without touching GPU resources.
+        void Apply3D(RenderState& target, const glm::mat4& vp, const glm::mat4& inverseVP,
+            float exposure, float saturation, float bloomStrength, float aoStrength);
 		void ApplyColorGrade(float exposure, float saturation, float vignette);
 
 		// Exact four-pair palette swap; samples the captured target with
@@ -82,6 +86,10 @@ namespace TomCat {
 
 	private:
 		RendererAPI& m_RendererAPI;
+        std::array<Ref<Shader>,6> m_HDRShaders;
+        Ref<UniformBuffer> m_HDRParameters;
+        Ref<Framebuffer> m_AO,m_FilteredAO,m_Tone;
+        std::array<Ref<Framebuffer>,5> m_BloomDown,m_BloomUp;
 		PassResources m_ColorGrade;
 		PassResources m_PaletteSwap;
 		PassResources m_MaskTransition;

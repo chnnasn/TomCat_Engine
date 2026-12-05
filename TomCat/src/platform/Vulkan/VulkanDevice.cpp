@@ -38,6 +38,7 @@ VulkanBufferAllocation::~VulkanBufferAllocation() {
 }
 VulkanImageAllocation::~VulkanImageAllocation() {
     if (Sampler) vkDestroySampler(Device, Sampler, nullptr);
+    if (SampleView) vkDestroyImageView(Device, SampleView, nullptr);
     if (View) vkDestroyImageView(Device, View, nullptr);
     if (Image) vkDestroyImage(Device, Image, nullptr);
     if (Memory) vkFreeMemory(Device, Memory, nullptr);
@@ -463,6 +464,10 @@ std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint3
     view.subresourceRange = {aspect, 0, mips, 0, 1};
     VulkanCheck(vkCreateImageView(Device, &view, nullptr, &image->View), "Create image view");
     if (usage & VK_IMAGE_USAGE_SAMPLED_BIT) {
+        if ((aspect&VK_IMAGE_ASPECT_DEPTH_BIT) && (aspect&VK_IMAGE_ASPECT_STENCIL_BIT)) {
+            view.subresourceRange.aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT;
+            VulkanCheck(vkCreateImageView(Device,&view,nullptr,&image->SampleView),"Create sampled depth view");
+        }
         VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         VkFormatProperties formatProperties{};
         vkGetPhysicalDeviceFormatProperties(PhysicalDevice, format, &formatProperties);

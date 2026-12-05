@@ -140,11 +140,13 @@ class GLStream final : public GpuDrawStream {
             glVertexAttribPointer(i, i == 2 ? 2 : 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
                                   reinterpret_cast<void *>(i * 3 * sizeof(float)));
         }
+        glEnableVertexAttribArray(3);
+        glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,Tangent)));
         glBindBuffer(GL_ARRAY_BUFFER, Objects.Id);
-        for (unsigned i = 3; i <= 10; ++i) {
+        for (unsigned i = 4; i <= 11; ++i) {
             glEnableVertexAttribArray(i);
-            const auto offset = reinterpret_cast<void *>(size_t(i - 3) * 16);
-            if (i == 10)
+            const auto offset = reinterpret_cast<void *>(size_t(i - 4) * 16);
+            if (i == 11)
                 glVertexAttribIPointer(i, 4, GL_INT, sizeof(GpuObject), offset);
             else
                 glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(GpuObject), offset);

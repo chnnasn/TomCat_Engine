@@ -52,6 +52,23 @@ namespace TomCat {
                 }
                 glActiveTexture(m_ActiveTexture);
             }
+            bool BindHdrSource(uint32_t colorSlot,uint32_t depthSlot) const override {
+                if(!m_Draw) return false;
+                GLint color=0,depth=0,type=0,format=0,width=0,height=0;
+                glGetNamedFramebufferAttachmentParameteriv(m_Draw,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,&type);
+                if(type!=GL_TEXTURE) return false;
+                glGetNamedFramebufferAttachmentParameteriv(m_Draw,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,&color);
+                glGetTextureLevelParameteriv(color,0,GL_TEXTURE_INTERNAL_FORMAT,&format);
+                if(format!=GL_RGBA16F) return false;
+                glGetTextureLevelParameteriv(color,0,GL_TEXTURE_WIDTH,&width);
+                glGetTextureLevelParameteriv(color,0,GL_TEXTURE_HEIGHT,&height);
+                if(m_Viewport[0] || m_Viewport[1] || width!=m_Viewport[2] || height!=m_Viewport[3]) return false;
+                glGetNamedFramebufferAttachmentParameteriv(m_Draw,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,&type);
+                if(type!=GL_TEXTURE) return false;
+                glGetNamedFramebufferAttachmentParameteriv(m_Draw,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,&depth);
+                glBindTextureUnit(colorSlot,color); glBindTextureUnit(depthSlot,depth);
+                return true;
+            }
             void SelectOutputs(bool color, bool picking) override {
                 auto buffers=m_DrawBuffers;
                 for(size_t i=0;i<buffers.size();++i)

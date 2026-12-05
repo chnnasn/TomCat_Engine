@@ -165,7 +165,7 @@ void VulkanFramebuffer::Create() {
         } else if (attachment.TextureFormat == FramebufferTextureFormat::DEPTH24STENCIL8) {
             if (m_Depth) throw std::invalid_argument("Duplicate depth attachment");
             m_Depth = m_Device->Image(m_Spec.Width, m_Spec.Height, m_Device->DepthFormat(),
-                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                 VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
         } else {
             VkFormat format;
@@ -345,8 +345,18 @@ int VulkanFramebuffer::ReadPixel(uint32_t attachment, int x, int y) {
 bool VulkanFramebuffer::ReadColorAttachment(uint32_t attachment, std::vector<uint8_t>& pixels) {
     pixels.clear();
     if (attachment >= m_Colors.size() || m_Spec.Samples != 1
-        || m_Colors[attachment]->Format != VK_FORMAT_R8G8B8A8_UNORM) return false;
-    const auto image = m_Colors[attachment];
+        || (m_Colors[attachment]->Format != VK_FORMAT_R8G8B8A8_UNORM && m_Colors[attachment]->Format != VK_FORMAT_R16G16B16A16_SFLOAT)) return false;
+    auto image = m_Colors[attachment];
+    if(image->Format==VK_FORMAT_R16G16B16A16_SFLOAT) {
+        auto converted=m_Device->Image(m_Spec.Width,m_Spec.Height,VK_FORMAT_R8G8B8A8_UNORM,
+            VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        VkImageBlit blit{};
+        blit.srcSubresource=blit.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        blit.srcOffsets[1]=blit.dstOffsets[1]={int32_t(m_Spec.Width),int32_t(m_Spec.Height),1};
+        m_Device->Barrier();
+        vkCmdBlitImage(m_Device->Commands(),image->Image,VK_IMAGE_LAYOUT_GENERAL,converted->Image,VK_IMAGE_LAYOUT_GENERAL,1,&blit,VK_FILTER_NEAREST);
+        image=converted;
+    }
     const size_t bytes = size_t(m_Spec.Width) * m_Spec.Height * 4;
     auto staging = m_Device->Buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     m_Device->Barrier();

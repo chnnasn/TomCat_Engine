@@ -1,0 +1,112 @@
+#include "tcpch.h"
+#include "Scene.h"
+#include "Entity.h"
+#include "TomCat/Renderer/Renderer3D.h"
+#include "TomCat/Asset/AssetManager.h"
+
+namespace TomCat {
+		void Scene::Render3DComponents(bool editor)
+		{
+			TC_PROFILE_SCOPE("Scene 3D Meshes");
+            auto& scene=*this;
+            auto& registry=m_Registry;
+            auto visible = [&](entt::entity raw) {
+                Entity e(raw, &scene);
+                return editor ? scene.IsVisibleInEditorScene(e) : scene.IsActiveInHierarchy(e);
+            };
+            std::vector<std::pair<uint64_t, Renderer3D::Light>> orderedLights;
+            auto lights = registry.view<ID, Transform, Light3D>();
+            for (auto raw : lights) {
+                const auto& light = lights.get<Light3D>(raw);
+                if (!light.Enabled || !visible(raw)) continue;
+                const auto transform = scene.GetRuntimeRenderTransform(lights.get<ID>(raw).id);
+                Renderer3D::Light l;
+                l.Position = glm::vec3(transform[3]); l.Direction = glm::vec3(transform * glm::vec4(0, 0, 1, 0));
+                l.Type = light.Type; l.Color = glm::vec3(light.Color); l.Intensity = light.Intensity;
+                l.Range = light.Range; l.InnerAngle = light.InnerAngle; l.OuterAngle = light.OuterAngle;
+                l.CastShadows = light.CastShadows; l.ShadowBias = light.ShadowBias; l.ShadowExtent = light.ShadowExtent;
+                orderedLights.emplace_back(static_cast<uint64_t>(lights.get<ID>(raw).id), l);
+            }
+            std::sort(orderedLights.begin(), orderedLights.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            std::vector<Renderer3D::Light> renderLights;
+            for (const auto& [id, l] : orderedLights) renderLights.push_back(l);
+            // Legacy scenes without light components retain a default directional light.
+            // Once a component exists, disabling every light deliberately leaves only the environment.
+            if ((lights.begin() == lights.end())) renderLights.emplace_back();
+            Renderer3D::Environment environment;
+            auto environments = registry.view<ID, Environment3D>();
+            uint64_t chosen = UINT64_MAX;
+            for (auto raw : environments) {
+                const auto& e = environments.get<Environment3D>(raw);
+                auto id = static_cast<uint64_t>(environments.get<ID>(raw).id);
+                if (!e.Enabled || !visible(raw) || id >= chosen) continue;
+                chosen = id; environment.ShowSky = e.ShowSky;
+                environment.Panorama = static_cast<uint64_t>(e.Panorama) ? AssetManager::Get().LoadTexture(e.Panorama) : nullptr;
+                environment.SkyColor = glm::vec3(e.SkyColor); environment.GroundColor = glm::vec3(e.GroundColor);
+                environment.Intensity = e.Intensity; environment.AmbientIntensity = e.AmbientIntensity;
+                environment.Rotation = e.Rotation; environment.Exposure = e.Exposure;
+            }
+            if ((environments.begin() != environments.end()) && chosen == UINT64_MAX) environment.AmbientIntensity = 0;
+            Renderer3D::SetLighting(renderLights, environment);
+			m_RenderCache.SubmitMeshes(scene, editor);
+		}
+
+	bool Scene::ScreenPointToRay(Entity cameraEntity, const glm::vec2& screen,
+        glm::vec3& origin, glm::vec3& direction)
+	{
+		glm::mat4 viewProjection(1.0f);
+		if (!std::isfinite(screen.x) || !std::isfinite(screen.y)
+			|| !GetRuntimeCameraViewProjection(cameraEntity, viewProjection))
+			return false;
+		// Same mapping as runtime UI pointer input: window coordinates (top-left
+		// origin) -> framebuffer pixels -> NDC. The projection already carries
+		// any PixelPerfectCamera2D zoom and letterbox, so this matches what is
+		// drawn rather than the camera's authored OrthographicSize.
+		const glm::vec2 pixel = MapScreenToFramebuffer(screen);
+		const float ndcX = pixel.x / static_cast<float>(m_ViewportWidth) * 2.0f - 1.0f;
+		const float ndcY = 1.0f - pixel.y / static_cast<float>(m_ViewportHeight) * 2.0f;
+		const glm::mat4 inverse = glm::inverse(viewProjection);
+		glm::vec4 nearPoint = inverse * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
+		glm::vec4 farPoint = inverse * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+		if (std::abs(nearPoint.w) < 1e-12f || std::abs(farPoint.w) < 1e-12f)
+			return false;
+		const glm::vec3 a = glm::vec3(nearPoint) / nearPoint.w;
+		const glm::vec3 b = glm::vec3(farPoint) / farPoint.w;
+        origin=a;
+        direction=glm::normalize(b-a);
+        return std::isfinite(direction.x) && std::isfinite(direction.y) && std::isfinite(direction.z);
+    }
+
+    std::optional<MeshRayHit> Scene::RaycastMesh(glm::vec3 origin, glm::vec3 direction, float maxDistance) {
+        RenderTransformCacheScope transforms(*this);
+        return m_RenderCache.Raycast(*this,origin,direction,maxDistance);
+    }
+
+    bool Scene::ScreenToWorld(Entity cameraEntity, const glm::vec2& screen, glm::vec3& world) {
+        glm::vec3 a, direction;
+        if (!ScreenPointToRay(cameraEntity,screen,a,direction)) return false;
+		// Intersect the pick ray with the z = 0 world plane that 2D content uses.
+		const float dz = direction.z;
+		world = std::abs(dz) > 1e-12f ? a + direction * (-a.z / dz)
+			: glm::vec3(a.x, a.y, 0.0f);
+		return std::isfinite(world.x) && std::isfinite(world.y)
+			&& std::isfinite(world.z);
+	}
+
+	bool Scene::WorldToScreen(Entity cameraEntity, const glm::vec3& world,
+		glm::vec2& screen)
+	{
+		glm::mat4 viewProjection(1.0f);
+		if (!std::isfinite(world.x) || !std::isfinite(world.y) || !std::isfinite(world.z)
+			|| !GetRuntimeCameraViewProjection(cameraEntity, viewProjection))
+			return false;
+		const glm::vec4 clip = viewProjection * glm::vec4(world, 1.0f);
+		if (std::abs(clip.w) < 1e-12f)
+			return false;
+		const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+		const glm::vec2 pixel((ndc.x + 1.0f) * 0.5f * static_cast<float>(m_ViewportWidth),
+			(1.0f - ndc.y) * 0.5f * static_cast<float>(m_ViewportHeight));
+		screen = pixel / m_RuntimeUIScreenToFramebufferScale + m_RuntimeUIViewportOrigin;
+		return std::isfinite(screen.x) && std::isfinite(screen.y);
+	}
+}

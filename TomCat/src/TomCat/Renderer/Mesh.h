@@ -16,10 +16,11 @@ namespace TomCat {
 		glm::vec3 Position{ 0.0f };
 		glm::vec3 Normal{ 0.0f, 0.0f, 1.0f };
 		glm::vec2 TexCoord{ 0.0f };
+        glm::vec4 Tangent{1,0,0,1};
 
 		Vertex() = default;
-		Vertex(const glm::vec3& position, const glm::vec3& normal, const glm::vec2& texCoord)
-			: Position(position), Normal(normal), TexCoord(texCoord) {}
+		Vertex(const glm::vec3& position, const glm::vec3& normal, const glm::vec2& texCoord, const glm::vec4& tangent = {1,0,0,1})
+			: Position(position), Normal(normal), TexCoord(texCoord), Tangent(tangent) {}
 	};
 
     // Persisted values: 2 retains the original XY "Plane" geometry in old scenes.
@@ -56,6 +57,9 @@ namespace TomCat {
 
 		const Ref<VertexArray>& GetVertexArray() const { return m_VertexArray; }
 		uint32_t GetIndexCount(unsigned lod = 0) const { return lod ? m_LodBuffers.at(lod - 1)->GetCount() : m_IndexCount; }
+        // direction is the world unit ray transformed into local space. Keeping its
+        // length preserves hit distances under nonuniform scale.
+        bool IntersectRay(glm::dvec3 origin, glm::dvec3 direction, double& distance, glm::dvec3& normal) const;
         bool GetBounds(glm::vec3& minimum, glm::vec3& maximum) const
         {
             if (m_IndexCount == 0) return false;
@@ -67,6 +71,8 @@ namespace TomCat {
 		Mesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices);
 
 	private:
+        std::vector<glm::vec3> m_Positions;
+        std::vector<uint32_t> m_TriangleIndices;
 		Ref<VertexArray> m_VertexArray;
         std::array<Ref<VertexArray>, 4> m_InstancedArrays;
         std::vector<Ref<IndexBuffer>> m_LodBuffers;

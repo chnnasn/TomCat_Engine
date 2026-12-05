@@ -1,4 +1,6 @@
 #include "tcpch.h"
+#include "TomCat/Math/MeshTangents.h"
+#include "TomCat/Renderer/MaterialCache.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Utils/PathUtils.h"
 
@@ -69,6 +71,7 @@ namespace TomCat {
 			}
 
 			ModelSubmesh sub;
+			GenerateMeshTangents(vertices, indices);
 			sub.Mesh = Mesh::Create(vertices, indices);
 
 			if (mesh->mMaterialIndex >= 0 && scene->HasMaterials())
@@ -107,7 +110,8 @@ namespace TomCat {
 			MeshArtifactVertex v;
 			if (!artifact.DecodeVertex(i, v)) return nullptr;
 			vertices[i] = {{v.Position[0],v.Position[1],v.Position[2]},
-				{v.Normal[0],v.Normal[1],v.Normal[2]}, {v.TexCoord[0],v.TexCoord[1]}};
+				{v.Normal[0],v.Normal[1],v.Normal[2]}, {v.TexCoord[0], v.TexCoord[1]},
+                {v.Tangent[0], v.Tangent[1], v.Tangent[2], v.Tangent[3]}};
 		}
 		auto model = CreateRef<Model>();
 		for (const auto& part : artifact.GetParts()) {
@@ -122,6 +126,16 @@ namespace TomCat {
 				sub.DiffuseTexture = Texture2D::Create(part.Texture.data(), part.Texture.size());
 				sub.UseTexture = sub.DiffuseTexture && sub.DiffuseTexture->IsLoaded();
 			}
+            if(part.HasPBR) {
+                const auto& p=part.Material;
+                auto m=CreateRef<PBRMaterial3D>();
+                m->Metallic=p.Metallic; m->Roughness=p.Roughness;m->NormalScale=p.NormalScale;m->AlphaCutoff=p.AlphaCutoff;
+                m->Mode=static_cast<RenderMode3D>(p.Mode);m->DoubleSided=p.DoubleSided;
+                m->Emission={p.Emission[0],p.Emission[1],p.Emission[2]};
+                Ref<Texture2D>* maps[]={&m->Normal,&m->MetallicRoughness,&m->Occlusion,&m->Emissive};
+                for(size_t j=0;j<p.Maps.size();++j) if(!p.Maps[j].empty()) *maps[j]=Texture2D::Create(p.Maps[j].data(),p.Maps[j].size());
+                sub.Material=std::move(m);
+            }
 			model->m_Submeshes.push_back(std::move(sub));
 		}
 		return model;

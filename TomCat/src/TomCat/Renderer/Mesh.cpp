@@ -4,6 +4,7 @@
 #include "TomCat/Utils/PathUtils.h"
 
 #include <array>
+#include "TomCat/Math/MeshTangents.h"
 #include <glm/gtc/constants.hpp>
 #include <fstream>
 #include <sstream>
@@ -17,6 +18,9 @@ namespace TomCat {
 
 	Mesh::Mesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices)
 	{
+        m_Positions.reserve(vertices.size());
+        for (const auto& vertex : vertices) m_Positions.push_back(vertex.Position);
+        m_TriangleIndices = indices;
 		m_IndexCount = (uint32_t)indices.size();
         m_VertexCount = static_cast<uint32_t>(vertices.size());
         if (!indices.empty())
@@ -36,13 +40,38 @@ namespace TomCat {
 		vertexBuffer->SetLayout({
 			{ ShaderDataType::Float3, "a_Position" },
 			{ ShaderDataType::Float3, "a_Normal"   },
-			{ ShaderDataType::Float2, "a_TexCoord" }
+			{ ShaderDataType::Float2, "a_TexCoord" },
+            { ShaderDataType::Float4, "a_Tangent" }
 			});
 		m_VertexArray->AddVertexBuffer(vertexBuffer);
 
 		Ref<IndexBuffer> indexBuffer = IndexBuffer::Create((uint32_t*)indices.data(), m_IndexCount);
 		m_VertexArray->SetIndexBuffer(indexBuffer);
 	}
+
+    bool Mesh::IntersectRay(glm::dvec3 origin, glm::dvec3 direction, double& distance, glm::dvec3& normal) const {
+        bool hit = false;
+        for (size_t i=0;i+2<m_TriangleIndices.size();i+=3) {
+            const glm::dvec3 a=m_Positions[m_TriangleIndices[i]];
+            const glm::dvec3 e1=glm::dvec3(m_Positions[m_TriangleIndices[i+1]])-a;
+            const glm::dvec3 e2=glm::dvec3(m_Positions[m_TriangleIndices[i+2]])-a;
+            const auto p=glm::cross(direction,e2);
+            const double det=glm::dot(e1,p);
+            if (std::abs(det)<=1e-12*glm::length(e1)*glm::length(p)) continue;
+            const auto t=origin-a;
+            const double u=glm::dot(t,p)/det;
+            if (u<0 || u>1) continue;
+            const auto q=glm::cross(t,e1);
+            const double v=glm::dot(direction,q)/det;
+            if(v<0 || u+v>1) continue;
+            const double d=glm::dot(e2,q)/det;
+            if(d<0 || d>distance) continue;
+            distance=d;
+            normal=glm::normalize(glm::cross(e1,e2));
+            hit=true;
+        }
+        return hit;
+    }
 
 	Ref<Mesh> Mesh::LoadOBJ(const std::string& filepath)
 	{
@@ -71,7 +100,8 @@ namespace TomCat {
 			if (!artifact.DecodeVertex(index, vertex)) return nullptr;
 			vertices[index] = {{vertex.Position[0], vertex.Position[1], vertex.Position[2]},
 				{vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]},
-				{vertex.TexCoord[0], vertex.TexCoord[1]}};
+				{vertex.TexCoord[0], vertex.TexCoord[1]},
+                {vertex.Tangent[0], vertex.Tangent[1], vertex.Tangent[2], vertex.Tangent[3]}};
 		}
 		for (uint32_t index = 0; index < artifact.GetIndexCount(); ++index)
 			if (!artifact.DecodeIndex(index, indices[index])) return nullptr;
@@ -274,6 +304,7 @@ namespace TomCat {
         default:
             return false;
         }
+        GenerateMeshTangents(vertices,indices);
         return true;
     }
     namespace {
@@ -332,6 +363,7 @@ namespace TomCat {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
         BuildCube(size, vertices, indices);
+        GenerateMeshTangents(vertices,indices);
         auto mesh = Create(vertices, indices);
         mesh->m_ClosedPrimitive = mesh->m_SolidCube = size > 0;
         return mesh;
@@ -341,6 +373,7 @@ namespace TomCat {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
         BuildQuad(width, height, vertices, indices);
+        GenerateMeshTangents(vertices,indices);
         return Create(vertices, indices);
     }
     Ref<Mesh> Mesh::CreatePlane(float width, float height)
@@ -352,6 +385,7 @@ namespace TomCat {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
         BuildGround(width, depth, vertices, indices);
+        GenerateMeshTangents(vertices,indices);
         return Create(vertices, indices);
     }
     Ref<Mesh> Mesh::CreateSphere()

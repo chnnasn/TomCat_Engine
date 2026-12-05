@@ -47,6 +47,9 @@ static void TestPrimitives()
             minimum = glm::min(minimum,vertex.Position); maximum = glm::max(maximum,vertex.Position);
             Check(std::isfinite(vertex.Position.x) && std::isfinite(vertex.Position.y) && std::isfinite(vertex.Position.z), "Nonfinite vertex");
             Check(std::abs(glm::length(vertex.Normal)-1.0f)<.0001f, "Non-unit primitive normal");
+            Check(std::abs(glm::length(glm::vec3(vertex.Tangent))-1.f)<.0001f
+                && std::abs(glm::dot(vertex.Normal,glm::vec3(vertex.Tangent)))<.0001f
+                && std::abs(vertex.Tangent.w)==1.f, "Invalid primitive tangent frame");
             Check(vertex.TexCoord.x>=0 && vertex.TexCoord.x<=1 && vertex.TexCoord.y>=0 && vertex.TexCoord.y<=1, "UV outside unit range");
         }
         for(size_t i=0;i<indices.size();i+=3) {
@@ -659,8 +662,13 @@ static void TestSpatialChanges(const Ref<Framebuffer>& buffer)
         scene.OnUpdateEditor({}, camera);
         Check(Renderer3D::GetStats().MainVisibleCount == count, "Stale mesh index across edit or camera change");
     };
+    auto hit=scene.RaycastMesh({0,0,-3},{0,0,2},3);
+    Check(hit && hit->EntityID==child.GetUUID() && std::abs(hit->Distance-2.5f)<.0001f
+        && hit->Normal.z<-.99f && std::abs(hit->Point.z+.5f)<.0001f, "Exact mesh raycast failed before rendering");
+    Check(!scene.RaycastMesh({0,0,-3},{0,0,1},2.49f), "Raycast ignored maximum distance");
     render(view, 1);
     parent.GetComponent<Transform>()._Translation.x = 5;
+    Check(!scene.RaycastMesh({0,0,-3},{0,0,1},10), "Raycast used previous parent pose");
     render(view, 0);
     auto other = view;
     other.ViewProjection = glm::translate(glm::mat4(1),glm::vec3(-5,0,0));
@@ -800,7 +808,7 @@ static void TestOffscreenShadow(const Ref<Framebuffer>& buffer)
             Renderer3D::DrawMesh(cube,glm::scale(world,glm::vec3(.3f)),nullptr,glm::vec4(1),false,11);
             Renderer3D::EndScene();
             const auto stats = Renderer3D::GetStats();
-            Check(stats.MainVisibleCount == 1 && stats.ShadowVisibleCount == (casts ? 2 : 1),
+            Check(stats.MainVisibleCount == 1 && stats.ShadowVisibleCount >= (casts ? 2u : 1u),
                 "Main-camera culling removed an offscreen shadow caster");
             std::vector<uint8_t> pixels;
             Check(buffer->ReadColorAttachment(0,pixels), "Offscreen shadow readback failed");
@@ -812,6 +820,48 @@ static void TestOffscreenShadow(const Ref<Framebuffer>& buffer)
             if (int(clear[p]) - int(shadowed[p]) > 15) ++darkened;
         Check(darkened > 20, "Offscreen caster lost its visible shadow while panning");
     }
+}
+
+static void TestMaterialQueues(const Ref<Framebuffer>& buffer)
+{
+    SceneCamera camera;
+    camera.SetViewportSize(128, 128);
+    camera.SetOrthographic(4, .1f, 30);
+    const auto plane = Mesh::CreatePlane();
+    auto draw = [&](RenderMode3D mode, glm::vec4 tint, float z, int id) {
+        Renderer3D::Surface surface;
+        surface.Material = CreateRef<PBRMaterial3D>();
+        surface.Material->DoubleSided = true;
+        surface.Material->Mode = mode;
+        surface.Material->Emission = glm::vec3(tint);
+        Renderer3D::SetSurface(surface);
+        Renderer3D::DrawMesh(plane, glm::translate(glm::mat4(1), glm::vec3(0, 0, z)),
+            nullptr, tint, false, id);
+    };
+    auto render = [&](bool reverse, float nearAlpha) {
+        buffer->Bind();
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1, -1);
+        Renderer3D::BeginScene(camera, glm::mat4(1));
+        Renderer3D::SetLighting({}, {});
+        auto nearObject = [&] { draw(RenderMode3D::Transparent, {0, 1, 0, nearAlpha}, 3, 33); };
+        auto farObject = [&] { draw(RenderMode3D::Transparent, {1, 0, 0, .5f}, 5, 55); };
+        if (reverse) { farObject(); nearObject(); } else { nearObject(); farObject(); }
+        draw(RenderMode3D::Opaque, {0, 0, 1, 1}, 8, 88);
+        draw(RenderMode3D::AlphaCutout, {1, 1, 1, .2f}, 2, 22);
+        Renderer3D::EndScene();
+        std::vector<uint8_t> pixels;
+        Check(buffer->ReadColorAttachment(0, pixels), "Transparent color readback failed");
+        Check(buffer->ReadPixel(1, 64, 64) == (nearAlpha > .1f ? 33 : 55),
+            "Transparent picking or cutout threshold failed");
+        return pixels;
+    };
+    const auto image = render(false, .5f);
+    Check(image == render(true, .5f), "Transparent color depends on submission order");
+    const auto center = (64 * 128 + 64) * 4;
+    Check(image[center] > 5 && image[center+1] > image[center] && image[center+2] > 5,
+        "Transparent layers did not blend back to front");
+    Check(render(false, .08f) != render(true, 0.f), "Low-alpha surface lost color coverage");
 }
 
 static void TestLightingPixels(const Ref<Framebuffer>& buffer)
@@ -861,6 +911,12 @@ static void TestLightingPixels(const Ref<Framebuffer>& buffer)
     environment.Panorama=Texture2D::Create(hdr.data(),static_cast<uint32_t>(hdr.size()));
     Check(environment.Panorama && environment.Panorama->IsLoaded(),"HDR GPU upload failed");
     auto panorama=render(false,{});Check(panorama!=sky,"Panorama not sampled");
+    auto bakes=Renderer3D::GetStats().EnvironmentBakes;
+    Check(bakes>0,"Environment was never convolved");
+    Check(render(false,{})==panorama && Renderer3D::GetStats().EnvironmentBakes==bakes,"Static IBL was rebaked");
+    environment.Rotation+=90;
+    render(false,{});
+    Check(Renderer3D::GetStats().EnvironmentBakes==bakes+1,"Environment rotation did not invalidate IBL");
     std::cout<<"Sky, HDR, directional/point/spot lights, shadow ("<<shadowPixels<<" pixels), PBR tests passed\n";
 }
 
@@ -1009,6 +1065,15 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             scene->OnRenderRuntime();
             Check(buffer->ReadPixel(1,64,64)==static_cast<int>(static_cast<uint32_t>(cube)),"Primitive "+std::to_string(type)+" GPU rendering/picking failed");
         }
+        {
+            auto hdrSpec=spec;
+            hdrSpec.Attachments={FramebufferTextureFormat::RGBA16F,FramebufferTextureFormat::RED_INTEGER,FramebufferTextureFormat::Depth};
+            auto hdr=Framebuffer::Create(hdrSpec);
+            TestMaterialQueues(hdr);
+            TestLightingPixels(hdr);
+            buffer->Bind();
+        }
+        TestMaterialQueues(buffer);
         TestLightingPixels(buffer);
         TestOffscreenShadow(buffer);
         TestImportedLods(buffer);

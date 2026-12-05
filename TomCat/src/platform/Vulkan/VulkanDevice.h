@@ -49,7 +49,7 @@ struct VulkanSubmissionStats {
 struct VulkanImageAllocation {
     VkDevice Device = VK_NULL_HANDLE;
     VkImage Image = VK_NULL_HANDLE;
-    VkImageView View = VK_NULL_HANDLE;
+    VkImageView View = VK_NULL_HANDLE, SampleView = VK_NULL_HANDLE;
     VkDeviceMemory Memory = VK_NULL_HANDLE;
     VkSampler Sampler = VK_NULL_HANDLE;
     VkFormat Format = VK_FORMAT_UNDEFINED;

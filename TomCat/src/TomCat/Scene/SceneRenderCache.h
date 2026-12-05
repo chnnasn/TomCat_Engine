@@ -3,11 +3,18 @@
 #include "TomCat/Renderer/Frustum.h"
 #include "TomCat/Renderer/MeshCache.h"
 #include "entt.hpp"
+#include <optional>
 #include "TomCat/Renderer/GpuScene.h"
 
 namespace TomCat {
     class Scene;
     struct Transform;
+
+    struct MeshRayHit {
+        UUID EntityID{0};
+        glm::vec3 Point{}, Normal{};
+        float Distance=0;
+    };
 
     struct CachedRenderPose {
         glm::vec3 Translation{}, Rotation{}, Scale{};
@@ -19,7 +26,9 @@ namespace TomCat {
     class SceneRenderCache {
     public:
         void SubmitMeshes(Scene& scene, bool editor);
+        std::optional<MeshRayHit> Raycast(Scene& scene, glm::vec3 origin, glm::vec3 direction, float maxDistance);
     private:
+        void Refresh(Scene& scene, bool editor);
         struct Proxy {
             entt::entity Entity = entt::null;
             CachedRenderPose Pose;

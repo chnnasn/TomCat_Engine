@@ -11,6 +11,15 @@ public:
           m_Shader(device->Shader), m_Textures(device->Textures), m_Attachments(device->SampledAttachments),
           m_Uniforms(device->Uniforms), m_Depth(device->DepthTest), m_DepthWrite(device->DepthWrite),
           m_LessEqual(device->DepthLessEqual), m_Blending(device->Blending), m_CullFaces(device->CullFaces), m_Clockwise(device->FrontClockwise) {}
+    bool BindHdrSource(uint32_t colorSlot,uint32_t depthSlot) const override {
+        auto target=m_Target?m_Target:m_Device->DefaultTarget;
+        if(!target || target->Colors().empty() || target->Colors().front()->Format!=VK_FORMAT_R16G16B16A16_SFLOAT
+            || !target->Depth() || !target->Depth()->Sampler) return false;
+        const auto& spec=target->GetSpecification();
+        if(m_Viewport.x || m_Viewport.y || m_Viewport.width!=spec.Width || m_Viewport.height!=spec.Height) return false;
+        target->BindColorAttachment(colorSlot); target->BindDepthAttachment(depthSlot);
+        return true;
+    }
     void SelectOutputs(bool color,bool picking) override {m_Device->OutputMask=m_OutputMask & ((color?1u:0u)|(picking?2u:0u));}
     void RestoreTarget() override {
         m_Device->OutputMask=m_OutputMask;
@@ -71,8 +80,18 @@ public:
         copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.srcOffset = {static_cast<int32_t>(x), static_cast<int32_t>(y), 0};
         copy.extent = {width, height, 1};
-        vkCmdCopyImage(m_Device->Commands(), source->Image, VK_IMAGE_LAYOUT_GENERAL,
-            destination->Image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        if(source->Format==destination->Format) {
+            vkCmdCopyImage(m_Device->Commands(),source->Image,VK_IMAGE_LAYOUT_GENERAL,
+                destination->Image,VK_IMAGE_LAYOUT_GENERAL,1,&copy);
+        } else {
+            VkImageBlit blit{};
+            blit.srcSubresource=copy.srcSubresource; blit.dstSubresource=copy.dstSubresource;
+            blit.srcOffsets[0]=copy.srcOffset;
+            blit.srcOffsets[1]={int32_t(x+width),int32_t(y+height),1};
+            blit.dstOffsets[1]={int32_t(width),int32_t(height),1};
+            vkCmdBlitImage(m_Device->Commands(),source->Image,VK_IMAGE_LAYOUT_GENERAL,destination->Image,
+                VK_IMAGE_LAYOUT_GENERAL,1,&blit,VK_FILTER_NEAREST);
+        }
         m_Device->Keep(source);
         m_Device->Keep(destination);
         m_Device->Barrier();
