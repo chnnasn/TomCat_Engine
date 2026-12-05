@@ -309,7 +309,8 @@ void WebEditorUI::DrawToolbar() {
   const bool paused=m_Session.GetPreviewMode()==WebEditorSession::PreviewMode::Pause;
   DrawEditorPlayToolbar(m_EditorIcons,bool(m_Session.GetScene()),running,paused,
     [this]{Preview("play");},[this]{Preview("stop");},
-    [this,paused]{Preview(paused ? "resume" : "pause");},[this]{Preview("step");});
+    [this,paused]{Preview(paused ? "resume" : "pause");},[this]{Preview("step");},
+    [this]{ Preview("stop"); if (m_PreviewError.empty()) Preview("play"); });
 }
 void WebEditorUI::DrawGame() {
   m_GameVisible=false;
