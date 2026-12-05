@@ -213,6 +213,7 @@ namespace TomCat {
 	TomCat::BootstrapTomCatEditor(argc, argv, launchWorkingDirectory)
 #define TC_APPLICATION_STARTUP_ERROR(message) TomCat::EditorStartupWindow::Get().Fail(message)
 #endif
+#include <platform/Window/HighPerformanceGpu.h>
 #include <TomCat/Core/EntryPoint.h>
 #include <TomCat/Utils/PathUtils.h>
 

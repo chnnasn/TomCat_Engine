@@ -1,6 +1,7 @@
 #include <TomCat.h>
 #include <TomCat/Module/ModuleSystem.h>
 #define TC_APPLICATION_PRODUCT TomCat::ApplicationProduct::Player
+#include <platform/Window/HighPerformanceGpu.h>
 #include <TomCat/Core/EntryPoint.h>
 #include <TomCat/Core/ApplicationPaths.h>
 #include <TomCat/Core/CrashReporter.h>
@@ -224,7 +225,8 @@ namespace TomCat {
 			plan.Window.DefaultIsNativeResolution = settings.DefaultIsNativeResolution;
 			plan.Window.DisplayMode = ToWindowDisplayMode(settings.WindowMode);
 			plan.Window.Resizable = settings.Resizable;
-			plan.Window.VSync = settings.VSync;
+			// A hidden automation window has no display refresh to synchronize with.
+			plan.Window.VSync = settings.VSync && !plan.Command.Headless;
 			TC_Core_Info("Launching {0} {1} by {2}; data root: {3}",
 				settings.ProductName, settings.Version, settings.CompanyName,
 				PathToUTF8(dataPaths->Root));
