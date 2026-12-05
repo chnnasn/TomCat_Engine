@@ -602,7 +602,7 @@ namespace TomCat {
 			{
 				return "tomcat.mesh.obj";
 			}
-			uint32_t GetVersion() const noexcept override { return 3; }
+			uint32_t GetVersion() const noexcept override { return 4; }
 			AssetType GetAssetType() const noexcept override { return AssetType::Mesh; }
 
 			AssetImportResult Import(const AssetImportRequest& request) const override
@@ -627,6 +627,7 @@ namespace TomCat {
 				if (!BuildMeshArtifact(request.SourceBytes, request.SourcePath,
 					result.ArtifactBytes, result.Error))
 					return result;
+				if (result.ArtifactBytes[4] == 3) result.Format = "mesh/packed-p3n3uv2-u32-v3";
 				if (request.IsCancellationRequested())
 				{
 					result.ArtifactBytes.clear();

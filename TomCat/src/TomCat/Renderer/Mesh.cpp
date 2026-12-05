@@ -18,6 +18,7 @@ namespace TomCat {
 	Mesh::Mesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices)
 	{
 		m_IndexCount = (uint32_t)indices.size();
+        m_VertexCount = static_cast<uint32_t>(vertices.size());
         if (!indices.empty())
         {
             m_BoundsMinimum = m_BoundsMaximum = vertices.at(indices.front()).Position;
@@ -55,16 +56,16 @@ namespace TomCat {
 		std::vector<uint8_t> source(std::istreambuf_iterator<char>(file), {});
 		std::vector<uint8_t> bytes;
 		std::string error;
-		MeshArtifactView artifact;
+		MeshArtifact artifact;
 		if (!BuildMeshArtifact(source, sourcePath, bytes, error)
-			|| !ParseMeshArtifact(bytes, artifact, error))
+			|| !DecodeMeshArtifact(std::move(bytes), artifact, error))
 		{
 			TC_Core_Error("Mesh::LoadOBJ: {0} ({1})", filepath, error);
 			return nullptr;
 		}
-		std::vector<Vertex> vertices(artifact.VertexCount);
-		std::vector<uint32_t> indices(artifact.IndexCount);
-		for (uint32_t index = 0; index < artifact.VertexCount; ++index)
+		std::vector<Vertex> vertices(artifact.GetVertexCount());
+		std::vector<uint32_t> indices(artifact.GetIndexCount());
+		for (uint32_t index = 0; index < artifact.GetVertexCount(); ++index)
 		{
 			MeshArtifactVertex vertex;
 			if (!artifact.DecodeVertex(index, vertex)) return nullptr;
@@ -72,9 +73,10 @@ namespace TomCat {
 				{vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]},
 				{vertex.TexCoord[0], vertex.TexCoord[1]}};
 		}
-		for (uint32_t index = 0; index < artifact.IndexCount; ++index)
+		for (uint32_t index = 0; index < artifact.GetIndexCount(); ++index)
 			if (!artifact.DecodeIndex(index, indices[index])) return nullptr;
 		auto mesh = Create(vertices, indices);
+		if (artifact.GetParts().empty()) mesh->SetLods(artifact.GetLods());
 		std::istringstream text(std::string(source.begin(), source.end()));
 		std::string line;
 		while (std::getline(text, line))
@@ -274,18 +276,65 @@ namespace TomCat {
         }
         return true;
     }
+    namespace {
+        std::array<Ref<Mesh>, static_cast<size_t>(MeshPrimitive::Plane) + 1> sharedPrimitives;
+    }
+
+    Ref<Mesh> Mesh::GetSharedPrimitive(MeshPrimitive type)
+    {
+        const size_t index = static_cast<size_t>(type);
+        if (!index || index >= sharedPrimitives.size()) return nullptr;
+        auto& mesh = sharedPrimitives[index];
+        if (!mesh) mesh = CreatePrimitive(type);
+        return mesh;
+    }
+
+    void Mesh::ClearSharedPrimitives() { sharedPrimitives = {}; }
+
+    void Mesh::SetLods(const std::vector<std::vector<uint32_t>>& levels)
+    {
+        if (levels.size() > 3) throw std::invalid_argument("Too many mesh LODs");
+        ++m_GeometryRevision;
+        m_InstancedArrays = {};
+        m_LodBuffers.clear();
+        m_VertexArray->Bind();
+        for (const auto& level : levels)
+            m_LodBuffers.push_back(IndexBuffer::Create(const_cast<uint32_t*>(level.data()), static_cast<uint32_t>(level.size())));
+        const auto original = m_VertexArray->GetIndexBuffer();
+        m_VertexArray->SetIndexBuffer(original);
+    }
+
+    Ref<VertexArray> Mesh::GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod)
+    {
+        auto& array = m_InstancedArrays.at(lod);
+        if (!array || array->GetVertexBuffers().back() != instances) {
+            array = VertexArray::Create();
+            for (const auto& buffer : m_VertexArray->GetVertexBuffers())
+                array->AddVertexBuffer(buffer);
+            array->AddVertexBuffer(instances);
+            array->SetIndexBuffer(lod ? m_LodBuffers.at(lod - 1) : m_VertexArray->GetIndexBuffer());
+        }
+        return array;
+    }
+
     Ref<Mesh> Mesh::CreatePrimitive(MeshPrimitive type)
     {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
-        return GeneratePrimitive(type, vertices, indices) ? Create(vertices, indices) : nullptr;
+        if (!GeneratePrimitive(type, vertices, indices)) return nullptr;
+        auto mesh = Create(vertices, indices);
+        mesh->m_SolidCube = type == MeshPrimitive::Cube;
+        mesh->m_ClosedPrimitive = type != MeshPrimitive::Plane && type != MeshPrimitive::Quad;
+        return mesh;
     }
     Ref<Mesh> Mesh::CreateCube(float size)
     {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
         BuildCube(size, vertices, indices);
-        return Create(vertices, indices);
+        auto mesh = Create(vertices, indices);
+        mesh->m_ClosedPrimitive = mesh->m_SolidCube = size > 0;
+        return mesh;
     }
     Ref<Mesh> Mesh::CreateQuad(float width, float height)
     {

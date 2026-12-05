@@ -19,6 +19,8 @@
 #include <charconv>
 #include <cmath>
 #include <map>
+#include <unordered_map>
+#include <meshoptimizer.h>
 #include <locale>
 #include <sstream>
 #include <string_view>
@@ -81,6 +83,29 @@ namespace TomCat {
 			value = 0;
 			for (uint32_t index = 0; index < 4; ++index)
 				value |= static_cast<uint32_t>(bytes[offset + index]) << (index * 8);
+			return true;
+		}
+
+		// v3 appends a chain to each material record (one chain for a plain OBJ).
+		bool ReadLods(std::span<const uint8_t> bytes, size_t& cursor, uint32_t baseCount,
+			uint32_t vertexCount, MeshLodIndices* output = nullptr)
+		{
+			uint32_t levels = 0;
+			if (!ReadU32(bytes, cursor, levels) || levels > 3) return false;
+			cursor += 4;
+			for (uint32_t l = 0; l < levels; ++l) {
+				uint32_t count = 0;
+				if (!ReadU32(bytes, cursor, count) || !count || count % 3 || count >= baseCount) return false;
+				cursor += 4;
+				if (count > (bytes.size() - cursor) / 4) return false;
+				auto* indices = output ? &output->emplace_back(count) : nullptr;
+				for (uint32_t j = 0; j < count; ++j, cursor += 4) {
+					uint32_t value;
+					if (!ReadU32(bytes, cursor, value) || value >= vertexCount) return false;
+					if (indices) (*indices)[j] = value;
+				}
+				baseCount = count;
+			}
 			return true;
 		}
 
@@ -298,7 +323,7 @@ namespace TomCat {
 		uint32_t version = 0, stride = 0, vertexCount = 0, indexCount = 0;
 		uint32_t vertexOffset = 0, indexOffset = 0, totalSize = 0;
 		if (bytes.size() < kHeaderSize || !IsMeshArtifact(bytes)
-			|| !ReadU32(bytes, 4, version) || (version != kVersion && version != 2)
+			|| !ReadU32(bytes, 4, version) || (version != kVersion && version != 2 && version != 3)
 			|| !ReadU32(bytes, 8, stride) || stride != MeshArtifactVertexStride
 			|| !ReadU32(bytes, 12, vertexCount) || vertexCount == 0 || vertexCount > kMaximumVertices
 			|| !ReadU32(bytes, 16, indexCount) || indexCount == 0
@@ -319,11 +344,11 @@ namespace TomCat {
 			error = "mesh artifact data layout is invalid";
 			return false;
 		}
-		if (version == 2)
+		if (version >= 2)
 		{
 			size_t cursor = static_cast<size_t>(expectedSize);
 			uint32_t count = 0, covered = 0;
-			if (!ReadU32(bytes, cursor, count) || !count || count > indexCount / 3) { error = "invalid model part count"; return false; }
+			if (!ReadU32(bytes, cursor, count) || (!count && version == 2) || count > indexCount / 3) { error = "invalid model part count"; return false; }
 			cursor += 4;
 			for (uint32_t i = 0; i < count; ++i)
 			{
@@ -334,9 +359,11 @@ namespace TomCat {
 				if (!ReadU32(bytes, cursor + 24, texture) || texture > 64 * 1024 * 1024
 					|| cursor + 28 > bytes.size() || texture > bytes.size() - cursor - 28) { error = "invalid model texture"; return false; }
 				cursor += 28 + texture;
+				if (version == 3 && !ReadLods(bytes, cursor, size, vertexCount)) { error = "invalid material LOD indices"; return false; }
 				covered += size;
 			}
-			if (cursor != bytes.size() || covered != indexCount) { error = "incomplete model parts"; return false; }
+			if (!count && !ReadLods(bytes, cursor, indexCount, vertexCount)) { error = "invalid mesh LOD indices"; return false; }
+			if (cursor != bytes.size() || (count && covered != indexCount)) { error = "incomplete model parts"; return false; }
 		}
 		artifact.VertexCount = vertexCount;
 		artifact.IndexCount = indexCount;
@@ -391,7 +418,7 @@ namespace TomCat {
 			view.PackedIndices.data() - bytes.data());
 		uint32_t version = 0;
 		ReadU32(bytes, 4, version);
-		if (version == 2)
+		if (version >= 2)
 		{
 			size_t cursor = decoded.m_IndexOffset + static_cast<size_t>(view.IndexCount) * 4;
 			uint32_t count = 0;
@@ -405,8 +432,10 @@ namespace TomCat {
 				uint32_t size = 0; ReadU32(bytes, cursor + 24, size); cursor += 28;
 				part.Texture.assign(bytes.begin() + cursor, bytes.begin() + cursor + size);
 				cursor += size;
+				if (version == 3) ReadLods(bytes, cursor, part.IndexCount, view.VertexCount, &decoded.m_Lods.emplace_back());
 				decoded.m_Parts.push_back(std::move(part));
 			}
+			if (!count) ReadLods(bytes, cursor, view.IndexCount, view.VertexCount, &decoded.m_Lods.emplace_back());
 		}
 		decoded.m_Bytes = std::move(bytes);
 		artifact = std::move(decoded);
@@ -438,7 +467,7 @@ namespace TomCat {
 		return true;
 	}
 
-	bool BuildMeshArtifact(std::span<const uint8_t> source,
+	static bool BuildBaseMeshArtifact(std::span<const uint8_t> source,
 		const std::filesystem::path& sourcePath,
 		std::vector<uint8_t>& artifact, std::string& error)
 	{
@@ -520,7 +549,7 @@ namespace TomCat {
 				if (part.IndexCount) parts.push_back(std::move(part));
 			}
 			const std::string text = obj.str();
-			if (!BuildMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", artifact, error)) return false;
+			if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", artifact, error)) return false;
 			AppendU32(artifact, static_cast<uint32_t>(parts.size()));
 			for (const auto& part : parts) {
 				AppendU32(artifact, part.FirstIndex); AppendU32(artifact, part.IndexCount);
@@ -739,4 +768,81 @@ namespace TomCat {
 		return true;
 	}
 
+    static MeshLodIndices SimplifyPart(const MeshArtifactView &view, uint32_t first, uint32_t count) {
+        MeshLodIndices levels;
+        if (count < 384)
+            return levels;
+        std::vector<uint32_t> local(count), globals;
+        std::vector<std::array<float, 8>> vertices;
+        std::unordered_map<uint32_t, uint32_t> remap;
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t global;
+            if (!view.DecodeIndex(first + i, global))
+                return {};
+            auto [it, inserted] = remap.emplace(global, static_cast<uint32_t>(vertices.size()));
+            if (inserted) {
+                MeshArtifactVertex v;
+                if (!view.DecodeVertex(global, v))
+                    return {};
+                vertices.push_back({v.Position[0], v.Position[1], v.Position[2], v.Normal[0], v.Normal[1], v.Normal[2],
+                                    v.TexCoord[0], v.TexCoord[1]});
+                globals.push_back(global);
+            }
+            local[i] = it->second;
+        }
+        constexpr float weights[]{.25f, .25f, .25f, 1.f, 1.f};
+        std::vector<uint32_t> reduced(count);
+        for (unsigned level = 1; level <= 3; ++level) {
+            const auto size = meshopt_simplifyWithAttributes(
+                reduced.data(), local.data(), count, vertices.front().data(), vertices.size(), sizeof(vertices.front()),
+                vertices.front().data() + 3, sizeof(vertices.front()), weights, 5, nullptr, (count / 3 >> level) * 3,
+                .01f * (1u << (level - 1)), meshopt_SimplifyLockBorder, nullptr);
+            if (!size || size >= (levels.empty() ? count : levels.back().size()))
+                break;
+            auto &indices = levels.emplace_back(size);
+            for (size_t i = 0; i < size; ++i)
+                indices[i] = globals[reduced[i]];
+        }
+        return levels;
+    }
+
+    bool BuildMeshArtifact(std::span<const uint8_t> source, const std::filesystem::path& path,
+		std::vector<uint8_t>& artifact, std::string& error)
+	{
+		if (!BuildBaseMeshArtifact(source, path, artifact, error)) return false;
+		MeshArtifactView view;
+		if (!ParseMeshArtifact(artifact, view, error)) return false;
+		if (view.IndexCount < 384) return true;
+		const size_t offset = view.PackedIndices.data() - artifact.data() + view.PackedIndices.size();
+		size_t cursor = offset;
+		uint32_t parts = 0;
+		if (artifact[4] == 2) { ReadU32(artifact, cursor, parts); cursor += 4; }
+		std::vector<uint8_t> tail;
+		AppendU32(tail, parts);
+		bool hasLod = false;
+		for (uint32_t i = 0; i < std::max(1u, parts); ++i) {
+			uint32_t first = 0, count = view.IndexCount, texture = 0;
+			if (parts) {
+				ReadU32(artifact, cursor, first);
+				ReadU32(artifact, cursor + 4, count);
+				ReadU32(artifact, cursor + 24, texture);
+				tail.insert(tail.end(), artifact.begin() + cursor, artifact.begin() + cursor + 28 + texture);
+				cursor += 28 + texture;
+			}
+			const auto levels = SimplifyPart(view, first, count);
+			AppendU32(tail, static_cast<uint32_t>(levels.size()));
+			for (const auto& indices : levels) {
+				AppendU32(tail, static_cast<uint32_t>(indices.size()));
+				for (uint32_t index : indices) AppendU32(tail, index);
+			}
+			hasLod |= !levels.empty();
+		}
+		if (!hasLod) return true;
+		if (tail.size() > UINT32_MAX - offset) { error = "Mesh LOD artifact too large"; artifact.clear(); return false; }
+		artifact.resize(offset);
+		artifact.insert(artifact.end(), tail.begin(), tail.end());
+		artifact[4] = 3;
+		for (unsigned i = 0; i < 4; ++i) artifact[28 + i] = static_cast<uint8_t>(artifact.size() >> (8*i));
+		return true;
+	}
 }

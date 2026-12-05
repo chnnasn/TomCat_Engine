@@ -95,10 +95,10 @@ file(GLOB_RECURSE TC_ETC CONFIGURE_DEPENDS "${TC_VENDOR}/etc2comp/EtcLib/*.cpp")
 set_source_files_properties(${TC_ASTC} PROPERTIES COMPILE_DEFINITIONS
     "ASTCENC_NEON=0;ASTCENC_SVE=0;ASTCENC_SSE=20;ASTCENC_AVX=0;ASTCENC_POPCNT=0;ASTCENC_F16C=0")
 add_library(TomCat STATIC ${TC_SOURCES} ${TC_ASTC} ${TC_ETC}
-    "${TC_VENDOR}/harfbuzz/src/harfbuzz.cc" "${TC_VENDOR}/stb_image/stb_image.cpp")
+    "${TC_VENDOR}/harfbuzz/src/harfbuzz.cc" "${TC_VENDOR}/meshoptimizer/simplifier.cpp" "${TC_VENDOR}/stb_image/stb_image.cpp")
 target_include_directories(TomCat PUBLIC
     "${TC_SRC}" "${TC_VENDOR}" "${TC_VENDOR}/spdlog/include" "${TC_VENDOR}/glm"
-    "${TC_VENDOR}/entt/include" "${TC_VENDOR}/stb_image" "${CMAKE_BINARY_DIR}/dependencies"
+    "${TC_VENDOR}/entt/include" "${TC_VENDOR}/meshoptimizer" "${TC_VENDOR}/stb_image" "${CMAKE_BINARY_DIR}/dependencies"
     PRIVATE "${TC_VENDOR}/etc2comp/EtcLib/Etc" "${TC_VENDOR}/etc2comp/EtcLib/EtcCodec")
 target_compile_definitions(TomCat PUBLIC TC_PLATFORM_LINUX=1 GLFW_INCLUDE_NONE
     "$<$<CONFIG:Debug>:TC_DEBUG>" "$<$<NOT:$<CONFIG:Debug>>:TC_RELEASE>"

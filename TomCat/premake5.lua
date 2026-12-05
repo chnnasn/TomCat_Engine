@@ -18,6 +18,7 @@ objdir ("../TomCat/bin-int/" .. outputdir .."/%{prj.name}")
 		"vendor/glm/glm/**.inl",
 		"vendor/stb_image/**.h",
 		"vendor/stb_image/**.cpp",
+        "vendor/meshoptimizer/simplifier.cpp",
         "vendor/harfbuzz/src/harfbuzz.cc",
         "vendor/astcenc/Source/astcenc_*.cpp",
         "vendor/etc2comp/EtcLib/**.cpp",
@@ -46,6 +47,7 @@ objdir ("../TomCat/bin-int/" .. outputdir .."/%{prj.name}")
 		"%{IncludeDir.Glad}",
 		"%{IncludeDir.glm}",
 		"%{IncludeDir.stb_image}",
+        "vendor/meshoptimizer",
 		"%{IncludeDir.entt}",
 		"%{IncludeDir.yaml_cpp}",
 
@@ -71,6 +73,8 @@ filter "system:windows"
         'powershell -NoProfile -ExecutionPolicy Bypass -File "../Scripts/Build-Assimp.ps1"'
     }
 
+filter "files:vendor/meshoptimizer/**"
+    flags { "NoPCH" }
 filter "files:vendor/harfbuzz/**"
     flags { "NoPCH" }
 filter "files:vendor/astcenc/**"

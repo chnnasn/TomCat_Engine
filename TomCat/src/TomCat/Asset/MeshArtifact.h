@@ -33,6 +33,8 @@ namespace TomCat {
 			uint32_t& value) const noexcept;
 	};
 
+	using MeshLodIndices = std::vector<std::vector<uint32_t>>;
+
 	struct MeshArtifactPart
 	{
 		uint32_t FirstIndex = 0;
@@ -46,6 +48,10 @@ namespace TomCat {
 	class MeshArtifact
 	{
 	public:
+		const MeshLodIndices& GetLods(size_t part = 0) const {
+			static const MeshLodIndices empty;
+			return part < m_Lods.size() ? m_Lods[part] : empty;
+		}
 		const std::vector<MeshArtifactPart>& GetParts() const { return m_Parts; }
 		[[nodiscard]] uint32_t GetVertexCount() const noexcept { return m_VertexCount; }
 		[[nodiscard]] uint32_t GetIndexCount() const noexcept { return m_IndexCount; }
@@ -61,6 +67,7 @@ namespace TomCat {
 			MeshArtifact& artifact, std::string& error);
 		std::vector<uint8_t> m_Bytes;
 		std::vector<MeshArtifactPart> m_Parts;
+		std::vector<MeshLodIndices> m_Lods;
 		uint32_t m_VertexCount = 0;
 		uint32_t m_IndexCount = 0;
 		uint32_t m_VertexOffset = 0;

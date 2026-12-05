@@ -116,6 +116,7 @@ namespace TomCat {
 				if (!artifact.DecodeIndex(part.FirstIndex + i, indices[i])) return nullptr;
 			ModelSubmesh sub;
 			sub.Mesh = Mesh::Create(vertices, indices);
+			sub.Mesh->SetLods(artifact.GetLods(model->m_Submeshes.size()));
 			sub.DiffuseColor = {part.Color[0],part.Color[1],part.Color[2],part.Color[3]};
 			if (!part.Texture.empty()) {
 				sub.DiffuseTexture = Texture2D::Create(part.Texture.data(), part.Texture.size());

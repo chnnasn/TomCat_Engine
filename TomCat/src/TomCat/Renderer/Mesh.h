@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,16 @@ namespace TomCat {
 		static Ref<Mesh> LoadOBJ(const std::string& filepath);
         static bool GeneratePrimitive(MeshPrimitive type, std::vector<Vertex>& vertices, std::vector<uint32_t>& indices);
         static Ref<Mesh> CreatePrimitive(MeshPrimitive type);
+        static Ref<Mesh> GetSharedPrimitive(MeshPrimitive type);
+        static void ClearSharedPrimitives();
+        bool IsSolidCube() const { return m_SolidCube; }
+        uint64_t GetGeometryRevision() const { return m_GeometryRevision; }
+        uint32_t GetVertexCount() const { return m_VertexCount; }
+        Ref<IndexBuffer> GetLodBuffer(unsigned lod) const { return lod ? m_LodBuffers.at(lod-1) : m_VertexArray->GetIndexBuffer(); }
+        bool IsClosedPrimitive() const { return m_ClosedPrimitive; }
+        Ref<VertexArray> GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod = 0);
+        void SetLods(const std::vector<std::vector<uint32_t>>& levels);
+        unsigned GetLodCount() const { return 1 + static_cast<unsigned>(m_LodBuffers.size()); }
         static Ref<Mesh> CreateSphere();
         static Ref<Mesh> CreateCapsule();
         static Ref<Mesh> CreateCylinder();
@@ -44,7 +55,7 @@ namespace TomCat {
 		void SetName(const std::string& name) { m_Name = name; }
 
 		const Ref<VertexArray>& GetVertexArray() const { return m_VertexArray; }
-		uint32_t GetIndexCount() const { return m_IndexCount; }
+		uint32_t GetIndexCount(unsigned lod = 0) const { return lod ? m_LodBuffers.at(lod - 1)->GetCount() : m_IndexCount; }
         bool GetBounds(glm::vec3& minimum, glm::vec3& maximum) const
         {
             if (m_IndexCount == 0) return false;
@@ -57,6 +68,11 @@ namespace TomCat {
 
 	private:
 		Ref<VertexArray> m_VertexArray;
+        std::array<Ref<VertexArray>, 4> m_InstancedArrays;
+        std::vector<Ref<IndexBuffer>> m_LodBuffers;
+        bool m_ClosedPrimitive = false, m_SolidCube = false;
+        uint64_t m_GeometryRevision = 0;
+        uint32_t m_VertexCount = 0;
 		uint32_t m_IndexCount = 0;
         glm::vec3 m_BoundsMinimum{0.0f};
         glm::vec3 m_BoundsMaximum{0.0f};
