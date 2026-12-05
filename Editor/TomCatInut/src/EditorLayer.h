@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TomCat.h"
+#include "TomCat/Renderer/Renderer3D.h"
 #include "EditorIcons.h"
 #include "panels/SceneHierarchyPanel.h"
 
@@ -227,6 +228,7 @@ namespace TomCat {
 		float m_GameViewScale = 1.0f;
 		float m_GameViewEffectiveScale = 1.0f;
 		bool m_GameViewStatsVisible = false;
+		Renderer3D::Statistics m_LastGame3DStats;
 
 		int m_GizmoType = -1;
 		GizmoPivotMode m_GizmoPivotMode = GizmoPivotMode::Pivot;

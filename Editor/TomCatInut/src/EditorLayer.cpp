@@ -1060,7 +1060,9 @@ namespace TomCat {
             {
                 if (ImGui::BeginMenu("Overlay Menu"))
                 {
-                    if (m_TabContextPanel == "Game") ImGui::MenuItem("Rendering Statistics", nullptr, &m_GameViewStatsVisible);
+                    if (m_TabContextPanel == "Game") {
+                        if (ImGui::MenuItem("Rendering Statistics", nullptr, &m_GameViewStatsVisible)) m_GameViewDirty = true;
+                    }
                     else ImGui::TextDisabled("Use the Scene toolbar to select tools.");
                     ImGui::EndMenu();
                 }
@@ -1715,6 +1717,7 @@ namespace TomCat {
 		Renderer2D::ResetStats();
 		if (renderGame) {
         TC_PROFILE_SCOPE("Viewport Game redraw setup");
+        Renderer3D::ResetStats();
         m_GameFramebuffer->Bind();
 
 		RenderCommand::SetClearColor({ 0.1f, 0.1f, 0.1f, 1 });
@@ -1737,7 +1740,10 @@ namespace TomCat {
 		}
 		else if (renderGame)
 			m_ActiveScene->OnRenderRuntime();
-        if (renderGame) { m_GameFramebuffer->Unbind(); m_GameViewDirty = false; }
+        if (renderGame) {
+            if (m_GameViewStatsVisible) m_LastGame3DStats = Renderer3D::GetStats();
+            m_GameFramebuffer->Unbind(); m_GameViewDirty = false;
+        }
         if (!m_GameViewVisible) m_GameViewDirty = true;
 		if (runtimeAdvanced)
 			CommitRuntimeSceneTransition();
@@ -2753,8 +2759,10 @@ namespace TomCat {
 			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, statsHovered);
 			ImGui::PushStyleColor(ImGuiCol_ButtonActive, statsActive);
 			if (ImGui::Button("Stats##GameStatsButton",
-				ImVec2(statsButtonWidth, toolbarHeight)))
+				ImVec2(statsButtonWidth, toolbarHeight))) {
 				m_GameViewStatsVisible = !m_GameViewStatsVisible;
+                m_GameViewDirty = true;
+            }
 			ImGui::PopStyleColor(3);
 			ImGui::PopStyleColor(3);
 			ImGui::PopStyleVar(2);
@@ -2812,9 +2820,11 @@ namespace TomCat {
             const ImVec2 padding = ImGui::GetStyle().WindowPadding;
             const float margin = ImGui::GetFontSize() * 0.4f;
             const ImRect bounds = gameWindow->InnerRect;
-            const float statsWidth = std::min(ImGui::CalcTextSize("FPS: 9999.9 (999.99 ms)").x + padding.x * 2,
+            const bool show3D = m_LastGame3DStats.DrawCalls || m_LastGame3DStats.SubmittedSubmeshes;
+            const char* widestLine = show3D ? "Shadow: 100000 meshes / 10000 draws" : "FPS: 9999.9 (999.99 ms)";
+            const float statsWidth = std::min(ImGui::CalcTextSize(widestLine).x + padding.x * 2,
                 std::max(1.0f, bounds.GetWidth() - margin * 2));
-            const float statsHeight = std::min(ImGui::GetTextLineHeightWithSpacing() * 8 + padding.y * 2 + 8,
+            const float statsHeight = std::min(ImGui::GetTextLineHeightWithSpacing() * (show3D ? 13 : 8) + padding.y * 2 + 8,
                 std::max(1.0f, bounds.GetHeight() - margin * 2));
             const ImVec2 savedCursor = ImGui::GetCursorScreenPos();
             ImGui::SetCursorScreenPos(ImVec2(bounds.Max.x - statsWidth - margin, bounds.Min.y + margin));
@@ -2827,12 +2837,20 @@ namespace TomCat {
 			const float frameRate = ImGui::GetIO().Framerate;
 			ImGui::Text("FPS: %.1f (%.2f ms)", frameRate,
 				frameRate > 0.0f ? 1000.0f / frameRate : 0.0f);
-			ImGui::Text("Draw Calls: %u", stats.DrawCalls);
+			ImGui::Text("2D Draw Calls: %u", stats.DrawCalls);
 			ImGui::Text("Quads: %u", stats.QuadCount);
 			ImGui::Text("Circles: %u", stats.CircleCount);
 			ImGui::Text("Lines: %u", stats.LineCount);
 			ImGui::Text("Vertices: %u", stats.GetTotalVertexCount());
 			ImGui::Text("Indices: %u", stats.GetTotalIndexCount());
+            if (show3D) {
+                const auto& mesh = m_LastGame3DStats;
+                ImGui::Text("3D submissions: %u", mesh.SubmittedSubmeshes);
+                ImGui::Text("Main: %u meshes / %u draws", mesh.MainVisibleCount, mesh.MainDrawCalls);
+                ImGui::Text("Shadow: %u meshes / %u draws", mesh.ShadowVisibleCount, mesh.ShadowDrawCalls);
+                ImGui::Text("Instanced batches: %u", mesh.InstancedBatches);
+                ImGui::Text("Submit %.2f ms / Flush %.2f ms", mesh.CpuSubmitMs, mesh.CpuFlushMs);
+            }
 			ImGui::EndChild();
             ImGui::SetCursorScreenPos(savedCursor);
 			ImGui::PopStyleVar();
