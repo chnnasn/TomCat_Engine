@@ -207,7 +207,8 @@
         { "name": "MinDistance", "propertyId": "908", "kind": "Float" },
         { "name": "MaxDistance", "propertyId": "909", "kind": "Float" },
         { "name": "MixerGroup", "propertyId": "910", "kind": "UInt32", "conversion": "Enum", "managedType": "AudioMixerGroup" },
-        { "name": "Bus", "propertyId": "911", "kind": "UInt32" }
+        { "name": "Bus", "propertyId": "911", "kind": "UInt32" },
+        { "name": "SpatialMode", "propertyId": "912", "kind": "UInt32", "conversion": "Enum", "managedType": "AudioSpatialMode" }
       ]
     },
     {

@@ -807,6 +807,23 @@ namespace TomCat {
 		return true;
 	}
 
+    AudioSpatialSettings CalculateAudioSpatial3D(glm::vec3 source, glm::vec3 listener, glm::vec3 right,
+        float blend, float minDistance, float maxDistance, bool logarithmic) {
+        const auto delta=glm::dvec3(source)-glm::dvec3(listener);
+        const double distance=glm::length(delta), rightLength=glm::length(glm::dvec3(right));
+        AudioSpatialSettings result;
+        if(!std::isfinite(distance) || !std::isfinite(rightLength) || !std::isfinite(blend)
+            || !std::isfinite(minDistance) || !std::isfinite(maxDistance) || minDistance<0 || maxDistance<=minDistance)
+            return result;
+        blend=std::clamp(blend,0.f,1.f);
+        if(distance>0 && rightLength>0)
+            result.Pan=float(std::clamp(glm::dot(delta,glm::dvec3(right))/(distance*rightLength),-1.,1.))*blend;
+        const double normalized=std::clamp((distance-minDistance)/(maxDistance-minDistance),0.,1.);
+        const double falloff=logarithmic ? std::log1p(9.*normalized)/std::log(10.) : normalized;
+        result.DistanceGain=float(1.-blend*falloff);
+        return result;
+    }
+
 	AudioSpatialSettings CalculateAudioSpatial2D(float sourceX, float sourceY,
 		float listenerX, float listenerY, float listenerRightX,
 		float listenerRightY, float spatialBlend, float minDistance,

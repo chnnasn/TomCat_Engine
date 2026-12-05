@@ -24,6 +24,7 @@ namespace TomCat {
 
 	class Mesh;
 	class Model;
+    struct PBRMaterial3D;
 	struct MeshComponent
 	{
 		bool Enabled = true;
@@ -39,6 +40,9 @@ namespace TomCat {
 		float EmissionIntensity = 0.0f;
 		bool CastShadows = true;
 		bool ReceiveShadows = true;
+        std::vector<AssetHandle> MaterialSlots, ResolvedMaterialSlots;
+        std::vector<Ref<PBRMaterial3D>> ResolvedMaterials;
+        uint64_t MaterialRevision=~uint64_t(0), MaterialTextureRevision=~uint64_t(0);
 		Ref<Mesh> MeshAsset;
 		Ref<Texture2D> AlbedoTexture;
 		Ref<TomCat::Model> Model;
@@ -616,6 +620,7 @@ namespace TomCat {
 		float Pitch = 1.0f;
 		// 0 is transform-independent 2D playback; 1 applies full panning and
 		// distance attenuation against the primary active AudioListener.
+        uint32_t SpatialMode=0; // planar, linear 3D, logarithmic 3D
 		float SpatialBlend = 0.0f;
 		float MinDistance = 1.0f;
 		float MaxDistance = 25.0f;

@@ -361,6 +361,10 @@ namespace {
 
 	void TestSpatializationMath()
 	{
+        const auto front=TomCat::CalculateAudioSpatial3D({0,0,6},{0,0,0},{1,0,0},1,1,11,false);
+        const auto turned=TomCat::CalculateAudioSpatial3D({0,0,6},{0,0,0},{0,0,-1},1,1,11,true);
+        Require(front.Pan==0 && front.DistanceGain==.5f && turned.Pan==-1
+            && turned.DistanceGain>0 && turned.DistanceGain<front.DistanceGain, "3D listener axes or falloff incorrect");
 		const TomCat::AudioSpatialSettings right = TomCat::CalculateAudioSpatial2D(
 			10.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 20.0f);
 		Require(std::abs(right.Pan - 1.0f) < 1.0e-6f
@@ -511,8 +515,7 @@ Buses:
 		listener.Enabled = true; listener.Primary = false;
 
 		std::string document, error;
-		Require(TomCat::SceneSerializer(scene).SerializeDocument(document, error),
-			"Audio scene did not serialize");
+		if (!TomCat::SceneSerializer(scene).SerializeDocument(document, error)) throw std::runtime_error("Audio scene did not serialize: "+error);
 		Require(document.find("AudioSource") != std::string::npos
 			&& document.find("AudioListener") != std::string::npos,
 			"Audio components are missing from scene document");

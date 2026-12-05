@@ -7,6 +7,8 @@ public enum AudioPlaybackState
 	Paused = 2
 }
 
+public enum AudioSpatialMode : uint { Planar, Linear3D, Logarithmic3D }
+
 public enum AudioMixerGroup
 {
 	Master = 0,

@@ -373,6 +373,21 @@ namespace TomCat {
 					return false;
 
 				const YAML::Node registeredComponents = entity["Components"];
+                if (registeredComponents.IsSequence()) for(const auto& component:registeredComponents) {
+                    if(component["StableName"].as<std::string>("")!="TomCat.MeshRenderer") continue;
+                    for(const auto& property:component["Properties"]) {
+                        if(property["StableName"].as<std::string>("")!="MaterialSlots") continue;
+                        const auto slots=property["Value"];
+                        if(!slots.IsSequence()){errorMessage="MaterialSlots must be a sequence";return false;}
+                        for(size_t i=0;i<slots.size();++i) {
+                            SerializedAssetReference ref;
+                            ref.Handle=AssetHandle(slots[i].as<uint64_t>()); if(!uint64_t(ref.Handle)) continue;
+                            ref.ExpectedType=AssetType::Material;ref.Kind=SerializedAssetReferenceKind::Material;
+                            ref.PropertyPath=entityPath+".MeshRenderer.MaterialSlots["+std::to_string(i)+"]";
+                            if(!visitor(ref)) {errorMessage="Material dependency rejected: "+ref.PropertyPath;return false;}
+                        }
+                    }
+                }
                 if (!VisitRegisteredAssetProperty(registeredComponents,
                     "TomCat.Environment3D", "Panorama", entityPath, AssetType::Texture2D,
                     SerializedAssetReferenceKind::Material, visitor, errorMessage)) return false;

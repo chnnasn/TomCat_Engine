@@ -91,6 +91,7 @@ namespace TomCat {
 			bool Primary = false;
 			glm::vec3 Position{ 0.0f };
 			glm::vec2 Right{ 1.0f, 0.0f };
+            glm::vec3 WorldPosition{}, WorldRight{1,0,0};
 		};
 
 		ListenerPose FindListener(Scene& scene,
@@ -112,10 +113,23 @@ namespace TomCat {
 				result.Primary = listener.Primary;
 				result.Position = transform._Translation;
 				result.Right = { std::cos(rotation), std::sin(rotation) };
+                const auto world=scene.GetRuntimeRenderTransform(entity.GetUUID());
+                result.WorldPosition=glm::vec3(world[3]);
+                result.WorldRight=glm::vec3(world[0]);
 			}
 			return result;
 		}
 
+        AudioSpatialSettings Spatialize(Scene& scene, Entity entity, const ListenerPose& listener, const AudioSource& source) {
+            if (source.SpatialMode != 0) {
+                const glm::vec3 position=scene.GetRuntimeRenderTransform(entity.GetUUID())[3];
+                return CalculateAudioSpatial3D(position,listener.WorldPosition,listener.WorldRight,
+                    source.SpatialBlend,source.MinDistance,source.MaxDistance,source.SpatialMode==2);
+            }
+            const auto position=entity.GetComponent<Transform>()._Translation;
+            return CalculateAudioSpatial2D(position.x,position.y,listener.Position.x,listener.Position.y,
+                listener.Right.x,listener.Right.y,source.SpatialBlend,source.MinDistance,source.MaxDistance);
+        }
 	}
 
 	void AudioSceneRuntime::Start(Scene& scene)
@@ -195,11 +209,7 @@ namespace TomCat {
 				AudioSpatialSettings spatial;
 				if (listener.Available)
 				{
-					const glm::vec3 position = entity.GetComponent<Transform>()._Translation;
-					spatial = CalculateAudioSpatial2D(position.x, position.y,
-						listener.Position.x, listener.Position.y, listener.Right.x,
-						listener.Right.y, source.SpatialBlend,
-						source.MinDistance, source.MaxDistance);
+					spatial=Spatialize(scene,entity,listener,source);
 				}
 				if (!AudioEngine::Get().SetSpatial(source.RuntimeVoice, spatial))
 					TC_Core_Warn("Could not reconcile AudioSource spatial settings on entity '{0}'",
@@ -296,12 +306,7 @@ namespace TomCat {
 				CollectEntities(*scene));
 			if (listener.Available)
 			{
-				const glm::vec3 position =
-					entity.GetComponent<Transform>()._Translation;
-				spatial = CalculateAudioSpatial2D(position.x, position.y,
-					listener.Position.x, listener.Position.y,
-					listener.Right.x, listener.Right.y, source.SpatialBlend,
-					source.MinDistance, source.MaxDistance);
+				spatial=Spatialize(*scene,entity,listener,source);
 			}
 		}
 		AudioEngine& engine = AudioEngine::Get();

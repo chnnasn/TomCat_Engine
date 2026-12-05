@@ -199,6 +199,7 @@ namespace TomCat {
 			inline constexpr uint64_t MaxDistance = 909;
 			inline constexpr uint64_t MixerGroup = 910;
             inline constexpr uint64_t Bus = 911;
+            inline constexpr uint64_t SpatialMode = 912;
 		}
 		namespace AudioListenerProperties {
 			inline constexpr uint64_t Enabled = 920;
@@ -527,6 +528,14 @@ namespace TomCat {
 		bool EntityReference = false;
 	};
 
+    struct AssetListProperty {
+        uint64_t Id;
+        const char* Name;
+        AssetType Type;
+        std::function<const std::vector<AssetHandle>&(Entity)> Get;
+        std::function<void(Entity,std::vector<AssetHandle>)> Set;
+    };
+
 	struct ComponentDescriptor
 	{
 		using HasFn = std::function<bool(Entity)>;
@@ -552,6 +561,7 @@ namespace TomCat {
 		std::string DisplayName;
 		uint32_t SchemaVersion = 1;
 		std::vector<PropertyDescriptor> Properties;
+        std::optional<AssetListProperty> AssetList;
 
 		HasFn Has;
 		AddFn Add;

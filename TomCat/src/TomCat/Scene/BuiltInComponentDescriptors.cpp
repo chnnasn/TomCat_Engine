@@ -83,6 +83,8 @@ namespace TomCat {
 			component.AlbedoTexture.reset();
 			component.ResolvedHandle = AssetHandle(0);
 			component.ResolvedPrimitive = -1;
+            component.ResolvedMaterials.clear(); component.ResolvedMaterialSlots.clear();
+            component.MaterialRevision=component.MaterialTextureRevision=~uint64_t(0);
 			component.ResolvedAlbedoHandle = AssetHandle(0);
 			component.AlbedoImportRevision = ~uint64_t(0);
 			component.ImportRevision = ~uint64_t(0);
@@ -1252,7 +1254,10 @@ namespace TomCat {
                 BoolProperty<MeshComponent>(1611, "CastShadows", &MeshComponent::CastShadows),
                 BoolProperty<MeshComponent>(1612, "ReceiveShadows", &MeshComponent::ReceiveShadows)
 			};
-            descriptor.SchemaVersion = 2;
+            descriptor.SchemaVersion = 3;
+            descriptor.AssetList=AssetListProperty{1613,"MaterialSlots",AssetType::Material,
+                [](Entity e)->const std::vector<AssetHandle>& { return e.GetComponent<MeshComponent>().MaterialSlots; },
+                [](Entity e,std::vector<AssetHandle> slots) { e.GetComponent<MeshComponent>().MaterialSlots=std::move(slots); }};
 			return descriptor;
 		}
 
@@ -1901,11 +1906,11 @@ namespace TomCat {
 			auto descriptor = BaseDescriptor<AudioSource>(ComponentIds::AudioSource,
 				"TomCat.AudioSource", "Audio Source");
 			descriptor.ScriptAccessible = true;
-			descriptor.SchemaVersion=2;
+			descriptor.SchemaVersion=3;
 
             descriptor.EncodeLegacyFields = LegacyFlatMap("AudioSource");
 			descriptor.DecodeLegacyFields = LegacyFlatDecode("AudioSource", false, {},
-				{ "Streaming", "SpatialBlend", "MinDistance", "MaxDistance", "Bus" });
+				{ "Streaming", "SpatialBlend", "MinDistance", "MaxDistance", "Bus", "SpatialMode" });
 			descriptor.Remove = [](Entity entity, std::string& error)
 			{
 				if (!entity || !entity.HasComponent<AudioSource>())
@@ -1992,9 +1997,17 @@ namespace TomCat {
 					"SpatialBlend", &AudioSource::SpatialBlend, 0.0f, 1.0f),
 				std::move(minDistance), std::move(maxDistance),
 				std::move(mixerGroup),
-                UIntProperty<AudioSource>(ComponentIds::AudioSourceProperties::Bus,"Bus",&AudioSource::Bus)
+                UIntProperty<AudioSource>(ComponentIds::AudioSourceProperties::Bus,"Bus",&AudioSource::Bus),
+                Property(ComponentIds::AudioSourceProperties::SpatialMode,"SpatialMode",PropertyKind::UInt32,
+                    [](Entity e)->PropertyValue { return e.GetComponent<AudioSource>().SpatialMode; },
+                    [](Entity e,const PropertyValue& value,std::string& error) {
+                        const auto mode=std::get<uint32_t>(value);
+                        if(mode>2) {error="Unknown audio spatial mode"; return false;}
+                        e.GetComponent<AudioSource>().SpatialMode=mode; return true;
+                    })
 			};
 			const AudioSource audioDefaults;
+            SetPropertyDefault(descriptor,ComponentIds::AudioSourceProperties::SpatialMode,audioDefaults.SpatialMode);
 			SetPropertyDefault(descriptor, ComponentIds::AudioSourceProperties::MinDistance,
 				audioDefaults.MinDistance);
 			SetPropertyDefault(descriptor, ComponentIds::AudioSourceProperties::MaxDistance,

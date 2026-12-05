@@ -422,6 +422,13 @@ public sealed partial class AudioSource : IEntityComponent
         set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
             0x000000000000038fUL, value);
     }
+
+    public AudioSpatialMode SpatialMode
+    {
+        get => (AudioSpatialMode)RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000390UL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000390UL, (uint)value);
+    }
 }
 
 [RegisteredComponent(0x9f0000000000000bUL)]

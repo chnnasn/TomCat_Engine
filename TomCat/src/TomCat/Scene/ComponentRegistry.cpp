@@ -185,6 +185,13 @@ namespace TomCat {
 					EmitPropertyValue(output, property.Kind, property.Get(entity));
 					output << YAML::EndMap;
 				}
+                if (descriptor.AssetList) {
+                    const auto& list=*descriptor.AssetList;
+                    output<<YAML::BeginMap<<YAML::Key<<"PropertyId"<<YAML::Value<<list.Id
+                        <<YAML::Key<<"StableName"<<YAML::Value<<list.Name<<YAML::Key<<"Value"<<YAML::Value<<YAML::BeginSeq;
+                    for (auto h:list.Get(entity)) output<<uint64_t(h);
+                    output<<YAML::EndSeq<<YAML::EndMap;
+                }
 				output << YAML::EndSeq;
 				return output.good();
 			}
@@ -220,6 +227,12 @@ namespace TomCat {
 						error = context + ".PropertyId must be nonzero and unique";
 						return false;
 					}
+                    if(descriptor.AssetList && id==descriptor.AssetList->Id) {
+                        if(propertyNode["StableName"].as<std::string>()!=descriptor.AssetList->Name || !propertyNode["Value"].IsSequence()) {
+                            error=context+" has invalid asset slot list";return false;
+                        }
+                        continue;
+                    }
 					auto property = std::find_if(descriptor.Properties.begin(),
 						descriptor.Properties.end(), [id](const PropertyDescriptor& candidate)
 						{
@@ -236,11 +249,16 @@ namespace TomCat {
 						return false;
 					}
 				}
-				if (values.size() != descriptor.Properties.size())
+				if (values.size() != descriptor.Properties.size() + (descriptor.AssetList ? 1 : 0))
 				{
 					error = descriptor.StableName + " is missing one or more properties";
 					return false;
 				}
+                if(descriptor.AssetList) {
+                    std::vector<AssetHandle> slots;
+                    for(const auto& h:values.at(descriptor.AssetList->Id)["Value"]) slots.emplace_back(h.as<uint64_t>());
+                    descriptor.AssetList->Set(entity,std::move(slots));
+                }
 				// Apply in descriptor order rather than document order. This lets a
 				// component establish invariants (Health.Maximum before Current) while
 				// keeping YAML maps/sequences semantically order-independent.
@@ -269,6 +287,20 @@ namespace TomCat {
 			try
 			{
                 const uint32_t version = source["SchemaVersion"].as<uint32_t>();
+                if(version==2 && descriptor.SchemaVersion==3 && uint64_t(descriptor.TypeId)==ComponentIds::AudioSource) {
+                    prepared=YAML::Clone(source);
+                    YAML::Node mode;
+                    mode["PropertyId"]=ComponentIds::AudioSourceProperties::SpatialMode;
+                    mode["StableName"]="SpatialMode"; mode["Value"]=0;
+                    prepared["Properties"].push_back(mode); prepared["SchemaVersion"]=3;
+                    compatible=true; return true;
+                }
+                if(version==2 && descriptor.SchemaVersion==3 && uint64_t(descriptor.TypeId)==ComponentIds::MeshRenderer) {
+                    prepared=YAML::Clone(source);
+                    YAML::Node slots;slots["PropertyId"]=descriptor.AssetList->Id;slots["StableName"]=descriptor.AssetList->Name;
+                    slots["Value"]=YAML::Node(YAML::NodeType::Sequence);prepared["Properties"].push_back(slots);
+                    prepared["SchemaVersion"]=3;compatible=true;return true;
+                }
                 if (version == 1 && descriptor.SchemaVersion == 2 &&
                     (static_cast<uint64_t>(descriptor.TypeId) == ComponentIds::Rigidbody2D || static_cast<uint64_t>(descriptor.TypeId) == ComponentIds::PostProcess2D))
                 {

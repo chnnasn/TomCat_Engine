@@ -4,6 +4,7 @@
 #include "AudioStream.h"
 
 #include <cstdint>
+#include <glm/vec3.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -77,6 +78,8 @@ namespace TomCat {
 
 	// Pure, backend-independent 2D spatialization used by AudioSceneRuntime and
 	// native regression tests. listenerRight must be normalized.
+    AudioSpatialSettings CalculateAudioSpatial3D(glm::vec3 source, glm::vec3 listener, glm::vec3 right,
+        float blend, float minDistance, float maxDistance, bool logarithmic);
 	AudioSpatialSettings CalculateAudioSpatial2D(float sourceX, float sourceY,
 		float listenerX, float listenerY, float listenerRightX,
 		float listenerRightY, float spatialBlend, float minDistance,
