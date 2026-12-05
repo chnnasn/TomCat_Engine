@@ -43,5 +43,10 @@ namespace TomCat {
 			const std::filesystem::path& sourcePath = {});
 
 		virtual const std::filesystem::path& GetPath() const = 0;
+        uint64_t GetContentRevision() const { return m_ContentRevision; }
+    protected:
+        void MarkContentChanged() { ++m_ContentRevision; }
+    private:
+        uint64_t m_ContentRevision = 0;
 	};
 }

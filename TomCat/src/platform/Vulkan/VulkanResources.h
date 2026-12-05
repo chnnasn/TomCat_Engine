@@ -93,6 +93,8 @@ public:
     void Bind() override;
     void Unbind() override;
     void BindDepthAttachment(uint32_t slot) const override;
+        void BindColorAttachment(uint32_t slot) const override;
+        void SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) override;
     void ClearDepth() override;
     bool Resize(uint32_t width, uint32_t height) override;
     int ReadPixel(uint32_t attachment, int x, int y) override;
@@ -113,7 +115,7 @@ private:
     std::shared_ptr<VulkanDevice> m_Device;
     FramebufferSpecification m_Spec;
     std::vector<std::shared_ptr<VulkanImageAllocation>> m_Colors;
-    std::shared_ptr<VulkanImageAllocation> m_Depth;
+    std::shared_ptr<VulkanImageAllocation> m_Depth, m_ColorMipChain;
     mutable std::vector<VkDescriptorSet> m_UI;
     VkRenderPass m_RenderPass = VK_NULL_HANDLE;
     VkFramebuffer m_Framebuffer = VK_NULL_HANDLE;

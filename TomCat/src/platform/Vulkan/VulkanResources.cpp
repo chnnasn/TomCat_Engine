@@ -129,6 +129,7 @@ void VulkanTexture2D::Upload(uint32_t level, const void* data, size_t size) {
     m_Device->Barrier();
 }
 void VulkanTexture2D::SetData(const void* data, uint32_t size) {
+        MarkContentChanged();
     if (!m_Image) throw std::logic_error("Texture has no storage");
     Upload(0, data, size);
 }
@@ -167,9 +168,14 @@ void VulkanFramebuffer::Create() {
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                 VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
         } else {
-            if (attachment.TextureFormat != FramebufferTextureFormat::RGBA8 && attachment.TextureFormat != FramebufferTextureFormat::RED_INTEGER)
-                throw std::invalid_argument("Unsupported framebuffer format");
-            auto format = attachment.TextureFormat == FramebufferTextureFormat::RGBA8 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R32_SINT;
+            VkFormat format;
+            switch (attachment.TextureFormat) {
+                case FramebufferTextureFormat::RGBA8: format = VK_FORMAT_R8G8B8A8_UNORM; break;
+                case FramebufferTextureFormat::RED_INTEGER: format = VK_FORMAT_R32_SINT; break;
+                case FramebufferTextureFormat::RGBA16F: format = VK_FORMAT_R16G16B16A16_SFLOAT; break;
+                case FramebufferTextureFormat::RG16F: format = VK_FORMAT_R16G16_SFLOAT; break;
+                default: throw std::invalid_argument("Unsupported framebuffer format");
+            }
             m_Colors.push_back(m_Device->Image(m_Spec.Width, m_Spec.Height, format,
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT));
         }
@@ -218,7 +224,8 @@ void VulkanFramebuffer::Destroy() {
     if (m_RenderPass) vkDestroyRenderPass(m_Device->Device, m_RenderPass, nullptr);
     m_Framebuffer = VK_NULL_HANDLE; m_RenderPass = VK_NULL_HANDLE;
     for (auto& attachment : m_Device->SampledAttachments)
-        if (attachment == m_Depth) attachment.reset();
+        if (attachment == m_Depth || attachment == m_ColorMipChain || std::find(m_Colors.begin(), m_Colors.end(), attachment) != m_Colors.end()) attachment.reset();
+    m_ColorMipChain.reset();
     m_Colors.clear(); m_Depth.reset();
     if (m_ProfileBytes) ProfileResourceTracker::Get().Framebuffer(-1, -static_cast<int64_t>(m_ProfileBytes));
     m_ProfileBytes = 0;
@@ -242,6 +249,31 @@ void VulkanFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t w, uint
     m_Device->Barrier();
 }
 void VulkanFramebuffer::Unbind() { m_Device->Target = m_Device->DefaultTarget; }
+void VulkanFramebuffer::BindColorAttachment(uint32_t slot) const {
+    m_Device->SampledAttachments.at(slot) = m_ColorMipChain ? m_ColorMipChain : m_Colors.at(0);
+}
+void VulkanFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) {
+    const auto levels = static_cast<uint32_t>(lowerLevels.size() + 1);
+    if (!m_ColorMipChain || m_ColorMipChain->Mips != levels) {
+        TextureSampling sampling;
+        sampling.WrapV = TextureWrapMode::Clamp;
+        m_ColorMipChain = m_Device->Image(m_Spec.Width, m_Spec.Height, VK_FORMAT_R16G16B16A16_SFLOAT,
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, levels, sampling);
+    }
+    m_Device->Barrier();
+    for (uint32_t i = 0; i < levels; ++i) {
+        const auto& source = i ? dynamic_cast<VulkanFramebuffer&>(*lowerLevels.at(i-1)).m_Colors.at(0) : m_Colors.at(0);
+        VkImageCopy region{};
+        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1};
+        region.extent = {source->Width, source->Height, 1};
+        vkCmdCopyImage(m_Device->Commands(), source->Image, VK_IMAGE_LAYOUT_GENERAL, m_ColorMipChain->Image,
+            VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        m_Device->Keep(source);
+    }
+    m_Device->Keep(m_ColorMipChain);
+    m_Device->Barrier();
+}
 void VulkanFramebuffer::BindDepthAttachment(uint32_t slot) const {
     if (!m_Depth || !m_Depth->Sampler) throw std::logic_error("Framebuffer has no sampleable depth attachment");
     m_Device->SampledAttachments.at(slot) = m_Depth;

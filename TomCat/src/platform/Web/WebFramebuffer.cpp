@@ -75,6 +75,13 @@ void OpenGLFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t width, 
       x, y, x + width, y + height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 }
+void OpenGLFramebuffer::BindColorAttachment(uint32_t slot) const {
+    glActiveTexture(GL_TEXTURE0 + slot);
+    glBindTexture(GL_TEXTURE_2D, m_ColorAttachments.at(0));
+}
+void OpenGLFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>&) {
+    throw std::logic_error("Floating-point framebuffer mip chains require a desktop backend");
+}
 void OpenGLFramebuffer::BindDepthAttachment(uint32_t slot) const {
   if (!m_DepthAttachment) throw std::logic_error("Framebuffer has no depth attachment");
   glActiveTexture(GL_TEXTURE0 + slot);

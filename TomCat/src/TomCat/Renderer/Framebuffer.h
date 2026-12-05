@@ -15,6 +15,8 @@ namespace TomCat {
 		// Depth/stencil
 		DEPTH24STENCIL8,
 		DEPTH32F,
+        RGBA16F,
+        RG16F,
 
 		// Defaults
 		Depth = DEPTH24STENCIL8
@@ -60,6 +62,9 @@ namespace TomCat {
 		virtual void Unbind() = 0;
 		// Composite color attachment zero onto the desktop back buffer at a bottom-left rectangle.
 		virtual void PresentToWindow(uint32_t x, uint32_t y, uint32_t width, uint32_t height) = 0;
+        virtual void BindColorAttachment(uint32_t slot) const = 0;
+        // Attach progressively smaller RGBA16F targets to the sampleable mip chain of color zero.
+        virtual void SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) = 0;
 		virtual void BindDepthAttachment(uint32_t slot) const = 0;
 		virtual void ClearDepth() = 0;
 

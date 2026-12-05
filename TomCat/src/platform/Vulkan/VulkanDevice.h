@@ -84,6 +84,7 @@ public:
     std::array<std::vector<uint8_t>, 16> Uniforms;
     bool DepthTest = true;
     bool DepthWrite = true, DepthLessEqual = false, Blending = true, CullFaces = false, FrontClockwise = true;
+    unsigned OutputMask = ~0u;
     float LineWidth = 1.0f;
     std::array<float, 4> ClearColor{0, 0, 0, 1};
     VkViewport Viewport{0, 0, 1, 1, 0, 1};

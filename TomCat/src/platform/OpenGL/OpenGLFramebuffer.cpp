@@ -232,7 +232,13 @@ namespace TomCat {
 				Utils::BindTexture(multisample, pending.ColorAttachments[i]);
 				switch (m_ColorAttachmentSpecifications[i].TextureFormat)
 				{
-				case FramebufferTextureFormat::RGBA8:
+				case FramebufferTextureFormat::RGBA16F:
+                    Utils::AttachColorTexture(pending.ColorAttachments[i], m_Specification.Samples, GL_RGBA16F, GL_RGBA, m_Specification.Width, m_Specification.Height, static_cast<int>(i));
+                    break;
+                case FramebufferTextureFormat::RG16F:
+                    Utils::AttachColorTexture(pending.ColorAttachments[i], m_Specification.Samples, GL_RG16F, GL_RG, m_Specification.Width, m_Specification.Height, static_cast<int>(i));
+                    break;
+                case FramebufferTextureFormat::RGBA8:
 					Utils::AttachColorTexture(pending.ColorAttachments[i], m_Specification.Samples, GL_RGBA8, GL_RGBA, m_Specification.Width, m_Specification.Height, static_cast<int>(i));
 					break;
 				case FramebufferTextureFormat::RED_INTEGER:
@@ -322,6 +328,26 @@ namespace TomCat {
 		glViewport(0, 0, m_Specification.Width, m_Specification.Height);
 	}
 
+    void OpenGLFramebuffer::BindColorAttachment(uint32_t slot) const {
+        glBindTextureUnit(slot, m_ColorAttachments.at(0));
+    }
+    void OpenGLFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) {
+        Utils::ScopedFramebufferState state;
+        const auto texture = m_ColorAttachments.at(0);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        GLint level = 0;
+        for (const auto& source : lowerLevels) {
+            ++level;
+            const auto& extent = source->GetSpecification();
+            auto& fbo = dynamic_cast<OpenGLFramebuffer&>(*source);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo.m_RendererID);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+            glCopyTexImage2D(GL_TEXTURE_2D, level, GL_RGBA16F, 0, 0, extent.Width, extent.Height, 0);
+        }
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, level);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    }
 	void OpenGLFramebuffer::BindDepthAttachment(uint32_t slot) const
 	{
 		if (!m_DepthAttachment || m_Specification.Samples != 1)

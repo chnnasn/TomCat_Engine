@@ -268,6 +268,7 @@ namespace TomCat {
 
 	void OpenGLTexture2D::SetData(const void* data, uint32_t size)
 	{
+        MarkContentChanged();
 		TC_PROFILE_FUNCTION();
 
 		const bool floatingPoint = m_InternalFormat == GL_RGBA16F;

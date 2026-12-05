@@ -12,6 +12,8 @@ namespace TomCat {
 		void Unbind() override;
         void PresentToWindow(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
 		void BindDepthAttachment(uint32_t slot) const override;
+        void BindColorAttachment(uint32_t slot) const override;
+        void SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) override;
 		void ClearDepth() override;
 		
 

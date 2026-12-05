@@ -12,6 +12,7 @@ namespace TomCat {
 	public:
 		virtual ~RenderState() = default;
 		virtual void RestoreTarget() = 0;
+        virtual void SelectOutputs(bool color, bool picking) = 0;
 	};
 
 	// Reusable backend-owned RGBA8 snapshot of the active draw target's

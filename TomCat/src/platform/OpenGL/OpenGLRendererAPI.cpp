@@ -48,9 +48,15 @@ namespace TomCat {
                 for (uint32_t slot = 0; slot < std::size(m_Textures); ++slot) {
                     glActiveTexture(GL_TEXTURE0 + slot);
                     glGetIntegerv(GL_TEXTURE_BINDING_2D, &m_Textures[slot]);
-                    if (slot < 3) glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, slot, &m_Uniforms[slot]);
+                    if (slot < std::size(m_Uniforms)) glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, slot, &m_Uniforms[slot]);
                 }
                 glActiveTexture(m_ActiveTexture);
+            }
+            void SelectOutputs(bool color, bool picking) override {
+                auto buffers=m_DrawBuffers;
+                for(size_t i=0;i<buffers.size();++i)
+                    if ((i==0 && !color) || (i==1 && !picking) || i>1) buffers[i]=GL_NONE;
+                glDrawBuffers(static_cast<GLsizei>(buffers.size()),buffers.data());
             }
             void RestoreTarget() override {
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_Draw);
@@ -80,7 +86,7 @@ namespace TomCat {
                 for (uint32_t slot = 0; slot < std::size(m_Textures); ++slot) {
                     glActiveTexture(GL_TEXTURE0 + slot);
                     glBindTexture(GL_TEXTURE_2D, m_Textures[slot]);
-                    if (slot < 3) glBindBufferBase(GL_UNIFORM_BUFFER, slot, m_Uniforms[slot]);
+                    if (slot < std::size(m_Uniforms)) glBindBufferBase(GL_UNIFORM_BUFFER, slot, m_Uniforms[slot]);
                 }
                 glBindBuffer(GL_UNIFORM_BUFFER, m_UniformBuffer);
                 glActiveTexture(m_ActiveTexture);
@@ -92,7 +98,7 @@ namespace TomCat {
             }
             GLint m_Draw{}, m_Read{}, m_ReadBuffer{}, m_DrawReadBuffer{};
             GLint m_Viewport[4]{}, m_DepthFunction{}, m_Program{}, m_VertexArray{};
-            GLint m_ActiveTexture{}, m_UniformBuffer{}, m_FrontFace{}, m_ArrayBuffer{}, m_Textures[18]{}, m_Uniforms[3]{};
+            GLint m_ActiveTexture{}, m_UniformBuffer{}, m_FrontFace{}, m_ArrayBuffer{}, m_Textures[22]{}, m_Uniforms[4]{};
             GLfloat m_ClearColor[4]{};
             GLboolean m_Depth{}, m_Blend{}, m_Cull{}, m_DepthWrite{};
             bool m_Scissor = false, m_Stencil = false;

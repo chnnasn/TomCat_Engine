@@ -7,11 +7,13 @@ namespace TomCat {
 class VulkanRenderState final : public RenderState {
 public:
     explicit VulkanRenderState(const std::shared_ptr<VulkanDevice>& device)
-        : m_Device(device), m_Target(device->Target), m_Viewport(device->Viewport),
+        : m_Device(device), m_Target(device->Target), m_OutputMask(device->OutputMask), m_Viewport(device->Viewport),
           m_Shader(device->Shader), m_Textures(device->Textures), m_Attachments(device->SampledAttachments),
           m_Uniforms(device->Uniforms), m_Depth(device->DepthTest), m_DepthWrite(device->DepthWrite),
           m_LessEqual(device->DepthLessEqual), m_Blending(device->Blending), m_CullFaces(device->CullFaces), m_Clockwise(device->FrontClockwise) {}
+    void SelectOutputs(bool color,bool picking) override {m_Device->OutputMask=m_OutputMask & ((color?1u:0u)|(picking?2u:0u));}
     void RestoreTarget() override {
+        m_Device->OutputMask=m_OutputMask;
         m_Device->Target = m_Target;
         m_Device->Viewport = m_Viewport;
     }
@@ -31,6 +33,7 @@ public:
 private:
     std::shared_ptr<VulkanDevice> m_Device;
     VulkanFramebuffer* m_Target;
+    unsigned m_OutputMask;
     VkViewport m_Viewport;
     const VulkanShader* m_Shader;
     std::array<const VulkanTexture2D*, 32> m_Textures;
@@ -89,7 +92,7 @@ public:
     void Init() override { m_Device = VulkanDevice::Current(); }
     glm::uvec2 GetViewportSize() const override { return {m_Device->Viewport.width, std::abs(m_Device->Viewport.height)}; }
     void SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override {
-        if (width && height && m_Device->DefaultTarget) m_Device->DefaultTarget->Resize(width, height);
+        if (width && height && m_Device->DefaultTarget && (!m_Device->Target || m_Device->Target==m_Device->DefaultTarget)) m_Device->DefaultTarget->Resize(width, height);
         m_Device->Viewport = {float(x), float(y), float(width), float(height), 0, 1};
     }
     void SetClearColor(const glm::vec4& color) override { m_Device->ClearColor = {color.r, color.g, color.b, color.a}; }

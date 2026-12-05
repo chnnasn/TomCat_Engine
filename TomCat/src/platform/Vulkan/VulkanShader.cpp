@@ -162,7 +162,7 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     std::vector<VkVertexInputBindingDescription> bindings;
     std::vector<VkVertexInputAttributeDescription> attributes;
     std::ostringstream key;
-    key << indexed << ':' << m_Device->DepthTest << ':' << colorOnly << ':'
+    key << m_Device->OutputMask << ':' << indexed << ':' << m_Device->DepthTest << ':' << colorOnly << ':'
         << m_Device->DepthWrite << ':' << m_Device->DepthLessEqual << ':'
         << m_Device->Blending << ':' << m_Device->CullFaces << ':' << m_Device->FrontClockwise << ':';
     uint32_t location = 0;
@@ -210,7 +210,7 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     std::vector<VkPipelineColorBlendAttachmentState> blends;
     for (auto& color : target.Colors()) {
         VkPipelineColorBlendAttachmentState blend{};
-        blend.colorWriteMask = colorOnly && !blends.empty() ? 0 : 0xf;
+        blend.colorWriteMask = (colorOnly && !blends.empty()) || !(m_Device->OutputMask & (1u<<blends.size())) ? 0 : 0xf;
         blend.blendEnable = !colorOnly && m_Device->Blending && color->Format != VK_FORMAT_R32_SINT;
         blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -277,7 +277,7 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
                 auto image = m_Device->SampledAttachments[slot];
                 if (!image) {
                     auto texture = m_Device->Textures[slot] ? m_Device->Textures[slot] : m_Device->Textures[0];
-                    if (!texture || !texture->IsLoaded()) throw std::runtime_error("Shader requires an unbound texture");
+                    if (!texture || !texture->IsLoaded()) throw std::runtime_error(m_Name + " requires a texture at slot " + std::to_string(slot));
                     image = texture->NativeImage();
                 }
                 images.push_back({image->Sampler, image->View, VK_IMAGE_LAYOUT_GENERAL}); m_Device->Keep(image);
