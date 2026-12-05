@@ -83,6 +83,8 @@ namespace TomCat {
 			component.AlbedoTexture.reset();
 			component.ResolvedHandle = AssetHandle(0);
 			component.ResolvedPrimitive = -1;
+			component.ResolvedAlbedoHandle = AssetHandle(0);
+			component.AlbedoImportRevision = ~uint64_t(0);
 			component.ImportRevision = ~uint64_t(0);
 		}
 		void ResetRuntime(SpriteAnimator& component) { SpriteAnimatorRuntime::Reset(component); }

@@ -896,7 +896,7 @@ namespace TomCat {
 			return visited.size() == entityOrder.size();
 		}
 
-		void Render3DComponents(Scene& scene, entt::registry& registry, bool editor)
+		void Render3DComponents(Scene& scene, entt::registry& registry, SceneRenderCache& cache, bool editor)
 		{
 			TC_PROFILE_SCOPE("Scene 3D Meshes");
             auto visible = [&](entt::entity raw) {
@@ -937,60 +937,10 @@ namespace TomCat {
             }
             if ((environments.begin() != environments.end()) && chosen == UINT64_MAX) environment.AmbientIntensity = 0;
             Renderer3D::SetLighting(renderLights, environment);
-			auto view = registry.view<ID, Transform, MeshComponent>();
-			for (auto raw : view)
-			{
-				Entity entity(raw, &scene);
-				auto& mesh = view.get<MeshComponent>(raw);
-				if (!mesh.Enabled || !(editor ? scene.IsVisibleInEditorScene(entity)
-					: scene.IsActiveInHierarchy(entity))) continue;
-				auto& assets = AssetManager::Get();
-				if (mesh.ResolvedHandle != mesh.MeshHandle || mesh.ResolvedPrimitive != mesh.PrimitiveType
-					|| mesh.ImportRevision != assets.GetImportRevision())
-				{
-					mesh.MeshAsset.reset();
-					mesh.Model.reset();
-					mesh.ResolvedHandle = mesh.MeshHandle;
-					mesh.ResolvedPrimitive = mesh.PrimitiveType;
-					mesh.ImportRevision = assets.GetImportRevision();
-					if (static_cast<uint64_t>(mesh.MeshHandle))
-					{
-						auto loaded = assets.LoadMesh(mesh.MeshHandle);
-						if (loaded.Succeeded())
-						{
-							std::vector<Vertex> vertices(loaded.Asset.GetVertexCount());
-							std::vector<uint32_t> indices(loaded.Asset.GetIndexCount());
-							for (uint32_t i = 0; i < vertices.size(); ++i)
-							{
-								MeshArtifactVertex v;
-								if (!loaded.Asset.DecodeVertex(i, v)) break;
-								vertices[i] = { {v.Position[0], v.Position[1], v.Position[2]},
-									{v.Normal[0], v.Normal[1], v.Normal[2]}, {v.TexCoord[0], v.TexCoord[1]} };
-							}
-							for (uint32_t i = 0; i < indices.size(); ++i)
-								(void)loaded.Asset.DecodeIndex(i, indices[i]);
-							if (loaded.Asset.GetParts().empty()) mesh.MeshAsset = Mesh::Create(vertices, indices);
-							else mesh.Model = Model::FromArtifact(loaded.Asset);
-						}
-						else TC_Core_Warn("Mesh load failed: {0}", loaded.Error);
-					}
-					else mesh.MeshAsset = Mesh::CreatePrimitive(static_cast<MeshPrimitive>(mesh.PrimitiveType));
-				}
-				mesh.AlbedoTexture = mesh.UseTexture && static_cast<uint64_t>(mesh.AlbedoHandle)
-					? assets.LoadTexture(mesh.AlbedoHandle) : nullptr;
-				Renderer3D::Surface surface;
-                surface.Metallic = mesh.Metallic; surface.Roughness = mesh.Roughness;
-                surface.AmbientOcclusion = mesh.AmbientOcclusion;
-                surface.Emission = glm::vec3(mesh.Emission) * mesh.EmissionIntensity;
-                surface.CastShadows = mesh.CastShadows; surface.ReceiveShadows = mesh.ReceiveShadows;
-                Renderer3D::SetSurface(surface);
-                if (mesh.Model) Renderer3D::DrawModel(mesh.Model, scene.GetRuntimeRenderTransform(entity.GetUUID()), static_cast<int>(raw), mesh.Color, mesh.AlbedoTexture);
-				else Renderer3D::DrawMesh(mesh.MeshAsset, scene.GetRuntimeRenderTransform(entity.GetUUID()),
-					mesh.AlbedoTexture, mesh.Color, mesh.UseTexture, static_cast<int>(raw));
-			}
+			cache.SubmitMeshes(scene, editor);
 		}
 
-		void Render2DComponents(Scene& scene, entt::registry& registry,
+		void Render2DComponents(Scene& scene, entt::registry& registry, SceneChunkCache& chunks,
 			const glm::mat4& viewProjection,
 			RuntimeUIVisibilityMode visibility)
 		{
@@ -1033,7 +983,7 @@ namespace TomCat {
 			std::vector<Renderer2D::ShadowEdge> shadowEdges;
             for (auto value : registry.view<Transform, SpriteRenderer>()) {
                 const auto& sprite = registry.get<SpriteRenderer>(value);
-                if (!isVisible(value) || !sprite.Enabled || !sprite.CastShadows) continue;
+                if (!sprite.Enabled || !sprite.CastShadows || !isVisible(value)) continue;
                 if (shadowEdges.size() >= 64) break;
                 const auto matrix = scene.GetRuntimeRenderTransform(registry.get<ID>(value).id)
                     * Renderer2D::GetSpriteLocalTransform(sprite.SpriteHandle);
@@ -1042,7 +992,6 @@ namespace TomCat {
             }
             Renderer2D::Set2DLighting(ambientLight, pointLights, shadowEdges);
 
-			auto spriteView = registry.view<Transform, SpriteRenderer>();
 			// Counters behind --render-diag. They are cheap enough to keep on;
 			// the per-item draw order is only captured while diagnostics are on.
 			Renderer2D::SceneRenderDiagnostics diagnostics;
@@ -1057,32 +1006,14 @@ namespace TomCat {
 				bool ColoredQuad = false;
 			};
 			std::vector<SpriteRenderItem> sprites;
-			sprites.reserve(spriteView.size_hint());
-			for (const entt::entity entity : spriteView)
-			{
-				const auto& sprite = spriteView.get<SpriteRenderer>(entity);
-				++diagnostics.Sprites;
-				if (!isVisible(entity)
-					|| !sprite.Enabled)
-				{
-					++diagnostics.SpritesInactive;
-					continue;
-				}
-				const UUID entityID = registry.get<ID>(entity).id;
-				const glm::mat4 worldTransform =
-					scene.GetRuntimeRenderTransform(entityID);
-				// Cull the quad DrawSprite will actually submit: Sprite slices and
-				// pixel-sized textures are not the entity's unit quad.
-				const AssetHandle cullHandle = sprite.RuntimeSpriteOverrideActive
-					? sprite.RuntimeSpriteOverrideHandle : sprite.SpriteHandle;
-				if (!Renderer2D::IsQuadVisible(worldTransform
-					* Renderer2D::GetSpriteLocalTransform(cullHandle), viewProjection))
-				{
-					++diagnostics.SpritesCulled;
-					continue;
-				}
-				++diagnostics.SpritesSubmitted;
-				const uint64_t sortableEntityID = static_cast<uint64_t>(entityID);
+            const auto& visibleSprites = chunks.SelectSprites(scene, viewProjection, visibility == RuntimeUIVisibilityMode::Editor, diagnostics);
+            sprites.reserve(visibleSprites.size());
+            for (const auto& visible : visibleSprites)
+            {
+                const auto entity = visible.Entity;
+                const auto& sprite = registry.get<SpriteRenderer>(entity);
+                const auto& worldTransform = visible.World;
+                const uint64_t sortableEntityID = uint64_t(registry.get<ID>(entity).id);
 				sprites.push_back({ Renderer2D::MakeSpriteSortKey(sprite,
 					sortableEntityID), worldTransform, sprite, sprite._Color,
 					static_cast<int>(entity), false });
@@ -1098,6 +1029,7 @@ namespace TomCat {
 					+ (hash >> 2);
 				return hash;
 			};
+			chunks.PruneTilemaps(registry);
 			auto tilemapView = registry.view<Transform, Tilemap2D>();
 			for (const entt::entity entity : tilemapView)
 			{
@@ -1115,21 +1047,11 @@ namespace TomCat {
 					? &gridEntity.GetComponent<Grid2D>() : nullptr;
 				const glm::mat4 rootTransform =
 					scene.GetRuntimeRenderTransform(entityUUID);
-				for (const TilemapCell& cell : tilemap.Cells)
-				{
-					if (static_cast<uint64_t>(cell.SpriteHandle) == 0)
-						continue;
-					++diagnostics.TileCells;
-					const glm::mat4 worldTransform = rootTransform
-						* Tilemap2DRuntime::GetCellTransform(tilemap, cell, grid);
-					if (!Renderer2D::IsQuadVisible(worldTransform
-						* Renderer2D::GetSpriteLocalTransform(cell.SpriteHandle),
-						viewProjection))
-					{
-						++diagnostics.TilesCulled;
-						continue;
-					}
-					++diagnostics.TilesSubmitted;
+                const auto& visibleCells = chunks.SelectTiles(entity, tilemap, grid, viewProjection * rootTransform, diagnostics);
+                for (const auto& visible : visibleCells)
+                {
+                    const auto& cell = tilemap.Cells[visible.Index];
+                    const glm::mat4 worldTransform = rootTransform * visible.Local;
 					SpriteRenderer renderer;
 					renderer.SpriteHandle = cell.SpriteHandle;
 					renderer._Color = cell.Tint;
@@ -1921,6 +1843,7 @@ namespace TomCat {
 		if (m_ContactListener)
 			m_ContactListener->DiscardEntity(entityUUID);
 
+		m_RuntimeRenderTransformCache.erase(entityUUID);
 		m_EntityMap.erase(entityUUID);
 		m_Registry.destroy(entity);
 		m_EntitiesBeingDestroyed.erase(std::remove(m_EntitiesBeingDestroyed.begin(),
@@ -2400,6 +2323,10 @@ namespace TomCat {
 			return false;
 
 		UUID cursor = entity.GetUUID();
+        if (!m_ParentMap.contains(cursor)) {
+            const auto* tag = m_Registry.try_get<Tag>(entity.m_EntityHandle);
+            return tag && tag->ActiveSelf;
+        }
 		std::unordered_set<UUID> visited;
 		while (static_cast<uint64_t>(cursor) != 0)
 		{
@@ -2437,6 +2364,7 @@ namespace TomCat {
 			return false;
 
 		UUID cursor = entity.GetUUID();
+        if (!m_ParentMap.contains(cursor)) return !IsEditorHidden(entity);
 		std::unordered_set<UUID> visited;
 		while (static_cast<uint64_t>(cursor) != 0)
 		{
@@ -5183,26 +5111,17 @@ void Scene::SynchronizeRuntimeTransforms()
 	Scene::RenderTransformCacheScope::RenderTransformCacheScope(
 		const Scene& scene) : m_Scene(scene)
 	{
-		if (m_Scene.m_RuntimeRenderTransformCacheDepth++ == 0)
-			m_Scene.m_RuntimeRenderTransformCache.clear();
+		if (m_Scene.m_RuntimeRenderTransformCacheDepth++ == 0) ++m_Scene.m_RenderGeneration;
 	}
 
 	Scene::RenderTransformCacheScope::~RenderTransformCacheScope()
 	{
-		if (--m_Scene.m_RuntimeRenderTransformCacheDepth == 0)
-			m_Scene.m_RuntimeRenderTransformCache.clear();
+		--m_Scene.m_RuntimeRenderTransformCacheDepth;
 	}
 
 	glm::mat4 Scene::GetRuntimeRenderTransform(UUID entityID) const
 	{
 		const bool cacheEnabled = m_RuntimeRenderTransformCacheDepth > 0;
-		if (cacheEnabled)
-		{
-			const auto cached = m_RuntimeRenderTransformCache.find(entityID);
-			if (cached != m_RuntimeRenderTransformCache.end())
-				return cached->second;
-		}
-
 		// Single-threaded render resolution: reuse the visited set instead of
 		// allocating one per cache miss. Nested calls are not expected; the set is
 		// only alive for the duration of this traversal.
@@ -5213,8 +5132,8 @@ void Scene::SynchronizeRuntimeTransforms()
 			if (cacheEnabled)
 			{
 				const auto cached = m_RuntimeRenderTransformCache.find(uuid);
-				if (cached != m_RuntimeRenderTransformCache.end())
-					return cached->second;
+				if (cached != m_RuntimeRenderTransformCache.end() && cached->second.Generation == m_RenderGeneration)
+					return cached->second.World;
 			}
 			auto entityIt = m_EntityMap.find(uuid);
 			if (entityIt == m_EntityMap.end() || !m_Registry.valid(entityIt->second)
@@ -5249,18 +5168,32 @@ void Scene::SynchronizeRuntimeTransforms()
 				}
 			}
 
-			if (!poseResolved)
-			{
-				auto parentIt = m_ParentMap.find(uuid);
-				if (parentIt != m_ParentMap.end()
-					&& m_EntityMap.find(parentIt->second) != m_EntityMap.end())
-					world = self(self, parentIt->second) * transform.GetLocalTransform();
-				else
-					world = transform.GetTransform();
-			}
-
-			if (cacheEnabled)
-				m_RuntimeRenderTransformCache.emplace(uuid, world);
+            if (!poseResolved) {
+                const auto parentIt = m_ParentMap.find(uuid);
+                const bool child = parentIt != m_ParentMap.end() && m_EntityMap.contains(parentIt->second);
+                const auto parent = child ? self(self, parentIt->second) : glm::mat4(1);
+                const auto& t = child ? transform._LocalTranslation : transform._Translation;
+                const auto& r = child ? transform._LocalRotation : transform._Rotation;
+                const auto& scale = child ? transform._LocalScale : transform._Scale;
+                if (cacheEnabled) {
+                    auto& entry = m_RuntimeRenderTransformCache[uuid];
+                    if (!entry.Authored || entry.Translation != t || entry.Rotation != r
+                        || entry.Scale != scale || entry.Parent != parent) {
+                        entry.Parent = parent;
+                        entry.Translation = t; entry.Rotation = r; entry.Scale = scale;
+                        entry.World = parent * Math::ComposeTransform(t, r, scale);
+                        entry.Authored = true;
+                    }
+                    entry.Generation = m_RenderGeneration;
+                    return entry.World;
+                }
+                world = parent * Math::ComposeTransform(t, r, scale);
+            } else if (cacheEnabled) {
+                auto& entry = m_RuntimeRenderTransformCache[uuid];
+                entry.World = world;
+                entry.Authored = false;
+                entry.Generation = m_RenderGeneration;
+            }
 			return world;
 		};
 		return resolve(resolve, entityID);
@@ -5414,7 +5347,7 @@ void Scene::SynchronizeRuntimeTransforms()
 				Renderer3D::BeginScene(view);
 			else
 				Renderer3D::BeginScene(camera._Camera, cameraTransform);
-			Render3DComponents(*this, m_Registry, false);
+			Render3DComponents(*this, m_Registry, m_RenderCache, false);
 			Renderer3D::EndScene();
 			if (pixelFrame.Valid)
 				Renderer2D::BeginScene(view);
@@ -5423,7 +5356,7 @@ void Scene::SynchronizeRuntimeTransforms()
 			Renderer2D::SetPixelSnap(pixelFrame.Valid ? pixelFrame.WorldUnitsPerPixel : 0.0f);
 			// Allow later sorted sprites and text to paint over coplanar fragments.
 			RenderCommand::SetDepthLessEqual(true);
-			Render2DComponents(*this, m_Registry, viewProjection,
+			Render2DComponents(*this, m_Registry, m_ChunkCache, viewProjection,
 				RuntimeUIVisibilityMode::Gameplay);
 			Renderer2D::EndScene();
 			RenderCommand::SetDepthLessEqual(false);
@@ -5541,13 +5474,13 @@ void Scene::SynchronizeRuntimeTransforms()
 		if (!m_RuntimeRunning)
 			UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds());
 		Renderer3D::BeginScene(view);
-		Render3DComponents(*this, m_Registry, true);
+		Render3DComponents(*this, m_Registry, m_RenderCache, true);
 		Renderer3D::EndScene();
 		Renderer2D::BeginScene(view);
 
 		// Allow later sorted sprites and text to paint over coplanar fragments.
 		RenderCommand::SetDepthLessEqual(true);
-		Render2DComponents(*this, m_Registry, view.ViewProjection,
+		Render2DComponents(*this, m_Registry, m_ChunkCache, view.ViewProjection,
 			RuntimeUIVisibilityMode::Editor);
 
 		Renderer2D::EndScene();

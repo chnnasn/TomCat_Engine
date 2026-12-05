@@ -8,6 +8,8 @@
 #include "TomCat/Project/ProjectSettings.h"
 #include "TomCat/Renderer/RenderCameraView.h"
 #include "Physics2DEvents.h"
+#include "SceneRenderCache.h"
+#include "SceneChunkCache.h"
 
 #include <cstdint>
 #include <functional>
@@ -220,6 +222,9 @@ namespace TomCat {
 		// Rendering reads this matrix to interpolate between the two most recent
 		// fixed poses without feeding a presentation-only pose back into physics.
 		glm::mat4 GetRuntimeRenderTransform(UUID entityID) const;
+        bool HasIndependentRenderTransform(UUID id) const {
+            return !m_ParentMap.contains(id) && (!m_RuntimeRunning || !m_RuntimePhysicsPoses.contains(id));
+        }
 		// Camera projection follows the Transform rotation and translation while
 		// deliberately ignoring scale, matching the authored +Z forward contract.
 		glm::mat4 GetRuntimeCameraTransform(UUID entityID) const;
@@ -354,7 +359,7 @@ namespace TomCat {
 		Entity CreateEntityIdentity(UUID uuid, const std::string& name);
 		// Per-render-pass cache for GetRuntimeRenderTransform. Resolving a sprite
 		// otherwise allocates a visited set and re-walks shared ancestors once per
-		// submitted item; the guard clears the cache when the pass ends so a stale
+		// submitted item; each outer pass checks authored TRS and parent matrices so a stale
 		// pose can never outlive the frame. Nesting is supported for calls that
 		// render more than one view through the same Scene.
 		class RenderTransformCacheScope
@@ -368,6 +373,8 @@ namespace TomCat {
 			const Scene& m_Scene;
 		};
 	private:
+		SceneRenderCache m_RenderCache;
+        SceneChunkCache m_ChunkCache;
 		entt::registry m_Registry;
 		std::string m_SceneName = "Untitled";
 		uint32_t m_ViewportWidth = 0, m_ViewportHeight = 0;
@@ -408,7 +415,14 @@ namespace TomCat {
 			float CurrentAngle = 0.0f;
 		};
 		std::unordered_map<UUID, RuntimePhysicsPose> m_RuntimePhysicsPoses;
-		mutable std::unordered_map<UUID, glm::mat4> m_RuntimeRenderTransformCache;
+		struct RenderTransformEntry {
+            uint64_t Generation = 0;
+            glm::mat4 World{1}, Parent{1};
+            glm::vec3 Translation{}, Rotation{}, Scale{};
+            bool Authored = false;
+        };
+        mutable std::unordered_map<UUID, RenderTransformEntry> m_RuntimeRenderTransformCache;
+        mutable uint64_t m_RenderGeneration = 0;
 		// Reused per top-level resolution so a cache miss does not allocate a
 		// visited set per entity. Rendering resolves transforms on one thread.
 		mutable std::unordered_set<UUID> m_RuntimeRenderTransformVisitScratch;

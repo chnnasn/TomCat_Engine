@@ -42,6 +42,8 @@ namespace TomCat {
 		Ref<Mesh> MeshAsset;
 		Ref<Texture2D> AlbedoTexture;
 		Ref<TomCat::Model> Model;
+		AssetHandle ResolvedAlbedoHandle = AssetHandle(0);
+		uint64_t AlbedoImportRevision = ~uint64_t(0);
 		AssetHandle ResolvedHandle = AssetHandle(0);
 		int32_t ResolvedPrimitive = -1;
 		uint64_t ImportRevision = ~uint64_t(0);

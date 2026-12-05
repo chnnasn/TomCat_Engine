@@ -2804,6 +2804,7 @@ namespace TomCat {
 			if (texture && texture->IsLoaded())
 			{
 				m_TextureCache[prepared.Handle] = std::move(texture);
+				++m_TextureCacheRevision;
 				if (prepared.HasSpriteDescriptor)
 					m_SpriteDescriptorCache[prepared.Handle] = prepared.Sprite;
 				m_TextureFailures.erase(prepared.Handle);
@@ -2843,6 +2844,7 @@ namespace TomCat {
 	{
 		std::unique_lock lock(m_TextureStreamingMutex);
 		++m_TextureStreamingGeneration;
+		++m_TextureCacheRevision;
 		m_TexturePreloadBacklog.clear();
 		m_TextureBacklogSet.clear();
 		m_TexturePending.clear();
@@ -3237,6 +3239,7 @@ namespace TomCat {
 
 	void AssetManager::ReleaseAll()
 	{
+		++m_ImportRevision;
 		CancelTextureStreaming(true);
 		m_TextureCache.clear();
 		m_ShaderCache.clear();
@@ -3249,6 +3252,7 @@ namespace TomCat {
 
 	void AssetManager::ReleaseHandles(const std::vector<AssetHandle>& handles)
 	{
+		if (!handles.empty()) ++m_ImportRevision;
 		CancelTextureStreaming(false);
 		for (const AssetHandle handle : handles)
 		{
