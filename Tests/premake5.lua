@@ -40,6 +40,7 @@ include "SceneMigrationRegression"
 include "TestModule"
 include "ModuleSdkRegression"
 include "EditorRecoveryRegression"
+include "Editor3DRegression"
 include "AudioRegression"
 include "ImporterRegression"
 include "InputRegression"
@@ -50,7 +51,7 @@ include "Renderer3DRegression"
 
 -- Stage the shader compiler even for tests that reach it indirectly through Scene.
 for _, name in ipairs({ "Advanced2DRegression", "AudioRegression",
-    "EditorRecoveryRegression", "InputRegression", "ModuleSdkRegression",
+    "EditorRecoveryRegression", "Editor3DRegression", "InputRegression", "ModuleSdkRegression",
     "P0SafetyRegression", "ProfilerRegression", "SaveDataRegression",
     "SceneMigrationRegression" }) do
     project(name)

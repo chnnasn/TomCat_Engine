@@ -3,6 +3,7 @@ param(
     [ValidateSet('Debug', 'Release', 'Dist')][string]$Configuration = 'Release',
     [switch]$Validation,
     [switch]$MultiViewport,
+    [switch]$Editor3D,
     [string]$Device = '',
     [string]$MsBuildPath = ''
 )
@@ -21,7 +22,9 @@ Push-Location $repositoryRoot
 try {
     & ./vendor/premake/bin/premake5.exe --file=Tests/premake5.lua vs2022
     if ($LASTEXITCODE -ne 0) { throw 'Premake failed' }
-    & $MsBuildPath Tests/Tests.sln '/t:RHIRegression;Renderer3DRegression' /m:4 "/p:Configuration=$Configuration" /p:Platform=x64 /v:minimal /nologo
+    $targets='/t:RHIRegression;Renderer3DRegression'
+    if ($Editor3D) { $targets+=';Editor3DRegression' }
+    & $MsBuildPath Tests/Tests.sln $targets /m:4 "/p:Configuration=$Configuration" /p:Platform=x64 /v:minimal /nologo
     if ($LASTEXITCODE -ne 0) { throw 'RHI/3D regression build failed' }
     $env:TC_RENDERER = $Backend
     $env:TC_VULKAN_VALIDATION = if ($Validation -and $Backend -ne 'opengl') { '1' } else { $null }
@@ -35,6 +38,10 @@ try {
     if ($Backend -ne 'auto') { $renderer3DArguments += @('--expect-backend', $Backend) }
     & "Tests/bin/$Configuration-windows-x86_64/Renderer3DRegression/Renderer3DRegression.exe" @renderer3DArguments
     if ($LASTEXITCODE -ne 0) { throw "3D regression failed ($Backend, exit $LASTEXITCODE)" }
+    if ($Editor3D) {
+        & "Tests/bin/$Configuration-windows-x86_64/Editor3DRegression/Editor3DRegression.exe"
+        if ($LASTEXITCODE -ne 0) { throw "3D editor regression failed ($Backend, exit $LASTEXITCODE)" }
+    }
 }
 finally {
     foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process') }

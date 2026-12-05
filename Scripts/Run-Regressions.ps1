@@ -173,6 +173,7 @@ try {
 
     Invoke-NativeRegression -Name "Renderer3DRegression"
     Invoke-NativeRegression -Name "Renderer3DRegression" -Arguments '--gpu', '--expect-backend', 'opengl'
+    Invoke-NativeRegression -Name "Editor3DRegression"
     Invoke-NativeRegression -Name "PhysicsRegression"
     Invoke-NativeRegression -Name "SpriteAssetRegression"
     Invoke-NativeRegression -Name "Advanced2DRegression"
