@@ -602,7 +602,7 @@ namespace TomCat {
 			{
 				return "tomcat.mesh.obj";
 			}
-			uint32_t GetVersion() const noexcept override { return 7; }
+			uint32_t GetVersion() const noexcept override { return 8; }
 			AssetType GetAssetType() const noexcept override { return AssetType::Mesh; }
 
 			AssetImportResult Import(const AssetImportRequest& request) const override

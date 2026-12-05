@@ -255,14 +255,16 @@ namespace TomCat {
                     const auto override=mesh.SlotMaterial(j);
                     surface.Material=override?override:part.Material;
                     Renderer3D::SetSurface(surface);
-                    auto texture=mesh.AlbedoTexture?mesh.AlbedoTexture:(override?nullptr:part.DiffuseTexture);
+                    const bool instanced=j<mesh.InstanceMaterials.size() && mesh.InstanceMaterials[j];
+                    auto texture=instanced?nullptr:(mesh.AlbedoTexture?mesh.AlbedoTexture:(override?nullptr:part.DiffuseTexture));
                     Renderer3D::DrawMesh(part.Mesh,p.Pose.World,texture,override?mesh.Color:mesh.Color*part.DiffuseColor,
                         bool(texture),static_cast<int>(p.Entity));
                 }
             } else {
                 surface.Material=mesh.SlotMaterial(0);
                 Renderer3D::SetSurface(surface);
-                Renderer3D::DrawMesh(mesh.MeshAsset,p.Pose.World,mesh.AlbedoTexture,mesh.Color,mesh.UseTexture,static_cast<int>(p.Entity));
+                const bool useTexture=mesh.UseTexture && (mesh.InstanceMaterials.empty() || !mesh.InstanceMaterials[0]);
+                Renderer3D::DrawMesh(mesh.MeshAsset,p.Pose.World,mesh.AlbedoTexture,mesh.Color,useTexture,static_cast<int>(p.Entity));
             }
         }
     }

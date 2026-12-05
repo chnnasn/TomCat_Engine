@@ -384,7 +384,7 @@ namespace TomCat {
                             SerializedAssetReference ref;
                             ref.Handle=AssetHandle(slots[i].as<uint64_t>()); if(!uint64_t(ref.Handle)) continue;
                             ref.ExpectedType=AssetType::Material;ref.Kind=SerializedAssetReferenceKind::Material;
-                            ref.PropertyPath=entityPath+".MeshRenderer.MaterialSlots["+std::to_string(i)+"]";
+                            ref.PropertyPath=entityPath+"."+name.substr(7)+".MaterialSlots["+std::to_string(i)+"]";
                             if(!visitor(ref)) {errorMessage="Material dependency rejected: "+ref.PropertyPath;return false;}
                         }
                     }

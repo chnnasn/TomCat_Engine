@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #include "MeshArtifact.h"
 #include "SkeletonImport.h"
+#include "TomCat/Asset/TextureArtifact.h"
 #include "TomCat/Math/MeshTangents.h"
 #include "TomCat/Utils/PathUtils.h"
 
@@ -190,6 +191,7 @@ namespace TomCat {
                 bool Load(const std::vector<uint8_t>& bytes) {
                     if(bytes.empty()) return true;
                     if(!stbi_info_from_memory(bytes.data(),int(bytes.size()),&W,&H,nullptr) || W<=0 || H<=0 || uint64_t(W)*H>16000000) return false;
+                    stbi_set_flip_vertically_on_load_thread(0);
                     Pixels.reset(stbi_load_from_memory(bytes.data(),int(bytes.size()),&W,&H,nullptr,4));
                     return bool(Pixels);
                 }
@@ -652,6 +654,18 @@ namespace TomCat {
                     }
                     p.Maps[2]=ReadModelTexture(scene,material,sourcePath,{aiTextureType_AMBIENT_OCCLUSION,aiTextureType_LIGHTMAP});
                     p.Maps[3]=ReadModelTexture(scene,material,sourcePath,{aiTextureType_EMISSIVE,aiTextureType_EMISSION_COLOR});
+                    // glTF base color and emission are sRGB. Normals, ORM and AO are linear.
+                    // Store mip chains in the mesh DDC so playback can upload them directly.
+                    auto cookMap=[&](std::vector<uint8_t>& image,bool srgb) {
+                        if(image.empty()) return true;
+                        std::vector<uint8_t> cooked;
+                        AssetImportSettings settings{{"sRGB",srgb?"true":"false"},{"compression","BC3"}};
+                        if(!BuildTextureArtifact(image,settings,"editor",cooked,error)) return false;
+                        if(cooked.size()>64*1024*1024) {error="Cooked model texture exceeds 64 MiB";return false;}
+                        image=std::move(cooked);return true;
+                    };
+                    if(!cookMap(part.Texture,true)) return false;
+                    for(size_t j=0;j<p.Maps.size();++j) if(!cookMap(p.Maps[j],j==3)) return false;
 				}
 				if (offset + mesh->mNumVertices > kMaximumVertices) { error = "Model exceeds vertex limit"; return false; }
 				for (uint32_t v = 0; v < mesh->mNumVertices; ++v)

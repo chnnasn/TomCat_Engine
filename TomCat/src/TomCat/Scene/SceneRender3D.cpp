@@ -32,6 +32,7 @@ namespace TomCat {
                 instance->Metallic=mesh.Metallic;instance->Roughness=mesh.Roughness;
                 instance->AO=mesh.AmbientOcclusion;instance->Emission=glm::vec3(mesh.Emission)*mesh.EmissionIntensity;
             }
+            if(!instance->Albedo) instance->Albedo=mesh.AlbedoTexture;
             if(imported) {
                 const auto& part=mesh.Model->GetSubmeshes()[slot];
                 instance->BaseColor*=part.DiffuseColor;
