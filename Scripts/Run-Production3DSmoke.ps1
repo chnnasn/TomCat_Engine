@@ -33,7 +33,9 @@ try {
         $log=Join-Path $output "$backend.log"
         $shot=Join-Path $output "$backend.png"
         $playerArguments=@('--frames',$Frames,'--frame-trace',('"'+$trace+'"'),'--screenshot',('"'+$shot+'"'))
-        if(!$Windowed){$playerArguments=@('--headless')+$playerArguments}
+        # Uncapped GPUs can finish before the first animation transition in wall time.
+        # Frame pacing is measured from the trace timestamps independently of simulation time.
+        if(!$Windowed){$playerArguments=@('--headless','--fixed-delta','0.016666667')+$playerArguments}
         $process=Start-Process -FilePath (Join-Path $standalone 'Production3D.exe') -WorkingDirectory $standalone -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList $playerArguments
         $text=(Get-Content -Raw -LiteralPath $log)+(Get-Content -Raw -LiteralPath "$log.err")
         if($process.ExitCode -ne 0 -or $text -match 'Validation Error|VUID-|Unhandled exception' -or
