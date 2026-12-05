@@ -5,6 +5,8 @@
 #include "TomCat/Utils/PathUtils.h"
 
 #ifndef TC_PLATFORM_WEB
+#include <stb_image.h>
+#include "TomCat/Utils/PngWriter.h"
 #include <assimp/Importer.hpp>
 #include <assimp/scene.h>
 #include <assimp/postprocess.h>
@@ -159,7 +161,17 @@ namespace TomCat {
             if(!name.length) return {};
             constexpr size_t limit=64*1024*1024;
             if(const auto* image=scene->GetEmbeddedTexture(name.C_Str())) {
-                if(image->mHeight || image->mWidth>limit)return {};
+                if(image->mHeight) {
+                    const uint64_t count=uint64_t(image->mWidth)*image->mHeight;
+                    if(!count || count>(limit-65536)/4) return {};
+                    std::vector<uint8_t> rgba(size_t(count)*4);
+                    for(size_t i=0;i<count;++i) {
+                        const auto& pixel=image->pcData[i];
+                        rgba[4*i]=pixel.r;rgba[4*i+1]=pixel.g;rgba[4*i+2]=pixel.b;rgba[4*i+3]=pixel.a;
+                    }
+                    return EncodePngRGBA(image->mWidth,image->mHeight,rgba);
+                }
+                if(image->mWidth>limit)return {};
                 auto* data=reinterpret_cast<const uint8_t*>(image->pcData);
                 return {data,data+image->mWidth};
             }
@@ -168,6 +180,32 @@ namespace TomCat {
             if(ec || size>limit)return {};
             std::ifstream input(path,std::ios::binary);
             return {std::istreambuf_iterator<char>(input),{}};
+        }
+        std::vector<uint8_t> PackMetallicRoughness(const std::vector<uint8_t>& metal,const std::vector<uint8_t>& rough) {
+            if(metal.empty() && rough.empty()) return {};
+            if(!metal.empty() && metal==rough) return metal;
+            struct Channel {
+                std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> Pixels{nullptr,stbi_image_free};
+                int W=0,H=0;
+                bool Load(const std::vector<uint8_t>& bytes) {
+                    if(bytes.empty()) return true;
+                    if(!stbi_info_from_memory(bytes.data(),int(bytes.size()),&W,&H,nullptr) || W<=0 || H<=0 || uint64_t(W)*H>16000000) return false;
+                    Pixels.reset(stbi_load_from_memory(bytes.data(),int(bytes.size()),&W,&H,nullptr,4));
+                    return bool(Pixels);
+                }
+                uint8_t Sample(int x,int y,int width,int height) const {
+                    return Pixels?Pixels.get()[4*((int64_t(y)*H/height)*W+int64_t(x)*W/width)]:255;
+                }
+            } m,r;
+            if(!m.Load(metal) || !r.Load(rough)) return {};
+            const int width=std::max(m.W,r.W),height=std::max(m.H,r.H);
+            if(uint64_t(width)*height>16000000) return {};
+            std::vector<uint8_t> pixels(size_t(width)*height*4,255);
+            for(int y=0;y<height;++y) for(int x=0;x<width;++x) {
+                const auto index=4*(size_t(y)*width+x);
+                pixels[index+1]=r.Sample(x,y,width,height);pixels[index+2]=m.Sample(x,y,width,height);
+            }
+            return EncodePngRGBA(width,height,pixels);
         }
 #endif
 		std::string_view Trim(std::string_view value)
@@ -535,7 +573,7 @@ namespace TomCat {
 		for (uint32_t m = 0; m < scene->mNumMaterials; ++m) {
             const auto* material=scene->mMaterials[m];
             for(auto type:{aiTextureType_DIFFUSE,aiTextureType_BASE_COLOR,aiTextureType_NORMALS,aiTextureType_NORMAL_CAMERA,
-                aiTextureType_GLTF_METALLIC_ROUGHNESS,aiTextureType_AMBIENT_OCCLUSION,aiTextureType_LIGHTMAP,aiTextureType_EMISSIVE,aiTextureType_EMISSION_COLOR}) {
+                aiTextureType_GLTF_METALLIC_ROUGHNESS,aiTextureType_METALNESS,aiTextureType_DIFFUSE_ROUGHNESS,aiTextureType_AMBIENT_OCCLUSION,aiTextureType_LIGHTMAP,aiTextureType_EMISSIVE,aiTextureType_EMISSION_COLOR}) {
                 aiString texture;
                 if(material->GetTexture(type,0,&texture)==AI_SUCCESS && texture.length && !scene->GetEmbeddedTexture(texture.C_Str()))
                     paths.push_back((sourcePath.parent_path()/UTF8ToPath(texture.C_Str())).lexically_normal());
@@ -605,6 +643,13 @@ namespace TomCat {
                     p.Mode=alpha=="MASK"?1u:(alpha=="BLEND" || (alpha.empty() && color.a<1.f))?2u:0u;
                     p.Maps[0]=ReadModelTexture(scene,material,sourcePath,{aiTextureType_NORMALS,aiTextureType_NORMAL_CAMERA});
                     p.Maps[1]=ReadModelTexture(scene,material,sourcePath,{aiTextureType_GLTF_METALLIC_ROUGHNESS});
+                    if(p.Maps[1].empty()) {
+                        auto metal=ReadModelTexture(scene,material,sourcePath,{aiTextureType_METALNESS});
+                        auto rough=ReadModelTexture(scene,material,sourcePath,{aiTextureType_DIFFUSE_ROUGHNESS});
+                        if(!metal.empty() && material->Get(AI_MATKEY_METALLIC_FACTOR,p.Metallic)!=AI_SUCCESS) p.Metallic=1;
+                        if(!rough.empty() && material->Get(AI_MATKEY_ROUGHNESS_FACTOR,p.Roughness)!=AI_SUCCESS) p.Roughness=1;
+                        p.Maps[1]=PackMetallicRoughness(metal,rough);
+                    }
                     p.Maps[2]=ReadModelTexture(scene,material,sourcePath,{aiTextureType_AMBIENT_OCCLUSION,aiTextureType_LIGHTMAP});
                     p.Maps[3]=ReadModelTexture(scene,material,sourcePath,{aiTextureType_EMISSIVE,aiTextureType_EMISSION_COLOR});
 				}
