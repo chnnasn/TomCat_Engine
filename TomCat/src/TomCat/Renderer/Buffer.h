@@ -53,11 +53,12 @@ namespace TomCat {
 		uint32_t Size;
 		uint32_t Offset;
 		bool Normalized;
+		bool Instanced = false;
 
 		BufferElement() = default;
 
-		BufferElement(ShaderDataType type, const std::string& name,bool normalized = false)
-			:Name(name), Type(type), Size(ShaderDataTypeSize(type)), Offset(0), Normalized(normalized)
+		BufferElement(ShaderDataType type, const std::string& name, bool normalized = false, bool instanced = false)
+			:Name(name), Type(type), Size(ShaderDataTypeSize(type)), Offset(0), Normalized(normalized), Instanced(instanced)
 		{
 		}
 
@@ -73,8 +74,8 @@ namespace TomCat {
 				case ShaderDataType::Int2:	return 2;
 				case ShaderDataType::Int3:	return 3;
 				case ShaderDataType::Int4:	return 4;
-				case ShaderDataType::Mat3:	return 3 * 3;
-				case ShaderDataType::Mat4:	return 4 * 4;
+				case ShaderDataType::Mat3:	return 3;
+				case ShaderDataType::Mat4:	return 4;
 				case ShaderDataType::Bool:	return 1;
 			}
 			return 0;

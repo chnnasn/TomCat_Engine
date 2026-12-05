@@ -3,6 +3,7 @@
 #include "OpenGLRendererAPI.h"
 
 #include "OpenGLApi.h"
+#include "OpenGLVertexArray.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,8 @@ namespace TomCat {
                 glGetIntegerv(GL_CURRENT_PROGRAM, &m_Program);
                 glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &m_VertexArray);
                 glGetIntegerv(GL_ACTIVE_TEXTURE, &m_ActiveTexture);
+                glGetIntegerv(GL_FRONT_FACE, &m_FrontFace);
+                glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &m_ArrayBuffer);
                 glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &m_UniformBuffer);
                 glGetFloatv(GL_COLOR_CLEAR_VALUE, m_ClearColor);
                 glGetBooleanv(GL_DEPTH_WRITEMASK, &m_DepthWrite);
@@ -42,10 +45,10 @@ namespace TomCat {
                     glGetIntegerv(GL_DRAW_BUFFER0 + static_cast<GLenum>(i), &value);
                     m_DrawBuffers[i] = static_cast<GLenum>(value);
                 }
-                for (uint32_t slot = 0; slot < 3; ++slot) {
+                for (uint32_t slot = 0; slot < std::size(m_Textures); ++slot) {
                     glActiveTexture(GL_TEXTURE0 + slot);
                     glGetIntegerv(GL_TEXTURE_BINDING_2D, &m_Textures[slot]);
-                    glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, slot, &m_Uniforms[slot]);
+                    if (slot < 3) glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, slot, &m_Uniforms[slot]);
                 }
                 glActiveTexture(m_ActiveTexture);
             }
@@ -70,12 +73,14 @@ namespace TomCat {
                 SetEnabled(GL_SCISSOR_TEST, m_Scissor);
                 SetEnabled(GL_STENCIL_TEST, m_Stencil);
                 glClearColor(m_ClearColor[0], m_ClearColor[1], m_ClearColor[2], m_ClearColor[3]);
+                glFrontFace(m_FrontFace);
+                glBindBuffer(GL_ARRAY_BUFFER, m_ArrayBuffer);
                 glUseProgram(m_Program);
                 glBindVertexArray(m_VertexArray);
-                for (uint32_t slot = 0; slot < 3; ++slot) {
+                for (uint32_t slot = 0; slot < std::size(m_Textures); ++slot) {
                     glActiveTexture(GL_TEXTURE0 + slot);
                     glBindTexture(GL_TEXTURE_2D, m_Textures[slot]);
-                    glBindBufferBase(GL_UNIFORM_BUFFER, slot, m_Uniforms[slot]);
+                    if (slot < 3) glBindBufferBase(GL_UNIFORM_BUFFER, slot, m_Uniforms[slot]);
                 }
                 glBindBuffer(GL_UNIFORM_BUFFER, m_UniformBuffer);
                 glActiveTexture(m_ActiveTexture);
@@ -87,7 +92,7 @@ namespace TomCat {
             }
             GLint m_Draw{}, m_Read{}, m_ReadBuffer{}, m_DrawReadBuffer{};
             GLint m_Viewport[4]{}, m_DepthFunction{}, m_Program{}, m_VertexArray{};
-            GLint m_ActiveTexture{}, m_UniformBuffer{}, m_Textures[3]{}, m_Uniforms[3]{};
+            GLint m_ActiveTexture{}, m_UniformBuffer{}, m_FrontFace{}, m_ArrayBuffer{}, m_Textures[18]{}, m_Uniforms[3]{};
             GLfloat m_ClearColor[4]{};
             GLboolean m_Depth{}, m_Blend{}, m_Cull{}, m_DepthWrite{};
             bool m_Scissor = false, m_Stencil = false;
@@ -267,6 +272,10 @@ namespace TomCat {
 		glEnable(GL_DEPTH_TEST);
 	}
 
+	glm::uvec2 OpenGLRendererAPI::GetViewportSize() const {
+		GLint viewport[4]; glGetIntegerv(GL_VIEWPORT, viewport);
+		return {viewport[2], viewport[3]};
+	}
 	void OpenGLRendererAPI::SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
 	{
 		glViewport(x, y, width, height);
@@ -326,6 +335,31 @@ namespace TomCat {
 		glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, nullptr);
 		FrameProfiler::Get().RecordDraw(count);
 	}
+
+    void OpenGLRendererAPI::SetFrontClockwise(bool clockwise)
+    {
+        glFrontFace(clockwise ? GL_CW : GL_CCW);
+    }
+
+    void OpenGLRendererAPI::DrawIndexedInstanced(const Ref<VertexArray>& array, uint32_t count,
+        uint32_t instances, uint32_t first)
+    {
+        if (!array || !array->GetIndexBuffer() || !instances) return;
+        if (!count) count = array->GetIndexBuffer()->GetCount();
+        array->Bind();
+#ifndef TC_PLATFORM_WEB
+        if (first && glDrawElementsInstancedBaseInstance) {
+            glDrawElementsInstancedBaseInstance(GL_TRIANGLES, count, GL_UNSIGNED_INT, nullptr, instances, first);
+        } else
+#endif
+        {
+            const auto& vao = static_cast<const OpenGLVertexArray&>(*array);
+            if (first) vao.SetFirstInstance(first);
+            glDrawElementsInstanced(GL_TRIANGLES, count, GL_UNSIGNED_INT, nullptr, instances);
+            if (first) vao.SetFirstInstance(0);
+        }
+        FrameProfiler::Get().RecordDraw(count * instances);
+    }
 
 	void OpenGLRendererAPI::DrawLines(const Ref<VertexArray>& vertexArray, uint32_t vertexCount)
 	{

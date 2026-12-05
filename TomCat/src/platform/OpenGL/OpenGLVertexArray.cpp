@@ -80,6 +80,7 @@ namespace TomCat {
 					element.Normalized ? GL_TRUE : GL_FALSE,
 					layout.GetStride(),
 					reinterpret_cast<const void*>(static_cast<uintptr_t>(element.Offset)));
+				glVertexAttribDivisor(m_VertexBufferIndex, element.Instanced ? 1 : 0);
 				m_VertexBufferIndex++;
 				break;
 			}
@@ -95,6 +96,7 @@ namespace TomCat {
 					ShaderDataTypeToOpenGLBaseType(element.Type),
 					layout.GetStride(),
 					reinterpret_cast<const void*>(static_cast<uintptr_t>(element.Offset)));
+				glVertexAttribDivisor(m_VertexBufferIndex, element.Instanced ? 1 : 0);
 				m_VertexBufferIndex++;
 				break;
 			}
@@ -111,7 +113,7 @@ namespace TomCat {
 						element.Normalized ? GL_TRUE : GL_FALSE,
 						layout.GetStride(),
 						(const void*)(element.Offset + sizeof(float) * count * i));
-					glVertexAttribDivisor(m_VertexBufferIndex, 1);
+					glVertexAttribDivisor(m_VertexBufferIndex, element.Instanced ? 1 : 0);
 					m_VertexBufferIndex++;
 				}
 				break;
@@ -123,6 +125,32 @@ namespace TomCat {
 
 		m_VertexBuffers.push_back(vertexBuffer);
 	}
+
+    void OpenGLVertexArray::SetFirstInstance(uint32_t first) const
+    {
+        uint32_t location = 0;
+        for (const auto& buffer : m_VertexBuffers) {
+            const auto& layout = buffer->GetLayout();
+            for (const auto& element : layout) {
+                const auto count = element.GetComponentCount();
+                const auto columns = element.Type == ShaderDataType::Mat3 || element.Type == ShaderDataType::Mat4 ? count : 1u;
+                if (element.Instanced) {
+                    buffer->Bind();
+                    for (uint32_t column = 0; column < columns; ++column) {
+                        const auto offset = uintptr_t(first) * layout.GetStride() + element.Offset + column * count * sizeof(float);
+                        const auto type = ShaderDataTypeToOpenGLBaseType(element.Type);
+                        if (type == GL_FLOAT)
+                            glVertexAttribPointer(location + column, count, type, element.Normalized,
+                                layout.GetStride(), reinterpret_cast<const void*>(offset));
+                        else
+                            glVertexAttribIPointer(location + column, count, type,
+                                layout.GetStride(), reinterpret_cast<const void*>(offset));
+                    }
+                }
+                location += columns;
+            }
+        }
+    }
 
 	void OpenGLVertexArray::SetIndexBuffer(const Ref<IndexBuffer>& indexBuffer)
 	{

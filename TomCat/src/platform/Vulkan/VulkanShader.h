@@ -5,6 +5,10 @@
 #include <map>
 
 namespace TomCat {
+struct VulkanIndirectBatch {
+    VkBuffer Vertices, Objects, Indices, Commands;
+    uint32_t First, Count;
+};
 class VulkanShader final : public Shader {
 public:
     explicit VulkanShader(const std::filesystem::path& path);
@@ -21,7 +25,7 @@ public:
     void SetFloat4(const std::string& name, const glm::vec4& value) override;
     void SetMat4(const std::string& name, const glm::mat4& value) override;
     const std::string& GetName() const override { return m_Name; }
-    void Draw(const Ref<VertexArray>& array, uint32_t count, bool indexed, bool colorOnly = false) const;
+    void Draw(const Ref<VertexArray>& array, uint32_t count, bool indexed, bool colorOnly = false, uint32_t instances = 1, uint32_t first = 0, const VulkanIndirectBatch* indirect = nullptr) const;
 private:
     struct Binding {
         uint32_t Set = 0, Slot = 0, Count = 1, Size = 0;
@@ -42,6 +46,7 @@ private:
     std::vector<VkPipelineShaderStageCreateInfo> m_Stages;
     std::vector<VkDescriptorSetLayout> m_Layouts;
     std::vector<Binding> m_Bindings;
+    std::vector<uint32_t> m_VertexLocations;
     VkPipelineLayout m_Layout = VK_NULL_HANDLE;
     mutable std::map<std::string, VkPipeline> m_Pipelines;
 };

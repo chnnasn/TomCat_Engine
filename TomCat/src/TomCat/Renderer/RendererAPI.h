@@ -45,6 +45,7 @@ namespace TomCat {
 	public:
 		virtual void Init() = 0;
 
+		virtual glm::uvec2 GetViewportSize() const = 0;
 		virtual void SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height) = 0;
 		virtual void SetClearColor(const glm::vec4& color) = 0;
 		virtual void Clear() = 0;
@@ -67,8 +68,14 @@ namespace TomCat {
 		// back buffer) with depth/blend/stencil/scissor/culling disabled so
 		// auxiliary attachments (entity picking, depth) remain untouched.
 		virtual void DrawFullscreenColorPass() = 0;
+        // A run of draws to one target. Immediate-mode backends need no pass object.
+        virtual void BeginDrawGroup() {}
+        virtual void EndDrawGroup() {}
 
 		virtual void DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t indexCount = 0) = 0;
+		virtual void DrawIndexedInstanced(const Ref<VertexArray>& array, uint32_t indexCount,
+            uint32_t instanceCount, uint32_t firstInstance = 0) = 0;
+        virtual void SetFrontClockwise(bool clockwise) = 0;
 		virtual void DrawLines(const Ref<VertexArray>& vertexArray, uint32_t vertexCount) = 0;
 		virtual void SetLineWidth(float width) = 0;
 

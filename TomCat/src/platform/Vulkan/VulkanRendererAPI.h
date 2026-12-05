@@ -10,7 +10,7 @@ public:
         : m_Device(device), m_Target(device->Target), m_Viewport(device->Viewport),
           m_Shader(device->Shader), m_Textures(device->Textures), m_Attachments(device->SampledAttachments),
           m_Uniforms(device->Uniforms), m_Depth(device->DepthTest), m_DepthWrite(device->DepthWrite),
-          m_LessEqual(device->DepthLessEqual), m_Blending(device->Blending), m_CullFaces(device->CullFaces) {}
+          m_LessEqual(device->DepthLessEqual), m_Blending(device->Blending), m_CullFaces(device->CullFaces), m_Clockwise(device->FrontClockwise) {}
     void RestoreTarget() override {
         m_Device->Target = m_Target;
         m_Device->Viewport = m_Viewport;
@@ -26,6 +26,7 @@ public:
         m_Device->DepthLessEqual = m_LessEqual;
         m_Device->Blending = m_Blending;
         m_Device->CullFaces = m_CullFaces;
+        m_Device->FrontClockwise = m_Clockwise;
     }
 private:
     std::shared_ptr<VulkanDevice> m_Device;
@@ -35,7 +36,7 @@ private:
     std::array<const VulkanTexture2D*, 32> m_Textures;
     std::array<std::shared_ptr<VulkanImageAllocation>, 32> m_Attachments;
     std::array<std::vector<uint8_t>, 16> m_Uniforms;
-    bool m_Depth, m_DepthWrite, m_LessEqual, m_Blending, m_CullFaces;
+    bool m_Depth, m_DepthWrite, m_LessEqual, m_Blending, m_CullFaces, m_Clockwise;
 };
 class VulkanColorTargetCopy final : public ColorTargetCopy {
 public:
@@ -86,6 +87,7 @@ private:
 class VulkanRendererAPI final : public RendererAPI {
 public:
     void Init() override { m_Device = VulkanDevice::Current(); }
+    glm::uvec2 GetViewportSize() const override { return {m_Device->Viewport.width, std::abs(m_Device->Viewport.height)}; }
     void SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override {
         if (width && height && m_Device->DefaultTarget) m_Device->DefaultTarget->Resize(width, height);
         m_Device->Viewport = {float(x), float(y), float(width), float(height), 0, 1};
@@ -101,6 +103,8 @@ public:
     Scope<ColorTargetCopy> CreateColorTargetCopy(TextureFilterMode filter = TextureFilterMode::Linear) override {
         return CreateScope<VulkanColorTargetCopy>(m_Device, filter);
     }
+    void BeginDrawGroup() override { m_Device->GroupDraws(true); }
+    void EndDrawGroup() override { m_Device->GroupDraws(false); }
     void DrawFullscreenColorPass() override {
         if (!m_Device->Shader) throw std::logic_error("DrawFullscreenColorPass requires a bound shader");
         if (!m_FullscreenArray) {
@@ -114,6 +118,12 @@ public:
         if (!array || !array->GetIndexBuffer()) return;
         if (!m_Device->Shader) throw std::logic_error("Draw requires a bound shader");
         m_Device->Shader->Draw(array, count ? count : array->GetIndexBuffer()->GetCount(), true);
+    }
+    void SetFrontClockwise(bool clockwise) override { m_Device->FrontClockwise = clockwise; }
+    void DrawIndexedInstanced(const Ref<VertexArray>& array, uint32_t count, uint32_t instances, uint32_t first) override {
+        if (!array || !array->GetIndexBuffer() || !instances) return;
+        if (!m_Device->Shader) throw std::logic_error("Draw requires a bound shader");
+        m_Device->Shader->Draw(array, count ? count : array->GetIndexBuffer()->GetCount(), true, false, instances, first);
     }
     void DrawLines(const Ref<VertexArray>& array, uint32_t count) override {
         if (!m_Device->Shader) throw std::logic_error("Draw requires a bound shader");

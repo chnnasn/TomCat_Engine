@@ -55,6 +55,12 @@ namespace TomCat {
 
 		}
 
+		static void DrawIndexedInstanced(const Ref<VertexArray>& array, uint32_t indices, uint32_t instances, uint32_t first = 0)
+        {
+            s_RendererAPI->DrawIndexedInstanced(array, indices, instances, first);
+        }
+        static void SetFrontClockwise(bool clockwise) { s_RendererAPI->SetFrontClockwise(clockwise); }
+
 		inline static void DrawLines(const Ref<VertexArray>& vertexArray, uint32_t vertexCount)
 		{
 			s_RendererAPI->DrawLines(vertexArray, vertexCount);

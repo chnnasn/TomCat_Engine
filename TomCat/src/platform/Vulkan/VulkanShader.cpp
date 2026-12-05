@@ -41,6 +41,15 @@ void VulkanShader::Load(std::span<const uint8_t> bytes) {
             shader.module = module; shader.pName = "main"; m_Stages.push_back(shader);
             spirv_cross::Compiler reflection(code);
             auto resources = reflection.get_shader_resources();
+            if (stage.Stage == ShaderArtifactStage::Vertex) {
+                for (const auto& input : resources.stage_inputs) {
+                    const auto first = reflection.get_decoration(input.id, spv::DecorationLocation);
+                    const auto& type = reflection.get_type(input.type_id);
+                    uint32_t locations = type.columns;
+                    for (auto length : type.array) locations *= length;
+                    for (uint32_t col = 0; col < locations; ++col) m_VertexLocations.push_back(first + col);
+                }
+            }
             if (!resources.storage_buffers.empty() || !resources.storage_images.empty() || !resources.push_constant_buffers.empty()
                 || !resources.separate_images.empty() || !resources.separate_samplers.empty())
                 throw std::runtime_error("The graphics RHI supports uniform buffers and combined sampled images; unsupported shader resource");
@@ -155,15 +164,25 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     std::ostringstream key;
     key << indexed << ':' << m_Device->DepthTest << ':' << colorOnly << ':'
         << m_Device->DepthWrite << ':' << m_Device->DepthLessEqual << ':'
-        << m_Device->Blending << ':' << m_Device->CullFaces << ':';
+        << m_Device->Blending << ':' << m_Device->CullFaces << ':' << m_Device->FrontClockwise << ':';
     uint32_t location = 0;
     for (uint32_t i = 0; i < array.GetVertexBuffers().size(); ++i) {
         const auto& layout = array.GetVertexBuffers()[i]->GetLayout();
-        bindings.push_back({i, layout.GetStride(), VK_VERTEX_INPUT_RATE_VERTEX});
+        const bool instanced = layout.GetElements().front().Instanced;
+        bindings.push_back({i, layout.GetStride(), instanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
+        key << instanced << ':';
         key << layout.GetStride() << '/';
         for (auto& element : layout) {
-            const auto format = VertexFormat(element.Type);
-            attributes.push_back({location++, i, format, element.Offset});
+            if (element.Instanced != instanced) throw std::invalid_argument("A Vulkan binding must have one input rate");
+            const bool matrix = element.Type == ShaderDataType::Mat3 || element.Type == ShaderDataType::Mat4;
+            const uint32_t columns = matrix ? element.GetComponentCount() : 1;
+            const auto format = matrix ? (columns == 4 ? VK_FORMAT_R32G32B32A32_SFLOAT : VK_FORMAT_R32G32B32_SFLOAT)
+                : VertexFormat(element.Type);
+            for (uint32_t col = 0; col < columns; ++col, ++location) {
+                if (std::find(m_VertexLocations.begin(), m_VertexLocations.end(), location) != m_VertexLocations.end())
+                    attributes.push_back({location, i, format, element.Offset + col * columns * 4u});
+            }
+            key << columns << ':';
             key << format << ',' << element.Offset << ';';
         }
     }
@@ -180,7 +199,8 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.polygonMode = VK_POLYGON_MODE_FILL;
     raster.cullMode = !colorOnly && m_Device->CullFaces ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
-    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; raster.lineWidth = 1;
+    // A positive-height Vulkan viewport reverses the OpenGL window-space winding.
+    raster.frontFace = m_Device->FrontClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE; raster.lineWidth = 1;
     VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -212,14 +232,15 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     VulkanCheck(vkCreateGraphicsPipelines(m_Device->Device, VK_NULL_HANDLE, 1, &create, nullptr, &pipeline), "Create graphics pipeline");
     m_Pipelines.emplace(key.str(), pipeline); return pipeline;
 }
-void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool indexed, bool colorOnly) const {
+void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool indexed, bool colorOnly, uint32_t instances, uint32_t first, const VulkanIndirectBatch* indirect) const {
     auto* target = m_Device->Target ? m_Device->Target : m_Device->DefaultTarget;
     if (!array || !target || !count) return;
     m_Device->PrepareDraw();
     auto pipeline = Pipeline(*array, *target, indexed, colorOnly);
     std::vector<VkBuffer> buffers;
     std::vector<VkDeviceSize> offsets;
-    for (auto& vertex : array->GetVertexBuffers()) {
+    if (indirect) { buffers = {indirect->Vertices, indirect->Objects}; offsets = {0,0}; }
+    else for (auto& vertex : array->GetVertexBuffers()) {
         auto* source = dynamic_cast<VulkanVertexBuffer*>(vertex.get());
         if (!source) throw std::invalid_argument("Mixed backend vertex buffer");
         auto data = source->Data();
@@ -229,7 +250,8 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
         buffers.push_back(buffer.Buffer); offsets.push_back(buffer.Offset);
     }
     VulkanBufferSlice indices{};
-    if (indexed) {
+    if (indirect) indices.Buffer = indirect->Indices;
+    else if (indexed) {
         auto* source = dynamic_cast<VulkanIndexBuffer*>(array->GetIndexBuffer().get());
         if (!source || count > source->GetCount()) throw std::invalid_argument("Invalid index buffer/count");
         auto data = source->Data();
@@ -264,7 +286,7 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
         }
         vkUpdateDescriptorSets(m_Device->Device, 1, &write, 0, nullptr);
     }
-    target->BeginPass();
+    m_Device->BeginGraphicsPass(*target);
     auto commands = m_Device->Commands();
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     vkCmdSetViewport(commands, 0, 1, &m_Device->Viewport);
@@ -274,9 +296,14 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
     vkCmdSetLineWidth(commands, m_Device->Features.wideLines ? std::clamp(m_Device->LineWidth, limits.lineWidthRange[0], limits.lineWidthRange[1]) : 1.0f);
     if (!buffers.empty()) vkCmdBindVertexBuffers(commands, 0, static_cast<uint32_t>(buffers.size()), buffers.data(), offsets.data());
     if (!sets.empty()) vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_Layout, 0, static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
-    if (indexed) { vkCmdBindIndexBuffer(commands, indices.Buffer, indices.Offset, VK_INDEX_TYPE_UINT32); vkCmdDrawIndexed(commands, count, 1, 0, 0, 0); }
+    if (indirect) {
+        vkCmdBindIndexBuffer(commands, indices.Buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexedIndirect(commands, indirect->Commands, VkDeviceSize(indirect->First)*sizeof(VkDrawIndexedIndirectCommand),
+            indirect->Count, sizeof(VkDrawIndexedIndirectCommand));
+    }
+    else if (indexed) { vkCmdBindIndexBuffer(commands, indices.Buffer, indices.Offset, VK_INDEX_TYPE_UINT32); vkCmdDrawIndexed(commands, count, instances, 0, 0, first); }
     else vkCmdDraw(commands, count, 1, 0, 0);
-    vkCmdEndRenderPass(commands);
-    FrameProfiler::Get().RecordDraw(count);
+    m_Device->FinishDraw();
+    FrameProfiler::Get().RecordDraw(indirect ? 0 : count * instances);
 }
 }

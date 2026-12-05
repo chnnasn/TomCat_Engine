@@ -15,7 +15,7 @@ std::string ToGLES(std::string source, GLenum stage) {
   source = std::regex_replace(source, std::regex(R"(#version 450 core)"), "#version 300 es\nprecision highp float;\nprecision highp int;");
   source = std::regex_replace(source, std::regex(R"(layout\(std140,\s*binding\s*=\s*[0-9]+\))"), "layout(std140)");
   source = std::regex_replace(source, std::regex(R"(layout\((location\s*=\s*[0-9]+,\s*)?binding\s*=\s*[0-9]+\)\s*)"), "");
-  source = std::regex_replace(source, std::regex(stage == GL_VERTEX_SHADER ? R"(layout\(location\s*=\s*[0-9]+\) out)" : R"(layout\(location\s*=\s*[0-9]+\) in)"), stage == GL_VERTEX_SHADER ? "out" : "in");
+  source = std::regex_replace(source, std::regex(stage == GL_VERTEX_SHADER ? R"(layout\(location\s*=\s*[0-9]+\)\s+(flat\s+)?out)" : R"(layout\(location\s*=\s*[0-9]+\)\s+(flat\s+)?in)"), stage == GL_VERTEX_SHADER ? "$1out" : "$1in");
   source = std::regex_replace(source, std::regex(R"(u_Textures\[32\])"), "u_Textures[16]");
   source = std::regex_replace(source, std::regex(R"(\b(out|in) flat\b)"), "flat $1");
   source = std::regex_replace(source, std::regex(R"(\b(Input|Output)\b)"), "v_Data");

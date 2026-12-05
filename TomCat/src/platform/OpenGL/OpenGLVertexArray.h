@@ -11,6 +11,7 @@ namespace TomCat {
 		virtual ~OpenGLVertexArray();
 
 		virtual void Bind() const override;
+        void SetFirstInstance(uint32_t first) const;
 		virtual void Unbind() const override;
 
 		virtual void AddVertexBuffer(const Ref<VertexBuffer>& vertexBuffer) override;

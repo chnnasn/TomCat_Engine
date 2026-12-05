@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #include "VulkanDevice.h"
 #include "VulkanSupport.h"
+#include "VulkanResources.h"
 #include <GLFW/glfw3.h>
 #include <stdexcept>
 #include <cstring>
@@ -151,6 +152,7 @@ void VulkanDevice::Initialize(GLFWwindow* window) {
             VulkanCheck(vkGetPhysicalDeviceSurfaceFormatsKHR(candidate, surface, &formatCount, formats.data()), "Query device surface formats");
             if (VulkanSurfaceRequirementFailure(capabilities, formats)) continue;
             PhysicalDevice = candidate; QueueFamily = presentFamily; Properties = properties; Features = features;
+            ComputeQueue = (families[presentFamily].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
             m_TimestampBits = families[presentFamily].timestampValidBits;
             bestScore = score;
         }
@@ -163,6 +165,8 @@ void VulkanDevice::Initialize(GLFWwindow* window) {
     VkPhysicalDeviceFeatures enabled{};
     enabled.independentBlend = true;
     enabled.wideLines = Features.wideLines;
+    enabled.multiDrawIndirect = Features.multiDrawIndirect;
+    enabled.drawIndirectFirstInstance = Features.drawIndirectFirstInstance;
     const char* extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     VkDeviceCreateInfo create{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     create.queueCreateInfoCount = 1; create.pQueueCreateInfos = &queue;
@@ -177,23 +181,19 @@ void VulkanDevice::Initialize(GLFWwindow* window) {
     VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; allocate.commandBufferCount = 1;
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32768}};
-    VkDescriptorPoolCreateInfo descriptors{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    descriptors.maxSets = 4096; descriptors.poolSizeCount = 2; descriptors.pPoolSizes = sizes;
     for (auto& slot : m_Slots) {
         VulkanCheck(vkCreateCommandPool(Device, &pool, nullptr, &slot.CommandPool), "Create command pool");
         allocate.commandPool = slot.CommandPool;
         VulkanCheck(vkAllocateCommandBuffers(Device, &allocate, &slot.CommandBuffer), "Allocate command buffer");
         VulkanCheck(vkCreateFence(Device, &fence, nullptr, &slot.Fence), "Create submission fence");
-        slot.DescriptorPools.push_back(CreateDrawDescriptorPool());
+        slot.DescriptorPools.push_back(CreateDescriptorPool());
         if (SupportsProfiling()) {
             VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             query.queryType = VK_QUERY_TYPE_TIMESTAMP; query.queryCount = 2;
             VulkanCheck(vkCreateQueryPool(Device, &query, nullptr, &slot.QueryPool), "Create timestamps");
         }
     }
-    descriptors.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    VulkanCheck(vkCreateDescriptorPool(Device, &descriptors, nullptr, &ImGuiPool), "Create UI descriptor pool");
+    ImGuiPool = CreateDescriptorPool(VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT);
     TC_Core_Info("Vulkan device: {0}", Properties.deviceName);
 }
 VulkanDevice::~VulkanDevice() {
@@ -290,7 +290,25 @@ void VulkanDevice::PrepareDraw() {
     if (slot.Retained.size() > 512 || slot.DescriptorSets >= 1024 || slot.UploadUsed >= SubmissionUploadBudget)
         Submit();
 }
+void VulkanDevice::GroupDraws(bool enabled) {
+    EndGraphicsPass();
+    m_GroupDraws = enabled;
+}
+void VulkanDevice::BeginGraphicsPass(VulkanFramebuffer& target) {
+    if (m_ActivePass == &target) return;
+    target.BeginPass(); // The attachment barrier ends any preceding graphics pass.
+    m_ActivePass = &target;
+}
+void VulkanDevice::EndGraphicsPass() {
+    if (!m_ActivePass) return;
+    vkCmdEndRenderPass(Commands());
+    m_ActivePass = nullptr;
+}
+void VulkanDevice::FinishDraw() {
+    if (!m_GroupDraws) EndGraphicsPass();
+}
 void VulkanDevice::Barrier() {
+    EndGraphicsPass();
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -301,6 +319,7 @@ uint64_t VulkanDevice::Submit(VkSemaphore signal, VkSemaphore wait, VkPipelineSt
     if (signal || wait) Commands();
     auto& slot = m_Slots[m_CurrentSlot];
     if (!slot.Recording) return 0;
+    EndGraphicsPass();
     EndProfileSegment(slot);
     VulkanCheck(vkEndCommandBuffer(slot.CommandBuffer), "End commands");
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -467,12 +486,19 @@ std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint3
     Keep(image);
     return image;
 }
-VkDescriptorPool VulkanDevice::CreateDrawDescriptorPool() {
-    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32768}};
+VkDescriptorPool VulkanDevice::CreateDescriptorPool(VkDescriptorPoolCreateFlags flags) {
+    constexpr VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32768},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096}
+    };
     VkDescriptorPoolCreateInfo create{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    create.maxSets = 4096; create.poolSizeCount = 2; create.pPoolSizes = sizes;
+    create.flags = flags;
+    create.maxSets = 4096;
+    create.poolSizeCount = static_cast<uint32_t>(std::size(sizes));
+    create.pPoolSizes = sizes;
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    VulkanCheck(vkCreateDescriptorPool(Device, &create, nullptr, &pool), "Create draw descriptor pool");
+    VulkanCheck(vkCreateDescriptorPool(Device, &create, nullptr, &pool), "Create descriptor pool");
     return pool;
 }
 VkDescriptorSet VulkanDevice::AllocateDescriptor(VkDescriptorSetLayout layout) {
@@ -491,7 +517,7 @@ VkDescriptorSet VulkanDevice::AllocateDescriptor(VkDescriptorSetLayout layout) {
     }
     // Descriptor-heavy shaders may exhaust one descriptor type before maxSets.
     // Grow the current slot without submitting slices from an unfinished draw.
-    slot.DescriptorPools.push_back(CreateDrawDescriptorPool());
+    slot.DescriptorPools.push_back(CreateDescriptorPool());
     allocate.descriptorPool = slot.DescriptorPools.back();
     VulkanCheck(vkAllocateDescriptorSets(Device, &allocate, &set), "Allocate draw descriptor in new pool");
     ++slot.DescriptorSets;

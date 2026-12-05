@@ -74,6 +74,7 @@ public:
     uint32_t QueueFamily = 0;
     VkPhysicalDeviceProperties Properties{};
     VkPhysicalDeviceFeatures Features{};
+    bool ComputeQueue = false;
     VkDescriptorPool ImGuiPool = VK_NULL_HANDLE;
     VulkanFramebuffer* Target = nullptr;
     VulkanFramebuffer* DefaultTarget = nullptr;
@@ -82,16 +83,23 @@ public:
     std::array<std::shared_ptr<VulkanImageAllocation>, 32> SampledAttachments{};
     std::array<std::vector<uint8_t>, 16> Uniforms;
     bool DepthTest = true;
-    bool DepthWrite = true, DepthLessEqual = false, Blending = true, CullFaces = false;
+    bool DepthWrite = true, DepthLessEqual = false, Blending = true, CullFaces = false, FrontClockwise = true;
     float LineWidth = 1.0f;
     std::array<float, 4> ClearColor{0, 0, 0, 1};
     VkViewport Viewport{0, 0, 1, 1, 0, 1};
 
     VkCommandBuffer Commands();
     void PrepareDraw();
+    void GroupDraws(bool enabled);
+    void BeginGraphicsPass(VulkanFramebuffer& target);
+    void FinishDraw();
+    void EndGraphicsPass();
     void Barrier();
     uint64_t Submit(VkSemaphore signal = VK_NULL_HANDLE, VkSemaphore wait = VK_NULL_HANDLE,
         VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    uint64_t CurrentSubmissionSerial() const { return m_NextSerial + 1; }
+    bool PollSubmission(uint64_t serial) { CollectCompleted(); return serial <= m_CompletedSerial; }
+    void WaitForReadback(uint64_t serial) { if (serial > m_NextSerial) Submit(); WaitForSubmission(serial); }
     void WaitForSubmission(uint64_t serial);
     void SubmitAndWait(VkSemaphore signal = VK_NULL_HANDLE);
     void DrainForDestruction() noexcept;
@@ -138,7 +146,7 @@ private:
         bool Ended = false;
     };
     SubmissionSlot& AcquireSlot();
-    VkDescriptorPool CreateDrawDescriptorPool();
+    VkDescriptorPool CreateDescriptorPool(VkDescriptorPoolCreateFlags flags = 0);
     bool CompleteSlot(SubmissionSlot& slot, bool wait);
     void CollectCompleted();
     void StartProfileSegment(SubmissionSlot& slot);
@@ -151,7 +159,8 @@ private:
     uint32_t m_TimestampBits = 0;
     uint64_t m_ProfileFrame = 0;
     std::unordered_map<uint64_t, ProfileResult> m_ProfileResults;
-    bool m_Draining = false;
+    bool m_Draining = false, m_GroupDraws = false;
+    VulkanFramebuffer* m_ActivePass = nullptr;
     VkDebugUtilsMessengerEXT m_DebugMessenger = VK_NULL_HANDLE;
 };
 

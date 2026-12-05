@@ -12,6 +12,7 @@ namespace TomCat {
 		OpenGLVertexBuffer(float* vertices, uint32_t  size) ;
 		virtual ~OpenGLVertexBuffer();
 
+		uint32_t NativeBuffer() const { return m_RendererID; }
 		virtual void Bind() const override;
 		virtual void Unbind() const override;
 
@@ -33,6 +34,7 @@ namespace TomCat {
 
 		OpenGLIndexBuffer(uint32_t* indices, uint32_t  count);
 		virtual ~OpenGLIndexBuffer();
+        uint32_t NativeBuffer() const { return m_RendererID; }
 
 		virtual void Bind() const;
 		virtual void Unbind() const;
