@@ -602,13 +602,13 @@ namespace TomCat {
 			{
 				return "tomcat.mesh.obj";
 			}
-			uint32_t GetVersion() const noexcept override { return 4; }
+			uint32_t GetVersion() const noexcept override { return 5; }
 			AssetType GetAssetType() const noexcept override { return AssetType::Mesh; }
 
 			AssetImportResult Import(const AssetImportRequest& request) const override
 			{
 				AssetImportResult result;
-				result.Format = "mesh/packed-p3n3uv2-u32-v1";
+				result.Format = "mesh/packed-p3n3uv2t4-u32-v4";
 				if (request.Type != AssetType::Mesh)
 				{
 					result.Error = "Mesh importer was invoked for a non-mesh asset";
@@ -627,7 +627,6 @@ namespace TomCat {
 				if (!BuildMeshArtifact(request.SourceBytes, request.SourcePath,
 					result.ArtifactBytes, result.Error))
 					return result;
-				if (result.ArtifactBytes[4] == 3) result.Format = "mesh/packed-p3n3uv2-u32-v3";
 				if (request.IsCancellationRequested())
 				{
 					result.ArtifactBytes.clear();

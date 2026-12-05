@@ -176,7 +176,9 @@ namespace TomCat {
 					error = "material.Shader must be a non-zero AssetHandle";
 					return false;
 				}
-				material.Shader = AssetHandle(root["Shader"].Scalar() == "BuiltinSprite2D" ? BuiltinSprite2DShader : root["Shader"].as<uint64_t>());
+				const auto shader = root["Shader"].Scalar();
+                material.Shader = AssetHandle(shader == "BuiltinSprite2D" ? BuiltinSprite2DShader :
+                    shader == "BuiltinPBR3D" ? BuiltinPBR3DShader : root["Shader"].as<uint64_t>());
 				if (static_cast<uint64_t>(material.Shader) == 0)
 				{
 					error = "material.Shader must be a non-zero AssetHandle";
@@ -288,6 +290,39 @@ namespace TomCat {
 						material.Parameters.push_back(std::move(parameter));
 					}
 				}
+                if (static_cast<uint64_t>(material.Shader) == BuiltinPBR3DShader)
+                {
+                    for (const auto& texture : material.Textures)
+                    {
+                        const auto& n = texture.Name;
+                        if (n != "AlbedoMap" && n != "NormalMap" && n != "MetallicRoughnessMap"
+                            && n != "OcclusionMap" && n != "EmissiveMap") {
+                            error = "unknown BuiltinPBR3D texture slot: " + n;
+                            return false;
+                        }
+                    }
+                    for (const auto& parameter : material.Parameters)
+                    {
+                        const auto& n = parameter.Name;
+                        const auto type = parameter.Type;
+                        const float value = std::bit_cast<float>(parameter.Value[0]);
+                        bool valid = false;
+                        if (n == "BaseColor" || n == "Emission" || n == "UVScaleOffset")
+                            valid = type == MaterialParameterType::Float4;
+                        else if (n == "RenderMode")
+                            valid = type == MaterialParameterType::Int && parameter.Value[0] <= 2;
+                        else if (n == "DoubleSided")
+                            valid = type == MaterialParameterType::Bool;
+                        else if (n == "NormalScale")
+                            valid = type == MaterialParameterType::Float && value >= 0;
+                        else if (n == "Metallic" || n == "Roughness" || n == "AO" || n == "AlphaCutoff")
+                            valid = type == MaterialParameterType::Float && value >= 0 && value <= 1;
+                        if (!valid) {
+                            error = "invalid BuiltinPBR3D parameter: " + n;
+                            return false;
+                        }
+                    }
+                }
 				std::sort(material.Textures.begin(), material.Textures.end(),
 					[](const SourceTexture& left, const SourceTexture& right)
 					{ return left.Name < right.Name; });
@@ -509,7 +544,7 @@ namespace TomCat {
 		SourceMaterial material;
 		if (!ParseSource(source, material, error))
 			return false;
-		if (static_cast<uint64_t>(material.Shader) != BuiltinSprite2DShader)
+		if (static_cast<uint64_t>(material.Shader) != BuiltinSprite2DShader && static_cast<uint64_t>(material.Shader) != BuiltinPBR3DShader)
             dependencies.push_back({ "Shader", material.Shader, AssetType::Shader });
 		for (const SourceTexture& texture : material.Textures)
 		{

@@ -11,17 +11,20 @@
 
 namespace TomCat {
 
-	inline constexpr uint32_t MeshArtifactVertexStride = sizeof(float) * 8;
+	inline constexpr uint32_t MeshArtifactVertexStride = sizeof(float) * 12;
+	inline constexpr uint32_t LegacyMeshArtifactVertexStride = sizeof(float) * 8;
 
 	struct MeshArtifactVertex
 	{
 		std::array<float, 3> Position{};
 		std::array<float, 3> Normal{};
 		std::array<float, 2> TexCoord{};
+		std::array<float, 4> Tangent{1,0,0,1};
 	};
 
 	struct MeshArtifactView
 	{
+		uint32_t VertexStride = LegacyMeshArtifactVertexStride;
 		uint32_t VertexCount = 0;
 		uint32_t IndexCount = 0;
 		std::span<const uint8_t> PackedVertices;
@@ -35,12 +38,21 @@ namespace TomCat {
 
 	using MeshLodIndices = std::vector<std::vector<uint32_t>>;
 
+    struct MeshArtifactMaterial {
+        float Metallic=0, Roughness=.5f, NormalScale=1, AlphaCutoff=.5f;
+        std::array<float,3> Emission{};
+        uint32_t Mode=0;
+        bool DoubleSided=false;
+        std::array<std::vector<uint8_t>,4> Maps; // normal, metallic-roughness, occlusion, emissive
+    };
 	struct MeshArtifactPart
 	{
 		uint32_t FirstIndex = 0;
 		uint32_t IndexCount = 0;
 		std::array<float, 4> Color{1, 1, 1, 1};
 		std::vector<uint8_t> Texture;
+        bool HasPBR=false;
+        MeshArtifactMaterial Material;
 	};
 
 	// Owning packed mesh. Vertex/index spans returned by this object remain valid
@@ -68,6 +80,8 @@ namespace TomCat {
 		std::vector<uint8_t> m_Bytes;
 		std::vector<MeshArtifactPart> m_Parts;
 		std::vector<MeshLodIndices> m_Lods;
+		std::vector<std::array<float,4>> m_LegacyTangents;
+		uint32_t m_VertexStride = LegacyMeshArtifactVertexStride;
 		uint32_t m_VertexCount = 0;
 		uint32_t m_IndexCount = 0;
 		uint32_t m_VertexOffset = 0;

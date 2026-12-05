@@ -1582,7 +1582,7 @@ namespace {
 			&& parsedTexture.Width == 4 && parsedTexture.Height == 4,
 			"typed async texture load did not return an offline texture artifact");
 		Require(loadedMesh.Succeeded()
-			&& loadedMesh.Format == "mesh/packed-p3n3uv2-u32-v1"
+			&& loadedMesh.Format == "mesh/packed-p3n3uv2t4-u32-v4"
 			&& loadedMesh.Asset.GetVertexCount() == 3
 			&& loadedMesh.Asset.GetIndexCount() == 3
 			&& loadedMesh.Asset.GetPackedVertices().size()
@@ -2324,7 +2324,7 @@ namespace {
 			reinterpret_cast<const uint8_t*>(source.data()), source.size());
 		const TomCat::AssetImportResult first = importer->Import(request);
 		const TomCat::AssetImportResult second = importer->Import(request);
-		Require(first.Succeeded() && first.Format == "mesh/packed-p3n3uv2-u32-v1"
+		Require(first.Succeeded() && first.Format == "mesh/packed-p3n3uv2t4-u32-v4"
 			&& first.ArtifactBytes == second.ArtifactBytes,
 			"OBJ import did not emit deterministic packed geometry");
 		TomCat::MeshArtifactView view;
@@ -2337,6 +2337,44 @@ namespace {
 			&& std::abs(vertex.Normal[2] - 1.0f) < 0.0001f
 			&& view.DecodeIndex(5, lastIndex) && lastIndex == 3,
 			"packed OBJ artifact lost geometry, generated normals, or triangulation");
+        // Rebuild the three shipped headers from the same indexed quad. Each
+        // legacy vertex ends after UV, so reading v4 strides here crosses a vertex boundary.
+        auto appendWord = [](std::vector<uint8_t>& bytes, uint32_t word) {
+            for (int shift=0; shift<32; shift+=8) bytes.push_back(uint8_t(word >> shift));
+        };
+        for (uint32_t version=1;version<=3;++version) {
+            std::vector<uint8_t> bytes(first.ArtifactBytes.begin(),first.ArtifactBytes.begin()+4);
+            const uint32_t indexOffset=32+view.VertexCount*32;
+            const uint32_t tail=version==1?0:version==2?32:36;
+            for (auto field : {version,32u,view.VertexCount,view.IndexCount,32u,indexOffset,indexOffset+view.IndexCount*4+tail})
+                appendWord(bytes,field);
+            for (uint32_t i=0;i<view.VertexCount;++i) {
+                const auto start=view.PackedVertices.begin()+i*view.VertexStride;
+                bytes.insert(bytes.end(),start,start+32);
+            }
+            bytes.insert(bytes.end(),view.PackedIndices.begin(),view.PackedIndices.end());
+            if(version>=2) {
+                for (auto word : {1u,0u,view.IndexCount,0x3f800000u,0x3f800000u,0x3f800000u,0x3f800000u,0u})
+                    appendWord(bytes,word);
+                if(version==3) appendWord(bytes,0);
+            }
+            TomCat::MeshArtifact decoded;
+            TomCat::MeshArtifactVertex legacy;
+            Require(TomCat::DecodeMeshArtifact(std::move(bytes),decoded,error) && decoded.DecodeVertex(2,legacy)
+                && decoded.GetPackedVertices().size()==view.VertexCount*32 && legacy.Tangent==vertex.Tangent,
+                "legacy mesh tangent reconstruction failed");
+        }
+        for (bool mirror : {false,true}) {
+            const std::string obj="v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\n"
+                +std::string(mirror?"vt -1 0\nvt 0 1\n":"vt 0 0\nvt 0 0\n")+"f 1/1 2/2 3/3\n";
+            std::vector<uint8_t> bytes;
+            TomCat::MeshArtifactView result;
+            TomCat::MeshArtifactVertex v;
+            Require(TomCat::BuildMeshArtifact({reinterpret_cast<const uint8_t*>(obj.data()),obj.size()},"uv.obj",bytes,error)
+                && TomCat::ParseMeshArtifact(bytes,result,error) && result.DecodeVertex(0,v)
+                && std::abs(v.Tangent[0])==1.f && v.Tangent[2]==0.f && v.Tangent[3]==(mirror?-1.f:1.f),
+                "mirrored or degenerate UV tangent frame is invalid");
+        }
 		std::vector<uint8_t> truncated = first.ArtifactBytes;
 		truncated.pop_back();
 		Require(!TomCat::ParseMeshArtifact(truncated, view, error),
