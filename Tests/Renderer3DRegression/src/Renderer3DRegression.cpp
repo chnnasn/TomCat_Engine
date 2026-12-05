@@ -15,9 +15,14 @@
 #include "TomCat/Scene/Serialization/PrefabArchiveCodec.h"
 #include "TomCat/Scene/Serialization/AssetReferenceVisitor.h"
 #include "TomCat/Asset/MeshArtifact.h"
+#include "TomCat/Renderer/GpuScene.h"
+#include "TomCat/Core/ApplicationPaths.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Utils/PathUtils.h"
+#include "TomCat/Renderer/Frustum.h"
+#include "TomCat/Debug/FrameProfiler.h"
+#include <algorithm>
 #include <fstream>
 #include <array>
 #include <cstring>
@@ -322,6 +327,493 @@ static void TestMeshBounds()
         "Imported model bounds lost the baked node transform");
 }
 
+static void TestImportedMeshCache()
+{
+    struct Fixture {
+        std::filesystem::path Root = std::filesystem::temp_directory_path()
+            / ("tomcat_mesh_cache_" + std::to_string(uint64_t(UUID())));
+        ~Fixture() { AssetManager::Get().Shutdown(); std::error_code ignored; std::filesystem::remove_all(Root, ignored); }
+    } fixture;
+    const auto dir = fixture.Root / "Assets";
+    std::filesystem::create_directories(dir);
+    { std::ofstream file(dir / "shared.gltf"); file << ModelSource; }
+    auto& assets = AssetManager::Get();
+    Check(assets.Initialize(dir, fixture.Root / "Library"), "Mesh cache fixture initialization failed");
+    const auto handle = assets.ImportAsset(dir / "shared.gltf");
+    MeshCache cache;
+    MeshComponent first, second;
+    first.MeshHandle = second.MeshHandle = handle;
+    cache.Resolve(first);
+    cache.Resolve(second);
+    Check(first.Model && second.Model == first.Model, "Imported mesh was decoded separately for two components");
+    const auto original = first.Model;
+    std::string moved = ModelSource;
+    const std::string translation = "\"translation\":[0,0,2]";
+    moved.replace(moved.find(translation), translation.size(), "\"translation\":[0,0,4]");
+    { std::ofstream file(dir / "shared.gltf"); file << moved; }
+    Check(assets.ImportAsset(dir / "shared.gltf") == handle, "Reimport changed mesh identity");
+    cache.Resolve(first);
+    cache.Resolve(second);
+    glm::vec3 lo, hi;
+    Check(first.Model && first.Model != original && first.Model == second.Model
+        && first.Model->GetBounds(lo, hi) && lo.z == 4, "Reimport left stale shared geometry");
+    const std::weak_ptr<Model> old = first.Model;
+    first = {};
+    second = {};
+    Check(old.expired(), "Geometry cache pinned an unloaded model");
+    first.MeshHandle = handle;
+    cache.Resolve(first);
+    Check(first.Model && first.Model->GetSubmeshes().size() == 1, "Expired model cache entry did not reload");
+}
+
+static void TestFrustum()
+{
+    const Frustum gl(glm::mat4(1));
+    const Frustum zo(glm::mat4(1), true);
+    Check(gl.Intersects({}) && zo.Intersects({}), "Unknown bounds must remain visible");
+    const RenderBounds negativeZ{{0, 0, -.5f}, {.1f,.1f,.1f}, true};
+    Check(gl.Intersects(negativeZ) && !zo.Intersects(negativeZ), "Incorrect clip-space near plane");
+    auto rotated = glm::rotate(glm::mat4(1), glm::radians(45.f), glm::vec3(0,0,1));
+    auto transform = glm::translate(glm::mat4(1), glm::vec3(2,0,0)) *
+        glm::scale(rotated, glm::vec3(-4,.1f,2));
+    Check(gl.Intersects(RenderBounds::Transform(glm::vec3(-.5f),glm::vec3(.5f),transform)),
+        "Mirrored nonuniform bounds crossing the right frustum plane were lost");
+    transform[3].x += 4;
+    Check(!gl.Intersects(RenderBounds::Transform(glm::vec3(-.5f),glm::vec3(.5f),transform)),
+        "Outside transformed bounds were retained");
+}
+
+static void TestIndirectScene(const Ref<Framebuffer> &buffer, const Ref<Mesh> &grid) {
+    GpuSceneCache cache;
+    auto cube = Mesh::GetSharedPrimitive(MeshPrimitive::Cube);
+    SceneCamera camera;
+    camera.SetViewportSize(128, 128);
+    camera.SetPerspective(glm::radians(60.f), .1f, 10000);
+    auto pose = [](glm::vec3 p, glm::vec3 size) { return glm::scale(glm::translate(glm::mat4(1), p), size); };
+    const auto hidden = pose({0, 0, 10}, {.02f, .02f, .02f});
+    const auto outside = pose({1000, 0, 10}, {.02f, .02f, .02f});
+    for (int frame = 0; frame < 4; ++frame) {
+        buffer->Bind();
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1, -1);
+        Renderer3D::ResetStats();
+        Renderer3D::BeginScene(camera, glm::mat4(1));
+        Renderer3D::SetGpuSceneCache(&cache);
+        Renderer3D::Light light;
+        light.CastShadows = true;
+        light.Direction = {0, -1, 1};
+        light.ShadowExtent = 24;
+        Renderer3D::SetLighting(frame == 3 ? std::vector<Renderer3D::Light>{light} : std::vector<Renderer3D::Light>{},
+                                {});
+        Renderer3D::SetSurface({});
+        Renderer3D::DrawMesh(cube, pose({frame >= 2 ? 20.f : 0.f, 0, 3}, {1.6f, 2, .2f}), nullptr, glm::vec4(1), false,
+                             100);
+        Renderer3D::DrawMesh(grid, pose({20, 0, 45}, {1, 1, 1}), nullptr, glm::vec4(1), false, 101);
+        for (int i = 2; i < 100000; ++i)
+            Renderer3D::DrawMesh(cube, i < 50002 ? hidden : outside, nullptr, glm::vec4(1), false, 200 + i);
+        Renderer3D::EndScene();
+        const auto stats = Renderer3D::GetStats();
+        std::cout << "Indirect 100k frame " << frame << " draws=" << stats.IndirectDrawCalls
+                  << " visible=" << stats.MainVisibleCount << " updates=" << stats.GpuObjectUpdates
+                  << " triangles=" << stats.MainTriangles << std::endl;
+        if (cache.Unavailable) {
+            std::cout << "Device selected the instancing fallback" << std::endl;
+            return;
+        }
+        Check(stats.IndirectDrawCalls > 0 && stats.MainLodCounts[3] == 1, "GPU indirect/LOD path was bypassed");
+        Check(stats.MainVisibleCount == (frame >= 2 ? 50001 : 2), "GPU frustum, occlusion or disocclusion mismatch");
+        Check(stats.GpuObjectUpdates == (frame == 0   ? 100000
+                                         : frame == 2 ? 1
+                                                      : 0),
+              "Resident object updates were not incremental");
+        Check(buffer->ReadPixel(1, 113, 64) == 101, "Merged indirect geometry or LOD lost picking");
+        if (frame == 3)
+            Check(stats.ShadowDrawCalls > 0 && stats.ShadowVisibleCount > 0 && stats.ShadowTriangles > 0,
+                  "Independent GPU-driven shadow pass missing");
+        if (frame < 2)
+            Check(buffer->ReadPixel(1, 64, 64) == 100, "Indirect occluder picking failed");
+    }
+}
+
+static void TestImportedLods(const Ref<Framebuffer> &buffer) {
+    struct Fixture {
+        std::filesystem::path Root =
+            std::filesystem::temp_directory_path() / ("tomcat_lods_" + std::to_string(uint64_t(UUID())));
+        ~Fixture() {
+            AssetManager::Get().Shutdown();
+            std::error_code ec;
+            std::filesystem::remove_all(Root, ec);
+        }
+    } fixture;
+    const auto assetsDir = fixture.Root / "Assets";
+    std::filesystem::create_directories(assetsDir);
+    const auto path = assetsDir / "grid.obj";
+    std::ostringstream obj;
+    constexpr int n = 32;
+    for (int y = 0; y <= n; ++y)
+        for (int x = 0; x <= n; ++x)
+            obj << "v " << float(2 * x - n) / n << ' ' << float(2 * y - n) / n << " 0\n";
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            const int a = 1 + x + y * (n + 1);
+            obj << "f " << a << ' ' << a + 1 << ' ' << a + n + 2 << ' ' << a + n + 1 << '\n';
+        }
+    const auto source = obj.str();
+    {
+        std::ofstream file(path);
+        file << source;
+    }
+    std::vector<uint8_t> packed;
+    std::string error;
+    Check(BuildMeshArtifact({reinterpret_cast<const uint8_t *>(source.data()), source.size()}, path, packed, error),
+          error);
+    MeshArtifact artifact;
+    Check(DecodeMeshArtifact(packed, artifact, error) && artifact.GetLods().size() == 3,
+          "Expected three packed mesh LODs");
+    std::fill(packed.end() - 4, packed.end(), uint8_t(255));
+    Check(!DecodeMeshArtifact(packed, artifact, error), "Invalid LOD index accepted");
+    auto &assets = AssetManager::Get();
+    Check(assets.Initialize(assetsDir, fixture.Root / "Library"), "LOD assets initialization failed");
+    MeshComponent component;
+    component.MeshHandle = assets.ImportAsset(path);
+    MeshCache cache;
+    cache.Resolve(component);
+    Check(component.MeshAsset && component.MeshAsset->GetLodCount() == 4, "Cooked LODs missing from runtime mesh");
+    SceneCamera camera;
+    camera.SetViewportSize(128, 128);
+    camera.SetPerspective(glm::radians(60.f), .1f, 10000.f);
+    Renderer3D::Environment environment;
+    environment.ShowSky = false;
+    const std::array<float, 5> distances{3.f, 10.f, 22.f, 45.f, 3000.f};
+    uint64_t previous = UINT64_MAX;
+    for (unsigned l = 0; l < distances.size(); ++l) {
+        buffer->Bind();
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1, -1);
+        Renderer3D::ResetStats();
+        Renderer3D::BeginScene(camera, glm::mat4(1));
+        Renderer3D::SetLighting({}, environment);
+        Renderer3D::SetSurface({});
+        Renderer3D::DrawMesh(component.MeshAsset, glm::translate(glm::mat4(1), glm::vec3(0, 0, distances[l])), nullptr,
+                             glm::vec4(1), false, 728);
+        Renderer3D::EndScene();
+        const auto stats = Renderer3D::GetStats();
+        Check(stats.MainTriangles < previous, "Projected LOD did not reduce triangle count");
+        previous = stats.MainTriangles;
+        const int id = buffer->ReadPixel(1, 64, 64);
+        std::cout << "Imported LOD distance=" << distances[l] << " triangles=" << previous << " pick=" << id << '\n';
+        if (l < 4)
+            Check(stats.MainLodCounts[l] == 1 && previous == component.MeshAsset->GetIndexCount(l) / 3 && id == 728,
+                  "LOD or picking mismatch");
+        else
+            Check(stats.MainDrawCalls == 0 && id == -1, "Subpixel mesh was submitted");
+    }
+    std::string multipart = "mtllib two.mtl\n" + source;
+    multipart.insert(multipart.find("f "), "usemtl red\n");
+    const auto middle = multipart.find("f ", multipart.find("usemtl red") + source.size() / 5);
+    multipart.insert(middle, "usemtl blue\n");
+    {
+        std::ofstream mtl(assetsDir / "two.mtl");
+        mtl << "newmtl red\nKd 1 0 0\nnewmtl blue\nKd 0 0 1\n";
+    }
+    const auto modelPath = assetsDir / "two.obj";
+    {
+        std::ofstream modelFile(modelPath);
+        modelFile << multipart;
+    }
+    MeshComponent parts;
+    parts.MeshHandle = assets.ImportAsset(modelPath);
+    cache.Resolve(parts);
+    Check(parts.Model && parts.Model->GetSubmeshes().size() == 2 &&
+              parts.Model->GetSubmeshes()[0].Mesh->GetLodCount() > 1 &&
+              parts.Model->GetSubmeshes()[1].Mesh->GetLodCount() > 1,
+          "Multipart model lost its material-specific LOD chains");
+    TestIndirectScene(buffer, component.MeshAsset);
+}
+
+static void TestLargeScene(const Ref<Framebuffer>& buffer)
+{
+    auto scene = CreateRef<Scene>();
+    scene->OnViewportResize(128, 128);
+    auto camera = scene->CreateEntity("Large scene camera");
+    camera.AddComponent<C_Camera>()._Camera.SetOrthographic(1, .1f, 20);
+    camera.AddComponent<Light3D>().Enabled = false;
+    std::vector<Entity> cubes;
+    cubes.reserve(10000);
+    for (int i = 0; i < 10000; ++i) {
+        auto entity = scene->CreateEntity("Instance " + std::to_string(i));
+        auto& mesh = entity.AddComponent<MeshComponent>();
+        mesh.PrimitiveType = 1;
+        mesh.Color = glm::vec4(float(i % 7) / 7, .5f, 1, 1);
+        mesh.Metallic = float(i % 5) / 5;
+        mesh.Roughness = float(i % 13 + 1) / 14;
+        auto& t = entity.GetComponent<Transform>();
+        t._Translation = {(float(i % 100) + .5f) / 50 - 1 + (i >= 1000 ? 100.f : 0.f),
+            (float(i / 100) + .5f) / 50 - 1, 3};
+        t._Scale = {.019f, .019f, .02f};
+        cubes.push_back(entity);
+    }
+    buffer->Bind();
+    auto measure = [&](const char* label, uint32_t visible) {
+        auto& profiler = FrameProfiler::Get();
+        auto& device = RHI::RenderDevice::Get();
+        profiler.Clear();
+        profiler.SetRecording(true);
+        std::vector<float> submit, flush;
+        for (int frame = 0; frame < 12; ++frame) {
+            Renderer3D::ResetStats();
+            const auto frameID = profiler.BeginFrame(1.0 / 60.0);
+            device.BeginProfileFrame(frameID);
+            scene->OnRenderRuntime();
+            device.EndProfileFrame();
+            profiler.EndFrame(frameID);
+            device.WaitIdle();
+            auto stats = Renderer3D::GetStats();
+            Check(stats.SubmittedSubmeshes == visible && stats.MainVisibleCount == visible
+                && stats.MeshCount == visible && stats.MainDrawCalls == 1 && stats.InstancedBatches == 1,
+                "Scene index or automatic batching failed for " + std::string(label));
+            if (frame >= 2) {
+                submit.push_back(stats.CpuSubmitMs);
+                flush.push_back(stats.CpuFlushMs);
+            }
+        }
+        device.BeginProfileFrame(0);
+        profiler.SetRecording(false);
+        std::vector<double> gpu;
+        const auto samples = profiler.Summaries();
+        for (size_t i = 2; i < samples.size(); ++i)
+            if (samples[i].GpuMilliseconds >= 0) gpu.push_back(samples[i].GpuMilliseconds);
+        auto median = [](auto& values) {
+            std::sort(values.begin(), values.end());
+            const auto middle = values.size()/2;
+            return (values[middle] + values[(values.size()-1)/2]) * .5;
+        };
+        std::cout << label << ": " << visible << " submitted and visible, 1 main draw, median submit "
+            << median(submit) << " ms, flush " << median(flush) << " ms, GPU elapsed "
+            << (gpu.empty() ? -1 : median(gpu)) << " ms\n";
+    };
+    measure("Sparse 10k", 1000);
+    const auto shared = cubes.front().GetComponent<MeshComponent>().MeshAsset;
+    for (int i = 0; i < 10000; ++i) {
+        Check(cubes[i].GetComponent<MeshComponent>().MeshAsset == shared, "Duplicate primitive GPU geometry");
+        if (i >= 1000) cubes[i].GetComponent<Transform>()._Translation.x -= 100;
+    }
+    measure("Dense 10k", 10000);
+    for (int pixel : {3, 26, 64, 97, 123}) {
+        const int coord = int((float(pixel) + .5f) * 100 / 128);
+        Check(buffer->ReadPixel(1, pixel, pixel) == static_cast<int>(static_cast<uint32_t>(cubes[coord * 100 + coord])),
+            "Instance buffer growth or entity picking failed");
+    }
+    std::cout << "Dense 10k scene: 10000 visible, 1 main draw, 5 picking samples passed\n";
+}
+
+static void TestLargeSceneGpuEntry(const Ref<Framebuffer> &buffer) {
+    Scene scene;
+    scene.OnViewportResize(128, 128);
+    auto camera = scene.CreateEntity("Camera");
+    camera.AddComponent<C_Camera>()._Camera.SetPerspective(glm::radians(60.f), .1f, 100);
+    camera.AddComponent<Light3D>().Enabled = false;
+    auto wall = scene.CreateEntity("Occluder");
+    wall.AddComponent<MeshComponent>().PrimitiveType = 1;
+    wall.GetComponent<Transform>()._Translation.z = 3.f;
+    wall.GetComponent<Transform>()._Scale = {2, 2, .3f};
+    // Seed independent roots in the ECS. Editor name allocation is outside this rendering benchmark.
+    auto& registry = scene.GetRegistry();
+    for (int i = 1; i < 100000; ++i) {
+        const auto entity = registry.create();
+        registry.emplace<ID>(entity, UUID());
+        registry.emplace<Tag>(entity);
+        registry.emplace<MeshComponent>(entity).PrimitiveType = 1;
+        auto& transform = registry.emplace<Transform>(entity);
+        transform._Translation.z = 10.f;
+        transform._Scale = glm::vec3(.02f);
+    }
+    buffer->Bind();
+    RenderCommand::Clear();
+    buffer->ClearAttachment(1, -1);
+    Renderer3D::ResetStats();
+    scene.OnRenderRuntime();
+    auto stats = Renderer3D::GetStats();
+    Check(stats.SubmittedSubmeshes == 100000 &&
+              buffer->ReadPixel(1, 64, 64) == static_cast<int>(static_cast<uint32_t>(wall)),
+          "Scene-owned large-scene rendering or picking failed");
+    if (stats.IndirectDrawCalls)
+        Check(stats.MainVisibleCount == 1, "Scene-owned occlusion did not cull hidden geometry");
+    std::cout << "Scene 100k visible=" << stats.MainVisibleCount << " main draws=" << stats.MainDrawCalls
+              << " indirect=" << stats.IndirectDrawCalls << std::endl;
+}
+
+static void TestSpatialChanges(const Ref<Framebuffer>& buffer)
+{
+    Scene scene;
+    auto parent = scene.CreateEntity("Moving parent");
+    auto child = scene.CreateEntity("Child");
+    child.AddComponent<MeshComponent>().PrimitiveType = 1;
+    Check(scene.SetParent(child, parent), "Could not parent BVH fixture");
+    RenderCameraView view;
+    view.Position = {0,0,-2};
+    auto render = [&](RenderCameraView camera, uint32_t count) {
+        buffer->Bind();
+        RenderCommand::Clear();
+        Renderer3D::ResetStats();
+        scene.OnUpdateEditor({}, camera);
+        Check(Renderer3D::GetStats().MainVisibleCount == count, "Stale mesh index across edit or camera change");
+    };
+    render(view, 1);
+    parent.GetComponent<Transform>()._Translation.x = 5;
+    render(view, 0);
+    auto other = view;
+    other.ViewProjection = glm::translate(glm::mat4(1),glm::vec3(-5,0,0));
+    render(other, 1);
+    parent.GetComponent<Transform>()._Translation.x = 5.02f;
+    render(other, 1);
+    parent.GetComponent<Transform>()._Translation.x = 0;
+    render(view, 1);
+    scene.SetEditorHidden(parent, true);
+    render(view, 0);
+    scene.SetEditorHidden(parent, false);
+    render(view, 1);
+    scene.DestroyEntity(child);
+    render(view, 0);
+    scene.CreateEntity("Replacement").AddComponent<MeshComponent>().PrimitiveType = 3;
+    render(view, 1);
+}
+
+static void TestSpriteAndTileChunks(const Ref<Framebuffer>& buffer)
+{
+    Scene scene;
+    // Run against the same built-in sprite as the Editor when invoked from a test executable.
+    struct PackageRootGuard {
+        std::optional<std::filesystem::path> Original=ApplicationPaths::GetRuntimePackageRoot();
+        ~PackageRootGuard() {
+            if (Original) ApplicationPaths::SetRuntimePackageRoot(*Original);
+            else ApplicationPaths::ClearRuntimePackageRoot();
+        }
+    } packageGuard;
+    auto root=std::filesystem::absolute(__FILE__).parent_path();
+    while (root.has_parent_path() && root!=root.parent_path()
+        && !std::filesystem::exists(root/"Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Square.tga")) root=root.parent_path();
+    if (std::filesystem::exists(root/"Editor/TomCatInut/Packages")) ApplicationPaths::SetRuntimePackageRoot(root/"Editor/TomCatInut");
+    auto nearSprite = scene.CreateEntity("Near sprite");
+    nearSprite.AddComponent<SpriteRenderer>();
+    auto farSprite = scene.CreateEntity("Far sprite");
+    farSprite.AddComponent<SpriteRenderer>();
+    farSprite.GetComponent<Transform>()._Translation.x = 64;
+    auto entity = scene.CreateEntity("Tiles");
+    auto& map = entity.AddComponent<Tilemap2D>();
+    for (int x : {0,64}) {
+        TilemapCell cell;
+        cell.SpriteHandle = AssetHandle(BuiltInSquareSpriteHandleValue);
+        cell.Coordinate.x = x;
+        map.Cells.push_back(cell);
+    }
+    auto render = [&](float center, uint64_t sprites, uint64_t cells) {
+        RenderCameraView view;
+        view.ViewProjection = glm::translate(glm::mat4(1), glm::vec3(-center,0,0));
+        buffer->Bind();
+        RenderCommand::Clear();
+        scene.OnUpdateEditor({}, view);
+        const auto stats = Renderer2D::GetSceneDiagnostics();
+        Check(stats.SpritesSubmitted == sprites && stats.TilesSubmitted == cells, "Stale 2D chunk candidates");
+        Check(stats.Sprites == stats.SpritesSubmitted + stats.SpritesInactive + stats.SpritesCulled
+            && stats.TileCells == stats.TilesSubmitted + stats.TilesCulled, "Chunk diagnostic totals disagree");
+    };
+    render(0,1,1);
+    render(64,1,1);
+    farSprite.GetComponent<Transform>()._Translation.x = 0;
+    map.Cells[1].Coordinate.x = 0;
+    render(0,2,2);
+    scene.SetEditorHidden(nearSprite,true);
+    entity.GetComponent<Transform>()._Translation.x = 32;
+    render(0,1,0);
+    render(32,0,2);
+    scene.DestroyEntity(entity);
+    render(32,0,0);
+}
+
+static void TestTextureBatches(const Ref<Framebuffer>& buffer)
+{
+    std::vector<Ref<Texture2D>> textures;
+    auto cube = Mesh::GetSharedPrimitive(MeshPrimitive::Cube);
+    auto quad = Mesh::GetSharedPrimitive(MeshPrimitive::Quad);
+    RenderCameraView view;
+    view.Position.z = -2;
+    buffer->Bind();
+    RenderCommand::Clear();
+    buffer->ClearAttachment(1, -1);
+    Renderer3D::ResetStats();
+    Renderer3D::BeginScene(view);
+    Renderer3D::SetLighting({}, {});
+    for (int i = 0; i < 24; ++i) {
+        auto texture = Texture2D::Create(1, 1);
+        uint32_t rgba = 0xff000000u | (0xffu << (8 * (i % 3)));
+        texture->SetData(&rgba, sizeof(rgba));
+        textures.push_back(texture);
+        int x = 8 + 16 * (i % 8), y = 16 + 32 * (i / 8);
+        auto transform = glm::translate(glm::mat4(1), glm::vec3((x+.5f)/64-1, (y+.5f)/64-1, 0));
+        transform = glm::scale(transform, glm::vec3(i == 22 ? -.1f : .1f, .1f, .1f));
+        if (i == 23) transform = glm::rotate(transform, glm::pi<float>(), glm::vec3(0,1,0));
+        Renderer3D::Surface surface;
+        surface.DoubleSided = i == 21;
+        Renderer3D::SetSurface(surface);
+        Renderer3D::DrawMesh(i == 23 ? quad : cube, transform, texture, glm::vec4(1), true, 300+i);
+    }
+    Renderer3D::EndScene();
+    auto stats = Renderer3D::GetStats();
+    Check(stats.MainVisibleCount == 24 && stats.MainDrawCalls == 5, "Texture overflow or cull-state grouping failed");
+    std::vector<uint8_t> pixels;
+    Check(buffer->ReadColorAttachment(0, pixels), "Texture batch color readback failed");
+    for (int i = 0; i < 24; ++i) {
+        int x = 8 + 16 * (i % 8), y = 16 + 32 * (i / 8);
+        Check(buffer->ReadPixel(1, x, y) == 300+i, "Multi-texture picking failed");
+        const auto offset = (y*128+x)*4;
+        Check(pixels[offset+i%3] > pixels[offset+(i+1)%3]+10, "Wrong albedo in texture batch at instance " + std::to_string(i) + " RGB "
+            + std::to_string(pixels[offset]) + "/" + std::to_string(pixels[offset+1]) + "/" + std::to_string(pixels[offset+2]));
+    }
+}
+
+static void TestOffscreenShadow(const Ref<Framebuffer>& buffer)
+{
+    auto ground = Mesh::CreateQuad(2, 2);
+    auto cube = Mesh::CreateCube();
+    Renderer3D::Light light;
+    light.Direction = glm::normalize(glm::vec3(-1,0,1));
+    light.ShadowExtent = 3;
+    for (float pan : {0.f, .03f, -.03f}) {
+        RenderCameraView view;
+        view.ViewProjection = glm::translate(glm::mat4(1),glm::vec3(-pan,0,0));
+        view.Position = {pan,0,-2};
+        auto render = [&](bool casts) {
+            buffer->Bind();
+            RenderCommand::Clear();
+            buffer->ClearAttachment(1,-1);
+            Renderer3D::ResetStats();
+            Renderer3D::BeginScene(view);
+            Renderer3D::SetLighting({light},{});
+            auto plane = glm::translate(glm::mat4(1),glm::vec3(0,0,.7f));
+            Renderer3D::DrawMesh(ground,glm::rotate(plane,glm::pi<float>(),glm::vec3(0,1,0)),
+                nullptr,glm::vec4(1),false,10);
+            Renderer3D::Surface surface;
+            surface.CastShadows = casts;
+            Renderer3D::SetSurface(surface);
+            auto world = glm::translate(glm::mat4(1),glm::vec3(1.2f,0,0));
+            Renderer3D::DrawMesh(cube,glm::scale(world,glm::vec3(.3f)),nullptr,glm::vec4(1),false,11);
+            Renderer3D::EndScene();
+            const auto stats = Renderer3D::GetStats();
+            Check(stats.MainVisibleCount == 1 && stats.ShadowVisibleCount == (casts ? 2 : 1),
+                "Main-camera culling removed an offscreen shadow caster");
+            std::vector<uint8_t> pixels;
+            Check(buffer->ReadColorAttachment(0,pixels), "Offscreen shadow readback failed");
+            return pixels;
+        };
+        auto shadowed = render(true), clear = render(false);
+        size_t darkened = 0;
+        for (size_t p = 0; p < clear.size(); p += 4)
+            if (int(clear[p]) - int(shadowed[p]) > 15) ++darkened;
+        Check(darkened > 20, "Offscreen caster lost its visible shadow while panning");
+    }
+}
+
 static void TestLightingPixels(const Ref<Framebuffer>& buffer)
 {
     SceneCamera camera; camera.SetViewportSize(128,128); camera.SetPerspective(glm::radians(60.0f),.1f,100);
@@ -444,6 +936,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         "Expected backend " + expectedBackend + ", selected " + backend);
     std::cout << "Selected backend: " << backend << '\n';
     TestMeshBounds();
+    TestImportedMeshCache();
     {
         FramebufferSpecification spec;
         spec.Width = spec.Height = 128;
@@ -459,13 +952,21 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         scene->OnViewportResize(128, 128);
         buffer->ClearAttachment(1, -1);
         scene->OnRenderRuntime();
-        Check(buffer->ReadPixel(1, 64, 64) == static_cast<int>(static_cast<uint32_t>(cube)), "Game view did not render/pick cube");
+        {
+            const int picked = buffer->ReadPixel(1, 64, 64);
+            const auto stats = Renderer3D::GetStats();
+            Check(picked == static_cast<int>(static_cast<uint32_t>(cube)),
+                "Game view cube picking: expected " + std::to_string(static_cast<uint32_t>(cube))
+                + ", got " + std::to_string(picked) + ", submitted " + std::to_string(stats.SubmittedSubmeshes)
+                + ", main visible " + std::to_string(stats.MainVisibleCount));
+        }
         Check(cube.GetComponent<MeshComponent>().MeshAsset != nullptr, "Original scene did not resolve primitive GPU data");
         auto playCopy = Scene::Copy(scene);
         auto copiedCube = playCopy->FindEntityByUUID(cube.GetUUID());
         const auto& copiedMesh = copiedCube.GetComponent<MeshComponent>();
         Check(!copiedMesh.MeshAsset && !copiedMesh.Model && !copiedMesh.AlbedoTexture
             && static_cast<uint64_t>(copiedMesh.ResolvedHandle) == 0
+            && uint64_t(copiedMesh.ResolvedAlbedoHandle) == 0 && copiedMesh.AlbedoImportRevision == ~uint64_t(0)
             && copiedMesh.ResolvedPrimitive == -1 && copiedMesh.ImportRevision == ~uint64_t(0),
             "Scene copy retained mesh runtime caches");
         playCopy->OnViewportResize(128, 128);
@@ -509,6 +1010,13 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             Check(buffer->ReadPixel(1,64,64)==static_cast<int>(static_cast<uint32_t>(cube)),"Primitive "+std::to_string(type)+" GPU rendering/picking failed");
         }
         TestLightingPixels(buffer);
+        TestOffscreenShadow(buffer);
+        TestImportedLods(buffer);
+        TestLargeScene(buffer);
+        TestLargeSceneGpuEntry(buffer);
+        TestTextureBatches(buffer);
+        TestSpatialChanges(buffer);
+        TestSpriteAndTileChunks(buffer);
         buffer->Unbind();
     }
     if (!demoPath.empty()) WriteDemo(demoPath, primitives);
@@ -520,6 +1028,7 @@ int main(int argc, char** argv)
 {
     Log::Init();
     try {
+        TestFrustum();
         TestPrimitives();
         TestPersistence();
         TestModelArtifact();
