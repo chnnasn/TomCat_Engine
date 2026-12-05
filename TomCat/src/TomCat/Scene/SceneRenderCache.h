@@ -25,6 +25,7 @@ namespace TomCat {
 
     class SceneRenderCache {
     public:
+        void ResolveGeometry(MeshComponent& mesh) {m_Geometry.Resolve(mesh);}
         void SubmitMeshes(Scene& scene, bool editor);
         std::optional<MeshRayHit> Raycast(Scene& scene, glm::vec3 origin, glm::vec3 direction, float maxDistance);
     private:

@@ -2,6 +2,143 @@
   "schemaVersion": 1,
   "components": [
     {
+  "managedType": "ParticleSystem3D",
+  "stableName": "TomCat.ParticleSystem3D",
+  "typeId": "0x9f0000000000001e",
+  "generateProxy": true,
+  "properties": [
+    {
+      "name": "Enabled",
+      "propertyId": "2000",
+      "kind": "Bool"
+    },
+    {
+      "name": "Emitting",
+      "propertyId": "2001",
+      "kind": "Bool"
+    },
+    {
+      "name": "Preview",
+      "propertyId": "2002",
+      "kind": "Bool"
+    },
+    {
+      "name": "Additive",
+      "propertyId": "2003",
+      "kind": "Bool"
+    },
+    {
+      "name": "Shape",
+      "propertyId": "2004",
+      "kind": "Int32"
+    },
+    {
+      "name": "RenderMode",
+      "propertyId": "2005",
+      "kind": "Int32"
+    },
+    {
+      "name": "Burst",
+      "propertyId": "2006",
+      "kind": "Int32"
+    },
+    {
+      "name": "MaxParticles",
+      "propertyId": "2007",
+      "kind": "Int32"
+    },
+    {
+      "name": "Columns",
+      "propertyId": "2008",
+      "kind": "Int32"
+    },
+    {
+      "name": "Rows",
+      "propertyId": "2009",
+      "kind": "Int32"
+    },
+    {
+      "name": "Rate",
+      "propertyId": "2010",
+      "kind": "Float"
+    },
+    {
+      "name": "Lifetime",
+      "propertyId": "2011",
+      "kind": "Float"
+    },
+    {
+      "name": "Speed",
+      "propertyId": "2012",
+      "kind": "Float"
+    },
+    {
+      "name": "EndSpeed",
+      "propertyId": "2013",
+      "kind": "Float"
+    },
+    {
+      "name": "Drag",
+      "propertyId": "2014",
+      "kind": "Float"
+    },
+    {
+      "name": "Radius",
+      "propertyId": "2015",
+      "kind": "Float"
+    },
+    {
+      "name": "ConeAngle",
+      "propertyId": "2016",
+      "kind": "Float"
+    },
+    {
+      "name": "StartSize",
+      "propertyId": "2017",
+      "kind": "Float"
+    },
+    {
+      "name": "EndSize",
+      "propertyId": "2018",
+      "kind": "Float"
+    },
+    {
+      "name": "Stretch",
+      "propertyId": "2019",
+      "kind": "Float"
+    },
+    {
+      "name": "Gravity",
+      "propertyId": "2020",
+      "kind": "Vector3"
+    },
+    {
+      "name": "StartColor",
+      "propertyId": "2021",
+      "kind": "Color"
+    },
+    {
+      "name": "EndColor",
+      "propertyId": "2022",
+      "kind": "Color"
+    },
+    {
+      "name": "Texture",
+      "propertyId": "2023",
+      "kind": "UInt64",
+      "conversion": "AssetRef",
+      "managedType": "AssetRef<Texture2DAsset>"
+    },
+    {
+      "name": "MeshAsset",
+      "propertyId": "2024",
+      "kind": "UInt64",
+      "conversion": "AssetRef",
+      "managedType": "AssetRef<MeshAsset>"
+    }
+  ]
+},
+    {
   "managedType": "Light3D",
   "stableName": "TomCat.Light3D",
   "typeId": "0x9f00000000000017",

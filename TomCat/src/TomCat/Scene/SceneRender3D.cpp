@@ -49,6 +49,7 @@ namespace TomCat {
             if ((environments.begin() != environments.end()) && chosen == UINT64_MAX) environment.AmbientIntensity = 0;
             Renderer3D::SetLighting(renderLights, environment);
 			m_RenderCache.SubmitMeshes(scene, editor);
+            SubmitParticles3D(editor);
 		}
 
 	bool Scene::ScreenPointToRay(Entity cameraEntity, const glm::vec2& screen,

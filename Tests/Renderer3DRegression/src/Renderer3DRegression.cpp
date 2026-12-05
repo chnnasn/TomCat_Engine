@@ -822,6 +822,21 @@ static void TestOffscreenShadow(const Ref<Framebuffer>& buffer)
     }
 }
 
+static void TestParticleEmitter(const Ref<Framebuffer>& buffer) {
+    Scene scene;
+    auto entity=scene.CreateEntity("3D particles");
+    auto& e=entity.AddComponent<ParticleSystem3D>();
+    e.Preview=true;e.Burst=64;e.Rate=0;e.MaxParticles=64;e.Gravity={0,0,0};
+    e.StartColor={1,.2f,.1f,1};e.EndColor=e.StartColor;
+    buffer->Bind();RenderCommand::Clear();buffer->ClearAttachment(1,71);
+    Renderer3D::ResetStats();
+    RenderCameraView camera;camera.Position={0,0,-2};
+    scene.OnUpdateEditor(Timestep(.016f),camera);
+    auto stats=Renderer3D::GetStats();
+    Check(e.Runtime.Live.size()==64 && stats.MainDrawCalls==1 && stats.MainVisibleCount==64
+        && stats.ShadowDrawCalls==0 && buffer->ReadPixel(1,64,64)==71,"3D emitter batching or picking failed");
+}
+
 static void TestMaterialQueues(const Ref<Framebuffer>& buffer)
 {
     SceneCamera camera;
@@ -1073,6 +1088,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             TestLightingPixels(hdr);
             buffer->Bind();
         }
+        TestParticleEmitter(buffer);
         TestMaterialQueues(buffer);
         TestLightingPixels(buffer);
         TestOffscreenShadow(buffer);

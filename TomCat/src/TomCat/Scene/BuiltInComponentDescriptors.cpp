@@ -70,6 +70,7 @@ namespace TomCat {
 
 		template<typename Component>
 		void ResetRuntime(Component&) {}
+        void ResetRuntime(ParticleSystem3D& p) {p.Runtime={};}
 		void ResetRuntime(SpriteRenderer& component)
 		{
 			component.Sprite.reset();
@@ -1260,6 +1261,39 @@ namespace TomCat {
                 [](Entity e,std::vector<AssetHandle> slots) { e.GetComponent<MeshComponent>().MaterialSlots=std::move(slots); }};
 			return descriptor;
 		}
+
+        ComponentDescriptor MakeParticle3DDescriptor() {
+            auto d=BaseDescriptor<ParticleSystem3D>(ComponentIds::ParticleSystem3D,"TomCat.ParticleSystem3D","Particle System 3D");
+            d.UseGenericInspector=d.ScriptAccessible=true;
+            d.Properties={
+                BoolProperty<ParticleSystem3D>(2000,"Enabled",&ParticleSystem3D::Enabled),
+                BoolProperty<ParticleSystem3D>(2001,"Emitting",&ParticleSystem3D::Emitting),
+                BoolProperty<ParticleSystem3D>(2002,"Preview",&ParticleSystem3D::Preview),
+                BoolProperty<ParticleSystem3D>(2003,"Additive",&ParticleSystem3D::Additive),
+                IntProperty<ParticleSystem3D>(2004,"Shape",&ParticleSystem3D::Shape),
+                IntProperty<ParticleSystem3D>(2005,"RenderMode",&ParticleSystem3D::RenderMode),
+                IntProperty<ParticleSystem3D>(2006,"Burst",&ParticleSystem3D::Burst),
+                IntProperty<ParticleSystem3D>(2007,"MaxParticles",&ParticleSystem3D::MaxParticles),
+                IntProperty<ParticleSystem3D>(2008,"Columns",&ParticleSystem3D::Columns),
+                IntProperty<ParticleSystem3D>(2009,"Rows",&ParticleSystem3D::Rows),
+                FloatProperty<ParticleSystem3D>(2010,"Rate",&ParticleSystem3D::Rate),
+                FloatProperty<ParticleSystem3D>(2011,"Lifetime",&ParticleSystem3D::Lifetime),
+                FloatProperty<ParticleSystem3D>(2012,"Speed",&ParticleSystem3D::Speed),
+                FloatProperty<ParticleSystem3D>(2013,"EndSpeed",&ParticleSystem3D::EndSpeed),
+                FloatProperty<ParticleSystem3D>(2014,"Drag",&ParticleSystem3D::Drag),
+                FloatProperty<ParticleSystem3D>(2015,"Radius",&ParticleSystem3D::Radius),
+                FloatProperty<ParticleSystem3D>(2016,"ConeAngle",&ParticleSystem3D::ConeAngle),
+                FloatProperty<ParticleSystem3D>(2017,"StartSize",&ParticleSystem3D::StartSize),
+                FloatProperty<ParticleSystem3D>(2018,"EndSize",&ParticleSystem3D::EndSize),
+                FloatProperty<ParticleSystem3D>(2019,"Stretch",&ParticleSystem3D::Stretch),
+                Vector3Property<ParticleSystem3D>(2020,"Gravity",&ParticleSystem3D::Gravity),
+                ColorProperty<ParticleSystem3D>(2021,"StartColor",&ParticleSystem3D::StartColor),
+                ColorProperty<ParticleSystem3D>(2022,"EndColor",&ParticleSystem3D::EndColor),
+                AssetProperty(2023,"Texture",AssetType::Texture2D,[](Entity e)->AssetHandle& {return e.GetComponent<ParticleSystem3D>().Texture;}),
+                AssetProperty(2024,"MeshAsset",AssetType::Mesh,[](Entity e)->AssetHandle& {return e.GetComponent<ParticleSystem3D>().MeshAsset;})
+            };
+            return d;
+        }
 
         ComponentDescriptor MakeLight3DDescriptor()
         {
@@ -2758,6 +2792,7 @@ namespace TomCat {
 		result.emplace_back(MakeSpriteRendererDescriptor());
 		result.emplace_back(MakeMeshDescriptor());
         result.emplace_back(MakeLight3DDescriptor());
+        result.emplace_back(MakeParticle3DDescriptor());
         result.emplace_back(MakeEnvironment3DDescriptor());
 		result.emplace_back(MakeSpriteAnimatorDescriptor());
 		result.emplace_back(MakeLineRendererDescriptor());

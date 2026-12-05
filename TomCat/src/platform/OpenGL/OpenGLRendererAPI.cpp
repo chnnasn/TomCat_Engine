@@ -36,6 +36,8 @@ namespace TomCat {
                 glGetBooleanv(GL_DEPTH_WRITEMASK, &m_DepthWrite);
                 m_Depth = glIsEnabled(GL_DEPTH_TEST);
                 m_Blend = glIsEnabled(GL_BLEND);
+                glGetIntegerv(GL_BLEND_SRC_RGB,&m_BlendFactors[0]); glGetIntegerv(GL_BLEND_DST_RGB,&m_BlendFactors[1]);
+                glGetIntegerv(GL_BLEND_SRC_ALPHA,&m_BlendFactors[2]); glGetIntegerv(GL_BLEND_DST_ALPHA,&m_BlendFactors[3]);
                 m_Cull = glIsEnabled(GL_CULL_FACE);
                 m_Scissor = glIsEnabled(GL_SCISSOR_TEST);
                 m_Stencil = glIsEnabled(GL_STENCIL_TEST);
@@ -91,6 +93,7 @@ namespace TomCat {
                 glDepthFunc(m_DepthFunction);
                 glDepthMask(m_DepthWrite);
                 SetEnabled(GL_DEPTH_TEST, m_Depth);
+                glBlendFuncSeparate(m_BlendFactors[0],m_BlendFactors[1],m_BlendFactors[2],m_BlendFactors[3]);
                 SetEnabled(GL_BLEND, m_Blend);
                 SetEnabled(GL_CULL_FACE, m_Cull);
                 SetEnabled(GL_SCISSOR_TEST, m_Scissor);
@@ -113,6 +116,7 @@ namespace TomCat {
                 if (enabled) glEnable(capability);
                 else glDisable(capability);
             }
+            GLint m_BlendFactors[4]{};
             GLint m_Draw{}, m_Read{}, m_ReadBuffer{}, m_DrawReadBuffer{};
             GLint m_Viewport[4]{}, m_DepthFunction{}, m_Program{}, m_VertexArray{};
             GLint m_ActiveTexture{}, m_UniformBuffer{}, m_FrontFace{}, m_ArrayBuffer{}, m_Textures[22]{}, m_Uniforms[4]{};
@@ -267,6 +271,9 @@ namespace TomCat {
     }
     void OpenGLRendererAPI::SetDepthWrite(bool enabled) { glDepthMask(enabled ? GL_TRUE : GL_FALSE); }
     void OpenGLRendererAPI::SetDepthLessEqual(bool enabled) { glDepthFunc(enabled ? GL_LEQUAL : GL_LESS); }
+    void OpenGLRendererAPI::SetAdditive(bool enabled) {
+        glBlendFuncSeparate(GL_SRC_ALPHA,enabled?GL_ONE:GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    }
     void OpenGLRendererAPI::SetBlending(bool enabled) {
         if (enabled) glEnable(GL_BLEND);
         else glDisable(GL_BLEND);

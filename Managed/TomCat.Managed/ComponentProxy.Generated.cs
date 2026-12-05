@@ -52,6 +52,8 @@ internal static class GeneratedRegisteredComponentProxies
                 static entity => new RevoluteJoint2D(entity)),
             [typeof(WeldJoint2D)] = new(0x9f0000000000001dUL,
                 static entity => new WeldJoint2D(entity)),
+            [typeof(ParticleSystem3D)] = new(0x9f0000000000001eUL,
+                static entity => new ParticleSystem3D(entity)),
             [typeof(TextRenderer)] = new(0x9f01000000000001UL,
                 static entity => new TextRenderer(entity)),
             [typeof(Canvas)] = new(0x9f01000000000002UL,
@@ -1443,6 +1445,190 @@ public sealed partial class WeldJoint2D : IEntityComponent
         get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000772UL);
         set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
             0x0000000000000772UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f0000000000001eUL)]
+public sealed partial class ParticleSystem3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f0000000000001eUL;
+
+    internal ParticleSystem3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000007d0UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000007d0UL, value);
+    }
+
+    public bool Emitting
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000007d1UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000007d1UL, value);
+    }
+
+    public bool Preview
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000007d2UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000007d2UL, value);
+    }
+
+    public bool Additive
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000007d3UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000007d3UL, value);
+    }
+
+    public int Shape
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x00000000000007d4UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x00000000000007d4UL, value);
+    }
+
+    public int RenderMode
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x00000000000007d5UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x00000000000007d5UL, value);
+    }
+
+    public int Burst
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x00000000000007d6UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x00000000000007d6UL, value);
+    }
+
+    public int MaxParticles
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x00000000000007d7UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x00000000000007d7UL, value);
+    }
+
+    public int Columns
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x00000000000007d8UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x00000000000007d8UL, value);
+    }
+
+    public int Rows
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x00000000000007d9UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x00000000000007d9UL, value);
+    }
+
+    public float Rate
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007daUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007daUL, value);
+    }
+
+    public float Lifetime
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007dbUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007dbUL, value);
+    }
+
+    public float Speed
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007dcUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007dcUL, value);
+    }
+
+    public float EndSpeed
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007ddUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007ddUL, value);
+    }
+
+    public float Drag
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007deUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007deUL, value);
+    }
+
+    public float Radius
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007dfUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007dfUL, value);
+    }
+
+    public float ConeAngle
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007e0UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007e0UL, value);
+    }
+
+    public float StartSize
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007e1UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007e1UL, value);
+    }
+
+    public float EndSize
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007e2UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007e2UL, value);
+    }
+
+    public float Stretch
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000007e3UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000007e3UL, value);
+    }
+
+    public Vector3 Gravity
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x00000000000007e4UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x00000000000007e4UL, value);
+    }
+
+    public Color StartColor
+    {
+        get => RegisteredComponentProperties.GetColor(Entity, RegisteredTypeId, 0x00000000000007e5UL);
+        set => RegisteredComponentProperties.SetColor(Entity, RegisteredTypeId,
+            0x00000000000007e5UL, value);
+    }
+
+    public Color EndColor
+    {
+        get => RegisteredComponentProperties.GetColor(Entity, RegisteredTypeId, 0x00000000000007e6UL);
+        set => RegisteredComponentProperties.SetColor(Entity, RegisteredTypeId,
+            0x00000000000007e6UL, value);
+    }
+
+    public AssetRef<Texture2DAsset> Texture
+    {
+        get => new(RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x00000000000007e7UL));
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x00000000000007e7UL, value.Handle);
+    }
+
+    public AssetRef<MeshAsset> MeshAsset
+    {
+        get => new(RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x00000000000007e8UL));
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x00000000000007e8UL, value.Handle);
     }
 }
 

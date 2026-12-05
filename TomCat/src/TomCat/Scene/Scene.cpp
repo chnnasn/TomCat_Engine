@@ -4491,6 +4491,7 @@ namespace TomCat {
 		AudioSceneRuntime::Stop(*this);
 		ResetSpriteAnimations(m_Registry);
 		ResetParticleSystems(m_Registry);
+        for(auto raw:m_Registry.view<ParticleSystem3D>()) m_Registry.get<ParticleSystem3D>(raw).Runtime={};
 		RuntimeUISystem::Reset(m_Registry);
 		SetRuntimeEntityBatchCreatedCallback({});
 		++m_RuntimeSessionGeneration;
@@ -4714,6 +4715,7 @@ void Scene::SynchronizeRuntimeTransforms()
 			return false;
 		UpdateSpriteAnimations(*this, m_Registry,
 			static_cast<double>(GetFixedTimestep()));
+		UpdateParticles3D(GetFixedTimestep()*GetRuntimeTimeScale(),false);
 		UpdateParticleSystems(*this, m_Registry,
 			GetFixedTimestep() * GetRuntimeTimeScale());
 		return m_RuntimeRunning && m_PhysicsWorld;
@@ -5050,7 +5052,7 @@ void Scene::SynchronizeRuntimeTransforms()
 		TC_PROFILE_SCOPE("Scene Editor Render");
 		RenderTransformCacheScope transformCache(*this);
 		if (!m_RuntimeRunning)
-			UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds());
+			{ UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds()); UpdateParticles3D(ts.GetSeconds(),true); }
 		Renderer3D::BeginScene(view);
 		Render3DComponents(true);
 		Renderer3D::EndScene();

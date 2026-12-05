@@ -421,7 +421,11 @@ namespace TomCat {
 					|| !VisitRegisteredAssetProperty(registeredComponents,
 						"TomCat.UIImage", "Image", entityPath, AssetType::Texture2D,
 						SerializedAssetReferenceKind::UIImage, visitor, errorMessage)
-					|| !VisitRegisteredAssetProperty(registeredComponents,
+					|| !VisitRegisteredAssetProperty(registeredComponents,"TomCat.ParticleSystem3D","MeshAsset",entityPath,AssetType::Mesh,
+                        SerializedAssetReferenceKind::Particle,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.ParticleSystem3D","Texture",entityPath,AssetType::Texture2D,
+                        SerializedAssetReferenceKind::Particle,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,
 						"TomCat.ParticleSystem2D", "Sprite", entityPath,
 						AssetType::Texture2D, SerializedAssetReferenceKind::Particle,
 						visitor, errorMessage)

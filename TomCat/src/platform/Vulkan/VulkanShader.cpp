@@ -164,7 +164,7 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     std::ostringstream key;
     key << m_Device->OutputMask << ':' << indexed << ':' << m_Device->DepthTest << ':' << colorOnly << ':'
         << m_Device->DepthWrite << ':' << m_Device->DepthLessEqual << ':'
-        << m_Device->Blending << ':' << m_Device->CullFaces << ':' << m_Device->FrontClockwise << ':';
+        << m_Device->Additive << ':' << m_Device->Blending << ':' << m_Device->CullFaces << ':' << m_Device->FrontClockwise << ':';
     uint32_t location = 0;
     for (uint32_t i = 0; i < array.GetVertexBuffers().size(); ++i) {
         const auto& layout = array.GetVertexBuffers()[i]->GetLayout();
@@ -214,7 +214,8 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
         blend.blendEnable = !colorOnly && m_Device->Blending && color->Format != VK_FORMAT_R32_SINT;
         blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend.dstColorBlendFactor = blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.dstColorBlendFactor=m_Device->Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
         blends.push_back(blend);
     }

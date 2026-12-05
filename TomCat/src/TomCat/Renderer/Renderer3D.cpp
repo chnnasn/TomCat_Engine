@@ -55,7 +55,7 @@ namespace TomCat
             Ref<Texture2D> Texture;
             InstanceData Instance;
             RenderBounds Bounds;
-            bool Cast, Cull, MainCull, Mirrored;
+            bool Cast, Cull, MainCull, Mirrored, Particle, Additive;
             uint16_t Depth;
             unsigned Lod = 0;
         };
@@ -197,7 +197,7 @@ void main() {
  vec4 w=a_Model*vec4(a_Position,1);
  mat3 basis=mat3(a_Model);
  v_Normal=abs(determinant(basis))>1e-8 ? transpose(inverse(basis))*a_Normal : a_Normal;
- v_Position=w.xyz; v_UV=a_UV*u_UVScaleOffset.xy+u_UVScaleOffset.zw;
+ v_Position=w.xyz; v_UV=(a_UV+vec2(a_Entity.zw))*u_UVScaleOffset.xy+u_UVScaleOffset.zw;
  v_Tangent=vec4(basis*a_Tangent.xyz,a_Tangent.w*(determinant(basis)<0.0?-1.0:1.0));
  u_Color=a_Color; u_Params=a_Params; u_Emission=a_Emission; u_Entity=a_Entity;
  gl_Position=u_VP*w;
@@ -255,6 +255,7 @@ void main() {
  vec4 base=u_Color;
  vec2 uvDx=dFdx(v_UV), uvDy=dFdy(v_UV);
  if(u_Params.w>=0.0) base*=sampleAlbedo(int(u_Params.w),v_UV,uvDx,uvDy);
+ if(u_Entity.y<0){color=vec4(displayColor(base.rgb),base.a);entity=-1;return;}
  vec3 n=normalize(v_Normal), v=normalize(u_CameraPosition.xyz-v_Position);
  if(u_MaterialParams.z==1.0 && base.a<u_MaterialParams.y) discard;
  if(u_MaterialParams.w>0.5 && base.a<=0.1) discard;
@@ -708,7 +709,7 @@ void main() {
             s.Visible.clear();
             glm::uvec2 viewport{};
             for (auto &item : s.Queue) {
-                if ((shadow && !item.Cast) || ((!shadow) && (bool(item.Material && item.Material->Mode==RenderMode3D::Transparent)!=transparent)) || !frustum.Intersects(item.Bounds))
+                if ((picking && item.Particle) || (shadow && !item.Cast) || ((!shadow) && (bool(item.Material && item.Material->Mode==RenderMode3D::Transparent)!=transparent)) || !frustum.Intersects(item.Bounds))
                     continue;
                 const unsigned levels = item.Geometry->GetLodCount();
                 if (levels > 1) {
@@ -732,7 +733,7 @@ void main() {
             auto group = [shadow](const Submission *item) {
                 const bool cull = shadow ? item->Cull : item->MainCull;
                 const auto mode = item->Material ? item->Material->Mode : RenderMode3D::Opaque;
-                return std::tuple{mode, cull, cull && item->Mirrored, reinterpret_cast<uintptr_t>(item->Geometry.get()),
+                return std::tuple{mode, item->Particle, item->Additive, cull, cull && item->Mirrored, reinterpret_cast<uintptr_t>(item->Geometry.get()),
                                   item->Lod,reinterpret_cast<uintptr_t>(item->Material.get())};
             };
             std::stable_sort(s.Visible.begin(), s.Visible.end(), [&](const Submission *a, const Submission *b) {
@@ -794,6 +795,7 @@ void main() {
                     for (uint32_t i = 0; i < used; ++i)
                         textures[i]->Bind(i + 2);
                 }
+                if(transparent && !picking) RenderCommand::GetRendererAPI().SetAdditive(first->Additive);
                 UploadInstances();
                 const bool cull = shadow ? first->Cull : first->MainCull;
                 RenderCommand::SetCullFaces(cull);
@@ -1068,6 +1070,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         Submission item;
         item.Geometry = mesh;
         item.Material=s.Surface.Material;
+        item.Particle=s.Surface.Particle; item.Additive=s.Surface.Additive;
         const auto* material=item.Material.get();
         s.HasMaterial|=material!=nullptr;
         s.HasTransparent|=material && material->Mode==RenderMode3D::Transparent;
@@ -1080,7 +1083,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         // Preserve interior views in existing scenes when the camera enters a closed primitive.
         item.MainCull = item.Cull && item.Bounds.Valid && glm::any(glm::greaterThan(
             glm::abs(glm::vec3(s.Camera.Position) - item.Bounds.Center), item.Bounds.Extent));
-        const auto clip = s.Camera.VP * glm::vec4(item.Bounds.Center, 1);
+        const auto clip = s.Camera.VP * glm::vec4(item.Particle ? s.Surface.EmitterOrigin : item.Bounds.Center, 1);
         const float depth = clip.w > 0 ? clip.z / clip.w : -1;
         item.SortDepth=std::isfinite(depth)?depth:0.f;
         item.Depth = std::isfinite(depth) ? uint16_t((glm::clamp(depth, -1.f, 1.f) + 1.f) * 32767.f) : 0;
@@ -1091,7 +1094,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         m.Params = {s.Surface.Metallic, s.Surface.Roughness, s.Surface.AmbientOcclusion, item.Texture ? 1.0f : 0.0f};
         if(material) {m.Params.x=material->Metallic;m.Params.y=material->Roughness;m.Params.z=material->AO;}
         m.Emission = glm::vec4(material?material->Emission:s.Surface.Emission, 0);
-        m.Entity = {entityID, s.Surface.ReceiveShadows ? 1 : 0, 0, 0};
+        m.Entity = {entityID, item.Particle ? -1 : (s.Surface.ReceiveShadows ? 1 : 0), s.Surface.AtlasCell.x,s.Surface.AtlasCell.y};
         s.Queue.push_back(std::move(item));
     }
     void Renderer3D::DrawModel(const Ref<Model> &model, const glm::mat4 &transform, int entityID, const glm::vec4 &tint,

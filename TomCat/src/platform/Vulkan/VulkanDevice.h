@@ -83,7 +83,7 @@ public:
     std::array<std::shared_ptr<VulkanImageAllocation>, 32> SampledAttachments{};
     std::array<std::vector<uint8_t>, 16> Uniforms;
     bool DepthTest = true;
-    bool DepthWrite = true, DepthLessEqual = false, Blending = true, CullFaces = false, FrontClockwise = true;
+    bool DepthWrite = true, DepthLessEqual = false, Blending = true, Additive = false, CullFaces = false, FrontClockwise = true;
     unsigned OutputMask = ~0u;
     float LineWidth = 1.0f;
     std::array<float, 4> ClearColor{0, 0, 0, 1};

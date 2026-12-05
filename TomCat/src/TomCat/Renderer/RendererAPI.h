@@ -54,7 +54,8 @@ namespace TomCat {
 		virtual void SetDepthTest(bool enabled) = 0;
 		virtual void SetDepthWrite(bool enabled) = 0;
 		virtual void SetDepthLessEqual(bool enabled) = 0;
-		virtual void SetBlending(bool enabled) = 0;
+		virtual void SetAdditive(bool enabled) = 0;
+        virtual void SetBlending(bool enabled) = 0;
 		virtual void SetCullFaces(bool enabled) = 0;
 		// Restores the target, pipeline and resource bindings when destroyed.
 		virtual Scope<RenderState> CaptureState() = 0;

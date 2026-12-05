@@ -41,6 +41,9 @@ namespace TomCat {
 			glm::vec3 Emission{0};
 			bool CastShadows = true, ReceiveShadows = true, DoubleSided = false;
             Ref<PBRMaterial3D> Material;
+            bool Particle=false, Additive=false;
+            glm::vec3 EmitterOrigin{};
+            glm::ivec2 AtlasCell{};
 		};
 		// Call between BeginScene and submission. An empty list intentionally disables direct light.
 		static void SetLighting(const std::vector<Light>& lights, const Environment& environment);

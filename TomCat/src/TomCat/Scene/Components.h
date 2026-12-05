@@ -445,6 +445,25 @@ namespace TomCat {
 		TilemapCollider2D(const TilemapCollider2D&) = default;
 	};
 
+    struct ParticleSystem3D {
+        bool Enabled=true, Emitting=true, Preview=false, Additive=false;
+        int32_t Shape=0, RenderMode=0, Burst=0, MaxParticles=256, Columns=1, Rows=1;
+        float Rate=10, Lifetime=1, Speed=1, EndSpeed=1, Drag=0, Radius=.1f, ConeAngle=25;
+        float StartSize=.2f, EndSize=0, Stretch=1;
+        glm::vec3 Gravity{0,-1,0};
+        glm::vec4 StartColor{1}, EndColor{1,1,1,0};
+        AssetHandle Texture{0}, MeshAsset{0};
+        struct Particle {glm::vec3 Position{}, Velocity{};float Age=0;};
+        struct State {
+            std::vector<Particle> Live;
+            double Accumulator=0;
+            uint32_t Random=1;
+            bool Started=false;
+            Ref<PBRMaterial3D> Material;
+            MeshComponent Geometry;
+        } Runtime;
+    };
+
 	struct Particle2D
 	{
 		glm::vec2 Position{ 0.0f };

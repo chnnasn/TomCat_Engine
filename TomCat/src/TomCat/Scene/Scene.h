@@ -376,6 +376,8 @@ namespace TomCat {
 			const Scene& m_Scene;
 		};
 	private:
+        void UpdateParticles3D(float delta,bool editor);
+        void SubmitParticles3D(bool editor);
         void Render3DComponents(bool editor);
         void Render2DComponents(const glm::mat4& viewProjection, RuntimeUIVisibilityMode visibility);
 		SceneRenderCache m_RenderCache;

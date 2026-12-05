@@ -19,7 +19,8 @@ namespace TomCat{
 		virtual void SetDepthTest(bool enabled) override;
 		void SetDepthWrite(bool enabled) override;
 		void SetDepthLessEqual(bool enabled) override;
-		void SetBlending(bool enabled) override;
+		void SetAdditive(bool enabled) override;
+        void SetBlending(bool enabled) override;
 		void SetCullFaces(bool enabled) override;
 		Scope<RenderState> CaptureState() override;
 

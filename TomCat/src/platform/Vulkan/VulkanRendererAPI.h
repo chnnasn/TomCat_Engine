@@ -10,7 +10,7 @@ public:
         : m_Device(device), m_Target(device->Target), m_OutputMask(device->OutputMask), m_Viewport(device->Viewport),
           m_Shader(device->Shader), m_Textures(device->Textures), m_Attachments(device->SampledAttachments),
           m_Uniforms(device->Uniforms), m_Depth(device->DepthTest), m_DepthWrite(device->DepthWrite),
-          m_LessEqual(device->DepthLessEqual), m_Blending(device->Blending), m_CullFaces(device->CullFaces), m_Clockwise(device->FrontClockwise) {}
+          m_LessEqual(device->DepthLessEqual), m_Blending(device->Blending), m_Additive(device->Additive), m_CullFaces(device->CullFaces), m_Clockwise(device->FrontClockwise) {}
     bool BindHdrSource(uint32_t colorSlot,uint32_t depthSlot) const override {
         auto target=m_Target?m_Target:m_Device->DefaultTarget;
         if(!target || target->Colors().empty() || target->Colors().front()->Format!=VK_FORMAT_R16G16B16A16_SFLOAT
@@ -35,7 +35,7 @@ public:
         m_Device->DepthTest = m_Depth;
         m_Device->DepthWrite = m_DepthWrite;
         m_Device->DepthLessEqual = m_LessEqual;
-        m_Device->Blending = m_Blending;
+        m_Device->Blending = m_Blending; m_Device->Additive=m_Additive;
         m_Device->CullFaces = m_CullFaces;
         m_Device->FrontClockwise = m_Clockwise;
     }
@@ -48,7 +48,7 @@ private:
     std::array<const VulkanTexture2D*, 32> m_Textures;
     std::array<std::shared_ptr<VulkanImageAllocation>, 32> m_Attachments;
     std::array<std::vector<uint8_t>, 16> m_Uniforms;
-    bool m_Depth, m_DepthWrite, m_LessEqual, m_Blending, m_CullFaces, m_Clockwise;
+    bool m_Depth, m_DepthWrite, m_LessEqual, m_Blending, m_Additive, m_CullFaces, m_Clockwise;
 };
 class VulkanColorTargetCopy final : public ColorTargetCopy {
 public:
@@ -119,6 +119,7 @@ public:
     void SetDepthTest(bool enabled) override { m_Device->DepthTest = enabled; }
     void SetDepthWrite(bool enabled) override { m_Device->DepthWrite = enabled; }
     void SetDepthLessEqual(bool enabled) override { m_Device->DepthLessEqual = enabled; }
+    void SetAdditive(bool value) override {m_Device->Additive=value;}
     void SetBlending(bool enabled) override { m_Device->Blending = enabled; }
     void SetCullFaces(bool enabled) override { m_Device->CullFaces = enabled; }
     Scope<RenderState> CaptureState() override { return CreateScope<VulkanRenderState>(m_Device); }
