@@ -41,6 +41,8 @@ namespace TomCat {
         Ref<IndexBuffer> GetLodBuffer(unsigned lod) const { return lod ? m_LodBuffers.at(lod-1) : m_VertexArray->GetIndexBuffer(); }
         bool IsClosedPrimitive() const { return m_ClosedPrimitive; }
         Ref<VertexArray> GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod = 0);
+        void SetSkin(const Ref<VertexBuffer>& weights) { m_Skin=weights; m_InstancedArrays={}; }
+        bool HasSkin() const {return bool(m_Skin);}
         void SetLods(const std::vector<std::vector<uint32_t>>& levels);
         unsigned GetLodCount() const { return 1 + static_cast<unsigned>(m_LodBuffers.size()); }
         static Ref<Mesh> CreateSphere();
@@ -71,6 +73,7 @@ namespace TomCat {
 		Mesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices);
 
 	private:
+        Ref<VertexBuffer> m_Skin;
         std::vector<glm::vec3> m_Positions;
         std::vector<uint32_t> m_TriangleIndices;
 		Ref<VertexArray> m_VertexArray;

@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "MeshArtifact.h"
+#include "SkeletonImport.h"
 #include "TomCat/Math/MeshTangents.h"
 #include "TomCat/Utils/PathUtils.h"
 
@@ -375,8 +376,8 @@ namespace TomCat {
 		uint32_t version = 0, stride = 0, vertexCount = 0, indexCount = 0;
 		uint32_t vertexOffset = 0, indexOffset = 0, totalSize = 0;
 		if (bytes.size() < kHeaderSize || !IsMeshArtifact(bytes)
-			|| !ReadU32(bytes, 4, version) || (version != kVersion && version != 2 && version != 3 && version != 4)
-			|| !ReadU32(bytes, 8, stride) || stride != (version == 4 ? MeshArtifactVertexStride : LegacyMeshArtifactVertexStride)
+			|| !ReadU32(bytes, 4, version) || (version != kVersion && version != 2 && version != 3 && version != 4 && version != 5)
+			|| !ReadU32(bytes, 8, stride) || stride != (version >= 4 ? MeshArtifactVertexStride : LegacyMeshArtifactVertexStride)
 			|| !ReadU32(bytes, 12, vertexCount) || vertexCount == 0 || vertexCount > kMaximumVertices
 			|| !ReadU32(bytes, 16, indexCount) || indexCount == 0
 			|| indexCount > kMaximumIndices || indexCount % 3 != 0
@@ -412,11 +413,16 @@ namespace TomCat {
 					|| cursor + 28 > bytes.size() || texture > bytes.size() - cursor - 28) { error = "invalid model texture"; return false; }
 				cursor += 28 + texture;
 				if (version >= 3 && !ReadLods(bytes, cursor, size, vertexCount)) { error = "invalid material LOD indices"; return false; }
-                if(version==4 && !ReadPBR(bytes,cursor,nullptr)){error="invalid model PBR material";return false;}
+                if(version>=4 && !ReadPBR(bytes,cursor,nullptr)){error="invalid model PBR material";return false;}
 				covered += size;
 			}
 			if (!count && !ReadLods(bytes, cursor, indexCount, vertexCount)) { error = "invalid mesh LOD indices"; return false; }
-			if (cursor != bytes.size() || (count && covered != indexCount)) { error = "incomplete model parts"; return false; }
+			if(version==5){
+                SkeletonArtifact rig;
+                if(!ReadSkeleton(bytes.subspan(cursor),vertexCount,rig)){error="invalid skeletal animation data";return false;}
+                cursor=bytes.size();
+            }
+            if (cursor != bytes.size() || (count && covered != indexCount)) { error = "incomplete model parts"; return false; }
 		}
 		artifact.VertexStride = stride;
 		artifact.VertexCount = vertexCount;
@@ -429,7 +435,7 @@ namespace TomCat {
 		{
 			MeshArtifactVertex vertex;
 			if (!artifact.DecodeVertex(index, vertex)
-                || (version == 4 && (std::abs(vertex.Tangent[3]) != 1.f
+                || (version >= 4 && (std::abs(vertex.Tangent[3]) != 1.f
                     || std::abs(vertex.Tangent[0]*vertex.Tangent[0]+vertex.Tangent[1]*vertex.Tangent[1]
                         +vertex.Tangent[2]*vertex.Tangent[2]-1.f)>1e-3f)))
 			{
@@ -504,10 +510,11 @@ namespace TomCat {
 				part.Texture.assign(bytes.begin() + cursor, bytes.begin() + cursor + size);
 				cursor += size;
 				if (version >= 3) ReadLods(bytes, cursor, part.IndexCount, view.VertexCount, &decoded.m_Lods.emplace_back());
-				if(version==4 && !ReadPBR(bytes,cursor,&part))return false;
+				if(version>=4 && !ReadPBR(bytes,cursor,&part))return false;
 				decoded.m_Parts.push_back(std::move(part));
 			}
 			if (!count) ReadLods(bytes, cursor, view.IndexCount, view.VertexCount, &decoded.m_Lods.emplace_back());
+            if(version==5 && !ReadSkeleton(std::span<const uint8_t>(bytes).subspan(cursor),view.VertexCount,decoded.m_Skeleton))return false;
 		}
 		decoded.m_Bytes = std::move(bytes);
 		artifact = std::move(decoded);
@@ -542,7 +549,8 @@ namespace TomCat {
 
 	static bool BuildBaseMeshArtifact(std::span<const uint8_t> source,
 		const std::filesystem::path& sourcePath,
-		std::vector<uint8_t>& artifact, std::string& error, std::vector<MeshArtifactMaterial>* materials=nullptr)
+		std::vector<uint8_t>& artifact, std::string& error, std::vector<MeshArtifactMaterial>* materials=nullptr,
+        SkeletonArtifact* skeleton=nullptr,std::vector<uint32_t>* vertexRemap=nullptr)
 	{
 		artifact.clear();
 		error.clear();
@@ -556,8 +564,17 @@ namespace TomCat {
 			importer.SetIOHandler(new ModelSourceIO(sourcePath, source));
 			// Pre-transform bakes node hierarchy into vertices, matching the original Model loader.
 			const auto* scene = importer.ReadFile(PathToUTF8(sourcePath), aiProcess_Triangulate
-				| aiProcess_JoinIdenticalVertices | aiProcess_GenNormals | aiProcess_PreTransformVertices | aiProcess_FlipUVs);
+				| aiProcess_JoinIdenticalVertices | aiProcess_GenNormals | aiProcess_FlipUVs);
 			if (!scene || !scene->HasMeshes()) { error = importer.GetErrorString(); return false; }
+            bool rigged=scene->HasAnimations();
+            for(unsigned i=0;i<scene->mNumMeshes;++i) rigged|=scene->mMeshes[i]->HasBones();
+            std::vector<glm::mat4> meshWorld;
+            if(rigged) {
+                if(!skeleton || !ImportSkeleton(*scene,*skeleton,meshWorld,error))return false;
+            } else {
+                scene=importer.ApplyPostProcessing(aiProcess_PreTransformVertices);
+                if(!scene){error=importer.GetErrorString();return false;}
+            }
 			std::ostringstream obj;
 			obj.imbue(std::locale::classic());
 			obj.precision(9);
@@ -594,9 +611,14 @@ namespace TomCat {
 				if (offset + mesh->mNumVertices > kMaximumVertices) { error = "Model exceeds vertex limit"; return false; }
 				for (uint32_t v = 0; v < mesh->mNumVertices; ++v)
 				{
-					const auto p = mesh->mVertices[v];
-					const auto n = mesh->HasNormals() ? mesh->mNormals[v] : aiVector3D(0,1,0);
-					const auto uv = mesh->HasTextureCoords(0) ? mesh->mTextureCoords[0][v] : aiVector3D();
+                    auto p=mesh->mVertices[v];
+                    auto n=mesh->HasNormals()?mesh->mNormals[v]:aiVector3D(0,1,0);
+                    if(rigged){
+                        const auto w=meshWorld[m]*glm::vec4(p.x,p.y,p.z,1);
+                        const auto norm=glm::normalize(glm::inverseTranspose(glm::mat3(meshWorld[m]))*glm::vec3(n.x,n.y,n.z));
+                        p={w.x,w.y,w.z};n={norm.x,norm.y,norm.z};
+                    }
+                    const auto uv = mesh->HasTextureCoords(0) ? mesh->mTextureCoords[0][v] : aiVector3D();
 					obj << "v " << p.x << ' ' << p.y << ' ' << p.z << '\n';
 					obj << "vn " << n.x << ' ' << n.y << ' ' << n.z << '\n';
 					obj << "vt " << uv.x << ' ' << uv.y << '\n';
@@ -615,7 +637,12 @@ namespace TomCat {
 				if (part.IndexCount) parts.push_back(std::move(part));
 			}
 			const std::string text = obj.str();
-			if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", artifact, error)) return false;
+			std::vector<uint32_t> remap;
+            if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", artifact, error,nullptr,nullptr,rigged?&remap:nullptr)) return false;
+            if(rigged){
+                auto original=std::move(skeleton->Skin);skeleton->Skin.clear();
+                for(auto index:remap)skeleton->Skin.push_back(original.at(index));
+            }
 			AppendU32(artifact, static_cast<uint32_t>(parts.size()));
 			for (auto& part : parts) {
                 if(materials)materials->push_back(std::move(part.Material));
@@ -750,6 +777,7 @@ namespace TomCat {
 					}
 					const uint32_t index = static_cast<uint32_t>(vertices.size());
 					vertices.push_back(vertex);
+                    if(vertexRemap) vertexRemap->push_back(uint32_t(positionIndex));
 					vertexMap.emplace(key, index);
 					face.push_back(index);
 				}
@@ -877,7 +905,8 @@ namespace TomCat {
 		std::vector<uint8_t>& artifact, std::string& error)
 	{
 		std::vector<MeshArtifactMaterial> materials;
-		if (!BuildBaseMeshArtifact(source, path, artifact, error,&materials)) return false;
+		SkeletonArtifact rig;
+        if (!BuildBaseMeshArtifact(source, path, artifact, error,&materials,&rig)) return false;
 		MeshArtifactView view;
 		if (!ParseMeshArtifact(artifact, view, error)) return false;
 		const size_t offset = view.PackedIndices.data() - artifact.data() + view.PackedIndices.size();
@@ -903,13 +932,14 @@ namespace TomCat {
 			}
 			if(parts)AppendPBR(tail,materials.at(i));
 		}
-		const uint64_t indexOffset=kHeaderSize+uint64_t(view.VertexCount)*MeshArtifactVertexStride;
+		if(!rig.Bones.empty())WriteSkeleton(rig,tail);
+        const uint64_t indexOffset=kHeaderSize+uint64_t(view.VertexCount)*MeshArtifactVertexStride;
 		const uint64_t size=indexOffset+view.PackedIndices.size()+tail.size();
 		if (size > UINT32_MAX) { error="Mesh v4 artifact too large"; artifact.clear(); return false; }
 		std::vector<uint8_t> packed;
 		packed.reserve(static_cast<size_t>(size));
 		packed.insert(packed.end(),kMagic.begin(),kMagic.end());
-		for (uint32_t field : {4u,MeshArtifactVertexStride,view.VertexCount,view.IndexCount,kHeaderSize,
+		for (uint32_t field : {rig.Bones.empty()?4u:5u,MeshArtifactVertexStride,view.VertexCount,view.IndexCount,kHeaderSize,
 			static_cast<uint32_t>(indexOffset),static_cast<uint32_t>(size)}) AppendU32(packed,field);
 		for (const auto& vertex : VerticesWithTangents(view)) {
 			for(float v : vertex.Position) AppendFloat(packed,v);

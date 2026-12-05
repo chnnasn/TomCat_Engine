@@ -41,6 +41,8 @@ namespace TomCat {
 			glm::vec3 Emission{0};
 			bool CastShadows = true, ReceiveShadows = true, DoubleSided = false;
             Ref<PBRMaterial3D> Material;
+            Ref<std::vector<glm::mat4>> Skin;
+            float BoundsPadding=0;
             bool Particle=false, Additive=false;
             glm::vec3 EmitterOrigin{};
             glm::ivec2 AtlasCell{};

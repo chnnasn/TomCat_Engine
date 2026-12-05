@@ -119,7 +119,7 @@ namespace TomCat {
             GLint m_BlendFactors[4]{};
             GLint m_Draw{}, m_Read{}, m_ReadBuffer{}, m_DrawReadBuffer{};
             GLint m_Viewport[4]{}, m_DepthFunction{}, m_Program{}, m_VertexArray{};
-            GLint m_ActiveTexture{}, m_UniformBuffer{}, m_FrontFace{}, m_ArrayBuffer{}, m_Textures[22]{}, m_Uniforms[4]{};
+            GLint m_ActiveTexture{}, m_UniformBuffer{}, m_FrontFace{}, m_ArrayBuffer{}, m_Textures[22]{}, m_Uniforms[5]{};
             GLfloat m_ClearColor[4]{};
             GLboolean m_Depth{}, m_Blend{}, m_Cull{}, m_DepthWrite{};
             bool m_Scissor = false, m_Stencil = false;

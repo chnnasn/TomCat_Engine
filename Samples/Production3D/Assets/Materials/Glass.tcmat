@@ -1,0 +1,8 @@
+SchemaVersion: 1
+Shader: BuiltinPBR3D
+Parameters:
+  BaseColor: {Type: Float4, Value: [0.2, 0.7, 1, 0.35]}
+  Roughness: {Type: Float, Value: 0.18}
+  Metallic: {Type: Float, Value: 0.1}
+  DoubleSided: {Type: Bool, Value: true}
+  RenderMode: {Type: Int, Value: 2}

@@ -16,6 +16,24 @@ internal static unsafe partial class NativeBridge
     private static NativeSceneQueriesApiV1 s_queries;
     private static bool s_queriesBound;
 
+    internal static void PlayAnimation(Entity entity, ulong handle, string name, float fade)
+    {
+        EnsureMainThread();Require(s_queries.PlayClip != null,"Animator3D.Play");
+        byte[] bytes=System.Text.Encoding.UTF8.GetBytes(name);
+        fixed(byte* data=bytes) Check(s_queries.PlayClip(ToNative(entity),handle,new NativeUtf8View(data,(ulong)bytes.Length),fade),"Animator3D.Play");
+    }
+    internal static (int Clip,ulong Epoch,float Time,float Duration,float FrameRate) AnimationClock(Entity entity)
+    {
+        EnsureMainThread();Require(s_queries.ClipClock != null,"Animator3D.Playback");
+        int clip;ulong epoch;NativeVector3 values;
+        Check(s_queries.ClipClock(ToNative(entity),&clip,&epoch,&values),"Animator3D.Playback");
+        return (clip,epoch,values.X,values.Y,values.Z);
+    }
+    internal static void SetMaterialSlot(Entity entity,uint slot,AssetRef<MaterialAsset> material)
+    {
+        EnsureMainThread();Require(s_queries.SetMaterialSlot != null,"SetMaterialSlot");
+        Check(s_queries.SetMaterialSlot(ToNative(entity),slot,material.Handle),"SetMaterialSlot");
+    }
     internal static Ray3D ScreenRay(Entity camera, Vector2 screen)
     {
         EnsureMainThread();

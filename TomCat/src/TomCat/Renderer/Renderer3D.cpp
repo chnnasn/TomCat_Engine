@@ -51,6 +51,7 @@ namespace TomCat
         {
             Ref<Mesh> Geometry;
             Ref<PBRMaterial3D> Material;
+            Ref<std::vector<glm::mat4>> Skin;
             float SortDepth=0;
             Ref<Texture2D> Texture;
             InstanceData Instance;
@@ -62,7 +63,8 @@ namespace TomCat
         struct Data
         {
             Ref<Shader> Lit, Depth, Sky;
-            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO;
+            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO, BonesUBO;
+            Ref<Shader> SkinnedLit,SkinnedDepth;
             bool HasMaterial=false, HasTransparent=false;
             Ref<VertexBuffer> InstanceBuffer;
             size_t InstanceCapacity = 0;
@@ -175,6 +177,17 @@ void main() {
         const std::string MaterialBlock=R"GLSL(
 layout(std140,binding=3) uniform Material3D { vec4 u_UVScaleOffset,u_MaterialParams; ivec4 u_Maps; };
 )GLSL";
+        const std::string SkinFunctions=R"GLSL(
+#ifdef TC_SKINNED
+layout(location=12) in ivec4 a_Bones;
+layout(location=13) in vec4 a_Weights;
+layout(std140,binding=4) uniform BonePalette {mat4 u_Bones[128];};
+mat4 deformation(){return u_Bones[a_Bones.x]*a_Weights.x+u_Bones[a_Bones.y]*a_Weights.y+
+ u_Bones[a_Bones.z]*a_Weights.z+u_Bones[a_Bones.w]*a_Weights.w;}
+#else
+mat4 deformation(){return mat4(1);}
+#endif
+)GLSL";
         const std::string MeshVertex = R"GLSL(
 layout(location=0) in vec3 a_Position;
 layout(location=1) in vec3 a_Normal;
@@ -194,8 +207,8 @@ layout(location=1) out vec3 v_Normal;
 layout(location=2) out vec2 v_UV;
 layout(location=7) out vec4 v_Tangent;
 void main() {
- vec4 w=a_Model*vec4(a_Position,1);
- mat3 basis=mat3(a_Model);
+ mat4 model=a_Model*deformation();vec4 w=model*vec4(a_Position,1);
+ mat3 basis=mat3(model);
  v_Normal=abs(determinant(basis))>1e-8 ? transpose(inverse(basis))*a_Normal : a_Normal;
  v_Position=w.xyz; v_UV=(a_UV+vec2(a_Entity.zw))*u_UVScaleOffset.xy+u_UVScaleOffset.zw;
  v_Tangent=vec4(basis*a_Tangent.xyz,a_Tangent.w*(determinant(basis)<0.0?-1.0:1.0));
@@ -734,7 +747,7 @@ void main() {
                 const bool cull = shadow ? item->Cull : item->MainCull;
                 const auto mode = item->Material ? item->Material->Mode : RenderMode3D::Opaque;
                 return std::tuple{mode, item->Particle, item->Additive, cull, cull && item->Mirrored, reinterpret_cast<uintptr_t>(item->Geometry.get()),
-                                  item->Lod,reinterpret_cast<uintptr_t>(item->Material.get())};
+                                  item->Lod,reinterpret_cast<uintptr_t>(item->Skin.get()),reinterpret_cast<uintptr_t>(item->Material.get())};
             };
             std::stable_sort(s.Visible.begin(), s.Visible.end(), [&](const Submission *a, const Submission *b) {
                 if (transparent) return a->SortDepth>b->SortDepth;
@@ -753,6 +766,12 @@ void main() {
                 const auto *first = s.Visible[begin];
                 uint32_t used = 0;
                 std::array<Texture2D *, 16> textures{};
+                if(first->Skin) {
+                    std::array<glm::mat4,MaxSkinBones> palette{};
+                    std::copy_n(first->Skin->begin(),std::min(first->Skin->size(),palette.size()),palette.begin());
+                    s.BonesUBO->SetData(palette.data(),sizeof(palette));
+                    (shadow?s.SkinnedDepth:s.SkinnedLit)->Bind();
+                } else (shadow?s.Depth:s.Lit)->Bind();
                 MaterialData data;
                 if(auto material=first->Material) {
                     data.UV=material->UVScaleOffset;
@@ -845,22 +864,28 @@ layout(location=0) out vec2 uv;
 void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_Position=vec4(uv*2.0-1.0,0,1); }
 )GLSL", header + Blocks + EnvironmentFunctions + BakeIBL);
         }
-        s.Lit = Shader::Create("TomCat.Renderer3D.PBR", header + Blocks + MaterialBlock + MeshVertex,
-                               header + Blocks + MaterialBlock + EnvironmentFunctions + iblBindings + AlbedoSampler(s.AlbedoSlots) + LitFragment);
-        s.Depth = Shader::Create("TomCat.Renderer3D.Shadow", header + Blocks + MaterialBlock + R"GLSL(
+        const std::string meshFragment=header+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const auto meshVertex=Blocks+MaterialBlock+SkinFunctions+MeshVertex;
+        const auto skinned=header+"#define TC_SKINNED\n";
+        s.Lit=Shader::Create("TomCat.Renderer3D.PBR",header+meshVertex,meshFragment);
+        s.SkinnedLit=Shader::Create("TomCat.Renderer3D.SkinnedLit",skinned+meshVertex,meshFragment);
+        const auto depthVertex=Blocks+MaterialBlock+SkinFunctions+R"GLSL(
  layout(location=0) in vec3 a_Position;
  layout(location=4) in mat4 a_Model;
  layout(location=2) in vec2 a_UV; layout(location=8) in vec4 a_Color; layout(location=9) in vec4 a_Params;
  layout(location=0) out vec2 v_UV; layout(location=1) flat out vec2 v_Mask;
  void main(){v_UV=a_UV*u_UVScaleOffset.xy+u_UVScaleOffset.zw;v_Mask=vec2(a_Color.a,a_Params.w);
- gl_Position=u_ShadowVP*a_Model*vec4(a_Position,1);}
- )GLSL",
-                                 header + MaterialBlock + AlbedoSampler(s.AlbedoSlots) + R"GLSL(
+ gl_Position=u_ShadowVP*a_Model*deformation()*vec4(a_Position,1);}
+ )GLSL";
+        const auto depthFragment=header + MaterialBlock + AlbedoSampler(s.AlbedoSlots) + R"GLSL(
  layout(location=0) in vec2 v_UV;layout(location=1) flat in vec2 v_Mask;
  void main(){if(u_MaterialParams.z==1.0){
  float alpha=v_Mask.x;if(v_Mask.y>=0.0)alpha*=sampleAlbedo(int(v_Mask.y),v_UV,dFdx(v_UV),dFdy(v_UV)).a;
  if(alpha<u_MaterialParams.y) discard;}}
- )GLSL");
+ )GLSL";
+        s.Depth=Shader::Create("TomCat.Renderer3D.Shadow",header+depthVertex,depthFragment);
+        s.SkinnedDepth=Shader::Create("TomCat.Renderer3D.SkinnedDepth",skinned+depthVertex,depthFragment);
+
         s.Sky = Shader::Create("TomCat.Renderer3D.Sky", header + R"GLSL(
  layout(location=0) out vec2 v_NDC;
  void main(){ vec2 p=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2));
@@ -872,6 +897,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
  void main(){vec4 a=u_InverseVP*vec4(v_NDC,-1,1), b=u_InverseVP*vec4(v_NDC,1,1);
  vec3 d=normalize(b.xyz/b.w-a.xyz/a.w);color=vec4(displayColor(environment(d)),1);entity=-1;}
  )GLSL");
+        s.BonesUBO=UniformBuffer::Create(MaxSkinBones*sizeof(glm::mat4),4);
         s.MaterialUBO=UniformBuffer::Create(sizeof(MaterialData),3);
         s.CameraUBO = UniformBuffer::Create(sizeof(CameraData), 0);
         s.LightingUBO = UniformBuffer::Create(sizeof(LightingData), 2);
@@ -1070,16 +1096,20 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         Submission item;
         item.Geometry = mesh;
         item.Material=s.Surface.Material;
+        item.Skin=mesh->HasSkin()?s.Surface.Skin:nullptr;
         item.Particle=s.Surface.Particle; item.Additive=s.Surface.Additive;
         const auto* material=item.Material.get();
-        s.HasMaterial|=material!=nullptr;
+        s.HasMaterial|=material!=nullptr || bool(item.Skin);
         s.HasTransparent|=material && material->Mode==RenderMode3D::Transparent;
         item.Texture = material && material->Albedo ? material->Albedo : (useTexture ? texture : nullptr);
         item.Cast = s.Surface.CastShadows && (!material || material->Mode!=RenderMode3D::Transparent);
         item.Cull = (material ? !material->DoubleSided : mesh->IsClosedPrimitive()) && !s.Surface.DoubleSided;
         item.Mirrored = item.Cull && glm::determinant(glm::mat3(transform)) < 0;
         glm::vec3 lo, hi;
-        if (mesh->GetBounds(lo, hi)) item.Bounds = RenderBounds::Transform(lo, hi, transform);
+        if (mesh->GetBounds(lo, hi)) {
+            const glm::vec3 padding(std::max(0.f,s.Surface.BoundsPadding));
+            item.Bounds=RenderBounds::Transform(lo-padding,hi+padding,transform);
+        }
         // Preserve interior views in existing scenes when the camera enters a closed primitive.
         item.MainCull = item.Cull && item.Bounds.Valid && glm::any(glm::greaterThan(
             glm::abs(glm::vec3(s.Camera.Position) - item.Bounds.Center), item.Bounds.Extent));

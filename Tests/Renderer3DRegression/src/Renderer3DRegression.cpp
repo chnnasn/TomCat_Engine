@@ -254,6 +254,39 @@ static void TestModelArtifact()
     Check(!DecodeMeshArtifact(packed, mesh, error), "Truncated model artifact accepted");
 }
 
+static constexpr uint64_t RobotMesh=810000000000000002ULL, RobotRig=RobotMesh+1, IdleClip=RobotMesh+2, WalkClip=RobotMesh+3;
+
+static void WriteProductionScene(const std::filesystem::path& path) {
+    auto scene=CreateRef<Scene>();scene->SetSceneName("Production 3D");
+    auto camera=scene->CreateEntityWithUUID(UUID(701),"Camera");
+    camera.AddComponent<C_Camera>()._Camera.SetPerspective(glm::radians(50.f),.1f,150);
+    camera.GetComponent<Transform>()._Translation={0,1.4f,-5};
+    camera.GetComponent<Transform>()._Rotation.x=glm::radians(12.f);
+    camera.AddComponent<AudioListener>();
+    auto sky=scene->CreateEntityWithUUID(UUID(702),"Sky");
+    sky.AddComponent<Environment3D>().ShowSky=true;
+    auto sun=scene->CreateEntityWithUUID(UUID(703),"Sun");sun.AddComponent<Light3D>().ShadowExtent=40;
+    sun.GetComponent<Transform>()._Rotation=glm::radians(glm::vec3(45,-25,0));
+    auto ground=scene->CreateEntityWithUUID(UUID(704),"Ground");
+    auto& floor=ground.AddComponent<MeshComponent>();floor.PrimitiveType=1;floor.Color={.12f,.16f,.2f,1};
+    ground.GetComponent<Transform>()._Scale={25,.15f,100};ground.GetComponent<Transform>()._Translation={0,-.65f,42};
+    auto rig=scene->CreateEntityWithUUID(UUID(705),"Animated armature");
+    auto& mesh=rig.AddComponent<SkinnedMeshComponent>();mesh.MeshHandle=AssetHandle(RobotMesh);mesh.Skeleton=AssetHandle(RobotRig);
+    auto& animator=rig.AddComponent<Animator3DComponent>();animator.Clip=AssetHandle(WalkClip);
+    auto socket=scene->CreateEntityWithUUID(UUID(706),"Hand light");
+    auto& attachment=socket.AddComponent<BoneAttachmentComponent>();attachment.Target=rig.GetUUID();attachment.Bone="Hand";attachment.Offset.x=.5f;
+    auto& sparks=socket.AddComponent<ParticleSystem3D>();sparks.Preview=true;sparks.Shape=3;sparks.Rate=20;sparks.Radius=.08f;sparks.StartSize=.08f;
+    sparks.StartColor={1,.5f,.1f,1};sparks.EndColor={1,.05f,.01f,0};sparks.Additive=true;
+    auto& light=socket.AddComponent<Light3D>();light.Type=2;light.Color={1,.6f,.2f,1};light.Range=9;
+    auto glass=scene->CreateEntityWithUUID(UUID(707),"Glass");
+    auto& sphere=glass.AddComponent<MeshComponent>();sphere.PrimitiveType=3;sphere.MaterialSlots={AssetHandle(RobotMesh+5)};
+    glass.GetComponent<Transform>()._Translation={-1.3f,.15f,.3f};
+    auto& audio=glass.AddComponent<AudioSource>();audio.Clip=AssetHandle(RobotMesh+6);audio.SpatialMode=2;audio.SpatialBlend=1;audio.Volume=.2f;
+    Check(scene->SyncTransformHierarchy(),"Production hierarchy failed");
+    std::string document,error;Check(SceneArchiveCodec::Encode(scene,document,error),error);
+    std::ofstream output(path);output<<document;Check(bool(output),"Production scene write failed");
+}
+
 static void TestSamples()
 {
     struct Fixture
@@ -268,7 +301,7 @@ static void TestSamples()
         }
     } fixture;
     auto& assets = AssetManager::Get();
-    for (const char* name : {"PBRLighting", "Primitives3D"})
+    for (const char* name : {"PBRLighting", "Primitives3D", "Production3D"})
     {
         const auto project = Project::Inspect(std::filesystem::path("Samples") / name / "Project.tcproj");
         Check(project && project->IsValid(), std::string("Sample project failed to load: ") + name);
@@ -276,6 +309,17 @@ static void TestSamples()
         std::filesystem::create_directories(root);
         std::filesystem::copy(project->GetAssetPath(), root / "Assets", std::filesystem::copy_options::recursive);
         Check(assets.Initialize(root / "Assets", root / "Library"), "Sample asset initialization failed");
+        const bool production=std::string_view(name)=="Production3D";
+        if(production) {
+            auto mesh=assets.LoadMesh(AssetHandle(RobotMesh));
+            Check(mesh.Succeeded(),"Skinned glTF import failed: "+mesh.Error);
+            const auto& rig=mesh.Asset.GetSkeleton();
+            Check(rig.Bones.size()>=2 && rig.FindBone("Hand")>=0 && rig.Clips.size()==3
+                && rig.Skin.size()==mesh.Asset.GetVertexCount(),"Missing cooked bones, vertex weights or animation tracks");
+            std::vector<BonePose> pose;std::vector<glm::mat4> global,skin;
+            rig.Sample(rig.FindClip("Walk"),.5f,pose);rig.Matrices(pose,global,skin);
+            Check(std::abs(skin[rig.FindBone("Hand")][0].y)>.5f,"Animated wrist did not rotate");
+        }
         const auto sceneHandle = project->GetBuildSettings().EntrySceneHandle;
         const auto source = assets.LoadImportedArtifact(sceneHandle);
         Check(source.Succeeded(), "Sample scene import failed: " + source.Error);
@@ -293,6 +337,11 @@ static void TestSamples()
         Check(assets.MountCookedPackage(package), "Sample package mount failed");
         const auto cooked = assets.LoadImportedArtifact(sceneHandle);
         Check(cooked.Succeeded(), "Sample packaged scene unavailable");
+        if(production) {
+            AssetHandle owner(0);std::string clipName;
+            Check(assets.ResolveRigChild(AssetHandle(WalkClip),AssetType::SkeletalClip,owner,clipName)
+                && uint64_t(owner)==RobotMesh && clipName=="Walk" && assets.LoadMesh(owner).Succeeded(),"Source-free skeletal subassets failed");
+        }
         auto restored = CreateRef<Scene>();
         Check(SceneArchiveCodec::Decode(cooked.Artifact.Bytes, restored, "packaged-sample.tomcat", false)
             && restored->GetEntityOrder().size() == entityCount, "Sample cook/load lost scene entities");
@@ -822,6 +871,38 @@ static void TestOffscreenShadow(const Ref<Framebuffer>& buffer)
     }
 }
 
+static void TestRiggedScene(const Ref<Framebuffer>& buffer) {
+    struct Fixture {
+        std::filesystem::path Root=std::filesystem::temp_directory_path()/("tomcat_skin_"+std::to_string(uint64_t(UUID())));
+        ~Fixture(){AssetManager::Get().Shutdown();std::error_code ignored;std::filesystem::remove_all(Root,ignored);}
+    } fixture;
+    std::filesystem::create_directories(fixture.Root);
+    std::filesystem::copy("Samples/Production3D/Assets",fixture.Root/"Assets",std::filesystem::copy_options::recursive);
+    Check(AssetManager::Get().Initialize(fixture.Root/"Assets",fixture.Root/"Library"),"Skin GPU fixture initialization failed");
+    Scene scene;
+    auto robot=scene.CreateEntity("Rig");auto& mesh=robot.AddComponent<SkinnedMeshComponent>();mesh.MeshHandle=AssetHandle(RobotMesh);
+    auto& animator=robot.AddComponent<Animator3DComponent>();animator.ClipName="Attack";
+    auto child=scene.CreateEntity("Hand socket");auto& socket=child.AddComponent<BoneAttachmentComponent>();
+    socket.Target=robot.GetUUID();socket.Bone="Hand";socket.Offset.x=.5f;
+    RenderCameraView camera;camera.ViewProjection=glm::scale(glm::mat4(1),glm::vec3(.8,.8,.2));camera.Position={0,0,-3};
+    auto draw=[&](float dt){
+        buffer->Bind();RenderCommand::Clear();buffer->ClearAttachment(1,-1);
+        scene.OnUpdateEditor(Timestep(dt),camera);
+        Check(mesh.Model && mesh.Palette && mesh.Palette->size()>=2,"Missing uploaded bone palette");
+        int occupied=0;
+        for(int y=65;y<110;y+=2)for(int x=82;x<121;x+=2)
+            occupied+=buffer->ReadPixel(1,x,y)==int(uint32_t(robot));
+        return occupied;
+    };
+    int rest=draw(0);auto before=child.GetComponent<Transform>()._Translation;
+    int swung=draw(.5f);auto after=child.GetComponent<Transform>()._Translation;
+    Check(rest!=swung && glm::distance(before,after)>.4f,"GPU silhouette, integer picking or animated socket failed");
+    animator.ClipName="Idle";animator.BlendDuration=.2f;draw(0);
+    Check(glm::distance(after,child.GetComponent<Transform>()._Translation)<.001f,"Crossfade snapped on transition");
+    draw(.2f);
+    Check(glm::distance(after,child.GetComponent<Transform>()._Translation)>.3f,"Crossfade did not finish");
+}
+
 static void TestParticleEmitter(const Ref<Framebuffer>& buffer) {
     Scene scene;
     auto entity=scene.CreateEntity("3D particles");
@@ -1088,6 +1169,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             TestLightingPixels(hdr);
             buffer->Bind();
         }
+        TestRiggedScene(buffer);
         TestParticleEmitter(buffer);
         TestMaterialQueues(buffer);
         TestLightingPixels(buffer);
@@ -1109,6 +1191,9 @@ int main(int argc, char** argv)
 {
     Log::Init();
     try {
+        if(argc==3 && std::string_view(argv[1])=="--write-production") {
+            WriteProductionScene(argv[2]);return 0;
+        }
         TestFrustum();
         TestPrimitives();
         TestPersistence();

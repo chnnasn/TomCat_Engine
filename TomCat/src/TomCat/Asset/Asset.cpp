@@ -26,6 +26,8 @@ namespace TomCat {
 			case AssetType::Prefab: return "Prefab";
 			case AssetType::AnimationClip: return "AnimationClip";
 			case AssetType::AnimatorController: return "AnimatorController";
+			case AssetType::Skeleton:return "Skeleton";
+            case AssetType::SkeletalClip:return "SkeletalClip";
 			case AssetType::TilePalette: return "TilePalette";
 		}
 		return "None";
@@ -48,7 +50,9 @@ namespace TomCat {
 		if (value == "Prefab") return AssetType::Prefab;
 		if (value == "AnimationClip") return AssetType::AnimationClip;
 		if (value == "AnimatorController") return AssetType::AnimatorController;
-		if (value == "TilePalette") return AssetType::TilePalette;
+		if(value=="Skeleton")return AssetType::Skeleton;
+        if(value=="SkeletalClip")return AssetType::SkeletalClip;
+        if (value == "TilePalette") return AssetType::TilePalette;
 		return AssetType::None;
 	}
 

@@ -2917,6 +2917,23 @@ namespace TomCat {
 		return true;
 	}
 
+    bool AssetManager::ResolveRigChild(AssetHandle handle,AssetType expected,AssetHandle& owner,std::string& name) const {
+        owner=AssetHandle(0);name.clear();
+        if(!uint64_t(handle))return false;
+        if(IsCookedPackageMounted()){
+            std::vector<uint8_t> bytes;AssetType type;
+            if(!ReadAssetBytes(handle,bytes,&type) || type!=expected || bytes.size()<13 || bytes.size()>4108
+                || std::memcmp(bytes.data(),"TCR1",4)!=0)return false;
+            uint64_t id=0;for(int j=0;j<8;++j)id|=uint64_t(bytes[4+j])<<(j*8);
+            owner=AssetHandle(id);name.assign(reinterpret_cast<const char*>(bytes.data()+12),bytes.size()-12);
+            return id!=0;
+        }
+        const AssetSubAsset* child=nullptr;
+        auto metadata=m_Registry.GetSubAssetOwner(handle,&child);
+        if(!metadata || !child || metadata->Type!=AssetType::Mesh || child->Type!=expected)return false;
+        owner=metadata->Handle;name=child->Name;return true;
+    }
+
 	TextureLoadState AssetManager::GetTextureLoadState(AssetHandle handle) const
 	{
 		AssetHandle resolved;
@@ -4019,15 +4036,16 @@ namespace TomCat {
 				for (AssetHandle dependency : dependencySnapshot.Dependencies)
 					enqueueAsset(dependency, rawHandle, "Dependency");
 
+                const bool rigChild=slicedOwner.Type==AssetType::Mesh
+                    && (slicedSprite.Type==AssetType::Skeleton || slicedSprite.Type==AssetType::SkeletalClip);
+                if(rigChild)enqueueAsset(slicedOwner.Handle,rawHandle,"Skeletal asset owner");
 				if (slicedOwner.IsMissing
 					|| static_cast<uint64_t>(slicedOwner.Handle) == 0
 					|| static_cast<uint64_t>(slicedOwner.Handle)
 						== kManagedPayloadHandle
-					|| slicedOwner.Type != AssetType::Texture2D
 					|| slicedSprite.Handle != handle
-					|| slicedSprite.Type != AssetType::Texture2D
-					|| slicedSprite.Sprite.Width == 0
-					|| slicedSprite.Sprite.Height == 0)
+                    || (!rigChild && (slicedOwner.Type!=AssetType::Texture2D || slicedSprite.Type!=AssetType::Texture2D
+                        || !slicedSprite.Sprite.Width || !slicedSprite.Sprite.Height)))
 				{
 					TC_Core_Error("Cook Sprite sub-asset {0} is invalid", rawHandle);
 					return false;
@@ -4080,7 +4098,7 @@ namespace TomCat {
 					return false;
 				}
 				if (imported.Artifact.Handle != ownerHandle
-					|| imported.Artifact.Type != AssetType::Texture2D
+					|| imported.Artifact.Type != slicedOwner.Type
 					|| imported.Artifact.SourceSHA256.empty()
 					|| (!ownerDependencySnapshot.SourceSHA256.empty()
 						&& imported.Artifact.SourceSHA256
@@ -4140,8 +4158,12 @@ namespace TomCat {
 
 				SourceEntry entry;
 				entry.RawHandle = rawHandle;
-				entry.RawType = static_cast<uint16_t>(AssetType::Texture2D);
-				entry.CookedBytes = BuildCookedSpriteSubAsset(ownerHandle,
+				entry.RawType = static_cast<uint16_t>(slicedSprite.Type);
+                if(rigChild) {
+                    entry.CookedBytes={'T','C','R','1'};
+                    for(int i=0;i<8;++i)entry.CookedBytes.push_back(uint8_t(uint64_t(ownerHandle)>>(8*i)));
+                    entry.CookedBytes.insert(entry.CookedBytes.end(),slicedSprite.Name.begin(),slicedSprite.Name.end());
+                } else entry.CookedBytes = BuildCookedSpriteSubAsset(ownerHandle,
 					slicedSprite.Sprite, imported.Artifact.Bytes);
 				if (entry.CookedBytes.empty())
 				{
@@ -4175,6 +4197,9 @@ namespace TomCat {
 				return false;
 			}
 			const AssetMetadata metadata = *metadataSnapshot;
+            if(metadata.Type==AssetType::Mesh) for(const auto& child:metadata.SubAssets)
+                if(child.Type==AssetType::Skeleton || child.Type==AssetType::SkeletalClip)
+                    enqueueAsset(child.Handle,rawHandle,"Model skeleton or animation");
 			if (metadata.Type == AssetType::CSharpScript
 				|| IsAuthoringOnlyCookPath(metadata.FilePath))
 			{
@@ -5055,7 +5080,7 @@ namespace TomCat {
 			{
 				if (rawHandle == 0
 					|| rawType == static_cast<uint16_t>(AssetType::None)
-					|| rawType > static_cast<uint16_t>(AssetType::TilePalette)
+					|| rawType > static_cast<uint16_t>(AssetType::SkeletalClip)
 					|| flags != 0 || reserved != 0)
 					return false;
 				const AssetHandle handle(rawHandle);

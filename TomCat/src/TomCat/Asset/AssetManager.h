@@ -131,6 +131,7 @@ namespace TomCat {
 			const std::filesystem::path& libraryRoot);
 		bool SetProject(const Ref<Project>& project);
 		void Shutdown();
+        bool ResolveRigChild(AssetHandle handle,AssetType expected,AssetHandle& owner,std::string& name) const;
 		bool IsInitialized() const { return m_RegistryInitialized || IsCookedPackageMounted(); }
 
 		// Discovery polling preserves live resources when metadata is unchanged.

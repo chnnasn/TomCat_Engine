@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Asset.h"
+#include "SkeletonArtifact.h"
 
 #include <array>
 #include <cstdint>
@@ -60,6 +61,7 @@ namespace TomCat {
 	class MeshArtifact
 	{
 	public:
+        const SkeletonArtifact& GetSkeleton() const {return m_Skeleton;}
 		const MeshLodIndices& GetLods(size_t part = 0) const {
 			static const MeshLodIndices empty;
 			return part < m_Lods.size() ? m_Lods[part] : empty;
@@ -77,6 +79,7 @@ namespace TomCat {
 	private:
 		friend bool DecodeMeshArtifact(std::vector<uint8_t> bytes,
 			MeshArtifact& artifact, std::string& error);
+        SkeletonArtifact m_Skeleton;
 		std::vector<uint8_t> m_Bytes;
 		std::vector<MeshArtifactPart> m_Parts;
 		std::vector<MeshLodIndices> m_Lods;

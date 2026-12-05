@@ -338,11 +338,12 @@ namespace TomCat {
     Ref<VertexArray> Mesh::GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod)
     {
         auto& array = m_InstancedArrays.at(lod);
-        if (!array || array->GetVertexBuffers().back() != instances) {
+        if (!array || array->GetVertexBuffers().at(m_VertexArray->GetVertexBuffers().size()) != instances) {
             array = VertexArray::Create();
             for (const auto& buffer : m_VertexArray->GetVertexBuffers())
                 array->AddVertexBuffer(buffer);
             array->AddVertexBuffer(instances);
+            if(m_Skin) array->AddVertexBuffer(m_Skin);
             array->SetIndexBuffer(lod ? m_LodBuffers.at(lod - 1) : m_VertexArray->GetIndexBuffer());
         }
         return array;

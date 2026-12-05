@@ -53,6 +53,31 @@ namespace TomCat {
 		uint64_t ImportRevision = ~uint64_t(0);
 	};
 
+    struct SkinnedMeshComponent : MeshComponent {
+        AssetHandle Skeleton{0};
+        float BoundsPadding=1;
+        Ref<std::vector<glm::mat4>> Palette;
+        std::vector<glm::mat4> Bones;
+    };
+    struct Animator3DComponent {
+        bool Enabled=true,Playing=true,Loop=true,AlwaysUpdate=false;
+        float Speed=1,BlendDuration=0;
+        AssetHandle Clip{0};
+        std::string ClipName;
+        struct State {
+            const Model* ModelIdentity=nullptr;
+            int Current=-1,Previous=-1;
+            float Time=0,PreviousTime=0,BlendTime=0;
+            uint64_t Restart=0,AppliedRestart=0;
+        } Runtime;
+    };
+    struct BoneAttachmentComponent {
+        bool Enabled=true;
+        UUID Target{0};
+        std::string Bone;
+        glm::vec3 Offset{0}, Rotation{0}, Scale{1};
+    };
+
 	struct Light3D
 	{
 		bool Enabled = true;

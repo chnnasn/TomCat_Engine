@@ -1,0 +1,22 @@
+SchemaVersion: 2
+Asset:
+  Handle: 810000000000000002
+  Type: Mesh
+  ImportSettings: {}
+  SubAssets:
+    - Handle: 810000000000000003
+      PersistentID: skeleton
+      Name: Skeleton
+      Type: Skeleton
+    - Handle: 810000000000000004
+      PersistentID: clip/Idle
+      Name: Idle
+      Type: SkeletalClip
+    - Handle: 810000000000000005
+      PersistentID: clip/Walk
+      Name: Walk
+      Type: SkeletalClip
+    - Handle: 810000000000000006
+      PersistentID: clip/Attack
+      Name: Attack
+      Type: SkeletalClip

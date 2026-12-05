@@ -114,12 +114,23 @@ namespace TomCat {
                 {v.Tangent[0], v.Tangent[1], v.Tangent[2], v.Tangent[3]}};
 		}
 		auto model = CreateRef<Model>();
+        Ref<VertexBuffer> weights;
+        if(!artifact.GetSkeleton().Bones.empty()) {
+            const auto& rig=artifact.GetSkeleton();
+            model->m_Rig.Bones=rig.Bones; model->m_Rig.Clips=rig.Clips;
+            struct GPUWeight {glm::ivec4 Bones;glm::vec4 Weights;};
+            std::vector<GPUWeight> buffer;buffer.reserve(rig.Skin.size());
+            for(const auto& s:rig.Skin) buffer.push_back({{s.Bones[0],s.Bones[1],s.Bones[2],s.Bones[3]},s.Weights});
+            weights=VertexBuffer::Create(reinterpret_cast<float*>(buffer.data()),uint32_t(buffer.size()*sizeof(GPUWeight)));
+            weights->SetLayout({{ShaderDataType::Int4,"a_Bones"},{ShaderDataType::Float4,"a_Weights"}});
+        }
 		for (const auto& part : artifact.GetParts()) {
 			std::vector<uint32_t> indices(part.IndexCount);
 			for (uint32_t i = 0; i < part.IndexCount; ++i)
 				if (!artifact.DecodeIndex(part.FirstIndex + i, indices[i])) return nullptr;
 			ModelSubmesh sub;
 			sub.Mesh = Mesh::Create(vertices, indices);
+            sub.Mesh->SetSkin(weights);
 			sub.Mesh->SetLods(artifact.GetLods(model->m_Submeshes.size()));
 			sub.DiffuseColor = {part.Color[0],part.Color[1],part.Color[2],part.Color[3]};
 			if (!part.Texture.empty()) {

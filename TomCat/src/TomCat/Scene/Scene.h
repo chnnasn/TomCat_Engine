@@ -376,6 +376,8 @@ namespace TomCat {
 			const Scene& m_Scene;
 		};
 	private:
+        void AdvanceAnimations3D(float delta, bool editor);
+        void SubmitSkinnedMeshes(bool editor);
         void UpdateParticles3D(float delta,bool editor);
         void SubmitParticles3D(bool editor);
         void Render3DComponents(bool editor);

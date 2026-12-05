@@ -71,6 +71,7 @@ namespace TomCat {
 		template<typename Component>
 		void ResetRuntime(Component&) {}
         void ResetRuntime(ParticleSystem3D& p) {p.Runtime={};}
+        void ResetRuntime(Animator3DComponent& component) {component.Runtime={};}
 		void ResetRuntime(SpriteRenderer& component)
 		{
 			component.Sprite.reset();
@@ -108,6 +109,11 @@ namespace TomCat {
 		{
 			ParticleSystem2DRuntime::Reset(component);
 		}
+
+        void ResetRuntime(SkinnedMeshComponent& component) {
+            ResetRuntime(static_cast<MeshComponent&>(component));
+            component.Palette.reset();component.Bones.clear();
+        }
 
 		template<typename Component>
 		ComponentDescriptor BaseDescriptor(uint64_t typeId, const char* stableName,
@@ -1261,6 +1267,53 @@ namespace TomCat {
                 [](Entity e,std::vector<AssetHandle> slots) { e.GetComponent<MeshComponent>().MaterialSlots=std::move(slots); }};
 			return descriptor;
 		}
+
+        template<class C> PropertyDescriptor BoneNameProperty(uint64_t id,const char* name,std::string C::* member) {
+            return Property(id,name,PropertyKind::String,[member](Entity e)->PropertyValue{return e.GetComponent<C>().*member;},
+                [member](Entity e,const PropertyValue& value,std::string& error){const auto& n=std::get<std::string>(value);
+                    if(n.size()>4096){error="Name exceeds the asset limit";return false;}
+                    e.GetComponent<C>().*member=n;return true;
+                },false,std::string{});
+        }
+        ComponentDescriptor MakeSkinnedDescriptor() {
+            using C=SkinnedMeshComponent;
+            auto d=BaseDescriptor<C>(ComponentIds::SkinnedMesh,"TomCat.SkinnedMesh","Skinned Mesh");
+            d.ScriptAccessible=d.UseGenericInspector=true;
+            d.Properties={
+                BoolProperty<C>(2100,"Enabled",&C::Enabled),
+                AssetProperty(2101,"Mesh",AssetType::Mesh,[](Entity e)->AssetHandle&{return e.GetComponent<C>().MeshHandle;}),
+                AssetProperty(2102,"Skeleton",AssetType::Skeleton,[](Entity e)->AssetHandle&{return e.GetComponent<C>().Skeleton;}),
+                FloatProperty<C>(2103,"BoundsPadding",&C::BoundsPadding,0.f,100000.f),
+                BoolProperty<C>(2104,"CastShadows",&C::CastShadows),BoolProperty<C>(2105,"ReceiveShadows",&C::ReceiveShadows)};
+            d.AssetList=AssetListProperty{2106,"MaterialSlots",AssetType::Material,
+                [](Entity e)->const std::vector<AssetHandle>&{return e.GetComponent<C>().MaterialSlots;},
+                [](Entity e,std::vector<AssetHandle> slots){e.GetComponent<C>().MaterialSlots=std::move(slots);}};
+            return d;
+        }
+        ComponentDescriptor MakeAnimator3DDescriptor() {
+            using C=Animator3DComponent;
+            auto d=BaseDescriptor<C>(ComponentIds::Animator3D,"TomCat.Animator3D","Animator 3D");
+            d.ScriptAccessible=d.UseGenericInspector=true;
+            d.Properties={BoolProperty<C>(2200,"Enabled",&C::Enabled),BoolProperty<C>(2201,"Playing",&C::Playing),
+                BoolProperty<C>(2202,"Loop",&C::Loop),BoolProperty<C>(2203,"AlwaysUpdate",&C::AlwaysUpdate),
+                FloatProperty<C>(2204,"Speed",&C::Speed,0.f,100.f),FloatProperty<C>(2205,"BlendDuration",&C::BlendDuration,0.f,3600.f),
+                AssetProperty(2206,"Clip",AssetType::SkeletalClip,[](Entity e)->AssetHandle&{return e.GetComponent<C>().Clip;}),
+                BoneNameProperty<C>(2207,"ClipName",&C::ClipName)};
+            return d;
+        }
+        ComponentDescriptor MakeBoneAttachmentDescriptor() {
+            using C=BoneAttachmentComponent;
+            auto d=BaseDescriptor<C>(ComponentIds::BoneAttachment,"TomCat.BoneAttachment","Bone Attachment");
+            d.UseGenericInspector=d.ScriptAccessible=true;
+            d.Properties={BoolProperty<C>(2300,"Enabled",&C::Enabled),Property(2301,"Target",PropertyKind::UInt64,
+                [](Entity e)->PropertyValue{return uint64_t(e.GetComponent<C>().Target);},
+                [](Entity e,const PropertyValue& v,std::string& error){auto id=std::get<uint64_t>(v);
+                    if(id==uint64_t(e.GetUUID())){error="Socket target cannot be itself";return false;}
+                    e.GetComponent<C>().Target=UUID(id);return true;},true,uint64_t(0)),
+                BoneNameProperty<C>(2302,"Bone",&C::Bone),Vector3Property<C>(2303,"Offset",&C::Offset),
+                Vector3Property<C>(2304,"Rotation",&C::Rotation),Vector3Property<C>(2305,"Scale",&C::Scale)};
+            return d;
+        }
 
         ComponentDescriptor MakeParticle3DDescriptor() {
             auto d=BaseDescriptor<ParticleSystem3D>(ComponentIds::ParticleSystem3D,"TomCat.ParticleSystem3D","Particle System 3D");
@@ -2793,6 +2846,7 @@ namespace TomCat {
 		result.emplace_back(MakeMeshDescriptor());
         result.emplace_back(MakeLight3DDescriptor());
         result.emplace_back(MakeParticle3DDescriptor());
+        result.emplace_back(MakeSkinnedDescriptor());result.emplace_back(MakeAnimator3DDescriptor());result.emplace_back(MakeBoneAttachmentDescriptor());
         result.emplace_back(MakeEnvironment3DDescriptor());
 		result.emplace_back(MakeSpriteAnimatorDescriptor());
 		result.emplace_back(MakeLineRendererDescriptor());

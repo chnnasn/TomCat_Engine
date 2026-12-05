@@ -374,7 +374,8 @@ namespace TomCat {
 
 				const YAML::Node registeredComponents = entity["Components"];
                 if (registeredComponents.IsSequence()) for(const auto& component:registeredComponents) {
-                    if(component["StableName"].as<std::string>("")!="TomCat.MeshRenderer") continue;
+                    const auto name=component["StableName"].as<std::string>("");
+                    if(name!="TomCat.MeshRenderer" && name!="TomCat.SkinnedMesh") continue;
                     for(const auto& property:component["Properties"]) {
                         if(property["StableName"].as<std::string>("")!="MaterialSlots") continue;
                         const auto slots=property["Value"];
@@ -421,7 +422,10 @@ namespace TomCat {
 					|| !VisitRegisteredAssetProperty(registeredComponents,
 						"TomCat.UIImage", "Image", entityPath, AssetType::Texture2D,
 						SerializedAssetReferenceKind::UIImage, visitor, errorMessage)
-					|| !VisitRegisteredAssetProperty(registeredComponents,"TomCat.ParticleSystem3D","MeshAsset",entityPath,AssetType::Mesh,
+					|| !VisitRegisteredAssetProperty(registeredComponents,"TomCat.SkinnedMesh","Mesh",entityPath,AssetType::Mesh,SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.SkinnedMesh","Skeleton",entityPath,AssetType::Skeleton,SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Animator3D","Clip",entityPath,AssetType::SkeletalClip,SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.ParticleSystem3D","MeshAsset",entityPath,AssetType::Mesh,
                         SerializedAssetReferenceKind::Particle,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.ParticleSystem3D","Texture",entityPath,AssetType::Texture2D,
                         SerializedAssetReferenceKind::Particle,visitor,errorMessage)

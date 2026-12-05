@@ -453,6 +453,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
     {
         ValidateDispatch(deltaTime, nameof(deltaTime));
 		TimeRuntime.BeginFrame(deltaTime);
+        AnimationFrameEvents.Tick(SceneSessionId,_domainCancellation);
 		// Tweens advance on scaled display time before Update dispatch, so
 		// scripts observe post-tween transforms in the same frame. The dispatch
 		// context is required: tween ticking touches Entity.IsValid and the
@@ -606,6 +607,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 
 	public void DestroyAll()
     {
+        AnimationFrameEvents.Clear(SceneSessionId);
         if (_destroyed)
             return;
 		_destroyed = true;

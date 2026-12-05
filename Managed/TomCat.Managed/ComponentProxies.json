@@ -2,6 +2,136 @@
   "schemaVersion": 1,
   "components": [
     {
+  "managedType": "BoneAttachment",
+  "stableName": "TomCat.BoneAttachment",
+  "typeId": "0x9f00000000000021",
+  "generateProxy": true,
+  "properties": [
+    {
+      "name": "Enabled",
+      "propertyId": "2300",
+      "kind": "Bool"
+    },
+    {
+      "name": "Target",
+      "propertyId": "2301",
+      "kind": "UInt64"
+    },
+    {
+      "name": "Bone",
+      "propertyId": "2302",
+      "kind": "String"
+    },
+    {
+      "name": "Offset",
+      "propertyId": "2303",
+      "kind": "Vector3"
+    },
+    {
+      "name": "Rotation",
+      "propertyId": "2304",
+      "kind": "Vector3"
+    },
+    {
+      "name": "Scale",
+      "propertyId": "2305",
+      "kind": "Vector3"
+    }
+  ]
+},
+    {
+  "managedType": "Animator3D",
+  "stableName": "TomCat.Animator3D",
+  "typeId": "0x9f00000000000020",
+  "generateProxy": true,
+  "properties": [
+    {
+      "name": "Enabled",
+      "propertyId": "2200",
+      "kind": "Bool"
+    },
+    {
+      "name": "Playing",
+      "propertyId": "2201",
+      "kind": "Bool"
+    },
+    {
+      "name": "Loop",
+      "propertyId": "2202",
+      "kind": "Bool"
+    },
+    {
+      "name": "AlwaysUpdate",
+      "propertyId": "2203",
+      "kind": "Bool"
+    },
+    {
+      "name": "Speed",
+      "propertyId": "2204",
+      "kind": "Float"
+    },
+    {
+      "name": "BlendDuration",
+      "propertyId": "2205",
+      "kind": "Float"
+    },
+    {
+      "name": "Clip",
+      "propertyId": "2206",
+      "kind": "UInt64",
+      "conversion": "AssetRef",
+      "managedType": "AssetRef<SkeletalClipAsset>"
+    },
+    {
+      "name": "ClipName",
+      "propertyId": "2207",
+      "kind": "String"
+    }
+  ]
+},
+    {
+  "managedType": "SkinnedMesh",
+  "stableName": "TomCat.SkinnedMesh",
+  "typeId": "0x9f0000000000001f",
+  "generateProxy": true,
+  "properties": [
+    {
+      "name": "Enabled",
+      "propertyId": "2100",
+      "kind": "Bool"
+    },
+    {
+      "name": "Mesh",
+      "propertyId": "2101",
+      "kind": "UInt64",
+      "conversion": "AssetRef",
+      "managedType": "AssetRef<MeshAsset>"
+    },
+    {
+      "name": "Skeleton",
+      "propertyId": "2102",
+      "kind": "UInt64",
+      "conversion": "AssetRef",
+      "managedType": "AssetRef<SkeletonAsset>"
+    },
+    {
+      "name": "BoundsPadding",
+      "propertyId": "2103",
+      "kind": "Float"
+    },
+    {
+      "name": "CastShadows",
+      "propertyId": "2104",
+      "kind": "Bool"
+    },
+    {
+      "name": "ReceiveShadows",
+      "propertyId": "2105",
+      "kind": "Bool"
+    }
+  ]
+},
+    {
   "managedType": "ParticleSystem3D",
   "stableName": "TomCat.ParticleSystem3D",
   "typeId": "0x9f0000000000001e",

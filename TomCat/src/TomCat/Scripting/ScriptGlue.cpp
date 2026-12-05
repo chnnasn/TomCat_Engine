@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Renderer/Model.h"
 #include "ScriptGlue.h"
 
 #include "ScriptEngine.h"
@@ -3679,6 +3680,42 @@ namespace TomCat::Scripting {
                 if (capability == "TomCat.SceneQueriesApiV1")
                 {
                     NativeSceneQueriesApiV1 api;
+                    api.PlayClip=+[](EntityHandleV1 h,uint64_t clip,NativeUtf8View name,float blend) noexcept {
+                        return Guard([&](){
+                            if(!RequireMainThread())return Code(ScriptStatus::WrongThread);
+                            auto entity=Resolve(h);if(!entity || !entity.HasComponent<Animator3DComponent>())return Code(ScriptStatus::NotFound);
+                            std::string text;if(!ReadUtf8(name,text) || !std::isfinite(blend) || blend<0)return Code(ScriptStatus::InvalidArgument);
+                            auto& a=entity.GetComponent<Animator3DComponent>();
+                            a.Clip=AssetHandle(clip);a.ClipName=std::move(text);a.BlendDuration=blend;a.Playing=true;++a.Runtime.Restart;
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.ClipClock=+[](EntityHandleV1 h,int32_t* clip,uint64_t* epoch,NativeVector3* clock) noexcept {
+                        return Guard([&](){
+                            if(!RequireMainThread())return Code(ScriptStatus::WrongThread);
+                            if(!clip || !epoch || !clock)return Code(ScriptStatus::InvalidArgument);
+                            auto e=Resolve(h);if(!e || !e.HasComponent<Animator3DComponent>() || !e.HasComponent<SkinnedMeshComponent>())return Code(ScriptStatus::NotFound);
+                            const auto& a=e.GetComponent<Animator3DComponent>();const auto& m=e.GetComponent<SkinnedMeshComponent>();
+                            *clip=-1;*epoch=a.Runtime.AppliedRestart;*clock={};
+                            if(m.Model && a.Runtime.Current>=0 && size_t(a.Runtime.Current)<m.Model->GetSkeleton().Clips.size()){
+                                const auto& c=m.Model->GetSkeleton().Clips[a.Runtime.Current];
+                                *clip=a.Runtime.Current;*clock={a.Loop?a.Runtime.Time:std::min(a.Runtime.Time,c.Duration),c.Duration,c.FrameRate};
+                            }
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.SetMaterialSlot=+[](EntityHandleV1 h,uint32_t index,uint64_t handle) noexcept {
+                        return Guard([&](){
+                            if(!RequireMainThread())return Code(ScriptStatus::WrongThread);
+                            if(index>=4096)return Code(ScriptStatus::InvalidArgument);
+                            auto e=Resolve(h);if(!e)return Code(ScriptStatus::NotFound);
+                            MeshComponent* m=e.HasComponent<SkinnedMeshComponent>()?static_cast<MeshComponent*>(&e.GetComponent<SkinnedMeshComponent>()):
+                                e.HasComponent<MeshComponent>()?&e.GetComponent<MeshComponent>():nullptr;
+                            if(!m)return Code(ScriptStatus::NotFound);
+                            if(m->MaterialSlots.size()<=index)m->MaterialSlots.resize(index+1,AssetHandle(0));
+                            m->MaterialSlots[index]=AssetHandle(handle);return Code(ScriptStatus::Success);
+                        });
+                    };
                     api.ScreenRay = +[](EntityHandleV1 camera, NativeVector2 point, NativeVector3* origin, NativeVector3* direction) noexcept {
                         return Guard([&]() {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);

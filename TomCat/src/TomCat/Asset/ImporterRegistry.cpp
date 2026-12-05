@@ -602,7 +602,7 @@ namespace TomCat {
 			{
 				return "tomcat.mesh.obj";
 			}
-			uint32_t GetVersion() const noexcept override { return 5; }
+			uint32_t GetVersion() const noexcept override { return 6; }
 			AssetType GetAssetType() const noexcept override { return AssetType::Mesh; }
 
 			AssetImportResult Import(const AssetImportRequest& request) const override
@@ -627,6 +627,14 @@ namespace TomCat {
 				if (!BuildMeshArtifact(request.SourceBytes, request.SourcePath,
 					result.ArtifactBytes, result.Error))
 					return result;
+                if(result.ArtifactBytes.size()>4 && result.ArtifactBytes[4]==5) {
+                    result.Format="mesh/skinned-v5";
+                    MeshArtifact model;
+                    if(!DecodeMeshArtifact(result.ArtifactBytes,model,result.Error))return result;
+                    result.SubAssets.push_back({"skeleton","Skeleton",AssetType::Skeleton,{}});
+                    for(const auto& clip:model.GetSkeleton().Clips)
+                        result.SubAssets.push_back({"clip/"+clip.Name,clip.Name,AssetType::SkeletalClip,{}});
+                }
 				if (request.IsCancellationRequested())
 				{
 					result.ArtifactBytes.clear();
