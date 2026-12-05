@@ -10,6 +10,12 @@
 #include <ImGui/imgui_internal.h>
 #include <yaml-cpp/yaml.h>
 #include "TomCat/Asset/ShaderArtifact.h"
+#include "TomCat/Renderer/RenderCommand.h"
+#include "TomCat/Renderer/Renderer3D.h"
+#include "TomCat/Renderer/Framebuffer.h"
+#include "TomCat/Renderer/Model.h"
+#include "TomCat/Renderer/MaterialCache.h"
+#include <glm/gtc/matrix_transform.hpp>
 #include "TomCat/Audio/AudioClip.h"
 #include "TomCat/Renderer/Font.h"
 #include <stb_image/stb_image.h>
@@ -2865,6 +2871,7 @@ namespace TomCat {
 	}
 
 #include "ContentBrowserAssetInspector.inl"
+#include "ContentBrowser3DInspector.inl"
 
 	void ContentBrowserPanel::OnImGuiRender(bool* open)
 	{

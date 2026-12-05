@@ -367,6 +367,10 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
         if (!m_AssetInspectorMessage.empty()) ImGui::TextWrapped("%s", m_AssetInspectorMessage.c_str());
         ImGui::Separator();
     }
+    if (type == AssetType::Material || type == AssetType::Mesh)
+        Draw3DAssetInspector(path, metadata, writable);
+    else
+        m_Inspector3DHandle=0;
     if (type == AssetType::CSharpScript)
     {
         ImGui::TextUnformatted("Script Information");

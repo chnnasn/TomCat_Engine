@@ -350,7 +350,53 @@ namespace TomCat {
 			return;
 
 		const Entity selected = m_Context.Hierarchy.GetSelectedEntity();
-		std::vector<Entity> cameraEntities;
+        if (selected && selected.HasComponent<Light3D>() && m_Context.Scene->IsVisibleInEditorScene(selected))
+        {
+            const auto& light = selected.GetComponent<Light3D>();
+            auto pose = m_Context.Scene->GetRuntimeRenderTransform(selected.GetUUID());
+            const glm::vec3 origin(pose[3]);
+            glm::vec3 forward(pose[2]);
+            if (glm::length(forward) > 0.0001f)
+            {
+                forward = glm::normalize(forward);
+                const auto axis = std::abs(forward.y) < .95f ? glm::vec3(0,1,0) : glm::vec3(1,0,0);
+                const auto right = glm::normalize(glm::cross(axis, forward));
+                const auto up = glm::cross(forward, right);
+                const glm::vec4 color(1,.82f,.22f,1);
+                const float range = std::max(.01f,light.Range);
+                auto state = RenderCommand::CaptureState();
+                state->SelectOutputs(true,false);
+                RenderCommand::SetDepthWrite(false);
+                Renderer2D::BeginScene(Camera(m_Context.Camera.GetInfiniteFarViewProjection()), glm::mat4(1));
+                auto ring = [&](glm::vec3 center, glm::vec3 x, glm::vec3 y) {
+                    glm::vec3 previous = center+x;
+                    for (int i=1;i<=64;++i) {
+                        const float angle = glm::radians(360.f*i/64);
+                        const auto point = center+x*std::cos(angle)+y*std::sin(angle);
+                        Renderer2D::DrawLine(previous,point,color);
+                        previous=point;
+                    }
+                };
+                if (light.Type==1) {
+                    ring(origin,range*right,range*up);
+                    ring(origin,range*right,range*forward);
+                    ring(origin,range*up,range*forward);
+                } else if (light.Type==2) {
+                    const auto end = origin+forward*range;
+                    const float radius = range*std::tan(glm::radians(glm::clamp(light.OuterAngle,.1f,89.f)));
+                    ring(end,radius*right,radius*up);
+                    for (const auto direction : {right,-right,up,-up})
+                        Renderer2D::DrawLine(origin,end+direction*radius,color);
+                } else {
+                    const auto tip = origin+forward;
+                    Renderer2D::DrawLine(origin,tip,color);
+                    for (const auto direction : {right,-right})
+                        Renderer2D::DrawLine(tip,tip-.2f*forward+.12f*direction,color);
+                }
+                Renderer2D::EndScene();
+            }
+        }
+        std::vector<Entity> cameraEntities;
 		Entity selectedCamera;
 		for (const entt::entity value
 			: m_Context.Scene->GetRegistry().view<Transform, C_Camera, ID>())

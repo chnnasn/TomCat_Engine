@@ -17,6 +17,9 @@
 
 namespace TomCat {
 
+	class Framebuffer;
+    class Model;
+    struct PBRMaterial3D;
 	class ContentBrowserPanel
 	{
 	public:
@@ -91,6 +94,16 @@ namespace TomCat {
         std::vector<std::pair<std::string, std::string>> m_InspectorShaderResources;
         std::string m_InspectorSource, m_InspectorReadError, m_InspectorCompileMessage;
         Ref<Texture2D> m_InspectorPreview;
+        Ref<Framebuffer> m_Inspector3DTarget;
+        Ref<Model> m_InspectorModel;
+        Ref<PBRMaterial3D> m_InspectorSurface;
+        std::array<uint64_t,5> m_InspectorMaps{};
+        uint64_t m_Inspector3DHandle=0, m_Inspector3DRevision=0;
+        std::string m_MaterialSource;
+        bool m_PreviewPlaying=false, m_MaterialDirty=false, m_PreviewDirty=true;
+        int m_PreviewClip=0;
+        float m_PreviewTime=0;
+        void Draw3DAssetInspector(const std::filesystem::path&, const AssetMetadata&, bool writable);
         struct ImportDraft { AssetImportSettings Settings; AssetImportSettings Base; };
         std::unordered_map<std::filesystem::path, ImportDraft> m_ImportDrafts;
         AssetImportSettings m_AssetSettingsBase;

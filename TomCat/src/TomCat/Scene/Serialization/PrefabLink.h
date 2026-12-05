@@ -20,6 +20,7 @@
         UUID EntityID{0}, ComponentID{0}, PropertyID{0};
         std::string Path;
         PropertyValue Before, After;
+        std::vector<AssetHandle> BeforeAssets, AfterAssets;
     };
 
     class PrefabLinkedInstance final

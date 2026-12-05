@@ -45,6 +45,7 @@ namespace PrefabRegression {
 		Check(assets.Initialize(fixture.Root / "Assets", fixture.Root / "Library"), "nested attachment fixture failed");
 		auto authoring = TomCat::CreateRef<TomCat::Scene>();
 		auto baseRoot = authoring->CreateEntity("Base enemy");
+		baseRoot.AddComponent<TomCat::MeshComponent>().PrimitiveType=1;
 		const auto basePath = fixture.Root / "Assets/Base.tcprefab";
 		TomCat::AssetHandle baseHandle(0), outerHandle(0);
 		Check(TomCat::PrefabArchiveCodec::SaveSubtree(authoring, baseRoot, basePath, &baseHandle), "base save failed");
@@ -59,6 +60,13 @@ namespace PrefabRegression {
 		TomCat::PrefabInstantiationResult nested;
 		Check(TomCat::PrefabArchiveCodec::Instantiate(base, *composition, options, nested, error), error);
 		Check(TomCat::PrefabLinkedInstance::Attach(composition, baseHandle, base, nested, error), error);
+        nested.Root.GetComponent<TomCat::MeshComponent>().MaterialSlots={TomCat::AssetHandle(0),TomCat::AssetHandle(0)};
+        std::vector<TomCat::PrefabPropertyOverride> overrides;
+        Check(TomCat::PrefabLinkedInstance::GetPropertyOverrides(composition,nested.Root.GetUUID(),overrides,error),error);
+        auto slot=std::find_if(overrides.begin(),overrides.end(),[](const auto& v){return v.AfterAssets.size()==2;});
+        Check(slot!=overrides.end(),"Material slots missing from prefab overrides");
+        Check(TomCat::PrefabLinkedInstance::RevertProperty(composition,nested.Root.GetUUID(),slot->EntityID,slot->ComponentID,slot->PropertyID,error),error);
+        Check(nested.Root.GetComponent<TomCat::MeshComponent>().MaterialSlots.empty(),"Material slot revert failed");
 		Check(TomCat::PrefabArchiveCodec::SaveSubtree(composition, outerRoot,
 			fixture.Root / "Assets/Outer.tcprefab", &outerHandle), "outer save failed");
 

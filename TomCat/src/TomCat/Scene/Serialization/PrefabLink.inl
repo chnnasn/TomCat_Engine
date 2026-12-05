@@ -738,6 +738,12 @@ bool PrefabLinkedInstance::GetPropertyOverrides(const Ref<Scene>& scene, UUID ro
             {
                 if(!component.InspectorVisible || !component.Has(before) || !component.Has(after)
                     || (id==rootID && static_cast<uint64_t>(component.TypeId)==ComponentIds::Transform)) continue;
+                if(component.AssetList) {
+                    const auto& list=*component.AssetList;
+                    const auto& a=list.Get(before);const auto& b=list.Get(after);
+                    if(a!=b) values.push_back({id,component.TypeId,UUID(list.Id),
+                        after.GetName()+" / "+component.DisplayName+" / "+list.Name,{},{},a,b});
+                }
                 for(const auto& property:component.Properties)
                 {
                     auto a=property.Get(before), b=property.Get(after);
@@ -761,6 +767,10 @@ bool PrefabLinkedInstance::RevertProperty(const Ref<Scene>& scene, UUID root, UU
         {
             const auto* descriptor=ComponentRegistry::Get().Find(componentID);
             if(!descriptor) break;
+            if(descriptor->AssetList && descriptor->AssetList->Id==uint64_t(propertyID)) {
+                descriptor->AssetList->Set(scene->FindEntityByUUID(entityID),value.BeforeAssets);
+                return true;
+            }
             for(const auto& property:descriptor->Properties) if(property.PropertyId==propertyID)
                 return property.Set(scene->FindEntityByUUID(entityID),value.Before,error);
         }
@@ -786,7 +796,8 @@ bool PrefabLinkedInstance::ApplyProperty(const Ref<Scene>& scene, UUID rootID, U
         if(!component || !component->InspectorVisible || !component->Has(entity)) throw std::runtime_error("Invalid component");
         const PropertyDescriptor* property=nullptr;
         for(const auto& p:component->Properties) if(p.PropertyId==propertyID) property=&p;
-        if(!property) throw std::runtime_error("Invalid property");
+        const bool assetList=component->AssetList && component->AssetList->Id==uint64_t(propertyID);
+        if(!property && !assetList) throw std::runtime_error("Invalid property");
         auto& assets=AssetManager::Get();
         const auto path=assets.GetRegistry().GetFileSystemPath(source);
         if(path.empty() || !assets.GetRegistry().IsManagedPath(path)) throw std::runtime_error("Apply requires a project prefab");
@@ -796,6 +807,8 @@ bool PrefabLinkedInstance::ApplyProperty(const Ref<Scene>& scene, UUID rootID, U
         if(!LoadLinkedArchive(std::vector<uint8_t>(previous.begin(),previous.end()),path,PathToUTF8(path),applied,error)) return false;
         Entity target=applied.TemplateScene->FindEntityByUUID(UUID(reverse.at(static_cast<uint64_t>(entityID))));
         if(!target || !component->Has(target)) throw std::runtime_error("The source entity/component changed; refresh this instance first");
+        if(assetList) component->AssetList->Set(target,component->AssetList->Get(entity));
+        else {
         PropertyValue value=property->Get(entity);
         if(property->EntityReference)
         {
@@ -803,7 +816,9 @@ bool PrefabLinkedInstance::ApplyProperty(const Ref<Scene>& scene, UUID rootID, U
             if(id && !reverse.contains(id)) throw std::runtime_error("A prefab cannot reference an external scene entity");
             value=id?reverse.at(id):uint64_t(0);
         }
-        if(!property->Set(target,value,error) || !applied.TemplateScene->SyncTransformHierarchy()) return false;
+        if(!property->Set(target,value,error)) return false;
+        }
+        if(!applied.TemplateScene->SyncTransformHierarchy()) return false;
         auto candidate=Scene::Copy(scene);
         if(!candidate) throw std::runtime_error("Cannot stage property Apply");
         for(UUID id:LinkedRoots(candidate))

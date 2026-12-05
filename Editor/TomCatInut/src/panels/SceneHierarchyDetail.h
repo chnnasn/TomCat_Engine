@@ -1737,9 +1737,26 @@ inline void DrawComponent(const std::string& name, Entity entity,
 			else if (componentType == ComponentIds::TextRenderer)
 				ImGui::TextDisabled("World-space text rendered by the active camera");
             if (componentType == ComponentIds::Light3D)
-                ImGui::TextDisabled("Direction: local +Z. Shadows: one directional light.");
+                ImGui::TextDisabled("Local +Z direction. Four directional cascades and up to two spot shadows.");
             else if (componentType == ComponentIds::Environment3D)
                 ImGui::TextDisabled("Panorama: equirectangular image / HDR. Rotation: degrees.");
+            if(descriptor.AssetList && !targets) {
+                const auto& list=*descriptor.AssetList;
+                auto slots=list.Get(entity);
+                bool changed=false;
+                for(size_t i=0;i<slots.size();++i) {
+                    ImGui::PushID(int(i));
+                    PropertyDescriptor field;
+                    field.DisplayName="Material slot "+std::to_string(i);
+                    field.StableName=list.Name;
+                    field.AssetReference=AssetPropertyMetadata{{list.Type},false};
+                    changed|=DrawRegisteredAssetReference(field,slots[i]);
+                    ImGui::PopID();
+                }
+                if(ImGui::SmallButton("Add material slot") && slots.size()<4096) { slots.emplace_back(0);changed=true; }
+                if(!slots.empty()) { ImGui::SameLine(); if(ImGui::SmallButton("Remove last slot")) {slots.pop_back();changed=true;} }
+                if(changed) {list.Set(entity,std::move(slots));onModified();}
+            }
 			for (const PropertyDescriptor& property : descriptor.Properties)
 			{
 				if (&property == enabledProperty) continue;
