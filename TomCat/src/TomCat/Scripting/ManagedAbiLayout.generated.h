@@ -336,7 +336,7 @@ TC_ABI_FIELD(NativeMouseInjectionApiV1, InjectButtonTap, 16, int32_t(*)(uint32_t
 TC_ABI_FIELD(NativeMouseInjectionApiV1, InjectPosition, 24, int32_t(*)(NativeVector2))
 TC_ABI_FIELD(NativeMouseInjectionApiV1, ReleaseInjected, 32, int32_t(*)())
 
-TC_ABI_STRUCT(NativePhysics3DApiV1, 192)
+TC_ABI_STRUCT(NativePhysics3DApiV1, 216)
 TC_ABI_FIELD(NativePhysics3DApiV1, Version, 0, uint32_t)
 TC_ABI_FIELD(NativePhysics3DApiV1, Size, 4, uint32_t)
 TC_ABI_FIELD(NativePhysics3DApiV1, GetLinearVelocity, 8, int32_t(*)(EntityHandleV1, NativeVector3*))
@@ -362,6 +362,9 @@ TC_ABI_FIELD(NativePhysics3DApiV1, CapsuleCast, 160, int32_t(*)(EntityHandleV1, 
 TC_ABI_FIELD(NativePhysics3DApiV1, OverlapSphere, 168, int32_t(*)(EntityHandleV1, NativeVector3, float, uint32_t, int32_t, NativePhysicsQueryHit3D*, uint32_t, uint32_t*))
 TC_ABI_FIELD(NativePhysics3DApiV1, OverlapBox, 176, int32_t(*)(EntityHandleV1, NativeVector3, NativeVector3, NativeVector3, uint32_t, int32_t, NativePhysicsQueryHit3D*, uint32_t, uint32_t*))
 TC_ABI_FIELD(NativePhysics3DApiV1, OverlapCapsule, 184, int32_t(*)(EntityHandleV1, NativeVector3, float, float, int32_t, NativeVector3, uint32_t, int32_t, NativePhysicsQueryHit3D*, uint32_t, uint32_t*))
+TC_ABI_FIELD(NativePhysics3DApiV1, CheckSphere, 192, int32_t(*)(EntityHandleV1, NativeVector3, float, uint32_t, int32_t, int32_t*))
+TC_ABI_FIELD(NativePhysics3DApiV1, CheckBox, 200, int32_t(*)(EntityHandleV1, NativeVector3, NativeVector3, NativeVector3, uint32_t, int32_t, int32_t*))
+TC_ABI_FIELD(NativePhysics3DApiV1, CheckCapsule, 208, int32_t(*)(EntityHandleV1, NativeVector3, float, float, int32_t, NativeVector3, uint32_t, int32_t, int32_t*))
 
 TC_ABI_STRUCT(NativePhysicsEventV1, 56)
 TC_ABI_FIELD(NativePhysicsEventV1, Kind, 0, uint32_t)

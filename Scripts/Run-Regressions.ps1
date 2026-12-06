@@ -115,9 +115,17 @@ try {
     }
 
     $dotnet = Assert-DotNet10Sdk
-    Invoke-Checked -Name "TomCat.Managed.Regression" -Action {
-        & $dotnet run --project "Managed\TomCat.Managed.Regression\TomCat.Managed.Regression.csproj" `
-            --configuration Release --no-build
+    $savedLegacyPhysics = $env:TC_TEST_LEGACY_PHYSICS3D
+    try {
+        foreach ($table in @('current', 'legacy')) {
+            $env:TC_TEST_LEGACY_PHYSICS3D = if ($table -eq 'legacy') { '1' } else { '0' }
+            Invoke-Checked -Name "TomCat.Managed.Regression ($table Physics3D table)" -Action {
+                & $dotnet run --project "Managed\TomCat.Managed.Regression\TomCat.Managed.Regression.csproj" `
+                    --configuration Release --no-build
+            }
+        }
+    } finally {
+        $env:TC_TEST_LEGACY_PHYSICS3D = $savedLegacyPhysics
     }
 
     $premake = Resolve-Premake

@@ -1,4 +1,5 @@
 #include "TomCat/Core/Log.h"
+#include "TomCat/Scripting/ScriptGlue.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Components.h"
@@ -1522,6 +1523,21 @@ static void TestMultipleJointEndpoints()
 	std::cout << "PASS TestMultipleJointEndpoints\n";
 }
 
+static void TestPhysicsCapabilityPrefix()
+{
+	using namespace TomCat::Scripting;
+	auto api = BuildNativeApiV2();
+	NativeUtf8View name{reinterpret_cast<const uint8_t*>(Physics3DCapabilityName.data()), Physics3DCapabilityName.size()};
+	NativePhysics3DApiV1 table{};
+	constexpr uint32_t legacySize = offsetof(NativePhysics3DApiV1, CheckSphere);
+	uint32_t required = 0;
+	Check(api.QueryCapability(name, 1, &table, legacySize, &required) == 0 && required == legacySize
+		&& table.Size == legacySize && table.OverlapCapsule && !table.CheckSphere, "Invalid legacy Physics3D table prefix");
+	Check(api.QueryCapability(name, 1, &table, sizeof(table), &required) == 0 && required == sizeof(table)
+		&& table.Size == sizeof(table) && table.CheckCapsule, "Invalid extended Physics3D capability");
+	std::cout << "PASS TestPhysicsCapabilityPrefix\n";
+}
+
 int main()
 {
 	Log::Init();
@@ -1537,6 +1553,7 @@ int main()
 			++failed;
 		}
 	};
+	run("TestPhysicsCapabilityPrefix", TestPhysicsCapabilityPrefix);
 	run("TestRecycledColliderAndJointRemoval", TestRecycledColliderAndJointRemoval);
 	run("TestMultipleJointEndpoints", TestMultipleJointEndpoints);
 	run("TestBoxStackAndSleep", TestBoxStackAndSleep);

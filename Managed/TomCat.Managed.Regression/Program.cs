@@ -3518,10 +3518,12 @@ internal static unsafe partial class Program
 		}
 		if (capability == "TomCat.Physics3DApiV1")
 		{
-			*required = (uint)sizeof(NativePhysics3DApiV1);
+			*required = PhysicsTableSize;
 			if (minimumVersion > 1) return -4;
-			if (output is null || capacity < sizeof(NativePhysics3DApiV1)) return -6;
-			*(NativePhysics3DApiV1*)output = CreatePhysics3DTestApi();
+			if (output is null || capacity < *required) return -6;
+			var table = CreatePhysics3DTestApi();
+			table.Size = *required;
+			Buffer.MemoryCopy(&table, output, capacity, *required);
 			return 0;
 		}
 		if (capability == "TomCat.SceneApiV1")

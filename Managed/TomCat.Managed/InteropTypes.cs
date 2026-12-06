@@ -291,6 +291,9 @@ public unsafe struct NativePhysics3DApiV1
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, uint, int, NativePhysicsQueryHit3D*, uint, uint*, int> OverlapSphere;
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, NativeVector3, uint, int, NativePhysicsQueryHit3D*, uint, uint*, int> OverlapBox;
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, float, int, NativeVector3, uint, int, NativePhysicsQueryHit3D*, uint, uint*, int> OverlapCapsule;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, uint, int, int*, int> CheckSphere;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, NativeVector3, uint, int, int*, int> CheckBox;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, float, int, NativeVector3, uint, int, int*, int> CheckCapsule;
 }
 
 [StructLayout(LayoutKind.Sequential)]

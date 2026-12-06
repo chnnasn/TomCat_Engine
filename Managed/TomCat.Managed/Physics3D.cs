@@ -57,14 +57,14 @@ public static class Physics3D
         => NativeBridge.OverlapCapsule3D(ScriptExecutionContext.CurrentEntity, center, radius, height, directionAxis, eulerRadians, layerMask, includeTriggers);
 
     public static bool CheckSphere(Vector3 center, float radius, uint layerMask = 0xFFFF, bool includeTriggers = false)
-        => OverlapSphere(center, radius, layerMask, includeTriggers).Length > 0;
+        => NativeBridge.CheckSphere3D(ScriptExecutionContext.CurrentEntity, center, radius, layerMask, includeTriggers);
 
     public static bool CheckBox(Vector3 center, Vector3 halfExtents, Vector3 eulerRadians, uint layerMask = 0xFFFF, bool includeTriggers = false)
-        => OverlapBox(center, halfExtents, eulerRadians, layerMask, includeTriggers).Length > 0;
+        => NativeBridge.CheckBox3D(ScriptExecutionContext.CurrentEntity, center, halfExtents, eulerRadians, layerMask, includeTriggers);
 
     public static bool CheckCapsule(Vector3 center, float radius, float height, int directionAxis, Vector3 eulerRadians,
         uint layerMask = 0xFFFF, bool includeTriggers = false)
-        => OverlapCapsule(center, radius, height, directionAxis, eulerRadians, layerMask, includeTriggers).Length > 0;
+        => NativeBridge.CheckCapsule3D(ScriptExecutionContext.CurrentEntity, center, radius, height, directionAxis, eulerRadians, layerMask, includeTriggers);
 }
 
 public sealed partial class Rigidbody3D
@@ -246,9 +246,18 @@ internal static unsafe partial class NativeBridge
     internal static RaycastHit3D[] RaycastAll3D(Entity ctx, Vector3 origin, Vector3 dir, float maxDist, uint mask, bool triggers)
     {
         RequirePhysics3D("Physics3D.RaycastAll");
+        const uint StackCapacity = 64;
+        NativeRaycastHit3D* stack = stackalloc NativeRaycastHit3D[(int)StackCapacity];
         uint required = 0;
-        int status = s_physics3D.RaycastAll(ToNative(ctx), ToNative(origin), ToNative(dir), maxDist, mask, triggers ? 1 : 0, null, 0, &required);
+        int status = s_physics3D.RaycastAll(ToNative(ctx), ToNative(origin), ToNative(dir), maxDist, mask, triggers ? 1 : 0, stack, StackCapacity, &required);
         if (required == 0) { Check(status, "Physics3D.RaycastAll"); return []; }
+        if (status == 0 && required <= StackCapacity)
+        {
+            var fast = new RaycastHit3D[required];
+            for (int i = 0; i < required; ++i)
+                fast[i] = FromHit(stack[i])!.Value;
+            return fast;
+        }
         var buf = new NativeRaycastHit3D[required];
         fixed (NativeRaycastHit3D* ptr = buf)
             Check(s_physics3D.RaycastAll(ToNative(ctx), ToNative(origin), ToNative(dir), maxDist, mask, triggers ? 1 : 0, ptr, required, &required), "Physics3D.RaycastAll");
@@ -282,7 +291,7 @@ internal static unsafe partial class NativeBridge
         return FromHit(hit);
     }
 
-    private static PhysicsQueryHit3D[] ConvertOverlaps(NativePhysicsQueryHit3D[] buf, uint count)
+    private static PhysicsQueryHit3D[] ConvertOverlaps(NativePhysicsQueryHit3D* buf, uint count)
     {
         var res = new PhysicsQueryHit3D[count];
         for (int i = 0; i < count; ++i)
@@ -293,36 +302,103 @@ internal static unsafe partial class NativeBridge
     internal static PhysicsQueryHit3D[] OverlapSphere3D(Entity ctx, Vector3 center, float radius, uint mask, bool triggers)
     {
         RequirePhysics3D("Physics3D.OverlapSphere");
+        const uint StackCapacity = 64;
+        NativePhysicsQueryHit3D* stack = stackalloc NativePhysicsQueryHit3D[(int)StackCapacity];
         uint required = 0;
-        int status = s_physics3D.OverlapSphere(ToNative(ctx), ToNative(center), radius, mask, triggers ? 1 : 0, null, 0, &required);
+        int status = s_physics3D.OverlapSphere(ToNative(ctx), ToNative(center), radius, mask, triggers ? 1 : 0, stack, StackCapacity, &required);
         if (required == 0) { Check(status, "Physics3D.OverlapSphere"); return []; }
+        if (status == 0 && required <= StackCapacity)
+            return ConvertOverlaps(stack, required);
         var buf = new NativePhysicsQueryHit3D[required];
         fixed (NativePhysicsQueryHit3D* ptr = buf)
+        {
             Check(s_physics3D.OverlapSphere(ToNative(ctx), ToNative(center), radius, mask, triggers ? 1 : 0, ptr, required, &required), "Physics3D.OverlapSphere");
-        return ConvertOverlaps(buf, required);
+            return ConvertOverlaps(ptr, required);
+        }
     }
 
     internal static PhysicsQueryHit3D[] OverlapBox3D(Entity ctx, Vector3 center, Vector3 halfExtents, Vector3 euler, uint mask, bool triggers)
     {
         RequirePhysics3D("Physics3D.OverlapBox");
+        const uint StackCapacity = 64;
+        NativePhysicsQueryHit3D* stack = stackalloc NativePhysicsQueryHit3D[(int)StackCapacity];
         uint required = 0;
-        int status = s_physics3D.OverlapBox(ToNative(ctx), ToNative(center), ToNative(halfExtents), ToNative(euler), mask, triggers ? 1 : 0, null, 0, &required);
+        int status = s_physics3D.OverlapBox(ToNative(ctx), ToNative(center), ToNative(halfExtents), ToNative(euler), mask, triggers ? 1 : 0, stack, StackCapacity, &required);
         if (required == 0) { Check(status, "Physics3D.OverlapBox"); return []; }
+        if (status == 0 && required <= StackCapacity)
+            return ConvertOverlaps(stack, required);
         var buf = new NativePhysicsQueryHit3D[required];
         fixed (NativePhysicsQueryHit3D* ptr = buf)
+        {
             Check(s_physics3D.OverlapBox(ToNative(ctx), ToNative(center), ToNative(halfExtents), ToNative(euler), mask, triggers ? 1 : 0, ptr, required, &required), "Physics3D.OverlapBox");
-        return ConvertOverlaps(buf, required);
+            return ConvertOverlaps(ptr, required);
+        }
     }
 
     internal static PhysicsQueryHit3D[] OverlapCapsule3D(Entity ctx, Vector3 center, float radius, float height, int axis, Vector3 euler, uint mask, bool triggers)
     {
         RequirePhysics3D("Physics3D.OverlapCapsule");
+        const uint StackCapacity = 64;
+        NativePhysicsQueryHit3D* stack = stackalloc NativePhysicsQueryHit3D[(int)StackCapacity];
         uint required = 0;
-        int status = s_physics3D.OverlapCapsule(ToNative(ctx), ToNative(center), radius, height, axis, ToNative(euler), mask, triggers ? 1 : 0, null, 0, &required);
+        int status = s_physics3D.OverlapCapsule(ToNative(ctx), ToNative(center), radius, height, axis, ToNative(euler), mask, triggers ? 1 : 0, stack, StackCapacity, &required);
         if (required == 0) { Check(status, "Physics3D.OverlapCapsule"); return []; }
+        if (status == 0 && required <= StackCapacity)
+            return ConvertOverlaps(stack, required);
         var buf = new NativePhysicsQueryHit3D[required];
         fixed (NativePhysicsQueryHit3D* ptr = buf)
+        {
             Check(s_physics3D.OverlapCapsule(ToNative(ctx), ToNative(center), radius, height, axis, ToNative(euler), mask, triggers ? 1 : 0, ptr, required, &required), "Physics3D.OverlapCapsule");
-        return ConvertOverlaps(buf, required);
+            return ConvertOverlaps(ptr, required);
+        }
+    }
+
+    private static bool LegacyOverlapHit(int status, uint count, string operation)
+    {
+        if (status != NativeBufferTooSmall || count == 0)
+            Check(status, operation);
+        return count != 0;
+    }
+
+    internal static bool CheckSphere3D(Entity ctx, Vector3 center, float radius, uint mask, bool triggers)
+    {
+        RequirePhysics3D("Physics3D.CheckSphere");
+        if (s_physics3D.CheckSphere == null)
+        {
+            uint count = 0;
+            int status = s_physics3D.OverlapSphere(ToNative(ctx), ToNative(center), radius, mask, triggers ? 1 : 0, null, 0, &count);
+            return LegacyOverlapHit(status, count, "Physics3D.CheckSphere");
+        }
+        int hit = 0;
+        Check(s_physics3D.CheckSphere(ToNative(ctx), ToNative(center), radius, mask, triggers ? 1 : 0, &hit), "Physics3D.CheckSphere");
+        return hit != 0;
+    }
+
+    internal static bool CheckBox3D(Entity ctx, Vector3 center, Vector3 halfExtents, Vector3 euler, uint mask, bool triggers)
+    {
+        RequirePhysics3D("Physics3D.CheckBox");
+        if (s_physics3D.CheckBox == null)
+        {
+            uint count = 0;
+            int status = s_physics3D.OverlapBox(ToNative(ctx), ToNative(center), ToNative(halfExtents), ToNative(euler), mask, triggers ? 1 : 0, null, 0, &count);
+            return LegacyOverlapHit(status, count, "Physics3D.CheckBox");
+        }
+        int hit = 0;
+        Check(s_physics3D.CheckBox(ToNative(ctx), ToNative(center), ToNative(halfExtents), ToNative(euler), mask, triggers ? 1 : 0, &hit), "Physics3D.CheckBox");
+        return hit != 0;
+    }
+
+    internal static bool CheckCapsule3D(Entity ctx, Vector3 center, float radius, float height, int axis, Vector3 euler, uint mask, bool triggers)
+    {
+        RequirePhysics3D("Physics3D.CheckCapsule");
+        if (s_physics3D.CheckCapsule == null)
+        {
+            uint count = 0;
+            int status = s_physics3D.OverlapCapsule(ToNative(ctx), ToNative(center), radius, height, axis, ToNative(euler), mask, triggers ? 1 : 0, null, 0, &count);
+            return LegacyOverlapHit(status, count, "Physics3D.CheckCapsule");
+        }
+        int hit = 0;
+        Check(s_physics3D.CheckCapsule(ToNative(ctx), ToNative(center), radius, height, axis, ToNative(euler), mask, triggers ? 1 : 0, &hit), "Physics3D.CheckCapsule");
+        return hit != 0;
     }
 }

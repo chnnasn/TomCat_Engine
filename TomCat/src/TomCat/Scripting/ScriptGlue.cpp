@@ -4030,11 +4030,48 @@ namespace TomCat::Scripting {
 							return Code(ScriptStatus::Success);
 						});
 					};
+					api.CheckSphere = +[](EntityHandleV1 ctx, NativeVector3 center, float radius, uint32_t mask,
+						int32_t triggers, int32_t* hit) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!hit) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							*hit = scene->CheckSphere3D(ToGlm(center), radius, static_cast<uint16_t>(mask), triggers != 0) ? 1 : 0;
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.CheckBox = +[](EntityHandleV1 ctx, NativeVector3 center, NativeVector3 halfExtents, NativeVector3 euler,
+						uint32_t mask, int32_t triggers, int32_t* hit) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!hit) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							*hit = scene->CheckBox3D(ToGlm(center), ToGlm(halfExtents), ToGlm(euler), static_cast<uint16_t>(mask), triggers != 0) ? 1 : 0;
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.CheckCapsule = +[](EntityHandleV1 ctx, NativeVector3 center, float radius, float height, int32_t axis,
+						NativeVector3 euler, uint32_t mask, int32_t triggers, int32_t* hit) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!hit) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							*hit = scene->CheckCapsule3D(ToGlm(center), radius, height, axis, ToGlm(euler), static_cast<uint16_t>(mask), triggers != 0) ? 1 : 0;
+							return Code(ScriptStatus::Success);
+						});
+					};
 					(void)packHit;
-					*required = sizeof(api);
+					// Original V1 callers pass a table ending at OverlapCapsule.
+					constexpr uint32_t legacySize = offsetof(NativePhysics3DApiV1, CheckSphere);
+					if (output && capacity >= legacySize && capacity < sizeof(api))
+						api.Size = legacySize;
+					*required = api.Size;
 					if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
-					if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
-					std::memcpy(output, &api, sizeof(api));
+					if (!output || capacity < api.Size) return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, api.Size);
 					return Code(ScriptStatus::Success);
 				}
 				if (capability == SceneCapabilityName)

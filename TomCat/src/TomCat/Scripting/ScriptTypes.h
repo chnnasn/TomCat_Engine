@@ -315,6 +315,12 @@ namespace TomCat::Scripting {
 		int32_t(TC_SCRIPT_CALL* OverlapCapsule)(EntityHandleV1 context, NativeVector3 center, float radius, float height,
 			int32_t axis, NativeVector3 euler, uint32_t layerMask, int32_t includeTriggers,
 			NativePhysicsQueryHit3D* hits, uint32_t capacity, uint32_t* required) = nullptr;
+		int32_t(TC_SCRIPT_CALL* CheckSphere)(EntityHandleV1 context, NativeVector3 center, float radius,
+			uint32_t layerMask, int32_t includeTriggers, int32_t* hit) = nullptr;
+		int32_t(TC_SCRIPT_CALL* CheckBox)(EntityHandleV1 context, NativeVector3 center, NativeVector3 halfExtents,
+			NativeVector3 euler, uint32_t layerMask, int32_t includeTriggers, int32_t* hit) = nullptr;
+		int32_t(TC_SCRIPT_CALL* CheckCapsule)(EntityHandleV1 context, NativeVector3 center, float radius, float height,
+			int32_t axis, NativeVector3 euler, uint32_t layerMask, int32_t includeTriggers, int32_t* hit) = nullptr;
 	};
 	inline constexpr std::string_view SceneCapabilityName = "TomCat.SceneApiV1";
 	struct NativeSceneApiV1

@@ -85,7 +85,7 @@ internal static unsafe partial class NativeBridge
             && queries.Version == 1 && queries.Size >= sizeof(NativeSceneQueriesApiV1)
             && queries.ScreenRay != null && queries.Raycast != null;
         bool hasPhysics3D = TryQueryCapability(api, "TomCat.Physics3DApiV1", out NativePhysics3DApiV1 physics3D)
-            && physics3D.Version == 1 && physics3D.Size >= sizeof(NativePhysics3DApiV1)
+            && physics3D.Version == 1 && physics3D.Size >= sizeof(NativePhysics3DApiV1) - 3 * sizeof(nint)
             && physics3D.Raycast != null && physics3D.MoveCharacter != null;
 		NativeSceneApiV1 sceneCandidate = default;
 		bool hasSceneCandidate = TryReadSceneCapability(api, out sceneCandidate);

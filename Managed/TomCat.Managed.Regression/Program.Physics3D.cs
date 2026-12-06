@@ -19,6 +19,9 @@ internal static unsafe partial class Program
     private static float s_p3dCharDt;
     private static NativeVector3 s_p3dCharTeleport;
     private static int s_p3dQueryCalls;
+    private static uint s_overlapCount = 1;
+    private static uint PhysicsTableSize => Environment.GetEnvironmentVariable("TC_TEST_LEGACY_PHYSICS3D") == "1"
+        ? (uint)(8 + 23 * IntPtr.Size) : (uint)sizeof(NativePhysics3DApiV1);
 
     private static NativePhysics3DApiV1 CreatePhysics3DTestApi() => new()
     {
@@ -46,12 +49,15 @@ internal static unsafe partial class Program
         CapsuleCast = &StubP3DCapsuleCast,
         OverlapSphere = &StubP3DOverlapSphere,
         OverlapBox = &StubP3DOverlapBox,
-        OverlapCapsule = &StubP3DOverlapCapsule
+        OverlapCapsule = &StubP3DOverlapCapsule,
+        CheckSphere = &StubP3DCheckSphere,
+        CheckBox = &StubP3DCheckBox,
+        CheckCapsule = &StubP3DCheckCapsule
     };
 
     private static void VerifyPhysics3DCapability()
     {
-        Equal(8 + 23 * IntPtr.Size, sizeof(NativePhysics3DApiV1), "Physics3DApiV1 layout");
+        Equal(8 + 26 * IntPtr.Size, sizeof(NativePhysics3DApiV1), "Physics3DApiV1 layout");
         byte[] name = Encoding.UTF8.GetBytes("TomCat.Physics3DApiV1");
         delegate* unmanaged[Cdecl]<NativeUtf8View, uint, void*, uint, uint*, int> query = &QueryTestCapability;
         fixed (byte* pointer = name)
@@ -59,7 +65,7 @@ internal static unsafe partial class Program
             uint required = 0;
             NativeUtf8View view = new(pointer, (ulong)name.Length);
             Equal(-4, query(view, 2, null, 0, &required), "physics3d version negotiation");
-            Equal((uint)sizeof(NativePhysics3DApiV1), required, "physics3d required size");
+            Equal(PhysicsTableSize, required, "physics3d required size");
             Equal(-6, query(view, 1, null, 0, &required), "physics3d buffer negotiation");
         }
 
@@ -118,18 +124,33 @@ internal static unsafe partial class Program
             Vector3 fwd = new(0f, 0f, 1f);
             RaycastHit3D? ray = Physics3D.Raycast(Vector3.Zero, fwd, 50f);
             Check(ray.HasValue && ray.Value.Entity.Id == 801UL && ray.Value.Distance == 4.5f, "Physics3D.Raycast");
+            int q0 = s_p3dQueryCalls;
             RaycastHit3D[] all = Physics3D.RaycastAll(Vector3.Zero, fwd, 50f);
             Equal(2, all.Length, "Physics3D.RaycastAll count");
+            Equal(q0 + 1, s_p3dQueryCalls, "Physics3D.RaycastAll single-call stack fast path");
             Check(Physics3D.SphereCast(Vector3.Zero, 0.5f, fwd, 20f).HasValue, "Physics3D.SphereCast");
             Check(Physics3D.BoxCast(Vector3.Zero, new Vector3(0.5f, 0.5f, 0.5f), Vector3.Zero, fwd, 20f).HasValue, "Physics3D.BoxCast");
             Check(Physics3D.CapsuleCast(Vector3.Zero, 0.4f, 1.8f, 1, Vector3.Zero, fwd, 20f).HasValue, "Physics3D.CapsuleCast");
+            int q1 = s_p3dQueryCalls;
             Equal(1, Physics3D.OverlapSphere(Vector3.Zero, 2f).Length, "Physics3D.OverlapSphere");
             Equal(1, Physics3D.OverlapBox(Vector3.Zero, Vector3.One, Vector3.Zero).Length, "Physics3D.OverlapBox");
             Equal(1, Physics3D.OverlapCapsule(Vector3.Zero, 0.5f, 2f, 1, Vector3.Zero).Length, "Physics3D.OverlapCapsule");
+            Equal(q1 + 3, s_p3dQueryCalls, "Physics3D.Overlap* single-call stack fast path");
+            int q2 = s_p3dQueryCalls;
             Check(Physics3D.CheckSphere(Vector3.Zero, 2f), "Physics3D.CheckSphere");
             Check(Physics3D.CheckBox(Vector3.Zero, Vector3.One, Vector3.Zero), "Physics3D.CheckBox");
             Check(Physics3D.CheckCapsule(Vector3.Zero, 0.5f, 2f, 1, Vector3.Zero), "Physics3D.CheckCapsule");
+            Equal(q2 + 3, s_p3dQueryCalls, "Physics3D.Check* direct single-call native path");
 
+            s_overlapCount = 65;
+            Equal(65, Physics3D.OverlapSphere(Vector3.Zero, 2f).Length, "OverlapSphere overflow buffer");
+            if (PhysicsTableSize < sizeof(NativePhysics3DApiV1))
+            {
+                Check(Physics3D.CheckSphere(Vector3.Zero, 2f), "Legacy overlap count probe");
+                s_overlapCount = 0;
+                Check(!Physics3D.CheckBox(Vector3.Zero, Vector3.One, Vector3.Zero), "Empty legacy overlap count");
+            }
+            s_overlapCount = 1;
             int callsBefore = s_p3dQueryCalls;
             Task.Run(() => Throws<TomCatException>(() => Physics3D.Raycast(Vector3.Zero, fwd),
                 "Physics3D rejects background threads")).GetAwaiter().GetResult();
@@ -227,9 +248,11 @@ internal static unsafe partial class Program
     private static int FillOverlap(NativePhysicsQueryHit3D* buf, uint cap, uint* req)
     {
         ++s_p3dQueryCalls;
-        *req = 1;
-        if (buf is null || cap < 1) return -6;
-        buf[0] = new NativePhysicsQueryHit3D
+        *req = s_overlapCount;
+        if (*req == 0) return 0;
+        if (buf is null || cap < *req) return -6;
+        for (uint i = 0; i < *req; ++i)
+            buf[i] = new NativePhysicsQueryHit3D
         {
             Entity = new NativeEntityHandleV1(SceneSession, 806, RuntimeGeneration),
             IsTrigger = 0,
@@ -249,4 +272,16 @@ internal static unsafe partial class Program
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int StubP3DOverlapCapsule(NativeEntityHandleV1 c, NativeVector3 ctr, float r, float ht, int ax, NativeVector3 eu, uint mask, int trig, NativePhysicsQueryHit3D* buf, uint cap, uint* req)
         => FillOverlap(buf, cap, req);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int StubP3DCheckSphere(NativeEntityHandleV1 c, NativeVector3 ctr, float r, uint mask, int trig, int* hit)
+    { ++s_p3dQueryCalls; *hit = 1; return 0; }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int StubP3DCheckBox(NativeEntityHandleV1 c, NativeVector3 ctr, NativeVector3 he, NativeVector3 eu, uint mask, int trig, int* hit)
+    { ++s_p3dQueryCalls; *hit = 1; return 0; }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int StubP3DCheckCapsule(NativeEntityHandleV1 c, NativeVector3 ctr, float r, float ht, int ax, NativeVector3 eu, uint mask, int trig, int* hit)
+    { ++s_p3dQueryCalls; *hit = 1; return 0; }
 }
