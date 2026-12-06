@@ -22,6 +22,14 @@
 - 运行时 UI、音频和场景加载流程保留；3D Draw 调用进入 main 的 FrameProfiler。
 - 2D/3D UniformBuffer 上传时重新绑定相应槽位；拾取 ID 使用整数传递。
 
+## 骨骼动画与挂点
+
+角色默认按蒙皮模型的包围盒加上 `BoundsPadding` 做可见性判断。角色在相机视锥内，或开启投影且与活动阴影视锥相交时，引擎会重新采样姿态并更新骨骼矩阵。裁剪期间播放时钟继续推进，挂点使用上次计算的骨骼姿态。
+
+如果长武器伸出角色的包围盒，或角色离屏时手上的点光源仍能照到画面，可在角色的 `Animator3D` 上开启 `AlwaysUpdate`，让骨骼与挂点继续跟随动画。已知附件活动范围时，也可以在 `SkinnedMesh` 上扩大 `BoundsPadding`。
+
+C# 的 `Animator3D.Play` 支持播放与重播，`CrossFade` 在两个 Clip 之间混合。脚本可用 `AnimationStateMachine` 注册 Bool、Float 和 Trigger 过渡，在更新时调用 `Update()`。用 `Animator3D.OnFrame(clipIndex, frame, callback)` 订阅帧事件，在脚本销毁时释放订阅。可运行示例见 [ArmatureDemo.cs](../Samples/Production3D/Assets/Scripts/ArmatureDemo.cs)。
+
 ## 天空、灯光、阴影与 PBR
 
 可直接用 Hub 打开 `Samples/PBRLighting/Project.tcproj`，再打开 `Assets/Scene/sample.tomcat`。前排为非金属，后排为金属；每排从左到右粗糙度递增。该场景不需要外部素材。
