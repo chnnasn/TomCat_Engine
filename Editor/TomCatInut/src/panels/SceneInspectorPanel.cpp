@@ -159,11 +159,11 @@ namespace TomCat {
 		{
 			if (candidate == 0)
 				return false;
-			const auto view = m_Shared.Context->GetRegistry().view<CSharpScripts>();
+			const auto view = m_Shared.Context->GetConstRegistry().view<const CSharpScripts>();
 			for (const entt::entity entityHandle : view)
 			{
 				const auto& existingScripts =
-					view.get<CSharpScripts>(entityHandle).Scripts;
+					view.get<const CSharpScripts>(entityHandle).Scripts;
 				if (std::any_of(existingScripts.begin(), existingScripts.end(),
 					[candidate](const CSharpScriptEntry& existing)
 					{

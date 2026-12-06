@@ -553,7 +553,7 @@ namespace TomCat {
         std::vector<Entity> cameraEntities;
 		Entity selectedCamera;
 		for (const entt::entity value
-			: m_Context.Scene->GetRegistry().view<Transform, C_Camera, ID>())
+			: m_Context.Scene->GetConstRegistry().view<const Transform, const C_Camera, const ID>())
 		{
 			Entity entity(value, m_Context.Scene.get());
 			if (selected && selected == entity)
@@ -750,7 +750,7 @@ namespace TomCat {
 		RenderCommand::SetDepthTest(false);
 		Renderer2D::BeginScene(m_Context.Camera.GetRenderView());
 		std::vector<Entity> canvasEntities;
-		for (const entt::entity value : m_Context.Scene->GetRegistry().view<Canvas, ID>())
+		for (const entt::entity value : m_Context.Scene->GetConstRegistry().view<const Canvas, const ID>())
 		{
 			Entity canvas(value, m_Context.Scene.get());
 			if (!selectedCanvas || selectedCanvas != canvas)
