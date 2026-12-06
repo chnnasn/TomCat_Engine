@@ -68,6 +68,7 @@ namespace TomCat {
         virtual void SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) = 0;
 		virtual void BindDepthAttachment(uint32_t slot) const = 0;
 		virtual void ClearDepth() = 0;
+		virtual void ClearDepthRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height) { (void)x; (void)y; (void)width; (void)height; ClearDepth(); }
 
 		virtual bool Resize(uint32_t width, uint32_t height) = 0;
 		virtual int ReadPixel(uint32_t attachmentIndex, int x, int y) = 0;

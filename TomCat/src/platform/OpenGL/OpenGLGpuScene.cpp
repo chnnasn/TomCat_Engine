@@ -80,6 +80,7 @@ class GLStream final : public GpuDrawStream {
     GLuint Array = 0;
     GLint64 MaxBlock = 0;
     GLint MaxGroups = 0;
+    std::shared_ptr<std::vector<std::shared_ptr<Buffer>>> StatsPool = std::make_shared<std::vector<std::shared_ptr<Buffer>>>();
 
   public:
     GLStream() {
@@ -171,10 +172,18 @@ class GLStream final : public GpuDrawStream {
         auto a = storage(0), b = storage(1), c = storage(2), d = storage(4);
         IndexedBinding e(GL_UNIFORM_BUFFER, 3, GL_UNIFORM_BUFFER_BINDING, GL_UNIFORM_BUFFER_START,
                          GL_UNIFORM_BUFFER_SIZE);
-        auto stats = std::make_shared<Buffer>();
+        std::shared_ptr<Buffer> stats;
+        if (!StatsPool->empty()) {
+            stats = std::move(StatsPool->back());
+            StatsPool->pop_back();
+        } else {
+            stats = std::make_shared<Buffer>();
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats->Id);
+            glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(GpuCullCounts), nullptr, GL_STREAM_READ);
+        }
         GpuCullCounts zero{};
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, stats->Id);
-        glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(zero), &zero, GL_STREAM_READ);
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(zero), &zero);
         glBindBuffer(GL_UNIFORM_BUFFER, View.Id);
         glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(view), &view);
         glBindBufferBase(GL_UNIFORM_BUFFER, 3, View.Id);
@@ -197,13 +206,16 @@ class GLStream final : public GpuDrawStream {
             }
         };
         auto fence = std::make_shared<Fence>();
-        return [stats, fence](bool wait) -> std::optional<GpuCullCounts> {
+        std::weak_ptr<std::vector<std::shared_ptr<Buffer>>> poolWeak = StatsPool;
+        return [stats, fence, poolWeak](bool wait) -> std::optional<GpuCullCounts> {
             if (!wait && glClientWaitSync(fence->Sync, 0, 0) == GL_TIMEOUT_EXPIRED)
                 return {};
             GpuCullCounts result;
             BufferBinding r(GL_COPY_READ_BUFFER, GL_COPY_READ_BUFFER_BINDING);
             glBindBuffer(GL_COPY_READ_BUFFER, stats->Id);
             glGetBufferSubData(GL_COPY_READ_BUFFER, 0, sizeof(result), &result);
+            if (auto pool = poolWeak.lock(); pool && pool->size() < 16)
+                pool->push_back(stats);
             return result;
         };
     }

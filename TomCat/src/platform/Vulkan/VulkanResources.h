@@ -96,6 +96,7 @@ public:
         void BindColorAttachment(uint32_t slot) const override;
         void SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) override;
     void ClearDepth() override;
+    void ClearDepthRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
     bool Resize(uint32_t width, uint32_t height) override;
     int ReadPixel(uint32_t attachment, int x, int y) override;
     bool ReadColorAttachment(uint32_t attachment, std::vector<uint8_t>& pixels) override;

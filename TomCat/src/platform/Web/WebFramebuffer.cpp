@@ -96,6 +96,29 @@ void OpenGLFramebuffer::ClearDepth() {
   glClearBufferfv(GL_DEPTH, 0, &depth);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous);
 }
+void OpenGLFramebuffer::ClearDepthRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+  if (!m_DepthAttachment || !width || !height || x >= m_Specification.Width || y >= m_Specification.Height) return;
+  width = std::min(width, m_Specification.Width - x);
+  height = std::min(height, m_Specification.Height - y);
+  if (x == 0 && y == 0 && width == m_Specification.Width && height == m_Specification.Height) { ClearDepth(); return; }
+  GLint previous = 0;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous);
+  GLboolean scissorWasEnabled = glIsEnabled(GL_SCISSOR_TEST);
+  GLint previousScissor[4]{};
+  glGetIntegerv(GL_SCISSOR_BOX, previousScissor);
+  GLboolean previousDepthMask = GL_TRUE;
+  glGetBooleanv(GL_DEPTH_WRITEMASK, &previousDepthMask);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_RendererID);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(static_cast<GLint>(x), static_cast<GLint>(y), static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+  glDepthMask(GL_TRUE);
+  const float depth = 1.0f;
+  glClearBufferfv(GL_DEPTH, 0, &depth);
+  glDepthMask(previousDepthMask);
+  glScissor(previousScissor[0], previousScissor[1], previousScissor[2], previousScissor[3]);
+  if (!scissorWasEnabled) glDisable(GL_SCISSOR_TEST);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous);
+}
 bool OpenGLFramebuffer::Resize(uint32_t width, uint32_t height) {
   if (!width || !height || width > 8192 || height > 8192) return false;
   if (width == m_Specification.Width && height == m_Specification.Height) return true;

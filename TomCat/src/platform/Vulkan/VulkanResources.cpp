@@ -285,6 +285,19 @@ void VulkanFramebuffer::ClearDepth() {
     VkClearDepthStencilValue value{1.0f, 0};
     vkCmdClearDepthStencilImage(m_Device->Commands(), m_Depth->Image, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
 }
+void VulkanFramebuffer::ClearDepthRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    if (!m_Depth || !width || !height || x >= m_Spec.Width || y >= m_Spec.Height) return;
+    width = std::min(width, m_Spec.Width - x);
+    height = std::min(height, m_Spec.Height - y);
+    if (x == 0 && y == 0 && width == m_Spec.Width && height == m_Spec.Height) { ClearDepth(); return; }
+    m_Device->BeginGraphicsPass(*this);
+    VkClearAttachment attachment{};
+    attachment.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    attachment.clearValue.depthStencil = {1.0f, 0};
+    VkClearRect rect{{{static_cast<int32_t>(x), static_cast<int32_t>(y)}, {width, height}}, 0, 1};
+    vkCmdClearAttachments(m_Device->Commands(), 1, &attachment, 1, &rect);
+    m_Device->FinishDraw();
+}
 bool VulkanFramebuffer::Resize(uint32_t width, uint32_t height) {
     if (!width || !height || width > MaxFramebufferSize || height > MaxFramebufferSize) return false;
     if (width == m_Spec.Width && height == m_Spec.Height) return true;
