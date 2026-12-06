@@ -6,9 +6,25 @@ namespace TomCat {
     Ref<PBRMaterial3D> MaterialCache::Resolve(AssetHandle handle) {
         if (!uint64_t(handle)) return {};
         auto& assets=AssetManager::Get();
-        if (m_Revision!=assets.GetImportRevision() || m_TextureRevision!=assets.GetTextureCacheRevision() || m_OverrideRevision!=assets.GetMaterialOverrideRevision()) {
-            m_OverrideRevision=assets.GetMaterialOverrideRevision();
-            m_Materials.clear(); m_Revision=assets.GetImportRevision(); m_TextureRevision=assets.GetTextureCacheRevision();
+        const uint64_t impRev = assets.GetImportRevision();
+        const uint64_t texRev = assets.GetTextureCacheRevision();
+        const uint64_t ovrRev = assets.GetMaterialOverrideRevision();
+        if (m_TextureRevision != texRev) {
+            m_Materials.clear();
+            m_Revision = impRev; m_TextureRevision = texRev; m_OverrideRevision = ovrRev;
+        } else {
+            if (m_Revision != impRev) {
+                std::vector<AssetHandle> changed;
+                if (!assets.CollectChangedImportHandlesSince(m_Revision, changed)) m_Materials.clear();
+                else for (AssetHandle h : changed) m_Materials.erase(static_cast<uint64_t>(h));
+                m_Revision = impRev;
+            }
+            if (m_OverrideRevision != ovrRev) {
+                std::vector<AssetHandle> changed;
+                if (!assets.CollectChangedMaterialHandlesSince(m_OverrideRevision, changed)) m_Materials.clear();
+                else for (AssetHandle h : changed) m_Materials.erase(static_cast<uint64_t>(h));
+                m_OverrideRevision = ovrRev;
+            }
         }
         auto& entry=m_Materials[uint64_t(handle)];
         if(auto existing=entry.lock()) return existing;

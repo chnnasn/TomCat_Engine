@@ -197,6 +197,13 @@ namespace TomCat {
 			AssetHandle texture, std::string& error);
 		void ClearMaterialOverrides();
         uint64_t GetMaterialOverrideRevision() const { return m_MaterialOverrideRevision; }
+        uint64_t GetAssetImportRevision(AssetHandle handle) const;
+        uint64_t GetAssetTextureRevision(AssetHandle handle) const;
+        uint64_t GetAssetMaterialRevision(AssetHandle handle) const;
+        // Returns false when a full reset occurred or the change log overflowed, requiring a full rescan.
+        bool CollectChangedImportHandlesSince(uint64_t lastRevision, std::vector<AssetHandle>& outHandles) const;
+        bool CollectChangedTextureHandlesSince(uint64_t lastRevision, std::vector<AssetHandle>& outHandles) const;
+        bool CollectChangedMaterialHandlesSince(uint64_t lastRevision, std::vector<AssetHandle>& outHandles) const;
         DecodedMaterialLoadResult LoadMaterial(AssetHandle handle,
 			AssetLoadOptions options = {});
 		std::future<DecodedMaterialLoadResult> LoadMaterialAsync(AssetHandle handle,
@@ -372,6 +379,19 @@ namespace TomCat {
 		AssetImportCoordinator m_ImportCoordinator;
 		uint64_t m_ImportRevision = 0;
 		uint64_t m_TextureCacheRevision = 0;
+		uint64_t m_GlobalImportResetRevision = 0;
+		uint64_t m_GlobalTextureResetRevision = 0;
+		uint64_t m_GlobalMaterialResetRevision = 0;
+		std::unordered_map<uint64_t, uint64_t> m_AssetImportRevisions;
+		std::unordered_map<uint64_t, uint64_t> m_AssetTextureRevisions;
+		std::unordered_map<uint64_t, uint64_t> m_AssetMaterialRevisions;
+		std::deque<std::pair<uint64_t, AssetHandle>> m_ImportChangeLog;
+		std::deque<std::pair<uint64_t, AssetHandle>> m_TextureChangeLog;
+		std::deque<std::pair<uint64_t, AssetHandle>> m_MaterialChangeLog;
+		static constexpr size_t MaxAssetChangeLogEntries = 4096;
+		void RecordImportHandleChangeLocked(AssetHandle handle);
+		void RecordTextureHandleChangeLocked(AssetHandle handle);
+		void RecordMaterialHandleChangeLocked(AssetHandle handle);
 		bool m_RegistryInitialized = false;
 		std::mutex m_AsyncLoadMutex;
 		std::condition_variable m_AsyncLoadsIdle;

@@ -2158,7 +2158,15 @@ namespace TomCat {
 			{
 				++m_ImportRevision;
 				if (static_cast<uint64_t>(event.Handle) != 0)
+				{
+					RecordImportHandleChangeLocked(event.Handle);
 					Release(event.Handle);
+				}
+				else
+				{
+					m_GlobalImportResetRevision = m_ImportRevision;
+					m_ImportChangeLog.clear();
+				}
 				if (callback)
 					callback(event);
 			});
@@ -2359,6 +2367,7 @@ namespace TomCat {
 		m_MaterialCache[handle] = std::move(updated);
 		m_OverriddenMaterials.insert(handle);
         ++m_MaterialOverrideRevision;
+		RecordMaterialHandleChangeLocked(handle);
 		return true;
 	}
 
@@ -2386,14 +2395,21 @@ namespace TomCat {
 		m_MaterialCache[handle] = std::move(updated);
 		m_OverriddenMaterials.insert(handle);
         ++m_MaterialOverrideRevision;
+		RecordMaterialHandleChangeLocked(handle);
 		return true;
 	}
 
 	void AssetManager::ClearMaterialOverrides()
 	{
-        if (!m_OverriddenMaterials.empty()) ++m_MaterialOverrideRevision;
-		for (const AssetHandle handle : m_OverriddenMaterials)
-			m_MaterialCache.erase(handle);
+        if (!m_OverriddenMaterials.empty())
+		{
+			++m_MaterialOverrideRevision;
+			for (const AssetHandle handle : m_OverriddenMaterials)
+			{
+				RecordMaterialHandleChangeLocked(handle);
+				m_MaterialCache.erase(handle);
+			}
+		}
 		m_OverriddenMaterials.clear();
 	}
 
@@ -2808,6 +2824,7 @@ namespace TomCat {
 			{
 				m_TextureCache[prepared.Handle] = std::move(texture);
 				++m_TextureCacheRevision;
+				RecordTextureHandleChangeLocked(prepared.Handle);
 				if (prepared.HasSpriteDescriptor)
 					m_SpriteDescriptorCache[prepared.Handle] = prepared.Sprite;
 				m_TextureFailures.erase(prepared.Handle);
@@ -2848,6 +2865,8 @@ namespace TomCat {
 		std::unique_lock lock(m_TextureStreamingMutex);
 		++m_TextureStreamingGeneration;
 		++m_TextureCacheRevision;
+		m_GlobalTextureResetRevision = m_TextureCacheRevision;
+		m_TextureChangeLog.clear();
 		m_TexturePreloadBacklog.clear();
 		m_TextureBacklogSet.clear();
 		m_TexturePending.clear();
@@ -3260,6 +3279,13 @@ namespace TomCat {
 	void AssetManager::ReleaseAll()
 	{
 		++m_ImportRevision;
+		m_GlobalImportResetRevision = m_ImportRevision;
+		m_ImportChangeLog.clear();
+		m_AssetImportRevisions.clear();
+		++m_MaterialOverrideRevision;
+		m_GlobalMaterialResetRevision = m_MaterialOverrideRevision;
+		m_MaterialChangeLog.clear();
+		m_AssetMaterialRevisions.clear();
 		CancelTextureStreaming(true);
 		m_TextureCache.clear();
 		m_ShaderCache.clear();
@@ -3272,17 +3298,133 @@ namespace TomCat {
 
 	void AssetManager::ReleaseHandles(const std::vector<AssetHandle>& handles)
 	{
-		if (!handles.empty()) ++m_ImportRevision;
+		if (!handles.empty())
+		{
+			++m_ImportRevision;
+			++m_MaterialOverrideRevision;
+		}
 		CancelTextureStreaming(false);
 		for (const AssetHandle handle : handles)
 		{
+			RecordImportHandleChangeLocked(handle);
+			RecordMaterialHandleChangeLocked(handle);
 			m_TextureCache.erase(handle);
 			m_ShaderCache.erase(handle);
-        m_MaterialCache.erase(handle);
+			m_MaterialCache.erase(handle);
 			m_SpriteDescriptorCache.erase(handle);
 			FontManager::Get().Release(handle);
 			AudioEngine::Get().ReleaseClip(handle);
 		}
+	}
+
+	void AssetManager::RecordImportHandleChangeLocked(AssetHandle handle)
+	{
+		if (!static_cast<uint64_t>(handle))
+			return;
+		m_AssetImportRevisions[static_cast<uint64_t>(handle)] = m_ImportRevision;
+		if (m_ImportChangeLog.size() >= MaxAssetChangeLogEntries)
+			m_ImportChangeLog.pop_front();
+		m_ImportChangeLog.emplace_back(m_ImportRevision, handle);
+	}
+
+	void AssetManager::RecordTextureHandleChangeLocked(AssetHandle handle)
+	{
+		if (!static_cast<uint64_t>(handle))
+			return;
+		m_AssetTextureRevisions[static_cast<uint64_t>(handle)] = m_TextureCacheRevision;
+		if (m_TextureChangeLog.size() >= MaxAssetChangeLogEntries)
+			m_TextureChangeLog.pop_front();
+		m_TextureChangeLog.emplace_back(m_TextureCacheRevision, handle);
+	}
+
+	void AssetManager::RecordMaterialHandleChangeLocked(AssetHandle handle)
+	{
+		if (!static_cast<uint64_t>(handle))
+			return;
+		m_AssetMaterialRevisions[static_cast<uint64_t>(handle)] = m_MaterialOverrideRevision;
+		if (m_MaterialChangeLog.size() >= MaxAssetChangeLogEntries)
+			m_MaterialChangeLog.pop_front();
+		m_MaterialChangeLog.emplace_back(m_MaterialOverrideRevision, handle);
+	}
+
+	uint64_t AssetManager::GetAssetImportRevision(AssetHandle handle) const
+	{
+		uint64_t rev = m_GlobalImportResetRevision;
+		if (const uint64_t raw = static_cast<uint64_t>(handle))
+		{
+			if (auto it = m_AssetImportRevisions.find(raw); it != m_AssetImportRevisions.end())
+				rev = std::max(rev, it->second);
+		}
+		return rev;
+	}
+
+	uint64_t AssetManager::GetAssetTextureRevision(AssetHandle handle) const
+	{
+		std::lock_guard lock(m_TextureStreamingMutex);
+		uint64_t rev = m_GlobalTextureResetRevision;
+		if (const uint64_t raw = static_cast<uint64_t>(handle))
+		{
+			if (auto it = m_AssetTextureRevisions.find(raw); it != m_AssetTextureRevisions.end())
+				rev = std::max(rev, it->second);
+		}
+		return rev;
+	}
+
+	uint64_t AssetManager::GetAssetMaterialRevision(AssetHandle handle) const
+	{
+		uint64_t rev = m_GlobalMaterialResetRevision;
+		if (const uint64_t raw = static_cast<uint64_t>(handle))
+		{
+			if (auto it = m_AssetMaterialRevisions.find(raw); it != m_AssetMaterialRevisions.end())
+				rev = std::max(rev, it->second);
+		}
+		return rev;
+	}
+
+	bool AssetManager::CollectChangedImportHandlesSince(uint64_t lastRevision, std::vector<AssetHandle>& outHandles) const
+	{
+		outHandles.clear();
+		if (lastRevision == m_ImportRevision)
+			return true;
+		if (lastRevision == ~uint64_t(0) || lastRevision < m_GlobalImportResetRevision)
+			return false;
+		if (!m_ImportChangeLog.empty() && m_ImportChangeLog.front().first > lastRevision + 1)
+			return false;
+		for (const auto& [rev, handle] : m_ImportChangeLog)
+			if (rev > lastRevision)
+				outHandles.push_back(handle);
+		return true;
+	}
+
+	bool AssetManager::CollectChangedTextureHandlesSince(uint64_t lastRevision, std::vector<AssetHandle>& outHandles) const
+	{
+		std::lock_guard lock(m_TextureStreamingMutex);
+		outHandles.clear();
+		if (lastRevision == m_TextureCacheRevision)
+			return true;
+		if (lastRevision == ~uint64_t(0) || lastRevision < m_GlobalTextureResetRevision)
+			return false;
+		if (!m_TextureChangeLog.empty() && m_TextureChangeLog.front().first > lastRevision + 1)
+			return false;
+		for (const auto& [rev, handle] : m_TextureChangeLog)
+			if (rev > lastRevision)
+				outHandles.push_back(handle);
+		return true;
+	}
+
+	bool AssetManager::CollectChangedMaterialHandlesSince(uint64_t lastRevision, std::vector<AssetHandle>& outHandles) const
+	{
+		outHandles.clear();
+		if (lastRevision == m_MaterialOverrideRevision)
+			return true;
+		if (lastRevision == ~uint64_t(0) || lastRevision < m_GlobalMaterialResetRevision)
+			return false;
+		if (!m_MaterialChangeLog.empty() && m_MaterialChangeLog.front().first > lastRevision + 1)
+			return false;
+		for (const auto& [rev, handle] : m_MaterialChangeLog)
+			if (rev > lastRevision)
+				outHandles.push_back(handle);
+		return true;
 	}
 
 	bool AssetManager::MoveAsset(const std::filesystem::path& source,
