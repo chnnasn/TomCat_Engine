@@ -183,6 +183,17 @@ namespace HierarchyDetail {
 		case ComponentIds::RevoluteJoint2D:
 		case ComponentIds::WeldJoint2D:
 			return "Physics 2D";
+		case ComponentIds::Rigidbody3D:
+		case ComponentIds::BoxCollider3D:
+		case ComponentIds::SphereCollider3D:
+		case ComponentIds::CapsuleCollider3D:
+		case ComponentIds::MeshCollider3D:
+		case ComponentIds::CharacterController3D:
+		case ComponentIds::FixedJoint3D:
+		case ComponentIds::HingeJoint3D:
+		case ComponentIds::DistanceJoint3D:
+		case ComponentIds::BallSocketJoint3D:
+			return "Physics 3D";
 		case ComponentIds::AudioSource:
 		case ComponentIds::AudioListener:
 			return "Audio";

@@ -396,6 +396,160 @@ namespace TomCat {
                 Renderer2D::EndScene();
             }
         }
+
+		// 3D Physics collider & joint debug wireframes for the selected entity (Unity style).
+		if (selected && m_Context.Scene->IsVisibleInEditorScene(selected) && selected.HasComponent<Transform>()
+			&& (selected.HasComponent<BoxCollider3D>() || selected.HasComponent<SphereCollider3D>()
+				|| selected.HasComponent<CapsuleCollider3D>() || selected.HasComponent<CharacterController3D>()
+				|| selected.HasComponent<HingeJoint3D>() || selected.HasComponent<DistanceJoint3D>()
+				|| selected.HasComponent<FixedJoint3D>() || selected.HasComponent<BallSocketJoint3D>()))
+		{
+			const auto& transform = selected.GetComponent<Transform>();
+			const glm::mat4 world = m_Context.Scene->GetRuntimeRenderTransform(selected.GetUUID());
+			const glm::vec3 worldPos(world[3]);
+			const glm::quat worldRot = glm::normalize(glm::quat(transform._Rotation));
+			const glm::vec3 worldScale = glm::max(glm::abs(transform._Scale), glm::vec3(1.0e-4f));
+
+			auto state = RenderCommand::CaptureState();
+			state->SelectOutputs(true, false);
+			RenderCommand::SetDepthWrite(false);
+			Renderer2D::BeginScene(Camera(m_Context.Camera.GetInfiniteFarViewProjection()), glm::mat4(1));
+
+			auto drawRing = [&](const glm::vec3& center, const glm::vec3& u, const glm::vec3& v, const glm::vec4& color) {
+				glm::vec3 prev = center + u;
+				for (int i = 1; i <= 48; ++i)
+				{
+					const float a = glm::radians(360.0f * i / 48.0f);
+					const glm::vec3 pt = center + u * std::cos(a) + v * std::sin(a);
+					Renderer2D::DrawLine(prev, pt, color);
+					prev = pt;
+				}
+			};
+
+			auto drawArc = [&](const glm::vec3& center, const glm::vec3& u, const glm::vec3& v,
+				float startRad, float endRad, const glm::vec4& color) {
+				constexpr int steps = 24;
+				glm::vec3 prev = center + u * std::cos(startRad) + v * std::sin(startRad);
+				for (int i = 1; i <= steps; ++i)
+				{
+					const float a = glm::mix(startRad, endRad, float(i) / float(steps));
+					const glm::vec3 pt = center + u * std::cos(a) + v * std::sin(a);
+					Renderer2D::DrawLine(prev, pt, color);
+					prev = pt;
+				}
+			};
+
+			auto drawCapsule = [&](const glm::vec3& center, const glm::quat& rot, float radius, float height, int dir, const glm::vec4& color) {
+				const float r = std::max(0.01f, radius);
+				const float halfCyl = std::max(0.0f, height * 0.5f - r);
+				const glm::vec3 axis = rot * (dir == 0 ? glm::vec3(1, 0, 0) : (dir == 2 ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0)));
+				const glm::vec3 u = rot * (dir == 0 ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0));
+				const glm::vec3 v = glm::cross(axis, u);
+				const glm::vec3 top = center + axis * halfCyl;
+				const glm::vec3 bot = center - axis * halfCyl;
+				drawRing(top, u * r, v * r, color);
+				drawRing(bot, u * r, v * r, color);
+				for (const glm::vec3& d : { u, -u, v, -v })
+					Renderer2D::DrawLine(bot + d * r, top + d * r, color);
+				drawArc(top, u * r, axis * r, 0.0f, glm::pi<float>(), color);
+				drawArc(top, v * r, axis * r, 0.0f, glm::pi<float>(), color);
+				drawArc(bot, u * r, -axis * r, 0.0f, glm::pi<float>(), color);
+				drawArc(bot, v * r, -axis * r, 0.0f, glm::pi<float>(), color);
+			};
+
+			if (selected.HasComponent<BoxCollider3D>() && selected.GetComponent<BoxCollider3D>().Enabled)
+			{
+				const auto& c = selected.GetComponent<BoxCollider3D>();
+				const glm::vec4 color = c.IsTrigger ? glm::vec4(0.2f, 0.9f, 1.0f, 1.0f) : glm::vec4(0.35f, 0.95f, 0.35f, 1.0f);
+				const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
+				const glm::vec3 h = glm::abs(c.Size) * worldScale;
+				glm::vec3 corners[8];
+				for (int i = 0; i < 8; ++i)
+				{
+					const glm::vec3 local{ (i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z };
+					corners[i] = center + worldRot * local;
+				}
+				constexpr int edges[12][2] = { {0,1},{1,3},{3,2},{2,0}, {4,5},{5,7},{7,6},{6,4}, {0,4},{1,5},{2,6},{3,7} };
+				for (const auto& e : edges)
+					Renderer2D::DrawLine(corners[e[0]], corners[e[1]], color);
+			}
+
+			if (selected.HasComponent<SphereCollider3D>() && selected.GetComponent<SphereCollider3D>().Enabled)
+			{
+				const auto& c = selected.GetComponent<SphereCollider3D>();
+				const glm::vec4 color = c.IsTrigger ? glm::vec4(0.2f, 0.9f, 1.0f, 1.0f) : glm::vec4(0.35f, 0.95f, 0.35f, 1.0f);
+				const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
+				const float r = std::max(0.01f, std::abs(c.Radius) * std::max({ worldScale.x, worldScale.y, worldScale.z }));
+				const glm::vec3 rx = worldRot * glm::vec3(r, 0, 0);
+				const glm::vec3 ry = worldRot * glm::vec3(0, r, 0);
+				const glm::vec3 rz = worldRot * glm::vec3(0, 0, r);
+				drawRing(center, rx, ry, color);
+				drawRing(center, rx, rz, color);
+				drawRing(center, ry, rz, color);
+			}
+
+			if (selected.HasComponent<CapsuleCollider3D>() && selected.GetComponent<CapsuleCollider3D>().Enabled)
+			{
+				const auto& c = selected.GetComponent<CapsuleCollider3D>();
+				const glm::vec4 color = c.IsTrigger ? glm::vec4(0.2f, 0.9f, 1.0f, 1.0f) : glm::vec4(0.35f, 0.95f, 0.35f, 1.0f);
+				const int dir = std::clamp(c.Direction, 0, 2);
+				const float hScale = dir == 0 ? worldScale.x : (dir == 2 ? worldScale.z : worldScale.y);
+				const float rScale = dir == 0 ? std::max(worldScale.y, worldScale.z)
+					: (dir == 2 ? std::max(worldScale.x, worldScale.y) : std::max(worldScale.x, worldScale.z));
+				const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
+				drawCapsule(center, worldRot, std::abs(c.Radius) * rScale, std::abs(c.Height) * hScale, dir, color);
+			}
+
+			if (selected.HasComponent<CharacterController3D>() && selected.GetComponent<CharacterController3D>().Enabled)
+			{
+				const auto& cc = selected.GetComponent<CharacterController3D>();
+				const glm::vec4 color(0.35f, 0.95f, 0.65f, 1.0f);
+				drawCapsule(worldPos + cc.Offset, worldRot, cc.Radius, cc.Height, 1, color);
+			}
+
+			auto drawJointLink = [&](UUID targetUUID, const glm::vec3& anchor, const glm::vec3& connectedAnchor, const glm::vec4& color) {
+				const glm::vec3 a = worldPos + worldRot * anchor;
+				glm::vec3 b = a;
+				if (uint64_t(targetUUID))
+				{
+					if (Entity other = m_Context.Scene->FindEntityByUUID(targetUUID); other && other.HasComponent<Transform>())
+					{
+						const auto& ot = other.GetComponent<Transform>();
+						b = ot._Translation + glm::normalize(glm::quat(ot._Rotation)) * connectedAnchor;
+					}
+				}
+				Renderer2D::DrawLine(a, b, color);
+				for (const glm::vec3& d : { glm::vec3(0.15f, 0, 0), glm::vec3(0, 0.15f, 0), glm::vec3(0, 0, 0.15f) })
+					Renderer2D::DrawLine(a - d, a + d, color);
+			};
+
+			if (selected.HasComponent<HingeJoint3D>() && selected.GetComponent<HingeJoint3D>().Enabled)
+			{
+				const auto& j = selected.GetComponent<HingeJoint3D>();
+				const glm::vec4 color(1.0f, 0.55f, 0.15f, 1.0f);
+				drawJointLink(j.ConnectedEntity, j.Anchor, j.ConnectedAnchor, color);
+				const glm::vec3 anchor = worldPos + worldRot * j.Anchor;
+				const glm::vec3 axis = glm::length(j.Axis) > 1.0e-4f ? glm::normalize(worldRot * j.Axis) : glm::vec3(0, 1, 0);
+				Renderer2D::DrawLine(anchor - axis * 0.5f, anchor + axis * 0.5f, color);
+			}
+			if (selected.HasComponent<DistanceJoint3D>() && selected.GetComponent<DistanceJoint3D>().Enabled)
+			{
+				const auto& j = selected.GetComponent<DistanceJoint3D>();
+				drawJointLink(j.ConnectedEntity, j.Anchor, j.ConnectedAnchor, { 0.95f, 0.85f, 0.25f, 1.0f });
+			}
+			if (selected.HasComponent<FixedJoint3D>() && selected.GetComponent<FixedJoint3D>().Enabled)
+			{
+				const auto& j = selected.GetComponent<FixedJoint3D>();
+				drawJointLink(j.ConnectedEntity, j.Anchor, j.ConnectedAnchor, { 0.9f, 0.4f, 0.9f, 1.0f });
+			}
+			if (selected.HasComponent<BallSocketJoint3D>() && selected.GetComponent<BallSocketJoint3D>().Enabled)
+			{
+				const auto& j = selected.GetComponent<BallSocketJoint3D>();
+				drawJointLink(j.ConnectedEntity, j.Anchor, j.ConnectedAnchor, { 0.4f, 0.75f, 1.0f, 1.0f });
+			}
+
+			Renderer2D::EndScene();
+		}
         std::vector<Entity> cameraEntities;
 		Entity selectedCamera;
 		for (const entt::entity value
