@@ -78,7 +78,20 @@ namespace TomCat {
 
 		// Concrete Box2D joint definitions for the runtime reconcile path. The
 		// rebuild path builds these inline; both must stay field-compatible.
-		std::unique_ptr<b2JointDef> MakeBox2DJointDefinition(const RevoluteJoint2D& joint,
+		// b2JointDef has no virtual destructor, so the owner must delete
+		// through the concrete definition type that was allocated.
+		using Box2DJointDefinitionPtr = std::unique_ptr<b2JointDef, void (*)(b2JointDef*)>;
+
+		template<typename Definition>
+		Box2DJointDefinitionPtr WrapBox2DJointDefinition(std::unique_ptr<Definition> definition)
+		{
+			return Box2DJointDefinitionPtr(definition.release(), [](b2JointDef* value)
+			{
+				delete static_cast<Definition*>(value);
+			});
+		}
+
+		Box2DJointDefinitionPtr MakeBox2DJointDefinition(const RevoluteJoint2D& joint,
 			b2Body* bodyA, b2Body* bodyB, const glm::vec2& scaledAnchorA,
 			const glm::vec2& scaledAnchorB, float referenceAngle)
 		{
@@ -95,10 +108,10 @@ namespace TomCat {
 			def->motorSpeed = joint.MotorSpeed;
 			def->maxMotorTorque = joint.MaxMotorTorque;
 			def->collideConnected = joint.CollideConnected;
-			return def;
+			return WrapBox2DJointDefinition(std::move(def));
 		}
 
-		std::unique_ptr<b2JointDef> MakeBox2DJointDefinition(const WeldJoint2D& joint,
+		Box2DJointDefinitionPtr MakeBox2DJointDefinition(const WeldJoint2D& joint,
 			b2Body* bodyA, b2Body* bodyB, const glm::vec2& scaledAnchorA,
 			const glm::vec2& scaledAnchorB, float referenceAngle)
 		{
@@ -119,7 +132,7 @@ namespace TomCat {
 				def->stiffness = 0.0f;
 				def->damping = 0.0f;
 			}
-			return def;
+			return WrapBox2DJointDefinition(std::move(def));
 		}
 
 		// Body-local, entity-scale-baked geometry of one merged tilemap rect.
