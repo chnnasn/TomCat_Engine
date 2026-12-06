@@ -434,7 +434,14 @@ namespace TomCat {
             const bool skinned = (skinPtr != nullptr);
             MeshComponent& mesh = skinned ? static_cast<MeshComponent&>(*skinPtr) : *meshPtr;
             const float padding = skinned ? std::max(0.f, skinPtr->BoundsPadding) : 0.f;
-            const bool fresh = (existingSlot == ~size_t(0)) || (m_Proxies[existingSlot].Skinned != skinned);
+            if (existingSlot != ~size_t(0) && m_Proxies[existingSlot].Skinned != skinned) {
+                // Run the normal release bookkeeping (active count, tree leaf,
+                // shadow bounds, asset links) before the slot is seeded again.
+                freeSlot(existingSlot);
+                existingSlot = ~size_t(0);
+                unboundedDirty = true;
+            }
+            const bool fresh = (existingSlot == ~size_t(0));
             const size_t slot = fresh ? allocateSlot(raw) : existingSlot;
             auto& p = m_Proxies[slot];
             if (fresh) {
