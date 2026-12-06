@@ -206,9 +206,20 @@ namespace TomCat {
         std::unordered_set<entt::entity> surfaceChanges;
         scene.ConsumeRender3DDirty(fullResync, materialsDirty, dirtyEntities, destroyedEntities, &surfaceChanges);
 
-        if (!m_Initialized || m_LastEditor != editor) {
+        if (!m_Initialized) {
             fullResync = true;
             m_LastEditor = editor;
+        } else if (m_LastEditor != editor) {
+            // Scene view (editor visibility), Game view and Raycast (hierarchy
+            // activity) alternate on one Scene every frame. Only the Active flag
+            // depends on the mode, so re-evaluate every proxy incrementally
+            // instead of discarding the trees, GPU batches and shadow tiles.
+            m_LastEditor = editor;
+            if (!fullResync) {
+                dirtyEntities.reserve(dirtyEntities.size() + m_Proxies.size());
+                for (const auto& proxy : m_Proxies)
+                    if (proxy.Occupied) dirtyEntities.push_back(proxy.Entity);
+            }
         }
 
         // Check per-asset revisions via AssetManager change logs.
@@ -238,8 +249,24 @@ namespace TomCat {
             if (!fullResync && m_LastTextureRev != texRev) {
                 if (!assets.CollectChangedTextureHandlesSince(m_LastTextureRev, changedAssets))
                     fullResync = true;
-                else
+                else {
                     enqueueChanged(changedAssets);
+                    // Material assets and imported models reference textures
+                    // (normal, metallic-roughness, occlusion, emissive maps) that
+                    // m_AssetToSlots does not track. Re-resolve every proxy that
+                    // can sample such a texture when a change is not a direct link.
+                    const bool indirect = std::any_of(changedAssets.begin(), changedAssets.end(),
+                        [&](AssetHandle h) { return !m_AssetToSlots.contains(static_cast<uint64_t>(h)); });
+                    if (indirect) {
+                        for (const auto& proxy : m_Proxies) {
+                            if (!proxy.Occupied || (proxy.TrackedMaterialHandles.empty() && !proxy.Imported))
+                                continue;
+                            dirtyEntities.push_back(proxy.Entity);
+                            surfaceChanges.insert(proxy.Entity);
+                        }
+                        m_PersistentGpuFullRebuild = true;
+                    }
+                }
             }
             if (!fullResync && m_LastMaterialRev != matRev) {
                 if (!assets.CollectChangedMaterialHandlesSince(m_LastMaterialRev, changedAssets))
