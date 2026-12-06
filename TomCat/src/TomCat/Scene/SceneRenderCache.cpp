@@ -312,6 +312,7 @@ namespace TomCat {
             auto& p = m_Proxies[slot];
             if (!p.Occupied) return;
             if (p.World.Valid) m_ShadowDirtyBounds.push_back(p.World);
+            else if (p.Active) m_ShadowGlobalDirty = true;
             if (p.Active && !p.Skinned && m_ActiveMeshCount > 0) --m_ActiveMeshCount;
             if (p.Leaf >= 0) (p.Dynamic ? m_Dynamic : m_Static).InvalidateLeaf(p.Leaf);
             SetActiveDynamicSlot(slot, false);
@@ -464,6 +465,7 @@ namespace TomCat {
             if (!active) {
                 if (wasActive) {
                     if (p.World.Valid) m_ShadowDirtyBounds.push_back(p.World);
+                    else m_ShadowGlobalDirty = true;
                     if (p.Leaf >= 0) {
                         (p.Dynamic ? m_Dynamic : m_Static).InvalidateLeaf(p.Leaf);
                         p.Leaf = -1;
@@ -508,6 +510,9 @@ namespace TomCat {
                 }
                 if (oldWorld.Valid) m_ShadowDirtyBounds.push_back(oldWorld);
                 if (p.World.Valid) m_ShadowDirtyBounds.push_back(p.World);
+                // Bounds-limited tile invalidation cannot describe an unbounded
+                // caster, so its old or new shadow may cover any tile.
+                if ((wasActive && !oldWorld.Valid) || !p.World.Valid) m_ShadowGlobalDirty = true;
 
                 if (wasBounded != p.World.Valid) unboundedDirty = true;
                 if (!p.World.Valid) {
@@ -536,6 +541,7 @@ namespace TomCat {
             } else if (surfaceChanges.contains(raw)) {
                 // Material/shadow-caster flags or color may have changed without moving.
                 if (p.World.Valid) m_ShadowDirtyBounds.push_back(p.World);
+                else m_ShadowGlobalDirty = true;
                 if (!skinned) markGpuSlotDirty(slot);
             }
         }
