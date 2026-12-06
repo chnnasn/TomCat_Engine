@@ -42,6 +42,7 @@ objdir ("../TomCat/bin-int/" .. outputdir .."/%{prj.name}")
         "vendor/etc2comp/EtcLib/Etc",
         "vendor/etc2comp/EtcLib/EtcCodec",
 		"%{IncludeDir.Box2D}",
+		"%{IncludeDir.Jolt}",
 		"%{IncludeDir.GLFW}",
 		"%{IncludeDir.ImGui}",
 		"%{IncludeDir.Glad}",
@@ -61,6 +62,7 @@ objdir ("../TomCat/bin-int/" .. outputdir .."/%{prj.name}")
 	dependson
 	{
 		"Box2D",
+		"Jolt",
 		"GLFW",
 		"Glad",
 		"ImGui",

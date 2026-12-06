@@ -10,6 +10,7 @@ IncludeDir["entt"] = "%{wks.location}/../TomCat/vendor/entt/include"
 IncludeDir["yaml_cpp"] = "%{wks.location}/../TomCat/vendor/yaml-cpp/include"
 IncludeDir["ImGuizmo"] = "%{wks.location}/../TomCat/vendor/ImGuizmo"
 IncludeDir["Box2D"] = "%{wks.location}/../TomCat/vendor/Box2D/include"
+IncludeDir["Jolt"] = "%{wks.location}/../TomCat/vendor/JoltPhysics"
 -- Both renderer backends share ShaderC and SPIRV-Cross. The Vulkan loader is
 -- delay-loaded so OpenGL/headless tools also work without a Vulkan installation.
 IncludeDir["VulkanSDK"] = "%{wks.location}/../vendor/VulkanSDK/Include"
@@ -32,6 +33,7 @@ Library["SPIRV_Cross_GLSL_Release"] = "%{LibraryDir.VulkanSDK}/spirv-cross-glsl.
 -- Kept here so Editor / Hub only reference one shared list.
 TomCatConsumerLinks = {
 	"Box2D.lib",
+	"%{wks.location}/../TomCat/vendor/JoltPhysics/bin/%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}/Jolt/Jolt.lib",
 	"GLFW.lib",
 	"Glad.lib",
 	"ImGui.lib",

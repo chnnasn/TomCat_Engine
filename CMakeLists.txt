@@ -74,6 +74,10 @@ tc_add_assimp()
 file(GLOB_RECURSE TC_BOX2D CONFIGURE_DEPENDS "${TC_VENDOR}/Box2D/src/*.cpp")
 add_library(tc_box2d STATIC ${TC_BOX2D})
 target_include_directories(tc_box2d PUBLIC "${TC_VENDOR}/Box2D/include" PRIVATE "${TC_VENDOR}/Box2D/src")
+file(GLOB_RECURSE TC_JOLT CONFIGURE_DEPENDS "${TC_VENDOR}/JoltPhysics/Jolt/*.cpp")
+add_library(tc_jolt STATIC ${TC_JOLT})
+target_include_directories(tc_jolt PUBLIC "${TC_VENDOR}/JoltPhysics")
+target_link_libraries(tc_jolt PUBLIC Threads::Threads)
 file(GLOB TC_YAML CONFIGURE_DEPENDS "${TC_VENDOR}/yaml-cpp/src/*.cpp")
 add_library(tc_yaml STATIC ${TC_YAML})
 target_include_directories(tc_yaml PUBLIC "${TC_VENDOR}/yaml-cpp/include")
@@ -103,7 +107,7 @@ target_include_directories(TomCat PUBLIC
 target_compile_definitions(TomCat PUBLIC TC_PLATFORM_LINUX=1 GLFW_INCLUDE_NONE
     "$<$<CONFIG:Debug>:TC_DEBUG>" "$<$<NOT:$<CONFIG:Debug>>:TC_RELEASE>"
     PRIVATE _GNU_SOURCE)
-target_link_libraries(TomCat PUBLIC tc_box2d tc_yaml tc_glad tc_imgui glfw assimp::assimp
+target_link_libraries(TomCat PUBLIC tc_box2d tc_jolt tc_yaml tc_glad tc_imgui glfw assimp::assimp
     Threads::Threads OpenGL::GL OpenAL::OpenAL Vulkan::Vulkan ${CMAKE_DL_LIBS}
     PkgConfig::SHADERC glslang::SPIRV glslang::glslang SPIRV-Tools-opt SPIRV-Tools-static
     spirv-cross-glsl spirv-cross-core)

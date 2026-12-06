@@ -32,6 +32,7 @@
     <NativeFileReference Include="$(TomCatWebPlayerCoreArchive)" Condition="'$(TomCatWebPlayerCoreArchive)' != ''" />
     <NativeFileReference Include="$(TomCatWebYamlArchive)" Condition="'$(TomCatWebYamlArchive)' != ''" />
     <NativeFileReference Include="$(TomCatWebBox2dArchive)" Condition="'$(TomCatWebBox2dArchive)' != ''" />
+    <NativeFileReference Include="$(TomCatWebJoltArchive)" Condition="'$(TomCatWebJoltArchive)' != ''" />
     <TrimmerRootAssembly Include="TomCat.Managed" />
     <TrimmerRootAssembly Include="TomCat.ScriptHost" />
     <TrimmerRootAssembly Include="TomCat.ScriptGenerator" />

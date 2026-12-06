@@ -130,7 +130,8 @@ $requiredArchives = @(
     'libtomcat_managed_web_entrypoints.a',
     'libtc_player_core.a',
     'libtc_yaml.a',
-    'libbox2d.a'
+    'libbox2d.a',
+    'libtc_jolt.a'
 )
 $archives = New-Object 'System.Collections.Generic.List[string]'
 foreach ($archiveName in $requiredArchives) {
@@ -153,6 +154,7 @@ Invoke-Checked $dotnet.Source @(
     "-p:TomCatWebPlayerCoreArchive=$($archives[1])",
     "-p:TomCatWebYamlArchive=$($archives[2])",
     "-p:TomCatWebBox2dArchive=$($archives[3])",
+    "-p:TomCatWebJoltArchive=$($archives[4])",
     "-p:TomCatRepositoryRoot=$rootForEmcc"
 ) '.NET browser-wasm publish'
 

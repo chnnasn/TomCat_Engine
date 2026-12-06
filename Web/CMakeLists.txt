@@ -20,10 +20,13 @@ target_include_directories(box2d PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURC
 file(GLOB TC_YAML "${TC_VENDOR}/yaml-cpp/src/*.cpp")
 add_library(tc_yaml STATIC ${TC_YAML})
 target_include_directories(tc_yaml PUBLIC "${TC_VENDOR}/yaml-cpp/include")
+file(GLOB_RECURSE TC_JOLT CONFIGURE_DEPENDS "${TC_VENDOR}/JoltPhysics/Jolt/*.cpp")
+add_library(tc_jolt STATIC ${TC_JOLT})
+target_include_directories(tc_jolt PUBLIC "${TC_VENDOR}/JoltPhysics")
 
 set(TC_SOURCES)
 set(TC_EDITOR_LIB "${TC_ROOT}/TomCatEditor/src")
-foreach(component Core Asset Audio Math Module Project Renderer RHI Runtime Save Scene Scripting Utils)
+foreach(component Core Asset Audio Math Module Physics3D Project Renderer RHI Runtime Save Scene Scripting Utils)
   file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${TC_SRC}/TomCat/${component}/*.cpp")
   list(APPEND TC_SOURCES ${sources})
 endforeach()
@@ -51,7 +54,7 @@ target_include_directories(tc_player_core PUBLIC
   "${TC_SRC}" "${TC_ROOT}/Player/TomCatPlayer/src"
   "${TC_VENDOR}/spdlog/include" "${TC_VENDOR}/glm" "${TC_VENDOR}/entt/include"
   "${TC_VENDOR}/meshoptimizer" "${TC_VENDOR}/stb_image" "${TC_VENDOR}/ImGui" "${TC_VENDOR}/ImGuizmo")
-target_link_libraries(tc_player_core PUBLIC box2d tc_yaml)
+target_link_libraries(tc_player_core PUBLIC box2d tc_jolt tc_yaml)
 
 add_executable(tomcat_player "${TC_SRC}/platform/Web/WebPlayer.cpp")
 target_link_libraries(tomcat_player PRIVATE tc_player_core)
@@ -112,8 +115,8 @@ target_link_options(tomcat_editor PRIVATE ${TC_WEB_LINK_OPTIONS}
 
 # Static entrypoint archive consumed by Managed/TomCat.WebHost. The .NET
 # browser-wasm linker owns the final module so native and managed function tables
-# share one WebAssembly memory. Pass this archive plus tc_player_core/tc_yaml and
-# Box2D archives through the TomCatWeb*Archive properties when publishing the host.
+# share one WebAssembly memory. Pass this archive plus tc_player_core/tc_yaml,
+# Box2D, and tc_jolt archives through the TomCatWeb*Archive properties when publishing the host.
 add_library(tomcat_managed_web_entrypoints STATIC
   "${TC_SRC}/platform/Web/WebPlayer.cpp"
   "${TC_EDITOR_LIB}/platform/Web/WebEditor.cpp"
