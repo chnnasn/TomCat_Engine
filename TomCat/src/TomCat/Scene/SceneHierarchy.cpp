@@ -182,8 +182,8 @@ namespace TomCat {
 
 		const glm::mat4 worldTransform = Math::ComposeTransform(translation, rotation, scale);
 		const Entity parent = GetParent(entity);
-		const glm::mat4 parentWorld = parent ? parent.GetComponent<Transform>().GetTransform() : glm::mat4(1.0f);
-		const glm::vec3 parentScale = parent ? parent.GetComponent<Transform>()._Scale : glm::vec3(1.0f);
+		const glm::mat4 parentWorld = parent ? parent.ReadComponent<Transform>().GetTransform() : glm::mat4(1.0f);
+		const glm::vec3 parentScale = parent ? parent.ReadComponent<Transform>()._Scale : glm::vec3(1.0f);
 		const float parentDeterminant = glm::determinant(parentWorld);
 		if (!IsFinite(parentWorld) || !std::isfinite(parentDeterminant)
 			|| std::abs(parentDeterminant) <= 1.0e-8f)
@@ -233,8 +233,8 @@ namespace TomCat {
 			return false;
 
 		const Entity parent = GetParent(entity);
-		const glm::mat4 parentWorld = parent ? parent.GetComponent<Transform>().GetTransform() : glm::mat4(1.0f);
-		const glm::vec3 parentScale = parent ? parent.GetComponent<Transform>()._Scale : glm::vec3(1.0f);
+		const glm::mat4 parentWorld = parent ? parent.ReadComponent<Transform>().GetTransform() : glm::mat4(1.0f);
+		const glm::vec3 parentScale = parent ? parent.ReadComponent<Transform>()._Scale : glm::vec3(1.0f);
 		const PendingWorldTransform requestedLocal{ entity, translation, rotation, scale };
 		std::vector<PendingWorldTransform> pendingTransforms;
 		std::unordered_set<UUID> visited;
@@ -311,7 +311,7 @@ namespace TomCat {
 			}
 		}
 
-		const auto& childTransform = child.GetComponent<Transform>();
+		const auto& childTransform = child.ReadComponent<Transform>();
 		const glm::mat4 childWorld = childTransform.GetTransform();
 		glm::vec3 localTranslation = childTransform._Translation;
 		glm::vec3 localRotation = childTransform._Rotation;
@@ -324,7 +324,7 @@ namespace TomCat {
 
 		if (hasNewParent)
 		{
-			newParentWorld = parent.GetComponent<Transform>().GetTransform();
+			newParentWorld = parent.ReadComponent<Transform>().GetTransform();
 			const float determinant = glm::determinant(newParentWorld);
 			if (!IsFinite(newParentWorld) || !std::isfinite(determinant) || std::abs(determinant) <= 1.0e-8f)
 			{
@@ -334,7 +334,7 @@ namespace TomCat {
 
 			const glm::mat4 newLocal = glm::inverse(newParentWorld) * childWorld;
 			if (!Math::DecomposeTransformWithScaleSigns(newLocal,
-				childTransform._Scale / parent.GetComponent<Transform>()._Scale,
+				childTransform._Scale / parent.ReadComponent<Transform>()._Scale,
 				localTranslation, localRotation, localScale))
 				return false;
 
@@ -344,7 +344,7 @@ namespace TomCat {
 				childTransform._Rotation, childTransform._Scale };
 			std::unordered_set<UUID> visited;
 			if (!CollectPendingWorldTransforms(this, child, newParentWorld,
-				parent.GetComponent<Transform>()._Scale, true, &requestedLocal,
+				parent.ReadComponent<Transform>()._Scale, true, &requestedLocal,
 				pendingTransforms, visited, &requestedWorld))
 				return false;
 		}
