@@ -108,7 +108,7 @@ void main(){
 	void PostProcessPipeline::Release()
 	{
         m_HDRShaders={}; m_HDRParameters.reset(); m_AO.reset(); m_FilteredAO.reset(); m_Tone.reset();
-        m_BloomDown={}; m_BloomUp={};
+        m_BloomDown={}; m_BloomUp={}; m_WhiteAO.reset(); m_BlackBloom.reset();
 		m_ColorGrade.Reset();
 		m_PaletteSwap.Reset();
 		m_MaskTransition.Reset();
@@ -177,16 +177,10 @@ void main(){
             } else if(fb->GetSpecification().Width!=extent.x || fb->GetSpecification().Height!=extent.y)
                 fb->Resize(extent.x,extent.y);
         };
-        const auto half=glm::max(glm::uvec2(1),(size+1u)/2u);
-        resize(m_AO,half,FramebufferTextureFormat::RG16F);
-        resize(m_FilteredAO,half,FramebufferTextureFormat::RG16F);
-        resize(m_Tone,size,FramebufferTextureFormat::RGBA16F);
-        glm::uvec2 extent=half;
-        for(size_t i=0;i<m_BloomDown.size();++i) {
-            resize(m_BloomDown[i],extent,FramebufferTextureFormat::RGBA16F);
-            if(i+1<m_BloomDown.size()) resize(m_BloomUp[i],extent,FramebufferTextureFormat::RGBA16F);
-            extent=glm::max(glm::uvec2(1),(extent+1u)/2u);
-        }
+        const bool useAO = aoStrength > 0.f;
+        const bool useBloom = bloomStrength > 0.f;
+        const auto half = glm::max(glm::uvec2(1), (size+1u)/2u);
+        resize(m_Tone, size, FramebufferTextureFormat::RGBA8);
         static const char* common=R"GLSL(#version 450 core
 layout(location=0) in vec2 v_UV;layout(location=0) out vec4 color;
 layout(std140,binding=2) uniform HDRParams { mat4 vp,invVP;vec4 settings; };
@@ -261,22 +255,47 @@ void main(){vec2 px=1./vec2(textureSize(sourceTex,0));vec4 center=texture(source
             m_HDRShaders[i]->Bind();
             m_RendererAPI.DrawFullscreenColorPass();
         };
-        target.BindHdrSource(0,1);
-        draw(0,m_AO);
-        m_AO->BindColorAttachment(0); draw(1,m_FilteredAO);
-        target.BindHdrSource(0,1);
-        params.Settings.z=-1.f; m_HDRParameters->SetData(&params,sizeof(params));
-        draw(2,m_BloomDown.front());
-        params.Settings.z=bloomStrength; m_HDRParameters->SetData(&params,sizeof(params));
-        for(size_t i=1;i<m_BloomDown.size();++i) {
-            m_BloomDown[i-1]->BindColorAttachment(0);draw(2,m_BloomDown[i]);
+        if (useAO) {
+            resize(m_AO, half, FramebufferTextureFormat::RG16F);
+            resize(m_FilteredAO, half, FramebufferTextureFormat::RG16F);
+            target.BindHdrSource(0,1);
+            draw(0,m_AO);
+            m_AO->BindColorAttachment(0);
+            draw(1,m_FilteredAO);
         }
-        auto lower=m_BloomDown.back();
-        for(int i=3;i>=0;--i) {
-            m_BloomDown[i]->BindColorAttachment(0);lower->BindColorAttachment(1);
-            draw(3,m_BloomUp[i]);lower=m_BloomUp[i];
+        if (useBloom) {
+            auto extent = half;
+            for (size_t i=0; i<m_BloomDown.size(); ++i) {
+                resize(m_BloomDown[i], extent, FramebufferTextureFormat::RGBA16F);
+                if (i<m_BloomUp.size())
+                    resize(m_BloomUp[i], extent, FramebufferTextureFormat::RGBA16F);
+                extent=glm::max(glm::uvec2(1),(extent+1u)/2u);
+            }
+            target.BindHdrSource(0,1);
+            params.Settings.z=-1.f; m_HDRParameters->SetData(&params,sizeof(params));
+            draw(2,m_BloomDown.front());
+            params.Settings.z=bloomStrength; m_HDRParameters->SetData(&params,sizeof(params));
+            for(size_t i=1;i<m_BloomDown.size();++i) {
+                m_BloomDown[i-1]->BindColorAttachment(0);draw(2,m_BloomDown[i]);
+            }
+            auto lower=m_BloomDown.back();
+            for(size_t i=m_BloomUp.size();i-- > 0;) {
+                m_BloomDown[i]->BindColorAttachment(0);lower->BindColorAttachment(1);
+                draw(3,m_BloomUp[i]);lower=m_BloomUp[i];
+            }
         }
-        target.BindHdrSource(0,1);lower->BindColorAttachment(1);m_FilteredAO->BindColorAttachment(2);
+        auto bindSolid = [](Ref<Texture2D>& texture, uint32_t rgba, uint32_t slot) {
+            if (!texture) {
+                texture = Texture2D::Create(1,1);
+                texture->SetData(&rgba,sizeof(rgba));
+            }
+            texture->Bind(slot);
+        };
+        target.BindHdrSource(0,1);
+        if (useBloom) m_BloomUp.front()->BindColorAttachment(1);
+        else bindSolid(m_BlackBloom, 0xff000000u, 1);
+        if (useAO) m_FilteredAO->BindColorAttachment(2);
+        else bindSolid(m_WhiteAO, 0xffffffffu, 2);
         draw(4,m_Tone);
         m_Tone->BindColorAttachment(0);draw(5,nullptr);
     }

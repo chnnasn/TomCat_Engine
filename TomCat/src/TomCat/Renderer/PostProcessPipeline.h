@@ -89,7 +89,9 @@ namespace TomCat {
         std::array<Ref<Shader>,6> m_HDRShaders;
         Ref<UniformBuffer> m_HDRParameters;
         Ref<Framebuffer> m_AO,m_FilteredAO,m_Tone;
-        std::array<Ref<Framebuffer>,5> m_BloomDown,m_BloomUp;
+        std::array<Ref<Framebuffer>,5> m_BloomDown;
+        std::array<Ref<Framebuffer>,4> m_BloomUp;
+        Ref<Texture2D> m_WhiteAO, m_BlackBloom;
 		PassResources m_ColorGrade;
 		PassResources m_PaletteSwap;
 		PassResources m_MaskTransition;

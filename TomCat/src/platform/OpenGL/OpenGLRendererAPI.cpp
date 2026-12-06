@@ -268,6 +268,7 @@ namespace TomCat {
         glDisable(GL_CULL_FACE);
         glBindVertexArray(m_FullscreenVAO);
         glDrawArrays(GL_TRIANGLES, 0, 3);
+        FrameProfiler::Get().RecordDraw(3);
     }
     void OpenGLRendererAPI::SetDepthWrite(bool enabled) { glDepthMask(enabled ? GL_TRUE : GL_FALSE); }
     void OpenGLRendererAPI::SetDepthLessEqual(bool enabled) { glDepthFunc(enabled ? GL_LEQUAL : GL_LESS); }
