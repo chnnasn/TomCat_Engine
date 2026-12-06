@@ -795,7 +795,7 @@ void Scene::SynchronizeRuntimeTransforms()
 				runtimePosesMatchScene = false;
 				break;
 			}
-			const auto& transform = entity.GetComponent<Transform>();
+			const auto& transform = entity.ReadComponent<Transform>();
 			const b2Vec2 position = body->GetPosition();
 			const float angleDelta = std::remainder(transform._Rotation.z - body->GetAngle(),
 				2.0f * b2_pi);

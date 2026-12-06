@@ -1133,7 +1133,7 @@ namespace TomCat {
 			Entity entity = FindEntityByUUID(uuid);
 			if (!body || !entity || !entity.HasComponent<Transform>())
 				continue;
-			const auto& transform = entity.GetComponent<Transform>();
+			const auto& transform = entity.ReadComponent<Transform>();
 
 			if (entity.HasComponent<BoxCollider2D>())
 			{
@@ -1288,10 +1288,10 @@ namespace TomCat {
 			const bool hasTransforms = entity.HasComponent<Transform>()
 				&& connected && connected.HasComponent<Transform>();
 			const glm::vec2 scaleA = hasTransforms
-				? glm::vec2(entity.GetComponent<Transform>()._Scale)
+				? glm::vec2(entity.ReadComponent<Transform>()._Scale)
 				: glm::vec2(0.0f);
 			const glm::vec2 scaleB = hasTransforms
-				? glm::vec2(connected.GetComponent<Transform>()._Scale)
+				? glm::vec2(connected.ReadComponent<Transform>()._Scale)
 				: glm::vec2(0.0f);
 			const glm::vec2 scaledAnchorA = joint.Anchor * scaleA;
 			const glm::vec2 scaledAnchorB = joint.ConnectedAnchor * scaleB;
@@ -1349,10 +1349,10 @@ namespace TomCat {
 			const bool hasTransforms = entity.HasComponent<Transform>()
 				&& connected && connected.HasComponent<Transform>();
 			const glm::vec2 scaleA = hasTransforms
-				? glm::vec2(entity.GetComponent<Transform>()._Scale)
+				? glm::vec2(entity.ReadComponent<Transform>()._Scale)
 				: glm::vec2(0.0f);
 			const glm::vec2 scaleB = hasTransforms
-				? glm::vec2(connected.GetComponent<Transform>()._Scale)
+				? glm::vec2(connected.ReadComponent<Transform>()._Scale)
 				: glm::vec2(0.0f);
 			const glm::vec2 scaledAnchorA = joint.Anchor * scaleA;
 			const glm::vec2 scaledAnchorB = joint.ConnectedAnchor * scaleB;
@@ -1380,8 +1380,8 @@ namespace TomCat {
 			// Limits are relative to the endpoints' authored rotation, matching
 			// b2RevoluteJointDef::Initialize semantics.
 			jointDef.referenceAngle =
-				connected.GetComponent<Transform>()._Rotation.z
-				- entity.GetComponent<Transform>()._Rotation.z;
+				connected.ReadComponent<Transform>()._Rotation.z
+				- entity.ReadComponent<Transform>()._Rotation.z;
 			jointDef.enableLimit = joint.EnableLimit;
 			jointDef.lowerAngle = joint.LowerAngle;
 			jointDef.upperAngle = joint.UpperAngle;
@@ -1410,10 +1410,10 @@ namespace TomCat {
 			const bool hasTransforms = entity.HasComponent<Transform>()
 				&& connected && connected.HasComponent<Transform>();
 			const glm::vec2 scaleA = hasTransforms
-				? glm::vec2(entity.GetComponent<Transform>()._Scale)
+				? glm::vec2(entity.ReadComponent<Transform>()._Scale)
 				: glm::vec2(0.0f);
 			const glm::vec2 scaleB = hasTransforms
-				? glm::vec2(connected.GetComponent<Transform>()._Scale)
+				? glm::vec2(connected.ReadComponent<Transform>()._Scale)
 				: glm::vec2(0.0f);
 			const glm::vec2 scaledAnchorA = joint.Anchor * scaleA;
 			const glm::vec2 scaledAnchorB = joint.ConnectedAnchor * scaleB;
@@ -1438,8 +1438,8 @@ namespace TomCat {
 			jointDef.localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
 			jointDef.localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
 			jointDef.referenceAngle =
-				connected.GetComponent<Transform>()._Rotation.z
-				- entity.GetComponent<Transform>()._Rotation.z;
+				connected.ReadComponent<Transform>()._Rotation.z
+				- entity.ReadComponent<Transform>()._Rotation.z;
 			jointDef.collideConnected = joint.CollideConnected;
 			jointDef.userData.pointer = static_cast<uint64_t>(uuid);
 			if (joint.Frequency > 0.0f)
@@ -1729,7 +1729,7 @@ namespace TomCat {
 			Entity entity = FindEntityByUUID(uuid);
 			if (!entity || !entity.HasComponent<Transform>())
 				return RebuildRuntimePhysicsWorld(true);
-			const auto& transform = entity.GetComponent<Transform>();
+			const auto& transform = entity.ReadComponent<Transform>();
 			const bool explicitRigidbody = entity.HasComponent<Rigidbody2D>()
 				&& entity.GetComponent<Rigidbody2D>().Enabled;
 			const b2BodyType desiredType = explicitRigidbody
@@ -1809,7 +1809,7 @@ namespace TomCat {
 			Entity entity = FindEntityByUUID(uuid);
 			if (!body || !entity || !entity.HasComponent<Transform>())
 				continue;
-			const auto& transform = entity.GetComponent<Transform>();
+			const auto& transform = entity.ReadComponent<Transform>();
 
 			if (desired.BoxFixtures.find(uuid) != desired.BoxFixtures.end())
 			{
@@ -1944,9 +1944,9 @@ namespace TomCat {
 			if (runtimeIt == m_RuntimeDistanceJoints.end())
 			{
 				const glm::vec2 scaleA =
-					glm::vec2(entity.GetComponent<Transform>()._Scale);
+					glm::vec2(entity.ReadComponent<Transform>()._Scale);
 				const glm::vec2 scaleB =
-					glm::vec2(connected.GetComponent<Transform>()._Scale);
+					glm::vec2(connected.ReadComponent<Transform>()._Scale);
 				const glm::vec2 scaledAnchorA = joint.Anchor * scaleA;
 				const glm::vec2 scaledAnchorB = joint.ConnectedAnchor * scaleB;
 				b2DistanceJointDef jointDef;
@@ -2000,13 +2000,13 @@ namespace TomCat {
 				if (runtimeIt == runtimeJoints.end())
 				{
 					const glm::vec2 scaleA =
-						glm::vec2(entity.GetComponent<Transform>()._Scale);
+						glm::vec2(entity.ReadComponent<Transform>()._Scale);
 					const glm::vec2 scaleB =
-						glm::vec2(connected.GetComponent<Transform>()._Scale);
+						glm::vec2(connected.ReadComponent<Transform>()._Scale);
 					auto jointDef = MakeBox2DJointDefinition(joint, bodyA, bodyB,
 						joint.Anchor * scaleA, joint.ConnectedAnchor * scaleB,
-						connected.GetComponent<Transform>()._Rotation.z
-							- entity.GetComponent<Transform>()._Rotation.z);
+						connected.ReadComponent<Transform>()._Rotation.z
+							- entity.ReadComponent<Transform>()._Rotation.z);
 					jointDef->userData.pointer = static_cast<uint64_t>(uuid);
 					b2Joint* runtimeJoint = m_PhysicsWorld->CreateJoint(jointDef.get());
 					++createdCount;
