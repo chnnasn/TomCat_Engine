@@ -7,6 +7,8 @@
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/Framebuffer.h"
 #include "TomCat/Renderer/RenderCommand.h"
+#include "TomCat/Renderer/PostProcessPipeline.h"
+#include "TomCat/Asset/SpriteAsset.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Components.h"
@@ -805,18 +807,6 @@ static void TestSpatialChanges(const Ref<Framebuffer>& buffer)
 static void TestSpriteAndTileChunks(const Ref<Framebuffer>& buffer)
 {
     Scene scene;
-    // Run against the same built-in sprite as the Editor when invoked from a test executable.
-    struct PackageRootGuard {
-        std::optional<std::filesystem::path> Original=ApplicationPaths::GetRuntimePackageRoot();
-        ~PackageRootGuard() {
-            if (Original) ApplicationPaths::SetRuntimePackageRoot(*Original);
-            else ApplicationPaths::ClearRuntimePackageRoot();
-        }
-    } packageGuard;
-    auto root=std::filesystem::absolute(__FILE__).parent_path();
-    while (root.has_parent_path() && root!=root.parent_path()
-        && !std::filesystem::exists(root/"Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Square.tga")) root=root.parent_path();
-    if (std::filesystem::exists(root/"Editor/TomCatInut/Packages")) ApplicationPaths::SetRuntimePackageRoot(root/"Editor/TomCatInut");
     auto nearSprite = scene.CreateEntity("Near sprite");
     nearSprite.AddComponent<SpriteRenderer>();
     auto farSprite = scene.CreateEntity("Far sprite");
@@ -998,6 +988,22 @@ static void TestRiggedScene(const Ref<Framebuffer>& buffer) {
     Check(glm::distance(after,child.GetComponent<Transform>()._Translation)<.001f,"Crossfade snapped on transition");
     draw(.2f);
     Check(glm::distance(after,child.GetComponent<Transform>()._Translation)>.3f,"Crossfade did not finish");
+    animator.ClipName="Attack";
+    animator.BlendDuration=0;
+    mesh.CastShadows=false;
+    draw(0);
+    const auto onScreenSocket=child.GetComponent<Transform>()._Translation;
+    auto offscreen=camera;
+    offscreen.ViewProjection=camera.ViewProjection*glm::translate(glm::mat4(1),glm::vec3(-100,0,0));
+    offscreen.Position.x+=100;
+    scene.OnUpdateEditor(Timestep(.5f),offscreen);
+    Check(glm::distance(onScreenSocket,child.GetComponent<Transform>()._Translation)<.001f,
+        "Culled rig unexpectedly resampled its socket");
+    animator.AlwaysUpdate=true;
+    scene.OnUpdateEditor(Timestep(0),offscreen);
+    Check(glm::distance(onScreenSocket,child.GetComponent<Transform>()._Translation)>.3f,
+        "AlwaysUpdate did not sample the advanced clock for an offscreen socket");
+
     SceneCamera shadowCamera;shadowCamera.SetViewportSize(128,128);shadowCamera.SetOrthographic(3,.1f,15);
     auto plane=Mesh::CreatePlane();
     auto plate=glm::rotate(glm::translate(glm::mat4(1),glm::vec3(0,0,2)),glm::pi<float>(),glm::vec3(0,1,0))*
@@ -1046,6 +1052,42 @@ static void TestParticleEmitter(const Ref<Framebuffer>& buffer) {
     auto stats=Renderer3D::GetStats();
     Check(e.Runtime.Live.size()==64 && stats.MainDrawCalls==1 && stats.MainVisibleCount==64
         && stats.ShadowDrawCalls==0 && buffer->ReadPixel(1,64,64)==71,"3D emitter batching or picking failed");
+
+    const auto sprites=GetBuiltInSpriteAssets();
+    Check(sprites.size()>=2,"Expected built-in sprites for emitter cache regression");
+    auto render=[&] {
+        buffer->Bind();
+        scene.OnUpdateEditor(Timestep(0),camera);
+    };
+    auto& assets=AssetManager::Get();
+    e.Texture=sprites[0].Handle;
+    render();
+    const auto firstTexture=e.Runtime.Material->Albedo;
+    Check(firstTexture && firstTexture!=assets.GetMissingTexture() && firstTexture==assets.LoadTexture(e.Texture),
+        "Emitter texture was not resolved");
+    auto& profiler=FrameProfiler::Get();
+    profiler.SetRecording(true);
+    const auto frameID=profiler.BeginFrame(1./60);
+    render();
+    profiler.EndFrame(frameID);profiler.SetRecording(false);
+    FrameProfile frame;
+    Check(profiler.ReadFrame(frameID,frame) && std::none_of(frame.Samples.begin(),frame.Samples.end(),
+        [](const auto& sample){return sample.Name.find("AssetManager::LoadTexture")!=std::string::npos;}),
+        "Unchanged emitter performed another texture lookup");
+    e.Texture=sprites[1].Handle;
+    render();
+    Check(e.Runtime.ResolvedTexture==e.Texture && e.Runtime.Material->Albedo==assets.LoadTexture(e.Texture),
+        "Emitter did not switch texture handles");
+    const auto secondTexture=e.Runtime.Material->Albedo;
+    Check(secondTexture && secondTexture!=firstTexture,"Emitter did not bind the replacement sprite");
+    assets.Release(e.Texture);
+    render();
+    Check(e.Runtime.TextureCacheRevision==assets.GetTextureCacheRevision() &&
+        e.Runtime.Material->Albedo!=secondTexture && e.Runtime.Material->Albedo==assets.LoadTexture(e.Texture),
+        "Emitter retained a released texture");
+    e.Texture=AssetHandle(0);
+    render();
+    Check(!e.Runtime.Material->Albedo,"Emitter retained a cleared texture");
 }
 
 static void TestMaterialQueues(const Ref<Framebuffer>& buffer)
@@ -1066,6 +1108,7 @@ static void TestMaterialQueues(const Ref<Framebuffer>& buffer)
     };
     auto render = [&](bool reverse, float nearAlpha) {
         buffer->Bind();
+        RenderCommand::SetClearColor({0,0,0,1});
         RenderCommand::Clear();
         buffer->ClearAttachment(1, -1);
         Renderer3D::BeginScene(camera, glm::mat4(1));
@@ -1086,7 +1129,8 @@ static void TestMaterialQueues(const Ref<Framebuffer>& buffer)
     Check(image == render(true, .5f), "Transparent color depends on submission order");
     const auto center = (64 * 128 + 64) * 4;
     Check(image[center] > 5 && image[center+1] > image[center] && image[center+2] > 5,
-        "Transparent layers did not blend back to front");
+        "Transparent layers did not blend back to front: RGB " + std::to_string(image[center]) + "," +
+        std::to_string(image[center+1]) + "," + std::to_string(image[center+2]));
     Check(render(false, .08f) != render(true, 0.f), "Low-alpha surface lost color coverage");
 }
 
@@ -1105,6 +1149,82 @@ static void TestCascadeStability() {
         Check(glm::length(glm::vec2(a[c][column]-b[c][column]))<.000001f,"Subtexel movement shifted cascade XY");
     Check(Frustum(a[3]).Intersects(RenderBounds::Transform(glm::vec3(-1),glm::vec3(1),
         glm::translate(glm::mat4(1),glm::vec3(0,0,100)))),"Far cascade lost 100m geometry");
+}
+
+static void TestOptionalHDRPasses(const Ref<Framebuffer>& buffer)
+{
+    PostProcessPipeline pipeline(RenderCommand::GetRendererAPI());
+    auto& profiler = FrameProfiler::Get();
+    const auto initial = ProfileResourceTracker::Get().Snapshot().FramebufferCount;
+    auto render = [&](float ao, float bloom, unsigned draws, unsigned targets) {
+        buffer->Bind();
+        RenderCommand::SetClearColor({8.f,.25f,.125f,1});
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1, 73);
+        auto state = RenderCommand::CaptureState();
+        profiler.SetRecording(true);
+        const auto frameID = profiler.BeginFrame(1./60);
+        pipeline.Apply3D(*state, glm::mat4(1), glm::mat4(1), 1.f, 1.f, bloom, ao);
+        profiler.EndFrame(frameID);
+        profiler.SetRecording(false);
+        state.reset();
+        FrameProfile frame;
+        Check(profiler.ReadFrame(frameID, frame) && frame.DrawCalls == draws &&
+            frame.Resources.FramebufferCount == initial + targets, "Incorrect HDR pass or allocation count");
+        std::vector<uint8_t> pixels;
+        Check(buffer->ReadColorAttachment(0,pixels) && buffer->ReadPixel(1,64,64)==73,
+            "Optional HDR pass corrupted picking or color");
+        return pixels;
+    };
+    const auto neutral = render(0,0,2,1);
+    Check(neutral[0]>200 && neutral[1]>80, "Neutral HDR inputs produced a black scene");
+    Check(render(1,0,4,3)==neutral, "SSAO darkened the clear background");
+    const auto bright = render(0,1,11,12);
+    Check(bright!=neutral && render(1,1,13,12)==bright, "Bloom or AO fallback sampled stale data");
+    Check(render(-1,-1,2,12)==neutral, "Disabling effects after use did not restore neutral inputs");
+}
+
+static void TestDoubleSidedLighting(const Ref<Framebuffer>& buffer)
+{
+    SceneCamera camera;
+    camera.SetViewportSize(128,128);
+    camera.SetPerspective(glm::radians(60.f),.1f,100);
+    const auto plane=Mesh::CreatePlane();
+    Renderer3D::Surface surface;
+    surface.Material=CreateRef<PBRMaterial3D>();
+    surface.Material->DoubleSided=true;
+    Renderer3D::Environment env;
+    env.ShowSky=false; env.AmbientIntensity=0;
+    Renderer3D::Light light;
+    light.CastShadows=false;
+    auto render = [&](bool front, bool mirrored, float lightZ) {
+        buffer->Bind(); RenderCommand::Clear(); buffer->ClearAttachment(1,-1);
+        auto pose=glm::translate(glm::mat4(1),glm::vec3(0,0,3));
+        if(front) pose=glm::rotate(pose,glm::pi<float>(),glm::vec3(0,1,0));
+        if(mirrored) pose=glm::scale(pose,glm::vec3(-1,1,1));
+        light.Direction={0,0,lightZ};
+        Renderer3D::BeginScene(camera,glm::mat4(1));
+        Renderer3D::SetLighting({light},env);
+        Renderer3D::SetSurface(surface);
+        Renderer3D::DrawMesh(plane,pose,nullptr,glm::vec4(1),false,75);
+        Renderer3D::EndScene();
+        std::vector<uint8_t> pixels;
+        Check(buffer->ReadColorAttachment(0,pixels) && buffer->ReadPixel(1,64,64)==75,
+            "Double-sided quad was not drawn");
+        return int(pixels[(64*128+64)*4]);
+    };
+    for(bool normalMap : {false,true}) {
+        if(normalMap) {
+            surface.Material->Normal=Texture2D::Create(1,1);
+            const uint8_t normal[]={185,128,242,255};
+            surface.Material->Normal->SetData(normal,sizeof(normal));
+        }
+        for(bool front : {false,true}) for(bool mirrored : {false,true}) {
+            const int lit=render(front,mirrored,1);
+            const int dark=render(front,mirrored,-1);
+            Check(lit>dark+30,"Incorrect two-sided lighting for face, transform or normal map");
+        }
+    }
 }
 
 static void TestLightingPixels(const Ref<Framebuffer>& buffer)
@@ -1317,12 +1437,13 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             auto hdrSpec=spec;
             hdrSpec.Attachments={FramebufferTextureFormat::RGBA16F,FramebufferTextureFormat::RED_INTEGER,FramebufferTextureFormat::Depth};
             auto hdr=Framebuffer::Create(hdrSpec);
+            TestOptionalHDRPasses(hdr);
             TestMaterialQueues(hdr);
             TestLightingPixels(hdr);
             buffer->Bind();
         }
         TestRiggedScene(buffer);
-        TestParticleEmitter(buffer);
+        TestDoubleSidedLighting(buffer);
         TestMaterialQueues(buffer);
         TestLightingPixels(buffer);
         TestCascadeStability();
@@ -1332,7 +1453,14 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         TestLargeSceneGpuEntry(buffer);
         TestTextureBatches(buffer);
         TestSpatialChanges(buffer);
-        TestSpriteAndTileChunks(buffer);
+        {
+            const auto original = ApplicationPaths::GetRuntimePackageRoot();
+            ApplicationPaths::SetRuntimePackageRoot(std::filesystem::absolute("Editor/TomCatInut"));
+            TestParticleEmitter(buffer);
+            TestSpriteAndTileChunks(buffer);
+            if (original) ApplicationPaths::SetRuntimePackageRoot(*original);
+            else ApplicationPaths::ClearRuntimePackageRoot();
+        }
         buffer->Unbind();
     }
     if (!demoPath.empty()) WriteDemo(demoPath, primitives);
