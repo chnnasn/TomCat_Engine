@@ -168,6 +168,7 @@ internal static unsafe partial class Program
 			VerifyBootstrapAbi(assembly, pdb);
 			VerifySceneStreamingCapability();
 			VerifyTextureAssetsCapability();
+			VerifyPhysics3DCapability();
 			VerifyTweenRuntime();
 			VerifyTweenSafetyRegression();
 			VerifyStateMachineRuntime();
@@ -3513,6 +3514,14 @@ internal static unsafe partial class Program
 			if (minimumVersion > 1) return -4;
 			if (output is null || capacity < sizeof(NativeTextureAssetsApiV1)) return -6;
 			*(NativeTextureAssetsApiV1*)output = CreateTextureAssetsTestApi();
+			return 0;
+		}
+		if (capability == "TomCat.Physics3DApiV1")
+		{
+			*required = (uint)sizeof(NativePhysics3DApiV1);
+			if (minimumVersion > 1) return -4;
+			if (output is null || capacity < sizeof(NativePhysics3DApiV1)) return -6;
+			*(NativePhysics3DApiV1*)output = CreatePhysics3DTestApi();
 			return 0;
 		}
 		if (capability == "TomCat.SceneApiV1")

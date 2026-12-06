@@ -33,6 +33,7 @@ include "../TomCat"
 include "../TomCatBuild"
 include "../TomCatEditor"
 include "PhysicsRegression"
+include "Physics3DRegression"
 include "SpriteAssetRegression"
 include "ScriptCompilerRegression"
 include "P0SafetyRegression"
@@ -53,7 +54,7 @@ include "Renderer3DRegression"
 -- Stage the shader compiler even for tests that reach it indirectly through Scene.
 for _, name in ipairs({ "Advanced2DRegression", "AudioRegression",
     "EditorRecoveryRegression", "Editor3DRegression", "InputRegression", "ModuleSdkRegression",
-    "P0SafetyRegression", "ProfilerRegression", "SaveDataRegression",
+    "P0SafetyRegression", "Physics3DRegression", "ProfilerRegression", "SaveDataRegression",
     "SceneMigrationRegression" }) do
     project(name)
     filter { "system:windows", "configurations:Debug" }

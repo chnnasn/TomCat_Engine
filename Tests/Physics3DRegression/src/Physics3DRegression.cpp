@@ -1,0 +1,1312 @@
+#include "TomCat/Core/Log.h"
+#include "TomCat/Scene/Scene.h"
+#include "TomCat/Scene/Entity.h"
+#include "TomCat/Scene/Components.h"
+#include "TomCat/Scene/ComponentRegistry.h"
+#include "TomCat/Scene/Serialization/SceneArchiveCodec.h"
+#include "TomCat/Scene/Serialization/PrefabArchiveCodec.h"
+
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace TomCat;
+
+static void Check(bool condition, const std::string& message)
+{
+	if (!condition)
+		throw std::runtime_error(message);
+}
+
+static void SetPose(Entity e, const glm::vec3& pos, const glm::vec3& rot = { 0, 0, 0 }, const glm::vec3& scale = { 1, 1, 1 })
+{
+	auto& t = e.GetComponent<Transform>();
+	t._Translation = t._LocalTranslation = pos;
+	t._Rotation = t._LocalRotation = rot;
+	t._Scale = t._LocalScale = scale;
+}
+
+static void StepFrames(Scene& scene, int steps)
+{
+	for (int i = 0; i < steps; ++i)
+		scene.OnRuntimeStep(false);
+}
+
+static void TestBoxStackAndSleep()
+{
+	auto scene = CreateRef<Scene>();
+	auto floor = scene->CreateEntity("Floor");
+	SetPose(floor, { 0.0f, -0.5f, 0.0f });
+	floor.AddComponent<BoxCollider3D>().Size = { 20.0f, 0.5f, 20.0f };
+
+	std::vector<Entity> boxes;
+	for (int i = 0; i < 10; ++i)
+	{
+		auto box = scene->CreateEntity("Box_" + std::to_string(i));
+		SetPose(box, { 0.0f, 0.5f + float(i) * 1.0f, 0.0f });
+		auto& rb = box.AddComponent<Rigidbody3D>();
+		rb.Type = Rigidbody3D::BodyType::Dynamic;
+		rb.Mass = 1.0f;
+		rb.AllowSleep = true;
+		auto& col = box.AddComponent<BoxCollider3D>();
+		col.Size = { 0.5f, 0.5f, 0.5f };
+		col.Friction = 0.6f;
+		boxes.push_back(box);
+	}
+
+	Check(scene->OnRuntimeStart(), "Failed to start stack scene");
+	StepFrames(*scene, 240);
+
+	int sleepingCount = 0;
+	for (int i = 0; i < 10; ++i)
+	{
+		const auto& p = boxes[i].GetComponent<Transform>()._Translation;
+		const float expectedY = 0.5f + float(i) * 1.0f;
+		Check(std::abs(p.y - expectedY) < 0.15f, "Stack box " + std::to_string(i) + " settled at wrong Y: " + std::to_string(p.y));
+		Check(std::abs(p.x) < 0.25f && std::abs(p.z) < 0.25f,
+			"Stack box " + std::to_string(i) + " drifted horizontally: (" + std::to_string(p.x) + ", " + std::to_string(p.y) + ", " + std::to_string(p.z) + ")");
+		if (scene->IsSleeping3D(boxes[i].GetUUID()))
+			++sleepingCount;
+	}
+	Check(sleepingCount >= 8, "Expected settled stack boxes to enter sleep, got " + std::to_string(sleepingCount));
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestBoxStackAndSleep (sleeping=" << sleepingCount << "/10)\n";
+}
+
+static void TestContinuousCCD()
+{
+	auto scene = CreateRef<Scene>();
+	Physics3DSettings settings;
+	settings.Gravity = { 0.0f, 0.0f, 0.0f };
+	scene->SetPhysics3DSettings(settings);
+
+	auto wall = scene->CreateEntity("ThinWall");
+	SetPose(wall, { 2.0f, 0.0f, 0.0f });
+	wall.AddComponent<BoxCollider3D>().Size = { 0.05f, 5.0f, 5.0f };
+
+	auto bullet = scene->CreateEntity("Bullet");
+	SetPose(bullet, { 0.0f, 0.0f, 0.0f });
+	auto& rb = bullet.AddComponent<Rigidbody3D>();
+	rb.Type = Rigidbody3D::BodyType::Dynamic;
+	rb.CollisionDetection = Rigidbody3D::CollisionDetectionMode::Continuous;
+	rb.LinearDamping = 0.0f;
+	auto& col = bullet.AddComponent<SphereCollider3D>();
+	col.Radius = 0.2f;
+	col.Restitution = 0.0f;
+
+	Check(scene->OnRuntimeStart(), "Failed to start CCD scene");
+	Check(scene->SetLinearVelocity3D(bullet.GetUUID(), { 120.0f, 0.0f, 0.0f }), "SetLinearVelocity3D failed");
+	StepFrames(*scene, 5);
+
+	const float x = bullet.GetComponent<Transform>()._Translation.x;
+	Check(x < 2.0f, "Continuous CCD bullet tunneled through thin wall: x=" + std::to_string(x));
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestContinuousCCD (stopped at x=" << x << ")\n";
+}
+
+static void TestMeshColliderNoGhostBounce()
+{
+	auto scene = CreateRef<Scene>();
+	auto floor = scene->CreateEntity("MeshFloor");
+	SetPose(floor, { 0.0f, 0.0f, 0.0f });
+	floor.AddComponent<MeshComponent>().PrimitiveType = static_cast<int32_t>(MeshPrimitive::Plane);
+	auto& mc = floor.AddComponent<MeshCollider3D>();
+	mc.Convex = false;
+	mc.Friction = 0.0f;
+
+	auto ball = scene->CreateEntity("RollingBall");
+	SetPose(ball, { -2.5f, 0.5f, -2.5f });
+	auto& rb = ball.AddComponent<Rigidbody3D>();
+	rb.Type = Rigidbody3D::BodyType::Dynamic;
+	rb.LinearDamping = 0.0f;
+	auto& sc = ball.AddComponent<SphereCollider3D>();
+	sc.Radius = 0.5f;
+	sc.Friction = 0.0f;
+	sc.Restitution = 0.0f;
+
+	Check(scene->OnRuntimeStart(), "Failed to start mesh collider scene");
+	Check(scene->SetLinearVelocity3D(ball.GetUUID(), { 4.0f, 0.0f, 4.0f }), "SetLinearVelocity3D failed");
+	StepFrames(*scene, 60);
+
+	const auto& pos = ball.GetComponent<Transform>()._Translation;
+	Check(pos.x > 0.5f && pos.z > 0.5f, "Ball did not roll across internal mesh diagonal");
+	Check(std::abs(pos.y - 0.5f) < 0.08f, "Ghost collision bounced ball off flat mesh: y=" + std::to_string(pos.y));
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestMeshColliderNoGhostBounce\n";
+}
+
+static void TestCompoundAndImplicitStatic()
+{
+	auto scene = CreateRef<Scene>();
+	// Implicit static floor (collider only, no Rigidbody3D)
+	auto floor = scene->CreateEntity("ImplicitFloor");
+	SetPose(floor, { 0.0f, -0.5f, 0.0f });
+	floor.AddComponent<BoxCollider3D>().Size = { 10.0f, 0.5f, 10.0f };
+
+	// Compound dynamic body: parent Rigidbody3D + two child colliders
+	auto parent = scene->CreateEntity("CompoundParent");
+	SetPose(parent, { 0.0f, 3.0f, 0.0f });
+	auto& rb = parent.AddComponent<Rigidbody3D>();
+	rb.Type = Rigidbody3D::BodyType::Dynamic;
+
+	auto childL = scene->CreateEntity("ChildLeft");
+	SetPose(childL, { -1.0f, 3.0f, 0.0f });
+	childL.AddComponent<BoxCollider3D>().Size = { 0.5f, 0.5f, 0.5f };
+	scene->SetParent(childL, parent);
+
+	auto childR = scene->CreateEntity("ChildRight");
+	SetPose(childR, { 1.0f, 3.0f, 0.0f });
+	childR.AddComponent<BoxCollider3D>().Size = { 0.5f, 0.5f, 0.5f };
+	scene->SetParent(childR, parent);
+	Check(scene->SyncTransformHierarchy(), "SyncTransformHierarchy failed");
+
+	Check(scene->OnRuntimeStart(), "Failed to start compound scene");
+	StepFrames(*scene, 120);
+
+	const float y = parent.GetComponent<Transform>()._Translation.y;
+	Check(std::abs(y - 0.5f) < 0.12f, "Compound body failed to rest on implicit static floor: y=" + std::to_string(y));
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestCompoundAndImplicitStatic\n";
+}
+
+static void TestFreezeDOFsAndForceModes()
+{
+	auto scene = CreateRef<Scene>();
+	Physics3DSettings settings;
+	settings.Gravity = { 0.0f, 0.0f, 0.0f };
+	scene->SetPhysics3DSettings(settings);
+
+	auto body = scene->CreateEntity("ConstrainedBody");
+	SetPose(body, { 0.0f, 0.0f, 0.0f });
+	auto& rb = body.AddComponent<Rigidbody3D>();
+	rb.Type = Rigidbody3D::BodyType::Dynamic;
+	rb.Mass = 2.0f;
+	rb.LinearDamping = 0.0f;
+	rb.FreezePositionX = true;
+	rb.FreezeRotationX = rb.FreezeRotationY = rb.FreezeRotationZ = true;
+	body.AddComponent<BoxCollider3D>().Size = { 0.5f, 0.5f, 0.5f };
+
+	Check(scene->OnRuntimeStart(), "Failed to start DOF scene");
+	Check(scene->AddForce3D(body.GetUUID(), { 10.0f, 6.0f, 0.0f }, ForceMode3D::Impulse), "AddForce3D Impulse failed");
+	StepFrames(*scene, 10);
+
+	const auto vel = scene->GetLinearVelocity3D(body.GetUUID());
+	Check(vel.has_value(), "GetLinearVelocity3D missing");
+	Check(std::abs(vel->x) < 1.0e-3f, "FreezePositionX did not lock X velocity: " + std::to_string(vel->x));
+	Check(std::abs(vel->y - 3.0f) < 0.15f, "Mass=2 Impulse=6 should yield vy~3, got " + std::to_string(vel->y));
+
+	Check(scene->AddForce3D(body.GetUUID(), { 0.0f, 0.0f, 5.0f }, ForceMode3D::VelocityChange), "VelocityChange failed");
+	const auto vel2 = scene->GetLinearVelocity3D(body.GetUUID());
+	Check(vel2 && std::abs(vel2->z - 5.0f) < 0.1f, "VelocityChange did not ignore mass");
+
+	Check(scene->MovePosition3D(body.GetUUID(), { 0.0f, 4.0f, 0.0f }), "MovePosition3D failed");
+	Check(std::abs(body.GetComponent<Transform>()._Translation.y - 4.0f) < 1.0e-3f, "MovePosition3D did not update Transform");
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestFreezeDOFsAndForceModes\n";
+}
+
+static void TestCollisionTriggerAndLayerFiltering()
+{
+	auto scene = CreateRef<Scene>();
+	auto floor = scene->CreateEntity("Floor");
+	SetPose(floor, { 0.0f, -0.5f, 0.0f });
+	auto& fc = floor.AddComponent<BoxCollider3D>();
+	fc.Size = { 10.0f, 0.5f, 10.0f };
+	fc.CollisionLayer = 0x0001;
+	fc.CollisionMask = 0x0001;
+
+	auto trig = scene->CreateEntity("TriggerZone");
+	SetPose(trig, { 0.0f, 1.5f, 0.0f });
+	auto& tc = trig.AddComponent<BoxCollider3D>();
+	tc.Size = { 2.0f, 0.4f, 2.0f };
+	tc.IsTrigger = true;
+	tc.CollisionLayer = 0x0001;
+	tc.CollisionMask = 0x0001;
+
+	// Layer-matched dynamic ball: passes through trigger then hits floor
+	auto ball = scene->CreateEntity("Ball");
+	SetPose(ball, { 0.0f, 3.0f, 0.0f });
+	auto& brb = ball.AddComponent<Rigidbody3D>();
+	brb.Type = Rigidbody3D::BodyType::Dynamic;
+	auto& bcol = ball.AddComponent<SphereCollider3D>();
+	bcol.Radius = 0.4f;
+	bcol.CollisionLayer = 0x0001;
+	bcol.CollisionMask = 0x0001;
+
+	// Layer-mismatched ghost ball (layer 0x0002): should pass straight through floor
+	auto ghost = scene->CreateEntity("GhostBall");
+	SetPose(ghost, { 3.0f, 2.0f, 0.0f });
+	ghost.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	auto& gcol = ghost.AddComponent<SphereCollider3D>();
+	gcol.Radius = 0.4f;
+	gcol.CollisionLayer = 0x0002;
+	gcol.CollisionMask = 0x0002;
+
+	int colEnter = 0, colStay = 0, trigEnter = 0, trigExit = 0;
+	scene->AddCollisionEnter3DListener([&](const Collision3D&) { ++colEnter; });
+	scene->AddCollisionStay3DListener([&](const Collision3D&) { ++colStay; });
+	scene->AddTriggerEnter3DListener([&](const Trigger3D&) { ++trigEnter; });
+	scene->AddTriggerExit3DListener([&](const Trigger3D&) { ++trigExit; });
+
+	Check(scene->OnRuntimeStart(), "Failed to start events scene");
+	StepFrames(*scene, 120);
+
+	Check(trigEnter >= 1 && trigExit >= 1, "Expected trigger enter and exit events");
+	Check(colEnter >= 1 && colStay >= 1, "Expected collision enter and stay events");
+	Check(ball.GetComponent<Transform>()._Translation.y > 0.1f, "Layer-matched ball should rest on floor");
+	Check(ghost.GetComponent<Transform>()._Translation.y < -3.0f, "Layer-mismatched ghost ball should pass through floor");
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestCollisionTriggerAndLayerFiltering (colEnter=" << colEnter
+		<< ", colStay=" << colStay << ", trigEnter=" << trigEnter << ", trigExit=" << trigExit << ")\n";
+}
+
+static void TestSpatialQueries()
+{
+	auto scene = CreateRef<Scene>();
+	auto boxA = scene->CreateEntity("BoxA");
+	SetPose(boxA, { 0.0f, 0.0f, 5.0f });
+	auto& ca = boxA.AddComponent<BoxCollider3D>();
+	ca.Size = { 1.0f, 1.0f, 1.0f };
+	ca.CollisionLayer = 0x0001;
+
+	auto trigB = scene->CreateEntity("TrigB");
+	SetPose(trigB, { 0.0f, 0.0f, 2.5f });
+	auto& cb = trigB.AddComponent<BoxCollider3D>();
+	cb.Size = { 0.5f, 0.5f, 0.5f };
+	cb.IsTrigger = true;
+	cb.CollisionLayer = 0x0002;
+
+	auto boxC = scene->CreateEntity("BoxC");
+	SetPose(boxC, { 0.0f, 0.0f, 10.0f });
+	auto& cc = boxC.AddComponent<BoxCollider3D>();
+	cc.Size = { 1.0f, 1.0f, 1.0f };
+	cc.CollisionLayer = 0x0001;
+
+	Check(scene->OnRuntimeStart(), "Failed to start query scene");
+
+	// Raycast ignoring triggers hits BoxA at z=4.0
+	auto hitSolid = scene->Raycast3D({ 0, 0, 0 }, { 0, 0, 1 }, 20.0f, 0xFFFF, false);
+	Check(hitSolid && hitSolid->Entity == boxA.GetUUID() && std::abs(hitSolid->Distance - 4.0f) < 0.05f,
+		"Raycast3D(no triggers) failed");
+
+	// Raycast including triggers hits TrigB first at z=2.0
+	auto hitTrig = scene->Raycast3D({ 0, 0, 0 }, { 0, 0, 1 }, 20.0f, 0xFFFF, true);
+	Check(hitTrig && hitTrig->Entity == trigB.GetUUID() && hitTrig->IsTrigger && std::abs(hitTrig->Distance - 2.0f) < 0.05f,
+		"Raycast3D(with triggers) failed");
+
+	// RaycastAll returns all 3 sorted by distance
+	auto all = scene->RaycastAll3D({ 0, 0, 0 }, { 0, 0, 1 }, 20.0f, 0xFFFF, true);
+	Check(all.size() == 3 && all[0].Entity == trigB.GetUUID() && all[1].Entity == boxA.GetUUID() && all[2].Entity == boxC.GetUUID(),
+		"RaycastAll3D ordering failed");
+
+	// SphereCast, BoxCast, CapsuleCast
+	auto sc = scene->SphereCast3D({ 0, 0, 0 }, 0.5f, { 0, 0, 1 }, 20.0f, 0x0001, false);
+	Check(sc && sc->Entity == boxA.GetUUID() && std::abs(sc->Distance - 3.5f) < 0.1f, "SphereCast3D failed");
+	auto bc = scene->BoxCast3D({ 0, 0, 0 }, { 0.5f, 0.5f, 0.5f }, { 0, 0, 0 }, { 0, 0, 1 }, 20.0f, 0x0001, false);
+	Check(bc && bc->Entity == boxA.GetUUID() && std::abs(bc->Distance - 3.5f) < 0.1f, "BoxCast3D failed");
+	auto cap = scene->CapsuleCast3D({ 0, 0, 0 }, 0.4f, 1.6f, 1, { 0, 0, 0 }, { 0, 0, 1 }, 20.0f, 0x0001, false);
+	Check(cap && cap->Entity == boxA.GetUUID(), "CapsuleCast3D failed");
+
+	// Overlap & Check queries
+	Check(scene->CheckSphere3D({ 0, 0, 5.2f }, 0.5f, 0x0001, false), "CheckSphere3D failed");
+	Check(!scene->CheckSphere3D({ 0, 0, 2.5f }, 0.2f, 0xFFFF, false), "CheckSphere3D should ignore trigger");
+	Check(scene->CheckSphere3D({ 0, 0, 2.5f }, 0.2f, 0xFFFF, true), "CheckSphere3D should detect trigger");
+	Check(scene->OverlapBox3D({ 0, 0, 5.0f }, { 1.0f, 1.0f, 1.0f }, { 0, 0, 0 }, 0x0001, false).size() == 1, "OverlapBox3D failed");
+	Check(scene->OverlapCapsule3D({ 0, 0, 5.0f }, 0.5f, 2.0f, 1, { 0, 0, 0 }, 0x0001, false).size() == 1, "OverlapCapsule3D failed");
+
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestSpatialQueries\n";
+}
+
+static void TestCharacterController3D()
+{
+	auto scene = CreateRef<Scene>();
+	// Floor at y = 0
+	auto floor = scene->CreateEntity("Floor");
+	SetPose(floor, { 0.0f, -0.5f, 0.0f });
+	floor.AddComponent<BoxCollider3D>().Size = { 30.0f, 0.5f, 30.0f };
+
+	// A 0.25m step at x = 2.0..6.0 (within StepOffset = 0.4)
+	auto step = scene->CreateEntity("StairStep");
+	SetPose(step, { 4.0f, 0.125f, 0.0f });
+	step.AddComponent<BoxCollider3D>().Size = { 2.0f, 0.125f, 4.0f };
+
+	// A blocking wall at x = 6.5
+	auto wall = scene->CreateEntity("TallWall");
+	SetPose(wall, { 6.5f, 2.0f, 0.0f });
+	wall.AddComponent<BoxCollider3D>().Size = { 0.5f, 2.0f, 4.0f };
+
+	// Player with CharacterController3D
+	auto player = scene->CreateEntity("Player");
+	SetPose(player, { 0.0f, 1.1f, 0.0f });
+	auto& cc = player.AddComponent<CharacterController3D>();
+	cc.Radius = 0.4f;
+	cc.Height = 1.8f;
+	cc.SlopeLimit = 45.0f;
+	cc.StepOffset = 0.4f;
+
+	Check(scene->OnRuntimeStart(), "Failed to start CharacterController3D scene");
+	// Drop onto floor
+	StepFrames(*scene, 30);
+	Check(cc.IsGrounded && cc.GroundEntity == floor.GetUUID() && cc.GroundNormal.y > 0.95f,
+		"Character failed to ground on floor");
+
+	// Walk forward across the 0.25m step up to the tall wall
+	for (int i = 0; i < 120; ++i)
+		Check(scene->MoveCharacter3D(player.GetUUID(), { 0.08f, -0.05f, 0.0f }, 1.0f / 60.0f), "MoveCharacter3D failed");
+
+	const auto& p = player.GetComponent<Transform>()._Translation;
+	Check(p.x > 4.5f && p.x < 6.0f, "Character should have climbed step and stopped at wall, x=" + std::to_string(p.x));
+	Check(p.y > 1.05f, "Character should have stepped up onto 0.25m platform, y=" + std::to_string(p.y));
+	Check((cc.CollisionFlags & CharacterCollisionSides) != 0, "Expected side collision flag against wall");
+
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestCharacterController3D (end pos=" << p.x << "," << p.y << ")\n";
+}
+
+static void TestJoints3D()
+{
+	auto scene = CreateRef<Scene>();
+
+	// 1. HingeJoint3D with motor and limits
+	auto hingeAnchor = scene->CreateEntity("HingeAnchor");
+	SetPose(hingeAnchor, { 0.0f, 5.0f, 0.0f });
+	hingeAnchor.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Static;
+	hingeAnchor.AddComponent<BoxCollider3D>().Size = { 0.2f, 0.2f, 0.2f };
+
+	auto hingeArm = scene->CreateEntity("HingeArm");
+	SetPose(hingeArm, { 1.0f, 5.0f, 0.0f });
+	hingeArm.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	hingeArm.AddComponent<BoxCollider3D>().Size = { 0.5f, 0.1f, 0.1f };
+	auto& hj = hingeArm.AddComponent<HingeJoint3D>();
+	hj.ConnectedEntity = hingeAnchor.GetUUID();
+	hj.Anchor = { -1.0f, 0.0f, 0.0f };
+	hj.ConnectedAnchor = { 0.0f, 0.0f, 0.0f };
+	hj.Axis = { 0.0f, 0.0f, 1.0f };
+	hj.EnableMotor = true;
+	hj.MotorSpeed = 3.0f;
+	hj.MaxMotorTorque = 50.0f;
+	hj.EnableLimit = true;
+	hj.LowerAngle = -0.5f;
+	hj.UpperAngle = 0.8f;
+
+	// 2. FixedJoint3D welded to world
+	auto fixedBox = scene->CreateEntity("FixedBox");
+	SetPose(fixedBox, { 5.0f, 5.0f, 0.0f });
+	fixedBox.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	fixedBox.AddComponent<BoxCollider3D>().Size = { 0.4f, 0.4f, 0.4f };
+	fixedBox.AddComponent<FixedJoint3D>();
+
+	// 3. DistanceJoint3D pendulum
+	auto distAnchor = scene->CreateEntity("DistAnchor");
+	SetPose(distAnchor, { 10.0f, 6.0f, 0.0f });
+	distAnchor.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Static;
+	distAnchor.AddComponent<SphereCollider3D>().Radius = 0.2f;
+
+	auto distBob = scene->CreateEntity("DistBob");
+	SetPose(distBob, { 11.5f, 6.0f, 0.0f });
+	distBob.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	distBob.AddComponent<SphereCollider3D>().Radius = 0.25f;
+	auto& dj = distBob.AddComponent<DistanceJoint3D>();
+	dj.ConnectedEntity = distAnchor.GetUUID();
+	dj.MinDistance = 1.5f;
+	dj.MaxDistance = 1.5f;
+
+	// 4. BallSocketJoint3D
+	auto bsAnchor = scene->CreateEntity("BallSocketAnchor");
+	SetPose(bsAnchor, { 15.0f, 6.0f, 0.0f });
+	bsAnchor.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Static;
+	bsAnchor.AddComponent<SphereCollider3D>().Radius = 0.2f;
+
+	auto bsBob = scene->CreateEntity("BallSocketBob");
+	SetPose(bsBob, { 16.0f, 6.0f, 0.0f });
+	bsBob.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	bsBob.AddComponent<SphereCollider3D>().Radius = 0.25f;
+	auto& bs = bsBob.AddComponent<BallSocketJoint3D>();
+	bs.ConnectedEntity = bsAnchor.GetUUID();
+	bs.Anchor = { -1.0f, 0.0f, 0.0f };
+	bs.ConnectedAnchor = { 0.0f, 0.0f, 0.0f };
+
+	Check(scene->OnRuntimeStart(), "Failed to start joints scene");
+	StepFrames(*scene, 90);
+
+	// Verify fixed box stayed pinned despite gravity
+	Check(glm::length(fixedBox.GetComponent<Transform>()._Translation - glm::vec3(5.0f, 5.0f, 0.0f)) < 0.1f,
+		"FixedJoint3D drifted from world pin");
+	// Verify hinge motor rotated arm upward
+	Check(hingeArm.GetComponent<Transform>()._Translation.y > 5.2f,
+		"HingeJoint3D motor did not rotate arm upward");
+	// Verify distance joint kept 1.5m separation
+	const float dist = glm::length(distBob.GetComponent<Transform>()._Translation - distAnchor.GetComponent<Transform>()._Translation);
+	Check(std::abs(dist - 1.5f) < 0.15f, "DistanceJoint3D violated distance: " + std::to_string(dist));
+	// Verify ball-socket kept 1.0m arm length
+	const float bsDist = glm::length(bsBob.GetComponent<Transform>()._Translation - bsAnchor.GetComponent<Transform>()._Translation);
+	Check(std::abs(bsDist - 1.0f) < 0.15f, "BallSocketJoint3D violated pivot distance: " + std::to_string(bsDist));
+
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestJoints3D\n";
+}
+
+static void TestSerializationPrefabCopyAndStress()
+{
+	auto scene = CreateRef<Scene>();
+	auto root = scene->CreateEntity("RigRoot");
+	SetPose(root, { 1.0f, 2.0f, 3.0f });
+	auto& rb = root.AddComponent<Rigidbody3D>();
+	rb.Mass = 5.5f;
+	rb.FreezeRotationY = true;
+	rb.CollisionDetection = Rigidbody3D::CollisionDetectionMode::Continuous;
+	auto& bc = root.AddComponent<BoxCollider3D>();
+	bc.Size = { 1.2f, 0.8f, 0.6f };
+	bc.CollisionLayer = 0x0004;
+	bc.CollisionMask = 0x0007;
+
+	auto child = scene->CreateEntity("RigChild");
+	SetPose(child, { 2.0f, 2.0f, 3.0f });
+	child.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	auto& cap = child.AddComponent<CapsuleCollider3D>();
+	cap.Radius = 0.3f; cap.Height = 1.4f; cap.Direction = 2;
+	auto& hj = child.AddComponent<HingeJoint3D>();
+	hj.ConnectedEntity = root.GetUUID();
+	hj.EnableMotor = true; hj.MotorSpeed = 2.5f; hj.MaxMotorTorque = 15.0f;
+	scene->SetParent(child, root);
+	Check(scene->SyncTransformHierarchy(), "SyncTransformHierarchy failed");
+
+	auto player = scene->CreateEntity("Player");
+	SetPose(player, { 0.0f, 1.0f, 0.0f });
+	auto& cc = player.AddComponent<CharacterController3D>();
+	cc.SlopeLimit = 50.0f; cc.StepOffset = 0.45f;
+
+	// Scene YAML roundtrip
+	std::string doc, error;
+	Check(SceneArchiveCodec::Encode(scene, doc, error), "Scene encode failed: " + error);
+	auto restored = CreateRef<Scene>();
+	Check(SceneArchiveCodec::Decode({ doc.begin(), doc.end() }, restored, "physics3d.scene", false), "Scene decode failed");
+	auto rRoot = restored->FindEntityByUUID(root.GetUUID());
+	Check(rRoot && rRoot.HasComponent<Rigidbody3D>() && std::abs(rRoot.GetComponent<Rigidbody3D>().Mass - 5.5f) < 1e-4f
+		&& rRoot.GetComponent<Rigidbody3D>().FreezeRotationY, "Rigidbody3D lost fields on roundtrip");
+	auto rChild = restored->FindEntityByUUID(child.GetUUID());
+	Check(rChild && rChild.GetComponent<CapsuleCollider3D>().Direction == 2
+		&& rChild.GetComponent<HingeJoint3D>().ConnectedEntity == root.GetUUID(), "Child collider/joint lost fields");
+	auto rPlayer = restored->FindEntityByUUID(player.GetUUID());
+	Check(rPlayer && std::abs(rPlayer.GetComponent<CharacterController3D>().SlopeLimit - 50.0f) < 1e-4f, "CharacterController3D lost fields");
+
+	// Prefab capture + instantiate remaps ConnectedEntity UUID!
+	PrefabArchive prefab;
+	Check(PrefabArchiveCodec::CaptureSubtree(restored, rRoot, prefab, error), "Prefab capture failed: " + error);
+	Scene dest;
+	PrefabInstantiateOptions opts; opts.ResolveAssets = false;
+	PrefabInstantiationResult prefRes;
+	Check(PrefabArchiveCodec::Instantiate(prefab, dest, opts, prefRes, error), "Prefab instantiate failed: " + error);
+	const auto children = dest.GetChildrenUUIDs(prefRes.Root);
+	Check(children.size() == 1, "Prefab lost child");
+	auto instChild = dest.FindEntityByUUID(children[0]);
+	Check(instChild.GetComponent<HingeJoint3D>().ConnectedEntity == prefRes.Root.GetUUID(),
+		"Prefab did not remap HingeJoint3D.ConnectedEntity UUID");
+
+	// Scene::Copy isolates runtime Jolt handles
+	Check(restored->OnRuntimeStart(), "Failed to start restored scene");
+	Check(rRoot.GetComponent<Rigidbody3D>().RuntimeBodyID != 0xFFFFFFFFu, "RuntimeBodyID not assigned");
+	auto copy = Scene::Copy(restored);
+	Check(copy->FindEntityByUUID(root.GetUUID()).GetComponent<Rigidbody3D>().RuntimeBodyID == 0xFFFFFFFFu,
+		"Scene::Copy leaked RuntimeBodyID");
+	restored->OnRuntimeStop();
+
+	// 200-dynamic-body stress benchmark
+	auto stress = CreateRef<Scene>();
+	auto ground = stress->CreateEntity("Ground");
+	SetPose(ground, { 0.0f, -0.5f, 0.0f });
+	ground.AddComponent<BoxCollider3D>().Size = { 50.0f, 0.5f, 50.0f };
+	for (int i = 0; i < 200; ++i)
+	{
+		auto e = stress->CreateEntity("Dyn_" + std::to_string(i));
+		SetPose(e, { float((i % 10) - 5) * 1.3f, 1.0f + float(i / 10) * 1.2f, float((i / 50) - 2) * 1.3f });
+		e.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+		e.AddComponent<BoxCollider3D>().Size = { 0.45f, 0.45f, 0.45f };
+	}
+	Check(stress->OnRuntimeStart(), "Failed to start 200-body stress scene");
+	const auto t0 = std::chrono::steady_clock::now();
+	StepFrames(*stress, 120);
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	stress->OnRuntimeStop();
+	std::cout << "PASS TestSerializationPrefabCopyAndStress (200 bodies x 120 steps = " << ms << " ms, " << (ms / 120.0) << " ms/step)\n";
+}
+
+static void TestCharacterMoveNoDoubleIntegration()
+{
+	auto scene = CreateRef<Scene>();
+	Physics3DSettings settings;
+	settings.Gravity = { 0.0f, 0.0f, 0.0f };
+	scene->SetPhysics3DSettings(settings);
+
+	auto player = scene->CreateEntity("PlayerZeroG");
+	SetPose(player, { 50.0f, 1.0f, 0.0f });
+	auto& cc = player.AddComponent<CharacterController3D>();
+	cc.Radius = 0.4f;
+	cc.Height = 1.8f;
+
+	Check(scene->OnRuntimeStart(), "Failed to start zero-G character scene");
+	Check(scene->MoveCharacter3D(player.GetUUID(), { 1.0f, 0.0f, 0.0f }, 1.0f / 60.0f), "MoveCharacter3D failed");
+	const float afterMoveX = player.GetComponent<Transform>()._Translation.x;
+	Check(std::abs(afterMoveX - 51.0f) < 0.05f, "Immediate MoveCharacter3D expected x=51, got " + std::to_string(afterMoveX));
+
+	StepFrames(*scene, 10);
+	const float afterStepsX = player.GetComponent<Transform>()._Translation.x;
+	Check(std::abs(afterStepsX - 51.0f) < 0.05f, "Character continued drifting after Move + empty steps: x=" + std::to_string(afterStepsX));
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestCharacterMoveNoDoubleIntegration (x=" << afterStepsX << ")\n";
+}
+
+static void TestMixedCompoundTriggerAndSubShapeFilters()
+{
+	auto scene = CreateRef<Scene>();
+	// Mixed compound entity: solid Box (layer 1) + offset Trigger Sphere (layer 2) + child solid Box (layer 4)
+	auto host = scene->CreateEntity("MixedHost");
+	SetPose(host, { 0.0f, 0.0f, 0.0f });
+	host.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Static;
+	auto& solidBox = host.AddComponent<BoxCollider3D>();
+	solidBox.Size = { 0.5f, 0.5f, 0.5f };
+	solidBox.IsTrigger = false;
+	solidBox.CollisionLayer = 0x0001;
+	solidBox.CollisionMask = 0xFFFF;
+	auto& trigSphere = host.AddComponent<SphereCollider3D>();
+	trigSphere.Offset = { 3.0f, 0.0f, 0.0f };
+	trigSphere.Radius = 0.5f;
+	trigSphere.IsTrigger = true;
+	trigSphere.CollisionLayer = 0x0002;
+	trigSphere.CollisionMask = 0xFFFF;
+
+	auto childSolid = scene->CreateEntity("ChildLayer4");
+	SetPose(childSolid, { -3.0f, 0.0f, 0.0f });
+	scene->SetParent(childSolid, host);
+	auto& childBox = childSolid.AddComponent<BoxCollider3D>();
+	childBox.Size = { 0.5f, 0.5f, 0.5f };
+	childBox.IsTrigger = false;
+	childBox.CollisionLayer = 0x0004;
+	childBox.CollisionMask = 0x0004;
+
+	auto trigProbe = scene->CreateEntity("TriggerProbeBall");
+	SetPose(trigProbe, { 3.0f, 2.0f, 0.0f });
+	trigProbe.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	auto& tpCol = trigProbe.AddComponent<SphereCollider3D>();
+	tpCol.Radius = 0.3f;
+	tpCol.CollisionLayer = 0x0001;
+	tpCol.CollisionMask = 0xFFFF;
+
+	auto solidProbe = scene->CreateEntity("SolidProbeBall");
+	SetPose(solidProbe, { 0.0f, 2.0f, 0.0f });
+	solidProbe.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	auto& spCol = solidProbe.AddComponent<SphereCollider3D>();
+	spCol.Radius = 0.3f;
+	spCol.CollisionLayer = 0x0001;
+	spCol.CollisionMask = 0xFFFF;
+
+	int trigProbeTrigEnter = 0, trigProbeTrigExit = 0, trigProbeColEnter = 0;
+	int solidProbeColEnter = 0, solidProbeTrigEnter = 0;
+	scene->AddCollisionEnter3DListener([&](const Collision3D& c) {
+		if (c.EntityA == trigProbe.GetUUID() || c.EntityB == trigProbe.GetUUID()) ++trigProbeColEnter;
+		if (c.EntityA == solidProbe.GetUUID() || c.EntityB == solidProbe.GetUUID()) ++solidProbeColEnter;
+	});
+	scene->AddTriggerEnter3DListener([&](const Trigger3D& t) {
+		if (t.EntityA == trigProbe.GetUUID() || t.EntityB == trigProbe.GetUUID()) ++trigProbeTrigEnter;
+		if (t.EntityA == solidProbe.GetUUID() || t.EntityB == solidProbe.GetUUID()) ++solidProbeTrigEnter;
+	});
+	scene->AddTriggerExit3DListener([&](const Trigger3D& t) {
+		if (t.EntityA == trigProbe.GetUUID() || t.EntityB == trigProbe.GetUUID()) ++trigProbeTrigExit;
+	});
+
+	Check(scene->OnRuntimeStart(), "Failed to start mixed compound scene");
+
+	// Ray along +Z at y=0 passes ONLY through the offset trigger sphere at (3, 0, 0)
+	Check(!scene->Raycast3D({ 3.0f, 0.0f, -3.0f }, { 0, 0, 1 }, 10.0f, 0xFFFF, false).has_value(),
+		"Raycast(includeTriggers=false) hit trigger sub-shape on mixed rigidbody");
+	auto trigHit = scene->Raycast3D({ 3.0f, 0.0f, -3.0f }, { 0, 0, 1 }, 10.0f, 0xFFFF, true);
+	Check(trigHit && trigHit->Entity == host.GetUUID() && trigHit->IsTrigger && trigHit->CollisionLayer == 0x0002,
+		"Raycast(includeTriggers=true) did not report exact trigger sub-shape metadata");
+
+	// SphereCast & OverlapSphere at trigger sphere
+	Check(!scene->SphereCast3D({ 3.0f, 0.0f, -3.0f }, 0.1f, { 0, 0, 1 }, 10.0f, 0xFFFF, false).has_value(),
+		"SphereCast(includeTriggers=false) hit trigger sub-shape");
+	Check(!scene->CheckSphere3D({ 3.0f, 0.0f, 0.0f }, 0.2f, 0xFFFF, false),
+		"CheckSphere3D(includeTriggers=false) hit trigger sub-shape");
+	Check(scene->CheckSphere3D({ 3.0f, 0.0f, 0.0f }, 0.2f, 0x0002, true),
+		"CheckSphere3D(includeTriggers=true) missed trigger sub-shape");
+
+	// Per-sub-shape layer filtering on solid child box (x=-3, layer 0x0004)
+	Check(!scene->Raycast3D({ -3.0f, 0.0f, -3.0f }, { 0, 0, 1 }, 10.0f, 0x0001, false).has_value(),
+		"Raycast(layerMask=0x0001) hit layer 0x0004 sub-shape on compound rigidbody");
+	auto childHit = scene->Raycast3D({ -3.0f, 0.0f, -3.0f }, { 0, 0, 1 }, 10.0f, 0x0004, false);
+	Check(childHit && childHit->Entity == host.GetUUID() && !childHit->IsTrigger && childHit->CollisionLayer == 0x0004,
+		"Raycast(layerMask=0x0004) missed layer 0x0004 sub-shape");
+
+	// Step physics: trigProbe must pass straight through trigger sphere; solidProbe must land on solid box
+	StepFrames(*scene, 65);
+	Check(trigProbe.GetComponent<Transform>()._Translation.y < -1.0f, "Trigger sub-shape blocked dynamic probe");
+	Check(trigProbeTrigEnter >= 1 && trigProbeTrigExit >= 1 && trigProbeColEnter == 0,
+		"Mixed trigger sub-shape events mismatch");
+	Check(solidProbe.GetComponent<Transform>()._Translation.y > 0.6f && solidProbeColEnter >= 1 && solidProbeTrigEnter == 0,
+		"Mixed solid sub-shape failed to support/emit collision");
+
+	// Also verify a Dynamic mixed rigidbody moves its companion sensor proxy without distorting queries
+	auto dynMixed = scene->CreateEntity("DynamicMixed");
+	SetPose(dynMixed, { 12.0f, 5.0f, 0.0f });
+	dynMixed.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	dynMixed.AddComponent<BoxCollider3D>().Size = { 0.5f, 0.5f, 0.5f };
+	auto& dynTrig = dynMixed.AddComponent<SphereCollider3D>();
+	dynTrig.Offset = { 2.0f, 0.0f, 0.0f };
+	dynTrig.Radius = 0.5f;
+	dynTrig.IsTrigger = true;
+	dynTrig.CollisionLayer = 0x0008;
+	StepFrames(*scene, 20);
+	const glm::vec3 dynPos = dynMixed.GetComponent<Transform>()._Translation;
+	Check(dynPos.y < 4.5f, "Dynamic mixed rigidbody did not fall under gravity");
+	Check(!scene->Raycast3D({ dynPos.x + 2.0f, dynPos.y, -3.0f }, { 0, 0, 1 }, 6.0f, 0xFFFF, false).has_value(),
+		"Dynamic mixed rigidbody trigger hit with includeTriggers=false");
+	auto dynTrigHit = scene->Raycast3D({ dynPos.x + 2.0f, dynPos.y, -3.0f }, { 0, 0, 1 }, 6.0f, 0x0008, true);
+	Check(dynTrigHit && dynTrigHit->Entity == dynMixed.GetUUID() && dynTrigHit->IsTrigger && dynTrigHit->CollisionLayer == 0x0008,
+		"Dynamic mixed rigidbody companion sensor did not follow dynamic body");
+
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestMixedCompoundTriggerAndSubShapeFilters\n";
+}
+
+static void TestMeshColliderRuntimeHotSwap()
+{
+	auto scene = CreateRef<Scene>();
+	auto meshEnt = scene->CreateEntity("SwapMesh");
+	SetPose(meshEnt, { 0.0f, 0.0f, 0.0f });
+	auto& mc = meshEnt.AddComponent<MeshComponent>();
+	mc.PrimitiveType = static_cast<int32_t>(MeshPrimitive::Cube);
+	auto& col = meshEnt.AddComponent<MeshCollider3D>();
+	col.MeshHandle = AssetHandle(0);
+	col.Convex = false;
+
+	Check(scene->OnRuntimeStart(), "Failed to start mesh hot-swap scene");
+	// Corner (0.45, *, 0.45) is inside 1x1x1 Cube (radius=0.5 per axis), outside radius-0.5 Sphere (r=0.636 > 0.5)
+	auto hitCubeCorner = scene->Raycast3D({ 0.45f, 2.0f, 0.45f }, { 0, -1, 0 }, 5.0f);
+	Check(hitCubeCorner && hitCubeCorner->Entity == meshEnt.GetUUID(), "Expected initial Cube MeshCollider hit at corner");
+
+	mc.PrimitiveType = static_cast<int32_t>(MeshPrimitive::Sphere);
+
+	auto hitAfterSwapCorner = scene->Raycast3D({ 0.45f, 2.0f, 0.45f }, { 0, -1, 0 }, 5.0f);
+	Check(!hitAfterSwapCorner.has_value(), "Old Cube MeshCollider remained active after swapping MeshComponent to Sphere");
+	auto hitSphereCenter = scene->Raycast3D({ 0.0f, 2.0f, 0.0f }, { 0, -1, 0 }, 5.0f);
+	Check(hitSphereCenter && hitSphereCenter->Entity == meshEnt.GetUUID() && std::abs(hitSphereCenter->Point.y - 0.5f) < 0.1f,
+		"Swapped Sphere MeshCollider did not hit at center");
+
+	// The caller still holds the same component reference after the first query.
+	mc.PrimitiveType = static_cast<int32_t>(MeshPrimitive::Cube);
+	Check(scene->CheckSphere3D({0.45f, 0.45f, 0.50f}, 0.08f), "Overlap did not see the second mesh edit");
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestMeshColliderRuntimeHotSwap\n";
+}
+
+static void TestKinematicMoveAt30Hz()
+{
+	auto scene = CreateRef<Scene>();
+	Physics2DSettings s2d = scene->GetPhysics2DSettings();
+	s2d.FixedTimestep = 1.0f / 30.0f; // 30 Hz scene while Physics3DSettings stays default 60 Hz
+	scene->SetPhysics2DSettings(s2d);
+
+	auto platform = scene->CreateEntity("Platform30Hz");
+	SetPose(platform, { 0.0f, 0.0f, 0.0f });
+	platform.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Kinematic;
+	platform.AddComponent<BoxCollider3D>().Size = { 1.0f, 0.25f, 1.0f };
+
+	Check(scene->OnRuntimeStart(), "Failed to start 30Hz kinematic scene");
+	Check(scene->MovePosition3D(platform.GetUUID(), { 1.0f, 0.0f, 0.0f }), "MovePosition3D failed");
+	Check(scene->MoveRotation3D(platform.GetUUID(), { 0.0f, 0.5f, 0.0f }), "MoveRotation3D failed");
+	const auto oldID = platform.GetComponent<Rigidbody3D>().RuntimeBodyID;
+	platform.GetComponent<BoxCollider3D>().Size.y += 0.1f;
+	scene->SyncRuntimePhysics3D();
+	Check(platform.GetComponent<Rigidbody3D>().RuntimeBodyID != oldID, "Expected a rebuild before consuming the targets");
+	StepFrames(*scene, 1);
+
+	const auto& t1 = platform.GetComponent<Transform>();
+	Check(std::abs(t1._Translation.x - 1.0f) < 0.02f, "Kinematic platform overshot at 30Hz: x=" + std::to_string(t1._Translation.x));
+	Check(std::abs(t1._Rotation.y - 0.5f) < 0.03f, "Kinematic platform rotation wrong at 30Hz: ry=" + std::to_string(t1._Rotation.y));
+
+	StepFrames(*scene, 3);
+	const float xStopped = platform.GetComponent<Transform>()._Translation.x;
+	Check(std::abs(xStopped - 1.0f) < 0.02f, "Kinematic platform kept drifting after reaching target: x=" + std::to_string(xStopped));
+
+	const UUID id = platform.GetUUID();
+	Check(scene->SetLinearVelocity3D(id, {6,0,0}) && scene->SetAngularVelocity3D(id, {0,1,0}),
+		"Could not set kinematic velocities");
+	StepFrames(*scene, 3);
+	Check(std::abs(t1._Translation.x - 1.6f) < 0.02f && std::abs(t1._Rotation.y - 0.6f) < 0.03f,
+		"Kinematic velocities did not persist across steps");
+	scene->MoveRotation3D(id, {0,0.8f,0});
+	platform.GetComponent<Rigidbody3D>().Mass += 1;
+	scene->SyncRuntimePhysics3D();
+	StepFrames(*scene, 2);
+	Check(std::abs(t1._Translation.x - 2.0f) < 0.02f && std::abs(t1._Rotation.y - 0.8f) < 0.03f,
+		"A rotation target interrupted linear motion or kept rotating");
+	scene->SetAngularVelocity3D(id, {0,1,0});
+	scene->MovePosition3D(id, {3,0,0});
+	platform.GetComponent<Rigidbody3D>().Mass += 1;
+	scene->SyncRuntimePhysics3D();
+	StepFrames(*scene, 3);
+	Check(std::abs(t1._Translation.x - 3.0f) < 0.02f && std::abs(t1._Rotation.y - 0.9f) < 0.03f,
+		"A position target interrupted angular motion or kept translating");
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestKinematicMoveAt30Hz (x=" << xStopped << ")\n";
+}
+
+static void TestFreezeAllSixDOFsAndUnfreeze()
+{
+	auto scene = CreateRef<Scene>();
+	auto box = scene->CreateEntity("Frozen6DOF");
+	SetPose(box, { 0.0f, 5.0f, 0.0f });
+	auto& rb = box.AddComponent<Rigidbody3D>();
+	rb.Type = Rigidbody3D::BodyType::Dynamic;
+	rb.Mass = 2.0f;
+	rb.FreezePositionX = rb.FreezePositionY = rb.FreezePositionZ = true;
+	rb.FreezeRotationX = rb.FreezeRotationY = rb.FreezeRotationZ = true;
+	box.AddComponent<BoxCollider3D>().Size = { 0.5f, 0.5f, 0.5f };
+
+	Check(scene->OnRuntimeStart(), "Failed to start 6-DOF freeze scene");
+	Check(scene->AddForce3D(box.GetUUID(), { 100.0f, -100.0f, 50.0f }, ForceMode3D::Impulse), "AddForce3D on 6-DOF frozen failed");
+	Check(scene->SetLinearVelocity3D(box.GetUUID(), { 10.0f, -10.0f, 0.0f }), "SetLinearVelocity3D on 6-DOF frozen failed");
+	StepFrames(*scene, 30);
+
+	const auto& pFrozen = box.GetComponent<Transform>()._Translation;
+	Check(glm::length(pFrozen - glm::vec3(0.0f, 5.0f, 0.0f)) < 1.0e-3f,
+		"6-DOF frozen dynamic body moved: y=" + std::to_string(pFrozen.y));
+
+	// Unfreeze Y at runtime and verify gravity immediately resumes
+	rb.FreezePositionY = false;
+	StepFrames(*scene, 30);
+	const auto& pUnfrozen = box.GetComponent<Transform>()._Translation;
+	Check(pUnfrozen.y < 4.0f, "Unfreezing 6-DOF body did not resume gravity: y=" + std::to_string(pUnfrozen.y));
+
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestFreezeAllSixDOFsAndUnfreeze (unfrozen y=" << pUnfrozen.y << ")\n";
+}
+
+static void TestEccentricForceAtPositionModes()
+{
+	auto scene = CreateRef<Scene>();
+	Physics3DSettings settings;
+	settings.Gravity = { 0.0f, 0.0f, 0.0f };
+	scene->SetPhysics3DSettings(settings);
+
+	auto sVel = scene->CreateEntity("SphereVelChange");
+	SetPose(sVel, { 0.0f, 0.0f, 0.0f });
+	auto& rb1 = sVel.AddComponent<Rigidbody3D>();
+	rb1.Type = Rigidbody3D::BodyType::Dynamic;
+	rb1.Mass = 2.0f;
+	rb1.LinearDamping = 0.0f;
+	rb1.AngularDamping = 0.0f;
+	sVel.AddComponent<SphereCollider3D>().Radius = 0.5f;
+
+	auto sAcc = scene->CreateEntity("SphereAccel");
+	SetPose(sAcc, { 5.0f, 0.0f, 0.0f });
+	auto& rb2 = sAcc.AddComponent<Rigidbody3D>();
+	rb2.Type = Rigidbody3D::BodyType::Dynamic;
+	rb2.Mass = 2.0f;
+	rb2.LinearDamping = 0.0f;
+	rb2.AngularDamping = 0.0f;
+	sAcc.AddComponent<SphereCollider3D>().Radius = 0.5f;
+
+	Check(scene->OnRuntimeStart(), "Failed to start eccentric force scene");
+	Check(scene->AddForceAtPosition3D(sVel.GetUUID(), { 0.0f, 5.0f, 0.0f }, { 0.5f, 0.0f, 0.0f }, ForceMode3D::VelocityChange),
+		"Eccentric VelocityChange failed");
+	Check(scene->AddForceAtPosition3D(sAcc.GetUUID(), { 0.0f, 60.0f, 0.0f }, { 5.5f, 0.0f, 0.0f }, ForceMode3D::Acceleration),
+		"Eccentric Acceleration failed");
+	StepFrames(*scene, 1);
+
+	auto lv1 = scene->GetLinearVelocity3D(sVel.GetUUID());
+	auto av1 = scene->GetAngularVelocity3D(sVel.GetUUID());
+	Check(lv1 && lv1->y > 4.5f, "Eccentric VelocityChange lost linear velocity");
+	Check(av1 && av1->z > 1.0f, "Eccentric VelocityChange produced no angular velocity: wz=" + std::to_string(av1 ? av1->z : 0.0f));
+
+	auto lv2 = scene->GetLinearVelocity3D(sAcc.GetUUID());
+	auto av2 = scene->GetAngularVelocity3D(sAcc.GetUUID());
+	Check(lv2 && lv2->y > 0.8f, "Eccentric Acceleration lost linear velocity");
+	Check(av2 && av2->z > 0.5f, "Eccentric Acceleration produced no angular velocity: wz=" + std::to_string(av2 ? av2->z : 0.0f));
+
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestEccentricForceAtPositionModes (velChange wz=" << av1->z << ", accel wz=" << av2->z << ")\n";
+}
+
+static void TestIndependentBodyHierarchy()
+{
+	for (bool childFirst : {false, true})
+	{
+		auto scene = CreateRef<Scene>();
+		Physics3DSettings settings;
+		settings.Gravity = glm::vec3(0);
+		scene->SetPhysics3DSettings(settings);
+		auto first = scene->CreateEntityWithUUID(UUID(1001), "First");
+		auto second = scene->CreateEntityWithUUID(UUID(2001), "Second");
+		auto parent = childFirst ? second : first;
+		auto child = childFirst ? first : second;
+		auto middle = scene->CreateEntity("Intermediate transform");
+		SetPose(child, {10,0,0});
+		Check(scene->SetParent(middle, parent) && scene->SetParent(child, middle), "Could not build hierarchy");
+		for (auto body : {first, second})
+		{
+			body.AddComponent<Rigidbody3D>().Type = body == parent ? Rigidbody3D::BodyType::Kinematic : Rigidbody3D::BodyType::Dynamic;
+			body.AddComponent<BoxCollider3D>();
+		}
+		Check(scene->OnRuntimeStart(), "Could not start hierarchy scene");
+		scene->SetLinearVelocity3D(parent.GetUUID(), {6,0,0});
+		StepFrames(*scene, 5);
+		Check(std::abs(parent.GetComponent<Transform>()._Translation.x - 0.5f) < 0.01f, "Parent did not move");
+		Check(std::abs(child.GetComponent<Transform>()._Translation.x - 10.0f) < 0.001f
+			&& std::abs(child.GetComponent<Transform>()._LocalTranslation.x - 9.5f) < 0.01f,
+			"Moving parent overwrote the independent child's simulated pose");
+		scene->OnRuntimeStop();
+	}
+	std::cout << "PASS TestIndependentBodyHierarchy\n";
+}
+
+static void TestImmediateHierarchyMoves()
+{
+	for (bool controllerParent : {false, true})
+	{
+		auto scene = CreateRef<Scene>();
+		Physics3DSettings settings;
+		settings.Gravity = glm::vec3(0);
+		scene->SetPhysics3DSettings(settings);
+		auto parent = scene->CreateEntity("Moving parent");
+		if (controllerParent)
+			parent.AddComponent<CharacterController3D>();
+		else
+		{
+			parent.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+			parent.AddComponent<BoxCollider3D>();
+		}
+		auto middle = scene->CreateEntity("Ordinary transform");
+		auto child = scene->CreateEntity("Independent body");
+		auto grandchild = scene->CreateEntity("Independent controller");
+		SetPose(child, {10,0,0});
+		SetPose(grandchild, {20,0,0});
+		Check(scene->SetParent(middle, parent) && scene->SetParent(child, middle) && scene->SetParent(grandchild, child),
+			"Could not establish nested physics hierarchy");
+		child.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+		child.AddComponent<BoxCollider3D>();
+		grandchild.AddComponent<CharacterController3D>();
+		Check(scene->OnRuntimeStart(), "Could not start immediate-move hierarchy");
+		auto checkChildren = [&] {
+			for (auto e : {child, grandchild})
+			{
+				const glm::vec3 expected(e == child ? 10.f : 20.f, 0, 0);
+				const auto& t = e.GetComponent<Transform>();
+				Check(glm::length(t._Translation - expected) < 0.002f && glm::length(t._Rotation) < 0.002f,
+					"Immediate parent move dragged a descendant transform");
+				const auto hit = scene->Raycast3D(expected + glm::vec3(0,3,0), {0,-1,0}, 6);
+				Check(hit && hit->Entity == e.GetUUID(), "Immediate parent move dragged a descendant physics shape");
+			}
+		};
+		const UUID id = parent.GetUUID();
+		if (controllerParent)
+		{
+			Check(scene->MoveCharacter3D(id, {1,0,0}, 1.f/60), "Could not move parent character");
+			checkChildren();
+			Check(scene->TeleportCharacter3D(id, {3,0,0}), "Could not teleport parent character");
+		}
+		else
+		{
+			Check(scene->MovePosition3D(id, {3,0,0}), "Could not move parent body");
+			checkChildren();
+			Check(scene->MoveRotation3D(id, {0,0.75f,0}), "Could not rotate parent body");
+		}
+		checkChildren();
+		StepFrames(*scene, 1);
+		checkChildren();
+		scene->OnRuntimeStop();
+	}
+	std::cout << "PASS TestImmediateHierarchyMoves\n";
+}
+
+static void TestRotatingOffsetTrigger()
+{
+	for (bool targetDriven : {false, true})
+	{
+		auto scene = CreateRef<Scene>();
+		Physics3DSettings settings;
+		settings.Gravity = glm::vec3(0);
+		settings.CollisionSteps = 8;
+		scene->SetPhysics3DSettings(settings);
+		auto rotor = scene->CreateEntity("Rotor");
+		auto& rb = rotor.AddComponent<Rigidbody3D>();
+		rb.Type = targetDriven ? Rigidbody3D::BodyType::Kinematic : Rigidbody3D::BodyType::Dynamic;
+		rb.AngularDamping = 0;
+		rotor.AddComponent<BoxCollider3D>();
+		auto& sensor = rotor.AddComponent<SphereCollider3D>();
+		sensor.Offset = {4,0,0};
+		sensor.Radius = 0.09f;
+		sensor.IsTrigger = true;
+
+		auto probe = scene->CreateEntity("Mid-step probe");
+		SetPose(probe, {3.98f,0,-0.60f});
+		probe.AddComponent<SphereCollider3D>().Radius = 0.12f;
+		int enters = 0, exits = 0;
+		auto matches = [&](const Trigger3D& hit) {
+			return (hit.EntityA == rotor.GetUUID() && hit.EntityB == probe.GetUUID())
+				|| (hit.EntityB == rotor.GetUUID() && hit.EntityA == probe.GetUUID());
+		};
+		scene->AddTriggerEnter3DListener([&](const Trigger3D& hit) { if (matches(hit)) ++enters; });
+		scene->AddTriggerExit3DListener([&](const Trigger3D& hit) { if (matches(hit)) ++exits; });
+		Check(scene->OnRuntimeStart(), "Could not start rotor scene");
+		const bool moved = targetDriven ? scene->MoveRotation3D(rotor.GetUUID(), {0,0.30f,0})
+			: scene->SetAngularVelocity3D(rotor.GetUUID(), {0,18,0});
+		Check(moved, "Could not rotate mixed body");
+		StepFrames(*scene, 1);
+		Check(enters == 1 && exits == 1, std::string(targetDriven ? "Kinematic" : "Dynamic")
+			+ " rotating trigger expected one mid-step enter/exit, got " + std::to_string(enters) + "/" + std::to_string(exits));
+		scene->OnRuntimeStop();
+	}
+	std::cout << "PASS TestRotatingOffsetTrigger\n";
+}
+
+static void TestSourceSnapshotLifetime()
+{
+	auto scene = CreateRef<Scene>();
+	Physics3DWorld world;
+	auto mesh = scene->CreateEntity("Watched mesh");
+	mesh.AddComponent<MeshCollider3D>();
+	auto controller = scene->CreateEntity("Watched controller");
+	controller.AddComponent<CharacterController3D>();
+	world.SyncScene(*scene);
+	scene->DestroyEntity(mesh);
+	scene->CreateEntity("Reused entity slot");
+	Check(world.HasUnsignaledSourceChanges(*scene), "Stale mesh handle was not detected");
+	world.SyncScene(*scene);
+	scene->DestroyEntity(controller);
+	Check(world.HasUnsignaledSourceChanges(*scene), "Stale controller handle was not detected");
+	world.Shutdown(*scene);
+	Check(!world.HasUnsignaledSourceChanges(*scene), "Shutdown retained entity snapshots");
+	std::cout << "PASS TestSourceSnapshotLifetime\n";
+}
+
+static void TestDisabledControllerOwnership()
+{
+	auto scene = CreateRef<Scene>();
+	auto e = scene->CreateEntity("Controller and rigidbody");
+	SetPose(e, {0,3,0});
+	auto& rb = e.AddComponent<Rigidbody3D>();
+	rb.Type = Rigidbody3D::BodyType::Dynamic;
+	e.AddComponent<BoxCollider3D>();
+	auto& cc = e.AddComponent<CharacterController3D>();
+	cc.Enabled = false;
+	auto child = scene->CreateEntity("Child collider");
+	SetPose(child, {5,3,0});
+	scene->SetParent(child, e);
+	child.AddComponent<BoxCollider3D>();
+	Check(scene->OnRuntimeStart(), "Could not start disabled-controller scene");
+	auto hit = scene->Raycast3D({0,8,0},{0,-1,0},10);
+	Check(hit && hit->Entity == e.GetUUID() && rb.RuntimeBodyID != 0xFFFFFFFFu, "Disabled controller hid rigidbody");
+	StepFrames(*scene, 20);
+	Check(e.GetComponent<Transform>()._Translation.y < 2.7f, "Rigidbody did not fall");
+	cc.Enabled = true;
+	Check(scene->MoveCharacter3D(e.GetUUID(), {0.2f,0,0}, 1.f/60) && rb.RuntimeBodyID == 0xFFFFFFFFu,
+		"Enabling the controller did not transfer ownership");
+	const auto childHit = scene->Raycast3D({5,8,0},{0,-1,0},10);
+	Check(childHit && childHit->Entity == child.GetUUID(), "Child collider under an enabled controller disappeared");
+	Check(scene->SetLinearVelocity3D(e.GetUUID(), {90,0,0}), "Could not drive controller");
+	StepFrames(*scene, 1);
+	const auto childPos = child.GetComponent<Transform>()._Translation;
+	const auto movedChildHit = scene->Raycast3D(childPos + glm::vec3(0,2,0), {0,-1,0}, 4);
+	Check(childPos.x > 6.f && movedChildHit && movedChildHit->Entity == child.GetUUID(),
+		"Child collider query did not follow the controller's fixed-step movement");
+	cc.IsGrounded = true;
+	cc.GroundNormal = {1,0,0};
+	cc.GroundEntity = child.GetUUID();
+	cc.Velocity = {4,0,0};
+	cc.CollisionFlags = 7;
+	cc.Enabled = false;
+	Check(scene->SetLinearVelocity3D(e.GetUUID(), {2,0,0}) && rb.RuntimeBodyID != 0xFFFFFFFFu,
+		"Disabling the controller did not restore the rigidbody");
+	Check(!cc.IsGrounded && cc.GroundNormal == glm::vec3(0,1,0) && uint64_t(cc.GroundEntity) == 0
+		&& cc.Velocity == glm::vec3(0) && cc.CollisionFlags == 0, "Disabled controller retained runtime state");
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestDisabledControllerOwnership\n";
+}
+
+static void TestControllerAttachedColliders()
+{
+	for (bool overlapping : {false, true})
+	{
+		auto scene = CreateRef<Scene>();
+		auto player = scene->CreateEntity("Player");
+		SetPose(player, {0,5,0});
+		auto& controller = player.AddComponent<CharacterController3D>();
+		auto child = scene->CreateEntity("Player hitbox");
+		SetPose(child, {overlapping ? 0.f : 0.6f, 5, 0});
+		Check(scene->SetParent(child, player), "Could not attach player hitbox");
+		auto& box = child.AddComponent<BoxCollider3D>();
+		box.Size = {0.2f,0.4f,0.2f};
+		box.CollisionLayer = 2;
+		auto& trigger = child.AddComponent<SphereCollider3D>();
+		trigger.Radius = 0.45f;
+		trigger.IsTrigger = true;
+		int selfContacts = 0;
+		auto countSelf = [&](const auto& hit) {
+			if ((hit.EntityA == child.GetUUID() && hit.EntityB == player.GetUUID())
+				|| (hit.EntityB == child.GetUUID() && hit.EntityA == player.GetUUID()))
+				++selfContacts;
+		};
+		scene->AddCollisionEnter3DListener(countSelf);
+		scene->AddTriggerEnter3DListener(countSelf);
+		Check(scene->OnRuntimeStart(), "Could not start player hitbox scene");
+		if (!overlapping)
+			Check(scene->MoveCharacter3D(player.GetUUID(), {1,0,0}, 1.f/60), "Could not move player");
+		StepFrames(*scene, 10);
+		const auto pos = player.GetComponent<Transform>()._Translation;
+		Check(std::abs(pos.x - (overlapping ? 0.f : 1.f)) < 0.02f && pos.y < 4.99f
+			&& !controller.IsGrounded && controller.GroundEntity != child.GetUUID() && selfContacts == 0,
+			"Attached collider blocked, grounded or generated a contact with its owner");
+		const auto childPos = child.GetComponent<Transform>()._Translation;
+		auto hit = scene->Raycast3D(childPos + glm::vec3(0,2,0), {0,-1,0}, 4, 2, false);
+		Check(hit && hit->Entity == child.GetUUID(), "Attached collider lost its query identity");
+
+		// A detached hitbox becomes an ordinary obstacle to its former owner.
+		Check(scene->SetParent(child, {}), "Could not detach hitbox");
+		Check(scene->TeleportCharacter3D(player.GetUUID(), childPos - glm::vec3(1.5f,0,0)), "Could not position player");
+		Check(scene->MoveCharacter3D(player.GetUUID(), {2,0,0}, 1.f/60), "Could not move toward detached hitbox");
+		Check(player.GetComponent<Transform>()._Translation.x < childPos.x - 0.15f,
+			"Former owner still ignored a detached collider");
+		scene->OnRuntimeStop();
+	}
+	std::cout << "PASS TestControllerAttachedColliders\n";
+}
+
+static void TestCancelledKinematicSensorSweep()
+{
+	for (bool rotate : {false, true})
+	{
+		auto scene = CreateRef<Scene>();
+		Physics3DSettings settings;
+		settings.CollisionSteps = 8;
+		scene->SetPhysics3DSettings(settings);
+		auto body = scene->CreateEntity("Mixed platform");
+		body.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Kinematic;
+		body.AddComponent<BoxCollider3D>().Offset = {0.5f,0,0};
+		auto& sensor = body.AddComponent<SphereCollider3D>();
+		sensor.Offset = {0,0,4};
+		sensor.Radius = 0.15f;
+		sensor.IsTrigger = true;
+		auto probe = scene->CreateEntity("Sweep probe");
+		SetPose(probe, rotate ? glm::vec3(0.6f,0,3.91f) : glm::vec3(2,0,4));
+		probe.AddComponent<SphereCollider3D>().Radius = 0.15f;
+		int events = 0;
+		scene->AddTriggerEnter3DListener([&](const Trigger3D&) { ++events; });
+		scene->AddTriggerExit3DListener([&](const Trigger3D&) { ++events; });
+		Check(scene->OnRuntimeStart(), "Could not start cancellation scene");
+		const UUID id = body.GetUUID();
+		if (rotate)
+			Check(scene->MoveRotation3D(id, {0,0.3f,0}) && scene->SetAngularVelocity3D(id, {0,0,0}), "Could not cancel rotation");
+		else
+			Check(scene->MovePosition3D(id, {4,0,0}) && scene->SetLinearVelocity3D(id, {0,0,0}), "Could not cancel translation");
+		StepFrames(*scene, 2);
+		const auto& t = body.GetComponent<Transform>();
+		Check(events == 0 && glm::length(t._Translation) < 0.001f && glm::length(t._Rotation) < 0.001f,
+			"Cancelled target moved the body or generated a ghost trigger event");
+
+		Check(scene->MoveRotation3D(id, {0,0.3f,0}) && scene->MovePosition3D(id, {4,0,0}), "Could not set both targets");
+		if (rotate)
+			scene->SetAngularVelocity3D(id, {0,0,0});
+		else
+			scene->SetLinearVelocity3D(id, {0,0,0});
+		StepFrames(*scene, 2);
+		Check(std::abs(t._Rotation.y - (rotate ? 0.f : 0.3f)) < 0.01f
+			&& glm::length(t._Translation - glm::vec3(rotate ? 4.f : 0.f,0,0)) < 0.01f,
+			"Cancelling one axis also changed the surviving target");
+		scene->OnRuntimeStop();
+	}
+	std::cout << "PASS TestCancelledKinematicSensorSweep\n";
+}
+
+static void TestFreezeWithPendingKinematicTarget()
+{
+	auto scene = CreateRef<Scene>();
+	auto platform = scene->CreateEntity("Freezing platform");
+	auto& rb = platform.AddComponent<Rigidbody3D>();
+	rb.Type = Rigidbody3D::BodyType::Kinematic;
+	platform.AddComponent<BoxCollider3D>();
+	Check(scene->OnRuntimeStart(), "Could not start freeze transition scene");
+	const UUID id = platform.GetUUID();
+	Check(scene->SetLinearVelocity3D(id, {6,0,0}) && scene->MoveRotation3D(id, {0,0.5f,0}), "Could not drive platform");
+	rb.Type = Rigidbody3D::BodyType::Dynamic;
+	rb.FreezePositionX = rb.FreezePositionY = rb.FreezePositionZ = true;
+	rb.FreezeRotationX = rb.FreezeRotationY = rb.FreezeRotationZ = true;
+	StepFrames(*scene, 5);
+	const auto& t = platform.GetComponent<Transform>();
+	const auto lv = scene->GetLinearVelocity3D(id);
+	const auto av = scene->GetAngularVelocity3D(id);
+	Check(glm::length(t._Translation) < 0.001f && glm::length(t._Rotation) < 0.001f
+		&& lv && av && glm::length(*lv) < 0.001f && glm::length(*av) < 0.001f, "Frozen body inherited kinematic motion");
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestFreezeWithPendingKinematicTarget\n";
+}
+
+static void TestParentedStaticBodyQueries()
+{
+	auto scene = CreateRef<Scene>();
+	auto parent = scene->CreateEntity("Moving platform");
+	parent.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Kinematic;
+	auto middle = scene->CreateEntity("Intermediate transform");
+	auto child = scene->CreateEntity("Static child");
+	SetPose(child, {10,0,0});
+	Check(scene->SetParent(middle, parent) && scene->SetParent(child, middle), "Could not build static hierarchy");
+	child.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Static;
+	child.AddComponent<BoxCollider3D>().Size = {0.2f,0.2f,0.2f};
+	auto& sensor = child.AddComponent<SphereCollider3D>();
+	sensor.Offset = {0,0,2};
+	sensor.Radius = 0.2f;
+	sensor.IsTrigger = true;
+	Check(scene->OnRuntimeStart(), "Could not start static hierarchy scene");
+	Check(scene->SetLinearVelocity3D(parent.GetUUID(), {60,0,0}), "Could not drive parent");
+	StepFrames(*scene, 1);
+	Check(std::abs(child.GetComponent<Transform>()._Translation.x - 11.f) < 0.001f, "Static child did not follow hierarchy");
+	for (float z : {0.f, 2.f})
+	{
+		const auto hit = scene->Raycast3D({11,2,z}, {0,-1,0}, 4, 0xFFFF, true);
+		Check(hit && hit->Entity == child.GetUUID() && hit->IsTrigger == (z == 2.f)
+			&& !scene->Raycast3D({10,2,z}, {0,-1,0}, 4, 0xFFFF, true), "Static child left a stale shape in the same-frame query");
+	}
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestParentedStaticBodyQueries\n";
+}
+
+static void TestCompoundContactMaterials()
+{
+	auto scene = CreateRef<Scene>();
+	auto host = scene->CreateEntity("Compound floor");
+	host.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Static;
+	auto& smooth = host.AddComponent<BoxCollider3D>();
+	smooth.Size = {2,0.25f,8};
+	smooth.Friction = smooth.Restitution = 0;
+	auto rough = scene->CreateEntity("Rough elastic section");
+	SetPose(rough, {10,0,0});
+	Check(scene->SetParent(rough, host), "Could not attach floor segment");
+	auto& elastic = rough.AddComponent<BoxCollider3D>();
+	elastic.Size = smooth.Size;
+	elastic.Friction = elastic.Restitution = 1;
+	auto probe = [&](float x, bool slider) {
+		auto e = scene->CreateEntity("Material probe");
+		SetPose(e, {x, slider ? 0.50f : 3.f, slider ? -4.f : 4.f});
+		auto& rb = e.AddComponent<Rigidbody3D>();
+		rb.Type = Rigidbody3D::BodyType::Dynamic;
+		rb.LinearDamping = 0;
+		rb.FreezeRotationX = rb.FreezeRotationY = rb.FreezeRotationZ = true;
+		auto& box = e.AddComponent<BoxCollider3D>();
+		box.Size = glm::vec3(0.25f);
+		box.Friction = 1;
+		box.Restitution = 0;
+		return e.GetUUID();
+	};
+	auto smoothDrop = probe(0,false), elasticDrop = probe(10,false);
+	auto smoothSlide = probe(0,true), roughSlide = probe(10,true);
+	Check(scene->OnRuntimeStart(), "Could not start compound material scene");
+	scene->SetLinearVelocity3D(smoothSlide,{0,0,2});
+	scene->SetLinearVelocity3D(roughSlide,{0,0,2});
+	float smoothBounce = 0, elasticBounce = 0;
+	for (int i = 0; i < 75; ++i)
+	{
+		StepFrames(*scene, 1);
+		smoothBounce = std::max(smoothBounce, scene->GetLinearVelocity3D(smoothDrop).value().y);
+		elasticBounce = std::max(elasticBounce, scene->GetLinearVelocity3D(elasticDrop).value().y);
+	}
+	Check(smoothBounce < 1 && elasticBounce > 4, "Compound leaves lost their restitution");
+	Check(scene->GetLinearVelocity3D(smoothSlide).value().z > 1.5f
+		&& std::abs(scene->GetLinearVelocity3D(roughSlide).value().z) < 0.2f, "Compound leaves lost their friction");
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestCompoundContactMaterials (peak rebound speeds " << smoothBounce << ", " << elasticBounce << ")\n";
+}
+
+static void TestLargeSceneRepeatedQueryPerformance(bool meshColliders)
+{
+	auto scene = CreateRef<Scene>();
+	for (int i = 0; i < 1000; ++i)
+	{
+		auto e = scene->CreateEntity("Static_" + std::to_string(i));
+		const float x = float(i % 10) * 2.0f;
+		const float y = float((i / 10) % 10) * 2.0f;
+		const float z = float(i / 100) * 2.0f;
+		SetPose(e, { x, y, z });
+		if (meshColliders)
+		{
+			e.AddComponent<MeshComponent>().PrimitiveType = static_cast<int32_t>(MeshPrimitive::Cube);
+			e.AddComponent<MeshCollider3D>();
+		}
+		else
+			e.AddComponent<BoxCollider3D>().Size = { 0.4f, 0.4f, 0.4f };
+	}
+
+	Check(scene->OnRuntimeStart(), "Failed to start 1000-collider query scene");
+	auto warm = scene->Raycast3D({ 0.0f, 0.0f, -5.0f }, { 0.0f, 0.0f, 1.0f }, 50.0f);
+	Check(warm.has_value(), "Warmup raycast missed");
+
+	const auto t0 = std::chrono::steady_clock::now();
+	int hits = 0;
+	for (int i = 0; i < 100; ++i)
+	{
+		if (scene->Raycast3D({ 0.0f, 0.0f, -5.0f }, { 0.0f, 0.0f, 1.0f }, 50.0f).has_value())
+			++hits;
+	}
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	Check(hits == 100, "Repeated raycasts missed expected target");
+	Check(ms < 5.0, "100 repeated raycasts on 1000 static colliders too slow (redundant resync?): " + std::to_string(ms) + " ms");
+
+	scene->OnRuntimeStop();
+	std::cout << "PASS " << (meshColliders ? "TestRepeatedMeshQueries" : "TestRepeatedBoxQueries") << " (1000 colliders x 100 raycasts = " << ms << " ms)\n";
+}
+
+int main()
+{
+	Log::Init();
+	int failed = 0;
+	auto run = [&](const char* name, auto&& fn) {
+		try
+		{
+			fn();
+		}
+		catch (const std::exception& e)
+		{
+			std::cerr << "FAIL " << name << ": " << e.what() << '\n';
+			++failed;
+		}
+	};
+	run("TestBoxStackAndSleep", TestBoxStackAndSleep);
+	run("TestContinuousCCD", TestContinuousCCD);
+	run("TestMeshColliderNoGhostBounce", TestMeshColliderNoGhostBounce);
+	run("TestCompoundAndImplicitStatic", TestCompoundAndImplicitStatic);
+	run("TestFreezeDOFsAndForceModes", TestFreezeDOFsAndForceModes);
+	run("TestCollisionTriggerAndLayerFiltering", TestCollisionTriggerAndLayerFiltering);
+	run("TestSpatialQueries", TestSpatialQueries);
+	run("TestCharacterController3D", TestCharacterController3D);
+	run("TestJoints3D", TestJoints3D);
+	run("TestSerializationPrefabCopyAndStress", TestSerializationPrefabCopyAndStress);
+	run("TestCharacterMoveNoDoubleIntegration", TestCharacterMoveNoDoubleIntegration);
+	run("TestMixedCompoundTriggerAndSubShapeFilters", TestMixedCompoundTriggerAndSubShapeFilters);
+	run("TestMeshColliderRuntimeHotSwap", TestMeshColliderRuntimeHotSwap);
+	run("TestKinematicMoveAt30Hz", TestKinematicMoveAt30Hz);
+	run("TestFreezeAllSixDOFsAndUnfreeze", TestFreezeAllSixDOFsAndUnfreeze);
+	run("TestEccentricForceAtPositionModes", TestEccentricForceAtPositionModes);
+	run("TestIndependentBodyHierarchy", TestIndependentBodyHierarchy);
+	run("TestDisabledControllerOwnership", TestDisabledControllerOwnership);
+	run("TestControllerAttachedColliders", TestControllerAttachedColliders);
+	run("TestCancelledKinematicSensorSweep", TestCancelledKinematicSensorSweep);
+	run("TestFreezeWithPendingKinematicTarget", TestFreezeWithPendingKinematicTarget);
+	run("TestParentedStaticBodyQueries", TestParentedStaticBodyQueries);
+	run("TestCompoundContactMaterials", TestCompoundContactMaterials);
+	run("TestImmediateHierarchyMoves", TestImmediateHierarchyMoves);
+	run("TestRotatingOffsetTrigger", TestRotatingOffsetTrigger);
+	run("TestSourceSnapshotLifetime", TestSourceSnapshotLifetime);
+	run("TestRepeatedBoxQueries", [] { TestLargeSceneRepeatedQueryPerformance(false); });
+	run("TestRepeatedMeshQueries", [] { TestLargeSceneRepeatedQueryPerformance(true); });
+	if (failed == 0)
+	{
+		std::cout << "All Physics3DRegression tests passed!\n";
+		return 0;
+	}
+	std::cerr << "Physics3DRegression FAILED (" << failed << " test(s) failed)\n";
+	return 1;
+}
