@@ -206,9 +206,20 @@ namespace TomCat {
         std::unordered_set<entt::entity> surfaceChanges;
         scene.ConsumeRender3DDirty(fullResync, materialsDirty, dirtyEntities, destroyedEntities, &surfaceChanges);
 
-        if (!m_Initialized || m_LastEditor != editor) {
+        if (!m_Initialized) {
             fullResync = true;
             m_LastEditor = editor;
+        } else if (m_LastEditor != editor) {
+            // Scene view (editor visibility), Game view and Raycast (hierarchy
+            // activity) alternate on one Scene every frame. Only the Active flag
+            // depends on the mode, so re-evaluate every proxy incrementally
+            // instead of discarding the trees, GPU batches and shadow tiles.
+            m_LastEditor = editor;
+            if (!fullResync) {
+                dirtyEntities.reserve(dirtyEntities.size() + m_Proxies.size());
+                for (const auto& proxy : m_Proxies)
+                    if (proxy.Occupied) dirtyEntities.push_back(proxy.Entity);
+            }
         }
 
         // Check per-asset revisions via AssetManager change logs.
