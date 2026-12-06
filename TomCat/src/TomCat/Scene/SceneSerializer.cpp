@@ -1084,7 +1084,15 @@ namespace TomCat {
 				throw std::runtime_error("Scene hierarchy contains a transform that cannot be synchronized losslessly as TRS");
 
 			target->OnRuntimeStop();
+			// Registry signal handlers are bound to the owning Scene pointer and
+			// move together with the registry. Detach both Scenes first so the
+			// target never keeps callbacks into the temporary parsedScene, which
+			// is destroyed when this coroutine finishes.
+			parsedScene->ConnectRender3DSignals(false);
+			target->ConnectRender3DSignals(false);
 			target->m_Registry = std::move(parsedScene->m_Registry);
+			target->ConnectRender3DSignals(true);
+			target->MarkAllRender3DDirty();
 			target->m_SceneName = std::move(parsedScene->m_SceneName);
 			target->m_EntityMap = std::move(parsedScene->m_EntityMap);
 			target->m_ParentMap = std::move(parsedScene->m_ParentMap);
