@@ -77,7 +77,13 @@ namespace TomCat {
             material.Mode=RenderMode3D::Transparent;material.DoubleSided=true;
             const int columns=std::clamp(e.Columns,1,256),rows=std::clamp(e.Rows,1,256);
             material.UVScaleOffset={1.f/columns,1.f/rows,0,0};
-            material.Albedo=uint64_t(e.Texture)?AssetManager::Get().LoadTexture(e.Texture):nullptr;
+            auto& assets = AssetManager::Get();
+            const auto revision = assets.GetTextureCacheRevision();
+            if (runtime.ResolvedTexture != e.Texture || runtime.TextureCacheRevision != revision) {
+                material.Albedo = uint64_t(e.Texture) ? assets.LoadTexture(e.Texture) : nullptr;
+                runtime.ResolvedTexture = e.Texture;
+                runtime.TextureCacheRevision = revision;
+            }
             Ref<Mesh> geometry;
             if(e.RenderMode==2) {
                 runtime.Geometry.MeshHandle=e.MeshAsset;

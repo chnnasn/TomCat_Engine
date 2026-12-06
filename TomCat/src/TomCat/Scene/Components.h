@@ -495,6 +495,8 @@ namespace TomCat {
             uint32_t Random=1;
             bool Started=false;
             Ref<PBRMaterial3D> Material;
+            AssetHandle ResolvedTexture{0};
+            uint64_t TextureCacheRevision = 0;
             MeshComponent Geometry;
         } Runtime;
     };
