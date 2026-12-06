@@ -575,6 +575,30 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
                             Invoke(instance, "OnTriggerExit2D",
                                 behaviour => behaviour.__TriggerExit(new Trigger2D(self, other)));
                             break;
+                        case NativePhysicsEventKindV1.CollisionEnter3D:
+                            Invoke(instance, "OnCollisionEnter",
+                                behaviour => behaviour.__CollisionEnter3D(new Collision3D(self, other)));
+                            break;
+                        case NativePhysicsEventKindV1.CollisionStay3D:
+                            Invoke(instance, "OnCollisionStay",
+                                behaviour => behaviour.__CollisionStay3D(new Collision3D(self, other)));
+                            break;
+                        case NativePhysicsEventKindV1.CollisionExit3D:
+                            Invoke(instance, "OnCollisionExit",
+                                behaviour => behaviour.__CollisionExit3D(new Collision3D(self, other)));
+                            break;
+                        case NativePhysicsEventKindV1.TriggerEnter3D:
+                            Invoke(instance, "OnTriggerEnter",
+                                behaviour => behaviour.__TriggerEnter3D(new Trigger3D(self, other)));
+                            break;
+                        case NativePhysicsEventKindV1.TriggerStay3D:
+                            Invoke(instance, "OnTriggerStay",
+                                behaviour => behaviour.__TriggerStay3D(new Trigger3D(self, other)));
+                            break;
+                        case NativePhysicsEventKindV1.TriggerExit3D:
+                            Invoke(instance, "OnTriggerExit",
+                                behaviour => behaviour.__TriggerExit3D(new Trigger3D(self, other)));
+                            break;
                         default:
                             throw new InvalidDataException(
                                 $"Unknown physics event kind {physicsEvent.Kind}.");

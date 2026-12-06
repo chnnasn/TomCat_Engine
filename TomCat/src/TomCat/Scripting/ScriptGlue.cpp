@@ -1321,9 +1321,11 @@ namespace TomCat::Scripting {
 				if (!entity || !descriptor->Has(entity))
 					return Code(ScriptStatus::NotFound);
 				std::string error;
-				return property->Set(entity, decoded, error)
-					? Code(ScriptStatus::Success)
-					: Code(ScriptStatus::InvalidArgument);
+				if (!property->Set(entity, decoded, error))
+					return Code(ScriptStatus::InvalidArgument);
+				if (Scene* scene = ScriptEngine::Get().ResolveScene(handle))
+					scene->InvalidatePhysics3DSync();
+				return Code(ScriptStatus::Success);
 			});
 		}
 
@@ -3760,6 +3762,281 @@ namespace TomCat::Scripting {
                     std::memcpy(output,&api,sizeof(api));
                     return Code(ScriptStatus::Success);
                 }
+				if (capability == Physics3DCapabilityName)
+				{
+					NativePhysics3DApiV1 api;
+					api.GetLinearVelocity = +[](EntityHandleV1 h, NativeVector3* value) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!value) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							auto v = scene->GetLinearVelocity3D(e.GetUUID());
+							if (!v) return Code(ScriptStatus::NotFound);
+							*value = ToNative(*v);
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.SetLinearVelocity = +[](EntityHandleV1 h, NativeVector3 value) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->SetLinearVelocity3D(e.GetUUID(), ToGlm(value)) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.GetAngularVelocity = +[](EntityHandleV1 h, NativeVector3* value) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!value) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							auto v = scene->GetAngularVelocity3D(e.GetUUID());
+							if (!v) return Code(ScriptStatus::NotFound);
+							*value = ToNative(*v);
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.SetAngularVelocity = +[](EntityHandleV1 h, NativeVector3 value) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->SetAngularVelocity3D(e.GetUUID(), ToGlm(value)) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.AddForce = +[](EntityHandleV1 h, NativeVector3 force, int32_t mode) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (mode < 0 || mode > 3) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->AddForce3D(e.GetUUID(), ToGlm(force), static_cast<ForceMode3D>(mode)) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.AddForceAtPosition = +[](EntityHandleV1 h, NativeVector3 force, NativeVector3 position, int32_t mode) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (mode < 0 || mode > 3) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->AddForceAtPosition3D(e.GetUUID(), ToGlm(force), ToGlm(position), static_cast<ForceMode3D>(mode)) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.AddTorque = +[](EntityHandleV1 h, NativeVector3 torque, int32_t mode) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (mode < 0 || mode > 3) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->AddTorque3D(e.GetUUID(), ToGlm(torque), static_cast<ForceMode3D>(mode)) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.MovePosition = +[](EntityHandleV1 h, NativeVector3 position) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->MovePosition3D(e.GetUUID(), ToGlm(position)) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.MoveRotation = +[](EntityHandleV1 h, NativeVector3 euler) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->MoveRotation3D(e.GetUUID(), ToGlm(euler)) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.WakeUp = +[](EntityHandleV1 h) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->WakeUp3D(e.GetUUID()) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.Sleep = +[](EntityHandleV1 h) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->Sleep3D(e.GetUUID()) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.IsSleeping = +[](EntityHandleV1 h, int32_t* sleeping) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!sleeping) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							*sleeping = scene->IsSleeping3D(e.GetUUID()) ? 1 : 0;
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.MoveCharacter = +[](EntityHandleV1 h, NativeVector3 displacement, float dt) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->MoveCharacter3D(e.GetUUID(), ToGlm(displacement), dt) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.TeleportCharacter = +[](EntityHandleV1 h, NativeVector3 position) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e) return Code(ScriptStatus::NotFound);
+							return Code(scene->TeleportCharacter3D(e.GetUUID(), ToGlm(position)) ? ScriptStatus::Success : ScriptStatus::InvalidState);
+						});
+					};
+					api.GetCharacterState = +[](EntityHandleV1 h, NativeCharacterState3D* state) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!state) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(h); auto e = Resolve(h);
+							if (!scene || !e || !e.HasComponent<CharacterController3D>()) return Code(ScriptStatus::NotFound);
+							const auto& cc = e.GetComponent<CharacterController3D>();
+							state->IsGrounded = cc.IsGrounded ? 1 : 0;
+							state->CollisionFlags = cc.CollisionFlags;
+							state->GroundEntity = uint64_t(cc.GroundEntity) ? ToHandle(h, scene->FindEntityByUUID(cc.GroundEntity)) : EntityHandleV1{};
+							state->GroundNormal = ToNative(cc.GroundNormal);
+							state->Velocity = ToNative(cc.Velocity);
+							return Code(ScriptStatus::Success);
+						});
+					};
+					auto packHit = [](EntityHandleV1 ctx, Scene& scene, const RaycastHit3D& hit) -> NativeRaycastHit3D {
+						return { ToHandle(ctx, scene.FindEntityByUUID(hit.Entity)), ToNative(hit.Point), ToNative(hit.Normal),
+							hit.Distance, hit.IsTrigger ? 1 : 0, hit.CollisionLayer };
+					};
+					api.Raycast = +[](EntityHandleV1 ctx, NativeVector3 origin, NativeVector3 dir, float maxDist,
+						uint32_t mask, int32_t triggers, NativeRaycastHit3D* result) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!result) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							*result = {};
+							if (auto hit = scene->Raycast3D(ToGlm(origin), ToGlm(dir), maxDist, static_cast<uint16_t>(mask), triggers != 0))
+								*result = { ToHandle(ctx, scene->FindEntityByUUID(hit->Entity)), ToNative(hit->Point), ToNative(hit->Normal),
+									hit->Distance, hit->IsTrigger ? 1 : 0, hit->CollisionLayer };
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.RaycastAll = +[](EntityHandleV1 ctx, NativeVector3 origin, NativeVector3 dir, float maxDist,
+						uint32_t mask, int32_t triggers, NativeRaycastHit3D* hits, uint32_t capacity, uint32_t* required) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!required) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							auto all = scene->RaycastAll3D(ToGlm(origin), ToGlm(dir), maxDist, static_cast<uint16_t>(mask), triggers != 0);
+							*required = static_cast<uint32_t>(all.size());
+							if (all.empty()) return Code(ScriptStatus::Success);
+							if (!hits || capacity < all.size()) return Code(ScriptStatus::BufferTooSmall);
+							for (size_t i = 0; i < all.size(); ++i)
+								hits[i] = { ToHandle(ctx, scene->FindEntityByUUID(all[i].Entity)), ToNative(all[i].Point), ToNative(all[i].Normal),
+									all[i].Distance, all[i].IsTrigger ? 1 : 0, all[i].CollisionLayer };
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.SphereCast = +[](EntityHandleV1 ctx, NativeVector3 origin, float radius, NativeVector3 dir,
+						float maxDist, uint32_t mask, int32_t triggers, NativeRaycastHit3D* result) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!result) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							*result = {};
+							if (auto hit = scene->SphereCast3D(ToGlm(origin), radius, ToGlm(dir), maxDist, static_cast<uint16_t>(mask), triggers != 0))
+								*result = { ToHandle(ctx, scene->FindEntityByUUID(hit->Entity)), ToNative(hit->Point), ToNative(hit->Normal),
+									hit->Distance, hit->IsTrigger ? 1 : 0, hit->CollisionLayer };
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.BoxCast = +[](EntityHandleV1 ctx, NativeVector3 origin, NativeVector3 halfExtents, NativeVector3 euler,
+						NativeVector3 dir, float maxDist, uint32_t mask, int32_t triggers, NativeRaycastHit3D* result) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!result) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							*result = {};
+							if (auto hit = scene->BoxCast3D(ToGlm(origin), ToGlm(halfExtents), ToGlm(euler), ToGlm(dir), maxDist, static_cast<uint16_t>(mask), triggers != 0))
+								*result = { ToHandle(ctx, scene->FindEntityByUUID(hit->Entity)), ToNative(hit->Point), ToNative(hit->Normal),
+									hit->Distance, hit->IsTrigger ? 1 : 0, hit->CollisionLayer };
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.CapsuleCast = +[](EntityHandleV1 ctx, NativeVector3 origin, float radius, float height, int32_t axis,
+						NativeVector3 euler, NativeVector3 dir, float maxDist, uint32_t mask, int32_t triggers, NativeRaycastHit3D* result) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!result) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							*result = {};
+							if (auto hit = scene->CapsuleCast3D(ToGlm(origin), radius, height, axis, ToGlm(euler), ToGlm(dir), maxDist, static_cast<uint16_t>(mask), triggers != 0))
+								*result = { ToHandle(ctx, scene->FindEntityByUUID(hit->Entity)), ToNative(hit->Point), ToNative(hit->Normal),
+									hit->Distance, hit->IsTrigger ? 1 : 0, hit->CollisionLayer };
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.OverlapSphere = +[](EntityHandleV1 ctx, NativeVector3 center, float radius, uint32_t mask,
+						int32_t triggers, NativePhysicsQueryHit3D* hits, uint32_t capacity, uint32_t* required) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!required) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							auto all = scene->OverlapSphere3D(ToGlm(center), radius, static_cast<uint16_t>(mask), triggers != 0);
+							*required = static_cast<uint32_t>(all.size());
+							if (all.empty()) return Code(ScriptStatus::Success);
+							if (!hits || capacity < all.size()) return Code(ScriptStatus::BufferTooSmall);
+							for (size_t i = 0; i < all.size(); ++i)
+								hits[i] = { ToHandle(ctx, scene->FindEntityByUUID(all[i].Entity)), all[i].IsTrigger ? 1 : 0, all[i].CollisionLayer };
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.OverlapBox = +[](EntityHandleV1 ctx, NativeVector3 center, NativeVector3 halfExtents, NativeVector3 euler,
+						uint32_t mask, int32_t triggers, NativePhysicsQueryHit3D* hits, uint32_t capacity, uint32_t* required) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!required) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							auto all = scene->OverlapBox3D(ToGlm(center), ToGlm(halfExtents), ToGlm(euler), static_cast<uint16_t>(mask), triggers != 0);
+							*required = static_cast<uint32_t>(all.size());
+							if (all.empty()) return Code(ScriptStatus::Success);
+							if (!hits || capacity < all.size()) return Code(ScriptStatus::BufferTooSmall);
+							for (size_t i = 0; i < all.size(); ++i)
+								hits[i] = { ToHandle(ctx, scene->FindEntityByUUID(all[i].Entity)), all[i].IsTrigger ? 1 : 0, all[i].CollisionLayer };
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.OverlapCapsule = +[](EntityHandleV1 ctx, NativeVector3 center, float radius, float height, int32_t axis,
+						NativeVector3 euler, uint32_t mask, int32_t triggers, NativePhysicsQueryHit3D* hits, uint32_t capacity, uint32_t* required) noexcept {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!required) return Code(ScriptStatus::InvalidArgument);
+							auto scene = ResolveScene(ctx);
+							if (!scene || !Resolve(ctx)) return Code(ScriptStatus::NotFound);
+							auto all = scene->OverlapCapsule3D(ToGlm(center), radius, height, axis, ToGlm(euler), static_cast<uint16_t>(mask), triggers != 0);
+							*required = static_cast<uint32_t>(all.size());
+							if (all.empty()) return Code(ScriptStatus::Success);
+							if (!hits || capacity < all.size()) return Code(ScriptStatus::BufferTooSmall);
+							for (size_t i = 0; i < all.size(); ++i)
+								hits[i] = { ToHandle(ctx, scene->FindEntityByUUID(all[i].Entity)), all[i].IsTrigger ? 1 : 0, all[i].CollisionLayer };
+							return Code(ScriptStatus::Success);
+						});
+					};
+					(void)packHit;
+					*required = sizeof(api);
+					if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
 				if (capability == SceneCapabilityName)
 				{
 					const NativeSceneApiV1 api = BuildSceneApiV1();

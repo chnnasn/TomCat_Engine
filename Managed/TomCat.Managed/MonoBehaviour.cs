@@ -85,10 +85,14 @@ public abstract class MonoBehaviour : IEntityComponent
 
     private void BindMessages()
     {
-        foreach (string name in new[] { "Awake", "Start", "OnEnable", "Update", "LateUpdate", "FixedUpdate", "OnDisable", "OnDestroy", "OnCollisionEnter2D", "OnCollisionExit2D", "OnTriggerEnter2D", "OnTriggerExit2D" })
+        foreach (string name in new[] { "Awake", "Start", "OnEnable", "Update", "LateUpdate", "FixedUpdate", "OnDisable", "OnDestroy",
+            "OnCollisionEnter2D", "OnCollisionExit2D", "OnTriggerEnter2D", "OnTriggerExit2D",
+            "OnCollisionEnter", "OnCollisionStay", "OnCollisionExit", "OnTriggerEnter", "OnTriggerStay", "OnTriggerExit" })
         {
-            Type? argument = name.StartsWith("OnCollision", StringComparison.Ordinal) ? typeof(Collision2D)
-                : name.StartsWith("OnTrigger", StringComparison.Ordinal) ? typeof(Trigger2D) : null;
+            Type? argument = name.EndsWith("2D", StringComparison.Ordinal)
+                ? (name.StartsWith("OnCollision", StringComparison.Ordinal) ? typeof(Collision2D) : typeof(Trigger2D))
+                : name.StartsWith("OnCollision", StringComparison.Ordinal) ? typeof(Collision3D)
+                : name.StartsWith("OnTrigger", StringComparison.Ordinal) ? typeof(Trigger3D) : null;
             for (Type? type = GetType(); type != null && type != typeof(MonoBehaviour); type = type.BaseType)
             {
                 var method = type.GetMethod(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
@@ -129,6 +133,12 @@ public abstract class MonoBehaviour : IEntityComponent
 	internal void __CollisionExit(Collision2D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnCollisionExit2D", value); }
 	internal void __TriggerEnter(Trigger2D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnTriggerEnter2D", value); }
 	internal void __TriggerExit(Trigger2D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnTriggerExit2D", value); }
+	internal void __CollisionEnter3D(Collision3D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnCollisionEnter", value); }
+	internal void __CollisionStay3D(Collision3D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnCollisionStay", value); }
+	internal void __CollisionExit3D(Collision3D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnCollisionExit", value); }
+	internal void __TriggerEnter3D(Trigger3D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnTriggerEnter", value); }
+	internal void __TriggerStay3D(Trigger3D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnTriggerStay", value); }
+	internal void __TriggerExit3D(Trigger3D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnTriggerExit", value); }
 	internal void __Disable() { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnDisable"); }
 	internal void __Destroy() { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); _tasks?.Stop(); Message("OnDestroy"); }
     internal int __PumpTasks(bool fixedStep, Action<Action> dispatch, int budget = ScriptTasks.ResumeBudget) => _tasks?.Pump(fixedStep, dispatch, budget) ?? 0;

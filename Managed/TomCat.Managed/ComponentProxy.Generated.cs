@@ -60,6 +60,26 @@ internal static class GeneratedRegisteredComponentProxies
                 static entity => new Animator3D(entity)),
             [typeof(BoneAttachment)] = new(0x9f00000000000021UL,
                 static entity => new BoneAttachment(entity)),
+            [typeof(Rigidbody3D)] = new(0x9f00000000000022UL,
+                static entity => new Rigidbody3D(entity)),
+            [typeof(BoxCollider3D)] = new(0x9f00000000000023UL,
+                static entity => new BoxCollider3D(entity)),
+            [typeof(SphereCollider3D)] = new(0x9f00000000000024UL,
+                static entity => new SphereCollider3D(entity)),
+            [typeof(CapsuleCollider3D)] = new(0x9f00000000000025UL,
+                static entity => new CapsuleCollider3D(entity)),
+            [typeof(MeshCollider3D)] = new(0x9f00000000000026UL,
+                static entity => new MeshCollider3D(entity)),
+            [typeof(CharacterController3D)] = new(0x9f00000000000027UL,
+                static entity => new CharacterController3D(entity)),
+            [typeof(FixedJoint3D)] = new(0x9f00000000000028UL,
+                static entity => new FixedJoint3D(entity)),
+            [typeof(HingeJoint3D)] = new(0x9f00000000000029UL,
+                static entity => new HingeJoint3D(entity)),
+            [typeof(DistanceJoint3D)] = new(0x9f0000000000002aUL,
+                static entity => new DistanceJoint3D(entity)),
+            [typeof(BallSocketJoint3D)] = new(0x9f0000000000002bUL,
+                static entity => new BallSocketJoint3D(entity)),
             [typeof(TextRenderer)] = new(0x9f01000000000001UL,
                 static entity => new TextRenderer(entity)),
             [typeof(Canvas)] = new(0x9f01000000000002UL,
@@ -1802,6 +1822,754 @@ public sealed partial class BoneAttachment : IEntityComponent
         get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000901UL);
         set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
             0x0000000000000901UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000022UL)]
+public sealed partial class Rigidbody3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000022UL;
+
+    internal Rigidbody3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000960UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000960UL, value);
+    }
+
+    public int Type
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x0000000000000961UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x0000000000000961UL, value);
+    }
+
+    public float Mass
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000962UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000962UL, value);
+    }
+
+    public float LinearDamping
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000963UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000963UL, value);
+    }
+
+    public float AngularDamping
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000964UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000964UL, value);
+    }
+
+    public float GravityScale
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000965UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000965UL, value);
+    }
+
+    public int CollisionDetection
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x0000000000000966UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x0000000000000966UL, value);
+    }
+
+    public bool FreezePositionX
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000967UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000967UL, value);
+    }
+
+    public bool FreezePositionY
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000968UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000968UL, value);
+    }
+
+    public bool FreezePositionZ
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000969UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000969UL, value);
+    }
+
+    public bool FreezeRotationX
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x000000000000096aUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x000000000000096aUL, value);
+    }
+
+    public bool FreezeRotationY
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x000000000000096bUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x000000000000096bUL, value);
+    }
+
+    public bool FreezeRotationZ
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x000000000000096cUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x000000000000096cUL, value);
+    }
+
+    public bool AllowSleep
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x000000000000096dUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x000000000000096dUL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000023UL)]
+public sealed partial class BoxCollider3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000023UL;
+
+    internal BoxCollider3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000009c4UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000009c4UL, value);
+    }
+
+    public bool IsTrigger
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000009c5UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000009c5UL, value);
+    }
+
+    public uint CollisionLayer
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x00000000000009c6UL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x00000000000009c6UL, value);
+    }
+
+    public uint CollisionMask
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x00000000000009c7UL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x00000000000009c7UL, value);
+    }
+
+    public Vector3 Offset
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x00000000000009c8UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x00000000000009c8UL, value);
+    }
+
+    public Vector3 Size
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x00000000000009c9UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x00000000000009c9UL, value);
+    }
+
+    public float Density
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000009caUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000009caUL, value);
+    }
+
+    public float Friction
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000009cbUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000009cbUL, value);
+    }
+
+    public float Restitution
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x00000000000009ccUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x00000000000009ccUL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000024UL)]
+public sealed partial class SphereCollider3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000024UL;
+
+    internal SphereCollider3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000a28UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000a28UL, value);
+    }
+
+    public bool IsTrigger
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000a29UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000a29UL, value);
+    }
+
+    public uint CollisionLayer
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000a2aUL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000a2aUL, value);
+    }
+
+    public uint CollisionMask
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000a2bUL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000a2bUL, value);
+    }
+
+    public Vector3 Offset
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000a2cUL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000a2cUL, value);
+    }
+
+    public float Radius
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a2dUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a2dUL, value);
+    }
+
+    public float Density
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a2eUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a2eUL, value);
+    }
+
+    public float Friction
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a2fUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a2fUL, value);
+    }
+
+    public float Restitution
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a30UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a30UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000025UL)]
+public sealed partial class CapsuleCollider3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000025UL;
+
+    internal CapsuleCollider3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000a8cUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000a8cUL, value);
+    }
+
+    public bool IsTrigger
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000a8dUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000a8dUL, value);
+    }
+
+    public uint CollisionLayer
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000a8eUL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000a8eUL, value);
+    }
+
+    public uint CollisionMask
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000a8fUL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000a8fUL, value);
+    }
+
+    public Vector3 Offset
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000a90UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000a90UL, value);
+    }
+
+    public float Radius
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a91UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a91UL, value);
+    }
+
+    public float Height
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a92UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a92UL, value);
+    }
+
+    public int Direction
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x0000000000000a93UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x0000000000000a93UL, value);
+    }
+
+    public float Density
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a94UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a94UL, value);
+    }
+
+    public float Friction
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a95UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a95UL, value);
+    }
+
+    public float Restitution
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000a96UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000a96UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000026UL)]
+public sealed partial class MeshCollider3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000026UL;
+
+    internal MeshCollider3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000af0UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000af0UL, value);
+    }
+
+    public bool IsTrigger
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000af1UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000af1UL, value);
+    }
+
+    public uint CollisionLayer
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000af2UL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000af2UL, value);
+    }
+
+    public uint CollisionMask
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000af3UL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000af3UL, value);
+    }
+
+    public AssetRef<MeshAsset> MeshHandle
+    {
+        get => new(RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000af4UL));
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000af4UL, value.Handle);
+    }
+
+    public bool Convex
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000af5UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000af5UL, value);
+    }
+
+    public float Density
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000af6UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000af6UL, value);
+    }
+
+    public float Friction
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000af7UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000af7UL, value);
+    }
+
+    public float Restitution
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000af8UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000af8UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000027UL)]
+public sealed partial class CharacterController3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000027UL;
+
+    internal CharacterController3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000b54UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000b54UL, value);
+    }
+
+    public uint CollisionLayer
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000b55UL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000b55UL, value);
+    }
+
+    public uint CollisionMask
+    {
+        get => RegisteredComponentProperties.GetUInt32(Entity, RegisteredTypeId, 0x0000000000000b56UL);
+        set => RegisteredComponentProperties.SetUInt32(Entity, RegisteredTypeId,
+            0x0000000000000b56UL, value);
+    }
+
+    public Vector3 Offset
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000b57UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000b57UL, value);
+    }
+
+    public float Radius
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000b58UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000b58UL, value);
+    }
+
+    public float Height
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000b59UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000b59UL, value);
+    }
+
+    public float SlopeLimit
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000b5aUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000b5aUL, value);
+    }
+
+    public float StepOffset
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000b5bUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000b5bUL, value);
+    }
+
+    public float SkinWidth
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000b5cUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000b5cUL, value);
+    }
+
+    public float StickToFloorDistance
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000b5dUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000b5dUL, value);
+    }
+
+    public float PushForce
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000b5eUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000b5eUL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000028UL)]
+public sealed partial class FixedJoint3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000028UL;
+
+    internal FixedJoint3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000bb8UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000bb8UL, value);
+    }
+
+    public ulong ConnectedEntity
+    {
+        get => RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000bb9UL);
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000bb9UL, value);
+    }
+
+    public Vector3 Anchor
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000bbaUL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000bbaUL, value);
+    }
+
+    public Vector3 ConnectedAnchor
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000bbbUL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000bbbUL, value);
+    }
+
+    public bool CollideConnected
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000bbcUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000bbcUL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000029UL)]
+public sealed partial class HingeJoint3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000029UL;
+
+    internal HingeJoint3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000c1cUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000c1cUL, value);
+    }
+
+    public ulong ConnectedEntity
+    {
+        get => RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000c1dUL);
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000c1dUL, value);
+    }
+
+    public Vector3 Anchor
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000c1eUL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000c1eUL, value);
+    }
+
+    public Vector3 ConnectedAnchor
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000c1fUL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000c1fUL, value);
+    }
+
+    public Vector3 Axis
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000c20UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000c20UL, value);
+    }
+
+    public bool EnableLimit
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000c21UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000c21UL, value);
+    }
+
+    public float LowerAngle
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c22UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c22UL, value);
+    }
+
+    public float UpperAngle
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c23UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c23UL, value);
+    }
+
+    public bool EnableMotor
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000c24UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000c24UL, value);
+    }
+
+    public float MotorSpeed
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c25UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c25UL, value);
+    }
+
+    public float MaxMotorTorque
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c26UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c26UL, value);
+    }
+
+    public bool CollideConnected
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000c27UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000c27UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f0000000000002aUL)]
+public sealed partial class DistanceJoint3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f0000000000002aUL;
+
+    internal DistanceJoint3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000c80UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000c80UL, value);
+    }
+
+    public ulong ConnectedEntity
+    {
+        get => RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000c81UL);
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000c81UL, value);
+    }
+
+    public Vector3 Anchor
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000c82UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000c82UL, value);
+    }
+
+    public Vector3 ConnectedAnchor
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000c83UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000c83UL, value);
+    }
+
+    public float MinDistance
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c84UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c84UL, value);
+    }
+
+    public float MaxDistance
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c85UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c85UL, value);
+    }
+
+    public float Frequency
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c86UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c86UL, value);
+    }
+
+    public float Damping
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c87UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c87UL, value);
+    }
+
+    public bool CollideConnected
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000c88UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000c88UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f0000000000002bUL)]
+public sealed partial class BallSocketJoint3D : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f0000000000002bUL;
+
+    internal BallSocketJoint3D(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000ce4UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000ce4UL, value);
+    }
+
+    public ulong ConnectedEntity
+    {
+        get => RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000ce5UL);
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000ce5UL, value);
+    }
+
+    public Vector3 Anchor
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000ce6UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000ce6UL, value);
+    }
+
+    public Vector3 ConnectedAnchor
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000ce7UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000ce7UL, value);
+    }
+
+    public bool CollideConnected
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000ce8UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000ce8UL, value);
     }
 }
 

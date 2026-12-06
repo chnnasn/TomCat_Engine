@@ -235,6 +235,65 @@ public unsafe struct NativeSceneQueriesApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public struct NativeRaycastHit3D
+{
+    public NativeEntityHandleV1 Entity;
+    public NativeVector3 Point;
+    public NativeVector3 Normal;
+    public float Distance;
+    public int IsTrigger;
+    public uint CollisionLayer;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct NativePhysicsQueryHit3D
+{
+    public NativeEntityHandleV1 Entity;
+    public int IsTrigger;
+    public uint CollisionLayer;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeCharacterState3D
+{
+    public int IsGrounded;
+    public uint CollisionFlags;
+    public NativeEntityHandleV1 GroundEntity;
+    public NativeVector3 GroundNormal;
+    public NativeVector3 Velocity;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativePhysics3DApiV1
+{
+    public uint Version;
+    public uint Size;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3*, int> GetLinearVelocity;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, int> SetLinearVelocity;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3*, int> GetAngularVelocity;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, int> SetAngularVelocity;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, int, int> AddForce;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, int, int> AddForceAtPosition;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, int, int> AddTorque;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, int> MovePosition;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, int> MoveRotation;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> WakeUp;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> Sleep;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int*, int> IsSleeping;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, int> MoveCharacter;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, int> TeleportCharacter;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeCharacterState3D*, int> GetCharacterState;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, float, uint, int, NativeRaycastHit3D*, int> Raycast;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, float, uint, int, NativeRaycastHit3D*, uint, uint*, int> RaycastAll;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, NativeVector3, float, uint, int, NativeRaycastHit3D*, int> SphereCast;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, NativeVector3, NativeVector3, float, uint, int, NativeRaycastHit3D*, int> BoxCast;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, float, int, NativeVector3, NativeVector3, float, uint, int, NativeRaycastHit3D*, int> CapsuleCast;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, uint, int, NativePhysicsQueryHit3D*, uint, uint*, int> OverlapSphere;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, NativeVector3, uint, int, NativePhysicsQueryHit3D*, uint, uint*, int> OverlapBox;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, float, float, int, NativeVector3, uint, int, NativePhysicsQueryHit3D*, uint, uint*, int> OverlapCapsule;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeSceneApiV1
 {
     public uint Version;

@@ -249,6 +249,73 @@ namespace TomCat::Scripting {
         int32_t(TC_SCRIPT_CALL* SetMaterialSlot)(EntityHandleV1,uint32_t,uint64_t)=nullptr;
         int32_t(TC_SCRIPT_CALL* SetInstanceValue)(EntityHandleV1,uint32_t,int32_t,NativeVector4,uint64_t)=nullptr;
     };
+
+	inline constexpr std::string_view Physics3DCapabilityName = "TomCat.Physics3DApiV1";
+	struct NativeRaycastHit3D
+	{
+		EntityHandleV1 Entity{};
+		NativeVector3 Point{};
+		NativeVector3 Normal{};
+		float Distance = 0.0f;
+		int32_t IsTrigger = 0;
+		uint32_t CollisionLayer = 0;
+	};
+	struct NativePhysicsQueryHit3D
+	{
+		EntityHandleV1 Entity{};
+		int32_t IsTrigger = 0;
+		uint32_t CollisionLayer = 0;
+	};
+	struct NativeCharacterState3D
+	{
+		int32_t IsGrounded = 0;
+		uint32_t CollisionFlags = 0;
+		EntityHandleV1 GroundEntity{};
+		NativeVector3 GroundNormal{};
+		NativeVector3 Velocity{};
+	};
+	struct NativePhysics3DApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativePhysics3DApiV1);
+		int32_t(TC_SCRIPT_CALL* GetLinearVelocity)(EntityHandleV1 entity, NativeVector3* value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* SetLinearVelocity)(EntityHandleV1 entity, NativeVector3 value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* GetAngularVelocity)(EntityHandleV1 entity, NativeVector3* value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* SetAngularVelocity)(EntityHandleV1 entity, NativeVector3 value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AddForce)(EntityHandleV1 entity, NativeVector3 force, int32_t mode) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AddForceAtPosition)(EntityHandleV1 entity, NativeVector3 force, NativeVector3 position, int32_t mode) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AddTorque)(EntityHandleV1 entity, NativeVector3 torque, int32_t mode) = nullptr;
+		int32_t(TC_SCRIPT_CALL* MovePosition)(EntityHandleV1 entity, NativeVector3 position) = nullptr;
+		int32_t(TC_SCRIPT_CALL* MoveRotation)(EntityHandleV1 entity, NativeVector3 euler) = nullptr;
+		int32_t(TC_SCRIPT_CALL* WakeUp)(EntityHandleV1 entity) = nullptr;
+		int32_t(TC_SCRIPT_CALL* Sleep)(EntityHandleV1 entity) = nullptr;
+		int32_t(TC_SCRIPT_CALL* IsSleeping)(EntityHandleV1 entity, int32_t* sleeping) = nullptr;
+		int32_t(TC_SCRIPT_CALL* MoveCharacter)(EntityHandleV1 entity, NativeVector3 displacement, float dt) = nullptr;
+		int32_t(TC_SCRIPT_CALL* TeleportCharacter)(EntityHandleV1 entity, NativeVector3 position) = nullptr;
+		int32_t(TC_SCRIPT_CALL* GetCharacterState)(EntityHandleV1 entity, NativeCharacterState3D* state) = nullptr;
+		int32_t(TC_SCRIPT_CALL* Raycast)(EntityHandleV1 context, NativeVector3 origin, NativeVector3 direction,
+			float maxDistance, uint32_t layerMask, int32_t includeTriggers, NativeRaycastHit3D* result) = nullptr;
+		int32_t(TC_SCRIPT_CALL* RaycastAll)(EntityHandleV1 context, NativeVector3 origin, NativeVector3 direction,
+			float maxDistance, uint32_t layerMask, int32_t includeTriggers,
+			NativeRaycastHit3D* hits, uint32_t capacity, uint32_t* required) = nullptr;
+		int32_t(TC_SCRIPT_CALL* SphereCast)(EntityHandleV1 context, NativeVector3 origin, float radius,
+			NativeVector3 direction, float maxDistance, uint32_t layerMask, int32_t includeTriggers,
+			NativeRaycastHit3D* result) = nullptr;
+		int32_t(TC_SCRIPT_CALL* BoxCast)(EntityHandleV1 context, NativeVector3 origin, NativeVector3 halfExtents,
+			NativeVector3 euler, NativeVector3 direction, float maxDistance, uint32_t layerMask,
+			int32_t includeTriggers, NativeRaycastHit3D* result) = nullptr;
+		int32_t(TC_SCRIPT_CALL* CapsuleCast)(EntityHandleV1 context, NativeVector3 origin, float radius, float height,
+			int32_t axis, NativeVector3 euler, NativeVector3 direction, float maxDistance, uint32_t layerMask,
+			int32_t includeTriggers, NativeRaycastHit3D* result) = nullptr;
+		int32_t(TC_SCRIPT_CALL* OverlapSphere)(EntityHandleV1 context, NativeVector3 center, float radius,
+			uint32_t layerMask, int32_t includeTriggers, NativePhysicsQueryHit3D* hits, uint32_t capacity, uint32_t* required) = nullptr;
+		int32_t(TC_SCRIPT_CALL* OverlapBox)(EntityHandleV1 context, NativeVector3 center, NativeVector3 halfExtents,
+			NativeVector3 euler, uint32_t layerMask, int32_t includeTriggers,
+			NativePhysicsQueryHit3D* hits, uint32_t capacity, uint32_t* required) = nullptr;
+		int32_t(TC_SCRIPT_CALL* OverlapCapsule)(EntityHandleV1 context, NativeVector3 center, float radius, float height,
+			int32_t axis, NativeVector3 euler, uint32_t layerMask, int32_t includeTriggers,
+			NativePhysicsQueryHit3D* hits, uint32_t capacity, uint32_t* required) = nullptr;
+	};
 	inline constexpr std::string_view SceneCapabilityName = "TomCat.SceneApiV1";
 	struct NativeSceneApiV1
 	{

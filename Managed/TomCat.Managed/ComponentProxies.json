@@ -947,6 +947,180 @@
         { "name": "LetterboxColor", "propertyId": "1704", "kind": "Color" },
         { "name": "SnapToScreenPixels", "propertyId": "1705", "kind": "Bool", "summary": "Snap camera and sprite motion to output pixels at integer zoom." }
       ]
+    },
+    {
+      "managedType": "Rigidbody3D",
+      "stableName": "TomCat.Rigidbody3D",
+      "typeId": "0x9f00000000000022",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "2400", "kind": "Bool" },
+        { "name": "Type", "propertyId": "2401", "kind": "Int32" },
+        { "name": "Mass", "propertyId": "2402", "kind": "Float" },
+        { "name": "LinearDamping", "propertyId": "2403", "kind": "Float" },
+        { "name": "AngularDamping", "propertyId": "2404", "kind": "Float" },
+        { "name": "GravityScale", "propertyId": "2405", "kind": "Float" },
+        { "name": "CollisionDetection", "propertyId": "2406", "kind": "Int32" },
+        { "name": "FreezePositionX", "propertyId": "2407", "kind": "Bool" },
+        { "name": "FreezePositionY", "propertyId": "2408", "kind": "Bool" },
+        { "name": "FreezePositionZ", "propertyId": "2409", "kind": "Bool" },
+        { "name": "FreezeRotationX", "propertyId": "2410", "kind": "Bool" },
+        { "name": "FreezeRotationY", "propertyId": "2411", "kind": "Bool" },
+        { "name": "FreezeRotationZ", "propertyId": "2412", "kind": "Bool" },
+        { "name": "AllowSleep", "propertyId": "2413", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "BoxCollider3D",
+      "stableName": "TomCat.BoxCollider3D",
+      "typeId": "0x9f00000000000023",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "2500", "kind": "Bool" },
+        { "name": "IsTrigger", "propertyId": "2501", "kind": "Bool" },
+        { "name": "CollisionLayer", "propertyId": "2502", "kind": "UInt32" },
+        { "name": "CollisionMask", "propertyId": "2503", "kind": "UInt32" },
+        { "name": "Offset", "propertyId": "2504", "kind": "Vector3" },
+        { "name": "Size", "propertyId": "2505", "kind": "Vector3" },
+        { "name": "Density", "propertyId": "2506", "kind": "Float" },
+        { "name": "Friction", "propertyId": "2507", "kind": "Float" },
+        { "name": "Restitution", "propertyId": "2508", "kind": "Float" }
+      ]
+    },
+    {
+      "managedType": "SphereCollider3D",
+      "stableName": "TomCat.SphereCollider3D",
+      "typeId": "0x9f00000000000024",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "2600", "kind": "Bool" },
+        { "name": "IsTrigger", "propertyId": "2601", "kind": "Bool" },
+        { "name": "CollisionLayer", "propertyId": "2602", "kind": "UInt32" },
+        { "name": "CollisionMask", "propertyId": "2603", "kind": "UInt32" },
+        { "name": "Offset", "propertyId": "2604", "kind": "Vector3" },
+        { "name": "Radius", "propertyId": "2605", "kind": "Float" },
+        { "name": "Density", "propertyId": "2606", "kind": "Float" },
+        { "name": "Friction", "propertyId": "2607", "kind": "Float" },
+        { "name": "Restitution", "propertyId": "2608", "kind": "Float" }
+      ]
+    },
+    {
+      "managedType": "CapsuleCollider3D",
+      "stableName": "TomCat.CapsuleCollider3D",
+      "typeId": "0x9f00000000000025",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "2700", "kind": "Bool" },
+        { "name": "IsTrigger", "propertyId": "2701", "kind": "Bool" },
+        { "name": "CollisionLayer", "propertyId": "2702", "kind": "UInt32" },
+        { "name": "CollisionMask", "propertyId": "2703", "kind": "UInt32" },
+        { "name": "Offset", "propertyId": "2704", "kind": "Vector3" },
+        { "name": "Radius", "propertyId": "2705", "kind": "Float" },
+        { "name": "Height", "propertyId": "2706", "kind": "Float" },
+        { "name": "Direction", "propertyId": "2707", "kind": "Int32" },
+        { "name": "Density", "propertyId": "2708", "kind": "Float" },
+        { "name": "Friction", "propertyId": "2709", "kind": "Float" },
+        { "name": "Restitution", "propertyId": "2710", "kind": "Float" }
+      ]
+    },
+    {
+      "managedType": "MeshCollider3D",
+      "stableName": "TomCat.MeshCollider3D",
+      "typeId": "0x9f00000000000026",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "2800", "kind": "Bool" },
+        { "name": "IsTrigger", "propertyId": "2801", "kind": "Bool" },
+        { "name": "CollisionLayer", "propertyId": "2802", "kind": "UInt32" },
+        { "name": "CollisionMask", "propertyId": "2803", "kind": "UInt32" },
+        { "name": "MeshHandle", "propertyId": "2804", "kind": "UInt64", "conversion": "AssetRef", "managedType": "AssetRef<MeshAsset>" },
+        { "name": "Convex", "propertyId": "2805", "kind": "Bool" },
+        { "name": "Density", "propertyId": "2806", "kind": "Float" },
+        { "name": "Friction", "propertyId": "2807", "kind": "Float" },
+        { "name": "Restitution", "propertyId": "2808", "kind": "Float" }
+      ]
+    },
+    {
+      "managedType": "CharacterController3D",
+      "stableName": "TomCat.CharacterController3D",
+      "typeId": "0x9f00000000000027",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "2900", "kind": "Bool" },
+        { "name": "CollisionLayer", "propertyId": "2901", "kind": "UInt32" },
+        { "name": "CollisionMask", "propertyId": "2902", "kind": "UInt32" },
+        { "name": "Offset", "propertyId": "2903", "kind": "Vector3" },
+        { "name": "Radius", "propertyId": "2904", "kind": "Float" },
+        { "name": "Height", "propertyId": "2905", "kind": "Float" },
+        { "name": "SlopeLimit", "propertyId": "2906", "kind": "Float" },
+        { "name": "StepOffset", "propertyId": "2907", "kind": "Float" },
+        { "name": "SkinWidth", "propertyId": "2908", "kind": "Float" },
+        { "name": "StickToFloorDistance", "propertyId": "2909", "kind": "Float" },
+        { "name": "PushForce", "propertyId": "2910", "kind": "Float" }
+      ]
+    },
+    {
+      "managedType": "FixedJoint3D",
+      "stableName": "TomCat.FixedJoint3D",
+      "typeId": "0x9f00000000000028",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3000", "kind": "Bool" },
+        { "name": "ConnectedEntity", "propertyId": "3001", "kind": "UInt64" },
+        { "name": "Anchor", "propertyId": "3002", "kind": "Vector3" },
+        { "name": "ConnectedAnchor", "propertyId": "3003", "kind": "Vector3" },
+        { "name": "CollideConnected", "propertyId": "3004", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "HingeJoint3D",
+      "stableName": "TomCat.HingeJoint3D",
+      "typeId": "0x9f00000000000029",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3100", "kind": "Bool" },
+        { "name": "ConnectedEntity", "propertyId": "3101", "kind": "UInt64" },
+        { "name": "Anchor", "propertyId": "3102", "kind": "Vector3" },
+        { "name": "ConnectedAnchor", "propertyId": "3103", "kind": "Vector3" },
+        { "name": "Axis", "propertyId": "3104", "kind": "Vector3" },
+        { "name": "EnableLimit", "propertyId": "3105", "kind": "Bool" },
+        { "name": "LowerAngle", "propertyId": "3106", "kind": "Float" },
+        { "name": "UpperAngle", "propertyId": "3107", "kind": "Float" },
+        { "name": "EnableMotor", "propertyId": "3108", "kind": "Bool" },
+        { "name": "MotorSpeed", "propertyId": "3109", "kind": "Float" },
+        { "name": "MaxMotorTorque", "propertyId": "3110", "kind": "Float" },
+        { "name": "CollideConnected", "propertyId": "3111", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "DistanceJoint3D",
+      "stableName": "TomCat.DistanceJoint3D",
+      "typeId": "0x9f0000000000002a",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3200", "kind": "Bool" },
+        { "name": "ConnectedEntity", "propertyId": "3201", "kind": "UInt64" },
+        { "name": "Anchor", "propertyId": "3202", "kind": "Vector3" },
+        { "name": "ConnectedAnchor", "propertyId": "3203", "kind": "Vector3" },
+        { "name": "MinDistance", "propertyId": "3204", "kind": "Float" },
+        { "name": "MaxDistance", "propertyId": "3205", "kind": "Float" },
+        { "name": "Frequency", "propertyId": "3206", "kind": "Float" },
+        { "name": "Damping", "propertyId": "3207", "kind": "Float" },
+        { "name": "CollideConnected", "propertyId": "3208", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "BallSocketJoint3D",
+      "stableName": "TomCat.BallSocketJoint3D",
+      "typeId": "0x9f0000000000002b",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3300", "kind": "Bool" },
+        { "name": "ConnectedEntity", "propertyId": "3301", "kind": "UInt64" },
+        { "name": "Anchor", "propertyId": "3302", "kind": "Vector3" },
+        { "name": "ConnectedAnchor", "propertyId": "3303", "kind": "Vector3" },
+        { "name": "CollideConnected", "propertyId": "3304", "kind": "Bool" }
+      ]
     }
   ]
 }
