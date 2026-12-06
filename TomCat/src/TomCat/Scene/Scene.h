@@ -452,6 +452,9 @@ namespace TomCat {
 		void OnPhysics3DComponentChanged(entt::registry&, entt::entity);
 		void ConnectRender3DSignals(bool connect);
 		void QueueRender3DChange(entt::entity entity, bool propagateChildren, bool surfaceChanged);
+		void RecordRender3DDestroyed(entt::entity entity);
+		void RecordPhysics3DDestroyed(UUID entityUUID);
+		void CollapsePendingRender3DIfOversized();
 		void OnRender3DComponentChanged(entt::registry&, entt::entity);
 		void OnRender3DComponentDestroyed(entt::registry&, entt::entity);
 		void OnRender3DTransformOrVisibilityChanged(entt::registry&, entt::entity);

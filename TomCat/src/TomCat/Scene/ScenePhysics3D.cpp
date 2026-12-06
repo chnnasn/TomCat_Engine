@@ -143,6 +143,9 @@ namespace TomCat {
 	{
 		if (entity == entt::null || m_Render3DFullResyncRequired)
 			return;
+		CollapsePendingRender3DIfOversized();
+		if (m_Render3DFullResyncRequired)
+			return;
 		auto markOne = [&](entt::entity e) {
 			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
 			if (surfaceChanged) m_Render3DSurfaceChanges.insert(e);
@@ -236,8 +239,53 @@ namespace TomCat {
 
 	void Scene::OnRender3DComponentDestroyed(entt::registry&, entt::entity entity)
 	{
-		m_DestroyedRender3DEntities.push_back(entity);
+		RecordRender3DDestroyed(entity);
 		MarkEntityRender3DDirty(entity, false);
+	}
+
+	// Pending 3D change lists are drained only by their consumers: the render
+	// cache (Refresh) and the Jolt world (SyncScene). A Scene that is never
+	// rendered, or has no running 3D physics world, must not accumulate them.
+	// A pending full resync already covers every entity, so nothing is recorded
+	// then; a render queue that still grows past the cap collapses into one.
+	namespace
+	{
+		constexpr size_t kMaxPendingRender3DChanges = 65536;
+	}
+
+	void Scene::CollapsePendingRender3DIfOversized()
+	{
+		if (m_DirtyRender3DEntities.size() + m_DestroyedRender3DEntities.size()
+			+ m_Render3DSurfaceChanges.size() <= kMaxPendingRender3DChanges)
+			return;
+		for (entt::entity e : m_DirtyRender3DEntities)
+		{
+			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+			if (idx < m_DirtyRender3DMarks.size())
+				m_DirtyRender3DMarks[idx] = entt::null;
+		}
+		m_DirtyRender3DEntities.clear();
+		m_DestroyedRender3DEntities.clear();
+		m_Render3DSurfaceChanges.clear();
+		m_Render3DFullResyncRequired = true;
+	}
+
+	void Scene::RecordRender3DDestroyed(entt::entity entity)
+	{
+		if (m_Render3DFullResyncRequired)
+			return;
+		m_DestroyedRender3DEntities.push_back(entity);
+		CollapsePendingRender3DIfOversized();
+	}
+
+	void Scene::RecordPhysics3DDestroyed(UUID entityUUID)
+	{
+		// StartRuntimePhysics3D performs a full SyncScene, so destructions that
+		// happen without a world (Edit mode) or before a pending full resync
+		// have nothing to reconcile.
+		if (!m_Physics3DWorld || m_Physics3DFullResyncRequired)
+			return;
+		m_DestroyedPhysics3DUUIDs.push_back(entityUUID);
 	}
 
 	void Scene::OnRender3DTransformOrVisibilityChanged(entt::registry&, entt::entity entity)

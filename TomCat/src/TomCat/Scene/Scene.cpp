@@ -457,10 +457,10 @@ namespace TomCat {
 			if (Entity oldParent = FindEntityByUUID(oldParentUUID))
 				MarkEntityPhysics3DDirty(oldParent.m_EntityHandle, false);
 		}
-		m_DestroyedPhysics3DUUIDs.push_back(entityUUID);
+		RecordPhysics3DDestroyed(entityUUID);
 		if (!m_SuppressPhysics3DSyncInvalidation)
 			m_Physics3DSyncRequired = true;
-		m_DestroyedRender3DEntities.push_back(entity.m_EntityHandle);
+		RecordRender3DDestroyed(entity.m_EntityHandle);
 
 		// Defer Box2D destruction to the next safe synchronization point. This
 		// avoids invalidating joints implicitly (DestroyBody destroys every attached
