@@ -7,6 +7,7 @@
 #include "TomCat/RHI/RenderDevice.h"
 #include <ImGui/imgui_internal.h>
 #include <yaml-cpp/yaml.h>
+#include <fstream>
 #include <iostream>
 
 using namespace TomCat;
@@ -27,6 +28,16 @@ int main() {
         std::filesystem::create_directories(fixture.Root/"Packages/fonts");
         std::filesystem::copy("Editor/TomCatInut/Packages/fonts/opensans",fixture.Root/"Packages/fonts/opensans",
             std::filesystem::copy_options::recursive);
+        const auto emissiveMap=fixture.Root/"Assets/Glow.png";
+        std::filesystem::copy_file("Samples/PBRLighting/preview.png",emissiveMap);
+        const auto tinted=fixture.Root/"Assets/Materials/Tinted.tcmat";
+        const std::vector<float> authoredTint{0,.25f,2,1};
+        {
+            auto source=YAML::LoadFile((fixture.Root/"Assets/Materials/Glass.tcmat").string());
+            source["Parameters"]["Emission"]["Type"]="Float4";
+            source["Parameters"]["Emission"]["Value"]=authoredTint;
+            std::ofstream(tinted)<<YAML::Dump(source);
+        }
         std::filesystem::current_path(fixture.Root);
         WindowProps props("3D Inspector regression",768,1024);props.Visible=false;props.VSync=false;
         Application application(props,true);
@@ -37,10 +48,16 @@ int main() {
         panel.SetProject(project);
         const auto material=project->GetAssetPath()/"Materials/Glass.tcmat";
         const auto model=project->GetAssetPath()/"Models/Armature.gltf";
+        const uint64_t textureHandle=uint64_t(AssetManager::Get().ImportAsset(emissiveMap));
+        Require(textureHandle!=0,"Could not import inspector drop fixture");
+        enum class Drag { None, Locate, Hover, Drop };
+        Drag drag=Drag::None;
+        ImRect slotRect;
         auto draw=[&](const std::filesystem::path& path,const char* activate=nullptr) {
             application.GetImGuiLayer()->Begin();
             bool hidden=false;panel.OnImGuiRender(&hidden);
-            ImGui::SetNextWindowSize({750,1024});ImGui::SetNextWindowPos({0,0});
+            ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+            ImGui::SetNextWindowSize({750,1024});ImGui::SetNextWindowPos(ImGui::GetMainViewport()->Pos);
             ImGui::Begin("Inspector regression");
             if(activate) {
                 ImGui::PushID("AssetDetails");
@@ -48,8 +65,31 @@ int main() {
                 ImGui::PopID();
                 GImGui->NavActivateId=GImGui->NavActivateDownId=GImGui->NavActivatePressedId=id;
             }
+            auto* window=ImGui::GetCurrentWindow();
+            if(drag==Drag::Locate) {
+                ImGui::PushID("AssetDetails"); ImGui::PushID("EmissiveMap");
+                ImGui::SetNavWindow(window);
+                ImGui::SetNavID(ImGui::GetID("EmissiveMap  None"), ImGuiNavLayer_Main,
+                    ImGui::GetCurrentFocusScope(), ImRect());
+                ImGui::PopID(); ImGui::PopID();
+            } else if(drag==Drag::Hover || drag==Drag::Drop) {
+                const auto center=ImGui::WindowRectRelToAbs(window,slotRect).GetCenter();
+                Require(window->ClipRect.Contains(center),"Emissive slot was outside the visible Inspector");
+                ImGui::GetIO().MousePos=center;
+                ImGui::GetIO().MouseDown[0]=(drag==Drag::Hover);
+                GImGui->MouseViewport=window->Viewport;
+                GImGui->HoveredWindowUnderMovingWindow=window;
+                if(ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+                    ImGui::SetDragDropPayload(AssetDragDropPayloadID,&textureHandle,sizeof(textureHandle));
+                    ImGui::EndDragDropSource();
+                }
+            }
             ImGui::LogToBuffer();
             panel.DrawAssetInspector(path);
+            if(drag==Drag::Locate) {
+                slotRect=window->NavRectRel[ImGuiNavLayer_Main];
+                ImGui::ScrollToRect(window,ImGui::WindowRectRelToAbs(window,slotRect),ImGuiScrollFlags_AlwaysCenterY);
+            }
             std::string labels=GImGui->LogBuffer.c_str();
             ImGui::LogFinish();ImGui::End();
             application.GetImGuiLayer()->End();
@@ -63,10 +103,25 @@ int main() {
         auto labels=draw(material,"Double sided");
         Require(labels.find("Render mode")!=std::string::npos && labels.find("NormalMap")!=std::string::npos &&
             Renderer3D::GetStats().MainDrawCalls>0,"PBR controls or rendered sphere missing");
-        draw(material,"Save material");
+        auto dropAndSave=[&](const std::filesystem::path& path) {
+            drag=Drag::Locate; draw(path);
+            drag=Drag::Hover; draw(path);
+            drag=Drag::Drop; draw(path);
+            drag=Drag::None; draw(path,"Save material");
+        };
+        dropAndSave(material);
         auto saved=YAML::LoadFile(material.string());
         Require(!saved["Parameters"]["DoubleSided"]["Value"].as<bool>() && saved["Textures"]["AlbedoMap"],
             "Inspector edit did not round-trip through the validator and atomic save");
+        Require(saved["Textures"]["EmissiveMap"].as<uint64_t>()==textureHandle &&
+            saved["Parameters"]["Emission"]["Value"].as<std::vector<float>>()==std::vector<float>{1,1,1,1},
+            "Dropping an emissive map on a black material did not enable emission");
+        draw(tinted);
+        dropAndSave(tinted);
+        auto colored=YAML::LoadFile(tinted.string());
+        Require(colored["Textures"]["EmissiveMap"].as<uint64_t>()==textureHandle &&
+            colored["Parameters"]["Emission"]["Value"].as<std::vector<float>>()==authoredTint,
+            "Dropping an emissive map replaced the authored HDR tint");
         draw(model);
         draw(model,"Play");
         Renderer3D::ResetStats();

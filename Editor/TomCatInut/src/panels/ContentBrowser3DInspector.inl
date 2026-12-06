@@ -55,7 +55,11 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
                     uint64_t handle; std::memcpy(&handle,payload->Data,sizeof(handle));
                     const auto* dropped=assets.GetRegistry().GetMetadata(AssetHandle(handle));
                     if(dropped && dropped->Type==AssetType::Texture2D) {
-                        m_InspectorMaps[i]=handle; *textures[i]=assets.LoadTexture(AssetHandle(handle)); edit=true;
+                        m_InspectorMaps[i]=handle;
+                        *textures[i]=assets.LoadTexture(AssetHandle(handle));
+                        if (textures[i] == &m.Emissive && m.Emission == glm::vec3(0))
+                            m.Emission = glm::vec3(1);
+                        edit=true;
                     }
                 }
                 ImGui::EndDragDropTarget();
