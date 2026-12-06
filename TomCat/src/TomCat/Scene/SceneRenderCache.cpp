@@ -249,8 +249,24 @@ namespace TomCat {
             if (!fullResync && m_LastTextureRev != texRev) {
                 if (!assets.CollectChangedTextureHandlesSince(m_LastTextureRev, changedAssets))
                     fullResync = true;
-                else
+                else {
                     enqueueChanged(changedAssets);
+                    // Material assets and imported models reference textures
+                    // (normal, metallic-roughness, occlusion, emissive maps) that
+                    // m_AssetToSlots does not track. Re-resolve every proxy that
+                    // can sample such a texture when a change is not a direct link.
+                    const bool indirect = std::any_of(changedAssets.begin(), changedAssets.end(),
+                        [&](AssetHandle h) { return !m_AssetToSlots.contains(static_cast<uint64_t>(h)); });
+                    if (indirect) {
+                        for (const auto& proxy : m_Proxies) {
+                            if (!proxy.Occupied || (proxy.TrackedMaterialHandles.empty() && !proxy.Imported))
+                                continue;
+                            dirtyEntities.push_back(proxy.Entity);
+                            surfaceChanges.insert(proxy.Entity);
+                        }
+                        m_PersistentGpuFullRebuild = true;
+                    }
+                }
             }
             if (!fullResync && m_LastMaterialRev != matRev) {
                 if (!assets.CollectChangedMaterialHandlesSince(m_LastMaterialRev, changedAssets))
