@@ -156,6 +156,7 @@ namespace TomCat {
 		// run for module-defined types.
 		entt::registry& GetRegistry() { return m_Registry; }
 		[[nodiscard]] const entt::registry& GetRegistry() const { return m_Registry; }
+		[[nodiscard]] const entt::registry& GetConstRegistry() const { return m_Registry; }
 		// Serialization-order UUIDs of every live entity.
 		[[nodiscard]] const std::vector<UUID>& GetEntityOrder() const { return m_EntityOrder; }
 
@@ -175,6 +176,8 @@ namespace TomCat {
 		bool SyncTransformHierarchy();
 		Entity GetParent(Entity entity);
 		std::vector<UUID> GetChildrenUUIDs(Entity entity);
+		const std::vector<UUID>& GetChildrenUUIDsRef(Entity entity) const;
+		const std::vector<UUID>& GetChildrenUUIDsByUUIDRef(UUID uuid) const;
 		std::vector<UUID> GetRootEntityUUIDs();
 		bool IsActiveInHierarchy(Entity entity) const;
 		bool IsEditorHidden(Entity entity) const;
@@ -325,6 +328,25 @@ namespace TomCat {
 		// signals already invalidate. Mesh source and controller enable changes are polled.
 		void SyncRuntimePhysics3D();
 		void InvalidatePhysics3DSync();
+		// After a later write through a retained Transform&, call this before drawing or querying.
+		// SetWorldTransform, SetLocalTransform and registry.patch<Transform> notify automatically.
+		void MarkEntityTransformDirty(entt::entity entity, bool includePhysics3D = true, bool includeRender3D = true);
+		void MarkEntityVisibilityDirty(entt::entity entity);
+		void MarkEntityPhysics3DDirty(entt::entity entity, bool propagateChildren = false);
+		void MarkEntityRender3DDirty(entt::entity entity, bool propagateChildren = false);
+		void MarkAllPhysics3DDirty();
+		void MarkAllRender3DDirty();
+		void MarkRender3DMaterialDirty();
+		bool HasAny2DPhysicsComponents() const;
+		const SceneRenderCache& GetRenderCache() const { return m_RenderCache; }
+		SceneRenderCache& GetRenderCache() { return m_RenderCache; }
+		Physics3DWorld* GetPhysics3DWorld() { return m_Physics3DWorld.get(); }
+		const Physics3DWorld* GetPhysics3DWorld() const { return m_Physics3DWorld.get(); }
+		void ConsumePhysics3DDirty(bool& outFullResync, std::vector<entt::entity>& outDirty, std::vector<UUID>& outDestroyed);
+		bool HasPendingPhysics3DDirty() const { return m_Physics3DSyncRequired || m_Physics3DFullResyncRequired || !m_DirtyPhysics3DEntities.empty() || !m_DestroyedPhysics3DUUIDs.empty(); }
+		void ConsumeRender3DDirty(bool& outFullResync, bool& outMaterialsDirty, std::vector<entt::entity>& outDirty, std::vector<entt::entity>& outDestroyed,
+			std::unordered_set<entt::entity>* outSurfaceChanges = nullptr);
+		bool HasPendingRender3DDirty() const { return m_Render3DFullResyncRequired || m_Render3DMaterialsDirty || !m_DirtyRender3DEntities.empty() || !m_DestroyedRender3DEntities.empty(); }
 
 		CollisionListenerHandle AddCollisionEnter3DListener(CollisionEnter3DCallback callback);
 		CollisionListenerHandle AddCollisionStay3DListener(CollisionStay3DCallback callback);
@@ -428,6 +450,11 @@ namespace TomCat {
 		void EnsurePhysics3DSynced();
 		void ConnectPhysics3DSignals(bool connect);
 		void OnPhysics3DComponentChanged(entt::registry&, entt::entity);
+		void ConnectRender3DSignals(bool connect);
+		void QueueRender3DChange(entt::entity entity, bool propagateChildren, bool surfaceChanged);
+		void OnRender3DComponentChanged(entt::registry&, entt::entity);
+		void OnRender3DComponentDestroyed(entt::registry&, entt::entity);
+		void OnRender3DTransformOrVisibilityChanged(entt::registry&, entt::entity);
 		void StepRuntimePhysics3D(float dt);
 		bool DispatchPendingCollisionEvents3D();
 		void RenderRuntimeScene();
@@ -537,9 +564,20 @@ namespace TomCat {
 		Physics3DSettings m_Physics3DSettings;
 		Scope<Physics3DWorld> m_Physics3DWorld;
 		bool m_Physics3DSyncRequired = true;
+		bool m_Physics3DFullResyncRequired = true;
 		bool m_SuppressPhysics3DSyncInvalidation = false;
 		bool m_Physics3DSignalsConnected = false;
+		bool m_Render3DSignalsConnected = false;
+		bool m_Render3DFullResyncRequired = true;
+		bool m_Render3DMaterialsDirty = false;
 		uint64_t m_LastPhysics3DImportRevision = ~uint64_t(0);
+		std::vector<entt::entity> m_DirtyPhysics3DEntities;
+		std::vector<entt::entity> m_DirtyPhysics3DMarks;
+		std::vector<UUID> m_DestroyedPhysics3DUUIDs;
+		std::vector<entt::entity> m_DirtyRender3DEntities;
+		std::unordered_set<entt::entity> m_Render3DSurfaceChanges;
+		std::vector<entt::entity> m_DirtyRender3DMarks;
+		std::vector<entt::entity> m_DestroyedRender3DEntities;
 		std::unordered_map<CollisionListenerHandle, CollisionEnter3DCallback> m_CollisionEnter3DListeners;
 		std::unordered_map<CollisionListenerHandle, CollisionStay3DCallback> m_CollisionStay3DListeners;
 		std::unordered_map<CollisionListenerHandle, CollisionExit3DCallback> m_CollisionExit3DListeners;
@@ -551,6 +589,10 @@ namespace TomCat {
 		std::unordered_map<UUID, std::vector<UUID>> m_ChildrenMap;
 		std::vector<UUID> m_EntityOrder;
 
+		friend class SceneRenderCache;
+		friend class SceneChunkCache;
+		friend class Physics3DWorld;
+		friend class AudioSceneRuntime;
 		friend class Entity;
 		friend class RuntimeUISystem;
 		friend class SceneContactFilter2D;

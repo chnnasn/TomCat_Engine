@@ -6,6 +6,7 @@
 #include "TomCat/Scene/Serialization/SceneArchiveCodec.h"
 #include "TomCat/Scene/Serialization/PrefabArchiveCodec.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -316,6 +317,14 @@ static void TestSpatialQueries()
 	Check(scene->CheckSphere3D({ 0, 0, 2.5f }, 0.2f, 0xFFFF, true), "CheckSphere3D should detect trigger");
 	Check(scene->OverlapBox3D({ 0, 0, 5.0f }, { 1.0f, 1.0f, 1.0f }, { 0, 0, 0 }, 0x0001, false).size() == 1, "OverlapBox3D failed");
 	Check(scene->OverlapCapsule3D({ 0, 0, 5.0f }, 0.5f, 2.0f, 1, { 0, 0, 0 }, 0x0001, false).size() == 1, "OverlapCapsule3D failed");
+
+	for (int axis : {0, 1, 2}) {
+		const glm::vec3 angles{.2f,.1f,.4f};
+		for (auto position : {glm::vec3(2.5f,0,5), glm::vec3(0,2.5f,5), glm::vec3(0,0,7.5f)}) {
+			const bool expected = !scene->OverlapCapsule3D(position, .2f, 5.f, axis, angles).empty();
+			Check(scene->CheckCapsule3D(position, .2f, 5.f, axis, angles) == expected, "Rotated capsule Check disagrees with overlap");
+		}
+	}
 
 	scene->OnRuntimeStop();
 	std::cout << "PASS TestSpatialQueries\n";
@@ -854,12 +863,15 @@ static void TestIndependentBodyHierarchy()
 			body.AddComponent<BoxCollider3D>();
 		}
 		Check(scene->OnRuntimeStart(), "Could not start hierarchy scene");
+		if (childFirst) Check(scene->Sleep3D(child.GetUUID()), "Could not put independent child to sleep");
 		scene->SetLinearVelocity3D(parent.GetUUID(), {6,0,0});
 		StepFrames(*scene, 5);
 		Check(std::abs(parent.GetComponent<Transform>()._Translation.x - 0.5f) < 0.01f, "Parent did not move");
 		Check(std::abs(child.GetComponent<Transform>()._Translation.x - 10.0f) < 0.001f
 			&& std::abs(child.GetComponent<Transform>()._LocalTranslation.x - 9.5f) < 0.01f,
 			"Moving parent overwrote the independent child's simulated pose");
+		const auto hit = scene->Raycast3D({10,2,0}, {0,-1,0}, 4);
+		Check(hit && hit->Entity == child.GetUUID(), "Independent child physics and scene pose diverged");
 		scene->OnRuntimeStop();
 	}
 	std::cout << "PASS TestIndependentBodyHierarchy\n";
@@ -1255,8 +1267,259 @@ static void TestLargeSceneRepeatedQueryPerformance(bool meshColliders)
 	Check(hits == 100, "Repeated raycasts missed expected target");
 	Check(ms < 5.0, "100 repeated raycasts on 1000 static colliders too slow (redundant resync?): " + std::to_string(ms) + " ms");
 
+	const double syncMs = scene->GetPhysics3DWorld() ? scene->GetPhysics3DWorld()->GetStats().LastSyncMs : 0.0;
 	scene->OnRuntimeStop();
-	std::cout << "PASS " << (meshColliders ? "TestRepeatedMeshQueries" : "TestRepeatedBoxQueries") << " (1000 colliders x 100 raycasts = " << ms << " ms)\n";
+	std::cout << "PASS " << (meshColliders ? "TestRepeatedMeshQueries" : "TestRepeatedBoxQueries")
+		<< " (1000 colliders x 100 raycasts = " << ms << " ms, initial sync = " << syncMs << " ms)\n";
+}
+
+static void TestIncrementalSync10kStaticAndMovingDoor()
+{
+	auto scene = CreateRef<Scene>();
+	// 10,000 static world colliders in a 100x100 grid far from the door
+	auto& registry = scene->GetRegistry();
+	for (int i = 0; i < 10000; ++i)
+	{
+		const auto raw = registry.create();
+		registry.emplace<ID>(raw, UUID());
+		registry.emplace<Tag>(raw);
+		auto& t = registry.emplace<Transform>(raw);
+		t._Translation = t._LocalTranslation = { 50.0f + float(i % 100) * 2.0f, 0.0f, 50.0f + float(i / 100) * 2.0f };
+		registry.emplace<BoxCollider3D>(raw).Size = { 0.4f, 0.4f, 0.4f };
+	}
+
+	auto floor = scene->CreateEntity("Floor");
+	SetPose(floor, { 0.0f, -0.5f, 0.0f });
+	floor.AddComponent<BoxCollider3D>().Size = { 20.0f, 0.5f, 20.0f };
+
+	// 10 dynamic boxes that settle and go to sleep
+	for (int i = 0; i < 10; ++i)
+	{
+		auto box = scene->CreateEntity("DynamicBox_" + std::to_string(i));
+		SetPose(box, { -5.0f + float(i) * 1.2f, 0.5f, -5.0f });
+		auto& rb = box.AddComponent<Rigidbody3D>();
+		rb.Type = Rigidbody3D::BodyType::Dynamic;
+		rb.AllowSleep = true;
+		box.AddComponent<BoxCollider3D>().Size = { 0.4f, 0.4f, 0.4f };
+	}
+
+	// 1 kinematic moving door
+	auto door = scene->CreateEntity("MovingDoor");
+	SetPose(door, { 0.0f, 1.0f, 0.0f });
+	door.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Kinematic;
+	door.AddComponent<BoxCollider3D>().Size = { 0.5f, 1.0f, 0.2f };
+
+	Check(scene->OnRuntimeStart(), "Failed to start 10k incremental sync scene");
+	auto* world = scene->GetPhysics3DWorld();
+	Check(world != nullptr, "Missing Physics3DWorld");
+	const auto initStats = world->GetStats();
+	Check(initStats.BroadPhaseOptimizes == 1, "Initial 10k bulk load should run exactly 1 OptimizeBroadPhase, got " + std::to_string(initStats.BroadPhaseOptimizes));
+	Check(initStats.BodiesCreated >= 10012, "Expected >= 10012 bodies created");
+	Check(initStats.BodyCreateFailures == 0, "Unexpected body create failures on 10k scene");
+
+	// Let dynamic boxes settle and sleep
+	StepFrames(*scene, 90);
+	world->ResetStats();
+
+	std::vector<double> stepTimes;
+	stepTimes.reserve(60);
+	for (int step = 0; step < 60; ++step)
+	{
+		const float doorX = float(step + 1) * 0.1f;
+		SetPose(door, { doorX, 1.0f, 0.0f });
+		if (step == 30)
+		{
+			// Sporadic runtime spawn should NOT trigger global OptimizeBroadPhase
+			auto extra = scene->CreateEntity("SporadicCrate");
+			SetPose(extra, { -12.0f, 1.0f, 12.0f });
+			extra.AddComponent<BoxCollider3D>().Size = { 0.5f, 0.5f, 0.5f };
+		}
+		const auto t0 = std::chrono::steady_clock::now();
+		scene->OnRuntimeStep(false);
+		stepTimes.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+	}
+
+	const auto stats = world->GetStats();
+	Check(stats.FullSyncs == 0, "Incremental steps unexpectedly triggered FullSyncs=" + std::to_string(stats.FullSyncs));
+	Check(stats.IncrementalSyncs >= 60, "Expected >= 60 incremental syncs, got " + std::to_string(stats.IncrementalSyncs));
+	Check(stats.ScannedEntities < 500, "Incremental sync scanned too many entities: " + std::to_string(stats.ScannedEntities));
+	Check(stats.BroadPhaseOptimizes == 0, "Sporadic spawn/move unexpectedly called OptimizeBroadPhase: " + std::to_string(stats.BroadPhaseOptimizes));
+	Check(stats.MetaSnapshotCopies <= 2, "Clean incremental steps copied metadata snapshot too often: " + std::to_string(stats.MetaSnapshotCopies));
+	Check(stats.SleepingBodiesSkipped > 0, "Sleeping dynamic bodies were not skipped during writeback");
+
+	// Verify moved door hits at final position (x = 6.0) and misses at old position (x = 0.0)
+	auto hitNew = scene->Raycast3D({ 6.0f, 1.0f, -3.0f }, { 0.0f, 0.0f, 1.0f }, 10.0f);
+	auto hitOld = scene->Raycast3D({ 0.0f, 1.0f, -3.0f }, { 0.0f, 0.0f, 1.0f }, 10.0f);
+	Check(hitNew.has_value() && hitNew->Entity == door.GetUUID(), "Raycast missed moving door at new position");
+	Check(!hitOld.has_value() || hitOld->Entity != door.GetUUID(), "Raycast still hit moving door at old position");
+
+	std::sort(stepTimes.begin(), stepTimes.end());
+	const double medianMs = stepTimes[stepTimes.size() / 2];
+	const double p95Ms = stepTimes[(stepTimes.size() * 95) / 100];
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestIncrementalSync10kStaticAndMovingDoor (median step=" << medianMs
+		<< " ms, P95=" << p95Ms << " ms, scanned=" << stats.ScannedEntities
+		<< ", sleepSkipped=" << stats.SleepingBodiesSkipped << ", bpOpt=" << stats.BroadPhaseOptimizes << ")\n";
+}
+
+static void TestDenseTriggerBoolCheckEarlyOut()
+{
+	auto scene = CreateRef<Scene>();
+	for (int i = 0; i < 400; ++i)
+	{
+		auto e = scene->CreateEntity("Trigger_" + std::to_string(i));
+		SetPose(e, { float((i % 5) - 2) * 0.05f, float(((i / 5) % 5) - 2) * 0.05f, 0.0f });
+		auto& col = e.AddComponent<BoxCollider3D>();
+		col.Size = { 1.0f, 1.0f, 1.0f };
+		col.IsTrigger = (i % 4 != 0);
+		col.CollisionLayer = static_cast<uint16_t>(1u << (i % 3));
+	}
+	Check(scene->OnRuntimeStart(), "Failed to start dense trigger scene");
+	auto* world = scene->GetPhysics3DWorld();
+	world->ResetStats();
+
+	const glm::vec3 center{ 0.0f, 0.0f, 0.0f };
+	const glm::vec3 emptyPos{ 100.0f, 100.0f, 100.0f };
+	const glm::vec3 zeroRot{ 0.0f, 0.0f, 0.0f };
+	for (bool includeTriggers : { false, true })
+	{
+		for (uint16_t mask : { uint16_t(0xFFFFu), uint16_t(1u << 0), uint16_t(1u << 1), uint16_t(1u << 7) })
+		{
+			Check(scene->CheckSphere3D(center, 1.5f, mask, includeTriggers) == !scene->OverlapSphere3D(center, 1.5f, mask, includeTriggers).empty(),
+				"CheckSphere3D disagreed with OverlapSphere3D");
+			Check(scene->CheckBox3D(center, { 1.0f, 1.0f, 1.0f }, zeroRot, mask, includeTriggers) == !scene->OverlapBox3D(center, { 1.0f, 1.0f, 1.0f }, zeroRot, mask, includeTriggers).empty(),
+				"CheckBox3D disagreed with OverlapBox3D");
+			Check(scene->CheckCapsule3D(center, 0.6f, 0.8f, 1, zeroRot, mask, includeTriggers) == !scene->OverlapCapsule3D(center, 0.6f, 0.8f, 1, zeroRot, mask, includeTriggers).empty(),
+				"CheckCapsule3D disagreed with OverlapCapsule3D");
+			Check(!scene->CheckSphere3D(emptyPos, 1.0f, mask, includeTriggers), "CheckSphere3D hit empty space");
+		}
+	}
+
+	const auto tCheck0 = std::chrono::steady_clock::now();
+	int checkHits = 0;
+	for (int i = 0; i < 500; ++i)
+		if (scene->CheckSphere3D(center, 1.5f, 0xFFFFu, true)) ++checkHits;
+	const double checkMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tCheck0).count();
+
+	const auto tOverlap0 = std::chrono::steady_clock::now();
+	int overlapHits = 0;
+	for (int i = 0; i < 500; ++i)
+		if (!scene->OverlapSphere3D(center, 1.5f, 0xFFFFu, true).empty()) ++overlapHits;
+	const double overlapMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tOverlap0).count();
+
+	Check(checkHits == 500 && overlapHits == 500, "Dense check/overlap count mismatch");
+	Check(world->GetStats().BoolQueries >= 500, "BoolQueries counter not incremented");
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestDenseTriggerBoolCheckEarlyOut (500x CheckSphere=" << checkMs
+		<< " ms vs OverlapSphere=" << overlapMs << " ms, speedup=" << (checkMs > 0.0 ? overlapMs / checkMs : 0.0) << "x)\n";
+}
+
+static void TestScaledMeshReuseAndCapacityDiagnostics()
+{
+	// Part A: scaled instances reuse unscaled base MeshShapeCache via JPH::ScaledShape
+	{
+		auto scene = CreateRef<Scene>();
+		Entity probe{};
+		for (int i = 0; i < 50; ++i)
+		{
+			auto e = scene->CreateEntity("TriMesh_" + std::to_string(i));
+			const float s = 0.5f + float(i) * 0.1f;
+			SetPose(e, { float(i) * 8.0f, 0.0f, 0.0f }, { 0, 0, 0 }, { s, s, s });
+			e.AddComponent<MeshComponent>().PrimitiveType = static_cast<int32_t>(MeshPrimitive::Cube);
+			e.AddComponent<MeshCollider3D>().Convex = false;
+			if (i == 25) probe = e;
+		}
+		for (int i = 0; i < 50; ++i)
+		{
+			auto e = scene->CreateEntity("ConvexMesh_" + std::to_string(i));
+			const float s = 0.5f + float(i) * 0.1f;
+			SetPose(e, { float(i) * 8.0f, 0.0f, 15.0f }, { 0, 0, 0 }, { s, s, s });
+			e.AddComponent<MeshComponent>().PrimitiveType = static_cast<int32_t>(MeshPrimitive::Cube);
+			e.AddComponent<MeshCollider3D>().Convex = true;
+		}
+		Check(scene->OnRuntimeStart(), "Failed to start scaled mesh reuse scene");
+		const auto stats = scene->GetPhysics3DWorld()->GetStats();
+		Check(stats.MeshShapeCacheHits >= 96, "Scaled mesh colliders failed to reuse base shapes, hits=" + std::to_string(stats.MeshShapeCacheHits));
+		Check(stats.MeshShapeCacheMisses <= 4, "Unexpected base mesh shape cache misses=" + std::to_string(stats.MeshShapeCacheMisses));
+		// Probe #25 is at x=200 with scale 3.0 (half-extent 1.5): ray from z=-5 should hit near z=-1.5
+		auto hit = scene->Raycast3D({ 200.0f, 0.0f, -5.0f }, { 0.0f, 0.0f, 1.0f }, 10.0f);
+		Check(hit.has_value() && hit->Entity == probe.GetUUID() && std::abs(hit->Point.z - (-1.5f)) < 0.05f,
+			"Scaled mesh raycast hit position incorrect");
+		scene->OnRuntimeStop();
+		std::cout << "PASS TestScaledMeshReuse (hits=" << stats.MeshShapeCacheHits
+			<< ", misses=" << stats.MeshShapeCacheMisses << ")\n";
+	}
+	// Part B: small MaxBodies surfaces BodyCreateFailures cleanly
+	{
+		auto scene = CreateRef<Scene>();
+		Physics3DSettings settings = scene->GetPhysics3DSettings();
+		settings.MaxBodies = 8;
+		scene->SetPhysics3DSettings(settings);
+		for (int i = 0; i < 20; ++i)
+		{
+			auto e = scene->CreateEntity("CapBox_" + std::to_string(i));
+			SetPose(e, { float(i) * 2.0f, 0.0f, 0.0f });
+			e.AddComponent<BoxCollider3D>().Size = { 0.4f, 0.4f, 0.4f };
+		}
+		Check(scene->OnRuntimeStart(), "Failed to start small-capacity scene");
+		const auto stats = scene->GetPhysics3DWorld()->GetStats();
+		Check(stats.BodyCreateFailures >= 10, "Expected BodyCreateFailures >= 10 when MaxBodies=8, got " + std::to_string(stats.BodyCreateFailures));
+		scene->OnRuntimeStop();
+		std::cout << "PASS TestCapacityDiagnostics (MaxBodies=8, created=" << stats.BodiesCreated
+			<< ", failures=" << stats.BodyCreateFailures << ")\n";
+	}
+}
+
+static void TestRecycledColliderAndJointRemoval()
+{
+	Scene scene;
+	auto original = scene.CreateEntity("Original");
+	original.AddComponent<BoxCollider3D>();
+	auto body = scene.CreateEntity("Pinned body");
+	SetPose(body, {0, 4, 0});
+	body.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	body.AddComponent<BoxCollider3D>();
+	body.AddComponent<FixedJoint3D>().ConnectedAnchor = {0, 4, 0};
+	Check(scene.OnRuntimeStart(), "Could not start joint removal scene");
+	const auto old = entt::entity(original);
+	scene.DestroyEntity(original);
+	auto replacement = scene.CreateEntity("Replacement");
+	SetPose(replacement, {10, 0, 0});
+	replacement.AddComponent<BoxCollider3D>();
+	Check(entt::to_entity(old) == entt::to_entity(entt::entity(replacement)), "Expected recycled entity index");
+	Check(scene.CheckSphere3D({10,0,0}, .1f) && !scene.CheckSphere3D({0,0,0}, .1f),
+		"Collider replacement was lost or left a ghost body");
+	body.RemoveComponent<FixedJoint3D>();
+	scene.WakeUp3D(body.GetUUID());
+	StepFrames(scene, 30);
+	Check(body.ReadComponent<Transform>()._Translation.y < 3.5f, "Removed joint still pins body");
+	scene.OnRuntimeStop();
+	std::cout << "PASS TestRecycledColliderAndJointRemoval\n";
+}
+
+static void TestMultipleJointEndpoints()
+{
+	Scene scene;
+	auto owner = scene.CreateEntity("Two joints");
+	auto first = scene.CreateEntity("First endpoint");
+	auto second = scene.CreateEntity("Second endpoint");
+	for (auto e : {owner, first, second}) e.AddComponent<BoxCollider3D>();
+	owner.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	owner.AddComponent<FixedJoint3D>().ConnectedEntity = first.GetUUID();
+	owner.AddComponent<DistanceJoint3D>().ConnectedEntity = second.GetUUID();
+	Check(scene.OnRuntimeStart(), "Could not start multiple joints scene");
+	auto bothConnected = [&] { return owner.ReadComponent<FixedJoint3D>().RuntimeJoint
+		&& owner.ReadComponent<DistanceJoint3D>().RuntimeJoint; };
+	Check(bothConnected(), "Could not connect both joints");
+	second.RemoveComponent<BoxCollider3D>();
+	scene.OnRuntimeStep(false);
+	Check(owner.ReadComponent<FixedJoint3D>().RuntimeJoint && !owner.ReadComponent<DistanceJoint3D>().RuntimeJoint,
+		"Removing secondary endpoint left a live joint");
+	second.AddComponent<BoxCollider3D>();
+	scene.OnRuntimeStep(false);
+	Check(bothConnected(), "Restoring secondary endpoint did not reconnect joint");
+	scene.OnRuntimeStop();
+	std::cout << "PASS TestMultipleJointEndpoints\n";
 }
 
 int main()
@@ -1274,6 +1537,8 @@ int main()
 			++failed;
 		}
 	};
+	run("TestRecycledColliderAndJointRemoval", TestRecycledColliderAndJointRemoval);
+	run("TestMultipleJointEndpoints", TestMultipleJointEndpoints);
 	run("TestBoxStackAndSleep", TestBoxStackAndSleep);
 	run("TestContinuousCCD", TestContinuousCCD);
 	run("TestMeshColliderNoGhostBounce", TestMeshColliderNoGhostBounce);
@@ -1302,6 +1567,9 @@ int main()
 	run("TestSourceSnapshotLifetime", TestSourceSnapshotLifetime);
 	run("TestRepeatedBoxQueries", [] { TestLargeSceneRepeatedQueryPerformance(false); });
 	run("TestRepeatedMeshQueries", [] { TestLargeSceneRepeatedQueryPerformance(true); });
+	run("TestIncrementalSync10kStaticAndMovingDoor", TestIncrementalSync10kStaticAndMovingDoor);
+	run("TestDenseTriggerBoolCheckEarlyOut", TestDenseTriggerBoolCheckEarlyOut);
+	run("TestScaledMeshReuseAndCapacityDiagnostics", TestScaledMeshReuseAndCapacityDiagnostics);
 	if (failed == 0)
 	{
 		std::cout << "All Physics3DRegression tests passed!\n";

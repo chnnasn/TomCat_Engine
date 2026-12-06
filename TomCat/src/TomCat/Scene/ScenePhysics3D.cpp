@@ -77,12 +77,212 @@ namespace TomCat {
 	void Scene::InvalidatePhysics3DSync()
 	{
 		if (!m_SuppressPhysics3DSyncInvalidation)
+		{
 			m_Physics3DSyncRequired = true;
+			m_Physics3DFullResyncRequired = true;
+		}
 	}
 
-	void Scene::OnPhysics3DComponentChanged(entt::registry&, entt::entity)
+	void Scene::MarkAllPhysics3DDirty()
 	{
 		InvalidatePhysics3DSync();
+	}
+
+	void Scene::MarkAllRender3DDirty()
+	{
+		m_Render3DFullResyncRequired = true;
+	}
+
+	void Scene::MarkRender3DMaterialDirty()
+	{
+		m_Render3DMaterialsDirty = true;
+	}
+
+	void Scene::MarkEntityPhysics3DDirty(entt::entity entity, bool propagateChildren)
+	{
+		if (m_SuppressPhysics3DSyncInvalidation || entity == entt::null)
+			return;
+		m_Physics3DSyncRequired = true;
+		if (m_Physics3DFullResyncRequired)
+			return;
+		auto markOne = [&](entt::entity e) {
+			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+			if (idx >= m_DirtyPhysics3DMarks.size())
+				m_DirtyPhysics3DMarks.resize(static_cast<size_t>(idx) + 1, entt::null);
+			if (m_DirtyPhysics3DMarks[idx] != e)
+			{
+				m_DirtyPhysics3DMarks[idx] = e;
+				m_DirtyPhysics3DEntities.push_back(e);
+			}
+		};
+		markOne(entity);
+		if (!propagateChildren || m_ChildrenMap.empty() || !m_Registry.valid(entity) || !m_Registry.all_of<ID>(entity))
+			return;
+		std::vector<UUID> stack;
+		const auto& direct = GetChildrenUUIDsByUUIDRef(m_Registry.get<ID>(entity).id);
+		stack.insert(stack.end(), direct.begin(), direct.end());
+		while (!stack.empty())
+		{
+			const UUID childUUID = stack.back();
+			stack.pop_back();
+			auto it = m_EntityMap.find(childUUID);
+			if (it == m_EntityMap.end() || !m_Registry.valid(it->second))
+				continue;
+			markOne(it->second);
+			const auto& grand = GetChildrenUUIDsByUUIDRef(childUUID);
+			stack.insert(stack.end(), grand.begin(), grand.end());
+		}
+	}
+
+	void Scene::MarkEntityRender3DDirty(entt::entity entity, bool propagateChildren)
+	{
+		QueueRender3DChange(entity, propagateChildren, true);
+	}
+
+	void Scene::QueueRender3DChange(entt::entity entity, bool propagateChildren, bool surfaceChanged)
+	{
+		if (entity == entt::null || m_Render3DFullResyncRequired)
+			return;
+		auto markOne = [&](entt::entity e) {
+			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+			if (surfaceChanged) m_Render3DSurfaceChanges.insert(e);
+			if (idx >= m_DirtyRender3DMarks.size())
+				m_DirtyRender3DMarks.resize(static_cast<size_t>(idx) + 1, entt::null);
+			if (m_DirtyRender3DMarks[idx] != e)
+			{
+				m_DirtyRender3DMarks[idx] = e;
+				m_DirtyRender3DEntities.push_back(e);
+			}
+		};
+		markOne(entity);
+		if (!propagateChildren || m_ChildrenMap.empty() || !m_Registry.valid(entity) || !m_Registry.all_of<ID>(entity))
+			return;
+		std::vector<UUID> stack;
+		const auto& direct = GetChildrenUUIDsByUUIDRef(m_Registry.get<ID>(entity).id);
+		stack.insert(stack.end(), direct.begin(), direct.end());
+		while (!stack.empty())
+		{
+			const UUID childUUID = stack.back();
+			stack.pop_back();
+			auto it = m_EntityMap.find(childUUID);
+			if (it == m_EntityMap.end() || !m_Registry.valid(it->second))
+				continue;
+			markOne(it->second);
+			const auto& grand = GetChildrenUUIDsByUUIDRef(childUUID);
+			stack.insert(stack.end(), grand.begin(), grand.end());
+		}
+	}
+
+	void Scene::MarkEntityTransformDirty(entt::entity entity, bool includePhysics3D, bool includeRender3D)
+	{
+		if (includeRender3D)
+			QueueRender3DChange(entity, true, false);
+		if (includePhysics3D)
+			MarkEntityPhysics3DDirty(entity, true);
+	}
+
+	void Scene::MarkEntityVisibilityDirty(entt::entity entity)
+	{
+		QueueRender3DChange(entity, true, false);
+		MarkEntityPhysics3DDirty(entity, true);
+	}
+
+	void Scene::ConsumePhysics3DDirty(bool& outFullResync, std::vector<entt::entity>& outDirty, std::vector<UUID>& outDestroyed)
+	{
+		outFullResync = m_Physics3DFullResyncRequired;
+		outDirty.clear();
+		outDestroyed.clear();
+		for (entt::entity e : m_DirtyPhysics3DEntities)
+		{
+			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+			if (idx < m_DirtyPhysics3DMarks.size())
+				m_DirtyPhysics3DMarks[idx] = entt::null;
+		}
+		outDirty.swap(m_DirtyPhysics3DEntities);
+		outDestroyed.swap(m_DestroyedPhysics3DUUIDs);
+		m_Physics3DFullResyncRequired = false;
+	}
+
+	void Scene::ConsumeRender3DDirty(bool& outFullResync, bool& outMaterialsDirty, std::vector<entt::entity>& outDirty, std::vector<entt::entity>& outDestroyed,
+		std::unordered_set<entt::entity>* outSurfaceChanges)
+	{
+		if (outSurfaceChanges) outSurfaceChanges->swap(m_Render3DSurfaceChanges);
+		m_Render3DSurfaceChanges.clear();
+		outFullResync = m_Render3DFullResyncRequired;
+		outMaterialsDirty = m_Render3DMaterialsDirty;
+		outDirty.clear();
+		outDestroyed.clear();
+		for (entt::entity e : m_DirtyRender3DEntities)
+		{
+			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+			if (idx < m_DirtyRender3DMarks.size())
+				m_DirtyRender3DMarks[idx] = entt::null;
+		}
+		outDirty.swap(m_DirtyRender3DEntities);
+		outDestroyed.swap(m_DestroyedRender3DEntities);
+		m_Render3DFullResyncRequired = false;
+		m_Render3DMaterialsDirty = false;
+	}
+
+	void Scene::OnPhysics3DComponentChanged(entt::registry&, entt::entity entity)
+	{
+		MarkEntityPhysics3DDirty(entity, true);
+	}
+
+	void Scene::OnRender3DComponentChanged(entt::registry&, entt::entity entity)
+	{
+		MarkEntityRender3DDirty(entity, false);
+	}
+
+	void Scene::OnRender3DComponentDestroyed(entt::registry&, entt::entity entity)
+	{
+		m_DestroyedRender3DEntities.push_back(entity);
+		MarkEntityRender3DDirty(entity, false);
+	}
+
+	void Scene::OnRender3DTransformOrVisibilityChanged(entt::registry&, entt::entity entity)
+	{
+		QueueRender3DChange(entity, true, false);
+	}
+
+	void Scene::ConnectRender3DSignals(bool connect)
+	{
+		if (connect == m_Render3DSignalsConnected)
+			return;
+		auto bindMesh = [&]<typename T>() {
+			if (connect)
+			{
+				m_Registry.on_construct<T>().template connect<&Scene::OnRender3DComponentChanged>(this);
+				m_Registry.on_destroy<T>().template connect<&Scene::OnRender3DComponentDestroyed>(this);
+				m_Registry.on_update<T>().template connect<&Scene::OnRender3DComponentChanged>(this);
+			}
+			else
+			{
+				m_Registry.on_construct<T>().template disconnect<&Scene::OnRender3DComponentChanged>(this);
+				m_Registry.on_destroy<T>().template disconnect<&Scene::OnRender3DComponentDestroyed>(this);
+				m_Registry.on_update<T>().template disconnect<&Scene::OnRender3DComponentChanged>(this);
+			}
+		};
+		auto bindHierarchy = [&]<typename T>() {
+			if (connect)
+			{
+				m_Registry.on_construct<T>().template connect<&Scene::OnRender3DTransformOrVisibilityChanged>(this);
+				m_Registry.on_destroy<T>().template connect<&Scene::OnRender3DTransformOrVisibilityChanged>(this);
+				m_Registry.on_update<T>().template connect<&Scene::OnRender3DTransformOrVisibilityChanged>(this);
+			}
+			else
+			{
+				m_Registry.on_construct<T>().template disconnect<&Scene::OnRender3DTransformOrVisibilityChanged>(this);
+				m_Registry.on_destroy<T>().template disconnect<&Scene::OnRender3DTransformOrVisibilityChanged>(this);
+				m_Registry.on_update<T>().template disconnect<&Scene::OnRender3DTransformOrVisibilityChanged>(this);
+			}
+		};
+		bindMesh.template operator()<MeshComponent>();
+		bindMesh.template operator()<SkinnedMeshComponent>();
+		bindHierarchy.template operator()<Transform>();
+		bindHierarchy.template operator()<Tag>();
+		bindHierarchy.template operator()<EditorVisibility>();
+		m_Render3DSignalsConnected = connect;
 	}
 
 	void Scene::ConnectPhysics3DSignals(bool connect)
@@ -104,6 +304,7 @@ namespace TomCat {
 			}
 		};
 		bindType.template operator()<Transform>();
+		bindType.template operator()<Tag>();
 		bindType.template operator()<EntityMetadata>();
 		bindType.template operator()<MeshComponent>();
 		bindType.template operator()<Rigidbody3D>();
@@ -124,7 +325,7 @@ namespace TomCat {
 		if (!m_RuntimeRunning || !m_Physics3DWorld)
 			return;
 		const uint64_t importRev = AssetManager::Get().GetImportRevision();
-		if (!m_Physics3DSyncRequired && importRev == m_LastPhysics3DImportRevision
+		if (!HasPendingPhysics3DDirty() && importRev == m_LastPhysics3DImportRevision
 			&& !m_Physics3DWorld->HasUnsignaledSourceChanges(*this))
 			return;
 		m_Physics3DWorld->SyncScene(*this);
@@ -139,8 +340,9 @@ namespace TomCat {
 		m_Physics3DWorld->SetDefaultFixedTimestep(GetFixedTimestep());
 		ConnectPhysics3DSignals(true);
 		m_Physics3DSyncRequired = true;
+		m_Physics3DFullResyncRequired = true;
 		m_LastPhysics3DImportRevision = ~uint64_t(0);
-		m_Physics3DWorld->SyncScene(*this);
+		m_Physics3DWorld->SyncScene(*this, true);
 		m_LastPhysics3DImportRevision = AssetManager::Get().GetImportRevision();
 		m_Physics3DSyncRequired = false;
 	}
@@ -150,6 +352,10 @@ namespace TomCat {
 		ConnectPhysics3DSignals(false);
 		m_SuppressPhysics3DSyncInvalidation = false;
 		m_Physics3DSyncRequired = true;
+		m_Physics3DFullResyncRequired = true;
+		m_DirtyPhysics3DEntities.clear();
+		std::fill(m_DirtyPhysics3DMarks.begin(), m_DirtyPhysics3DMarks.end(), entt::null);
+		m_DestroyedPhysics3DUUIDs.clear();
 		m_LastPhysics3DImportRevision = ~uint64_t(0);
 		if (m_Physics3DWorld)
 		{
@@ -162,7 +368,7 @@ namespace TomCat {
 	{
 		if (!m_RuntimeRunning || !m_Physics3DWorld)
 			return;
-		m_Physics3DWorld->SyncScene(*this);
+		m_Physics3DWorld->SyncScene(*this, true);
 		m_LastPhysics3DImportRevision = AssetManager::Get().GetImportRevision();
 		m_Physics3DSyncRequired = false;
 	}
@@ -173,8 +379,7 @@ namespace TomCat {
 			return;
 		TC_PROFILE_SCOPE("Physics Jolt 3D Step");
 		m_Physics3DWorld->SetDefaultFixedTimestep(dt);
-		m_Physics3DWorld->SyncScene(*this);
-		m_LastPhysics3DImportRevision = AssetManager::Get().GetImportRevision();
+		EnsurePhysics3DSynced();
 		m_SuppressPhysics3DSyncInvalidation = true;
 		m_Physics3DWorld->Step(*this, dt);
 		m_SuppressPhysics3DSyncInvalidation = false;
@@ -317,19 +522,25 @@ namespace TomCat {
 
 	bool Scene::CheckSphere3D(const glm::vec3& center, float radius, uint16_t layerMask, bool includeTriggers)
 	{
-		return !OverlapSphere3D(center, radius, layerMask, includeTriggers).empty();
+		if (!m_RuntimeRunning || !m_Physics3DWorld) return false;
+		EnsurePhysics3DSynced();
+		return m_Physics3DWorld->CheckSphere(center, radius, layerMask, includeTriggers);
 	}
 
 	bool Scene::CheckBox3D(const glm::vec3& center, const glm::vec3& halfExtents,
 		const glm::vec3& eulerRadians, uint16_t layerMask, bool includeTriggers)
 	{
-		return !OverlapBox3D(center, halfExtents, eulerRadians, layerMask, includeTriggers).empty();
+		if (!m_RuntimeRunning || !m_Physics3DWorld) return false;
+		EnsurePhysics3DSynced();
+		return m_Physics3DWorld->CheckBox(center, halfExtents, eulerRadians, layerMask, includeTriggers);
 	}
 
 	bool Scene::CheckCapsule3D(const glm::vec3& center, float radius, float height,
 		int32_t directionAxis, const glm::vec3& eulerRadians, uint16_t layerMask, bool includeTriggers)
 	{
-		return !OverlapCapsule3D(center, radius, height, directionAxis, eulerRadians, layerMask, includeTriggers).empty();
+		if (!m_RuntimeRunning || !m_Physics3DWorld) return false;
+		EnsurePhysics3DSynced();
+		return m_Physics3DWorld->CheckCapsule(center, radius, height, directionAxis, eulerRadians, layerMask, includeTriggers);
 	}
 
 	std::optional<glm::vec3> Scene::GetLinearVelocity3D(UUID entityID)
@@ -388,7 +599,7 @@ namespace TomCat {
 		if (!m_RuntimeRunning || !m_Physics3DWorld) return false;
 		EnsurePhysics3DSynced();
 		const Entity e = FindEntityByUUID(entityID);
-		const bool suppress = !e || GetChildrenUUIDs(e).empty();
+		const bool suppress = !e || GetChildrenUUIDsRef(e).empty();
 		const bool prevSuppress = m_SuppressPhysics3DSyncInvalidation;
 		if (suppress) m_SuppressPhysics3DSyncInvalidation = true;
 		const bool ok = m_Physics3DWorld->MovePosition(*this, entityID, position, GetFixedTimestep());
@@ -401,7 +612,7 @@ namespace TomCat {
 		if (!m_RuntimeRunning || !m_Physics3DWorld) return false;
 		EnsurePhysics3DSynced();
 		const Entity e = FindEntityByUUID(entityID);
-		const bool suppress = !e || GetChildrenUUIDs(e).empty();
+		const bool suppress = !e || GetChildrenUUIDsRef(e).empty();
 		const bool prevSuppress = m_SuppressPhysics3DSyncInvalidation;
 		if (suppress) m_SuppressPhysics3DSyncInvalidation = true;
 		const bool ok = m_Physics3DWorld->MoveRotation(*this, entityID, eulerRadians, GetFixedTimestep());
@@ -436,7 +647,7 @@ namespace TomCat {
 		EnsurePhysics3DSynced();
 		const float stepDt = (std::isfinite(dt) && dt > 1.0e-5f) ? dt : GetFixedTimestep();
 		const Entity e = FindEntityByUUID(entityID);
-		const bool suppress = !e || GetChildrenUUIDs(e).empty();
+		const bool suppress = !e || GetChildrenUUIDsRef(e).empty();
 		const bool prevSuppress = m_SuppressPhysics3DSyncInvalidation;
 		if (suppress) m_SuppressPhysics3DSyncInvalidation = true;
 		const bool ok = m_Physics3DWorld->MoveCharacter(*this, entityID, displacement, stepDt);
@@ -449,7 +660,7 @@ namespace TomCat {
 		if (!m_RuntimeRunning || !m_Physics3DWorld) return false;
 		EnsurePhysics3DSynced();
 		const Entity e = FindEntityByUUID(entityID);
-		const bool suppress = !e || GetChildrenUUIDs(e).empty();
+		const bool suppress = !e || GetChildrenUUIDsRef(e).empty();
 		const bool prevSuppress = m_SuppressPhysics3DSyncInvalidation;
 		if (suppress) m_SuppressPhysics3DSyncInvalidation = true;
 		const bool ok = m_Physics3DWorld->TeleportCharacter(*this, entityID, position);

@@ -45,10 +45,12 @@ namespace TomCat {
 		void SetSettings(const Physics3DSettings& settings);
 		const Physics3DSettings& GetSettings() const;
 		void SetDefaultFixedTimestep(float dt);
+		const Physics3DStats& GetStats() const;
+		void ResetStats();
 
 		// Reconcile ECS components (Rigidbody3D, colliders, CharacterController3D, joints)
 		// into the Jolt simulation world. Safe to call repeatedly before queries or steps.
-		void SyncScene(Scene& scene);
+		void SyncScene(Scene& scene, bool forceFull = false);
 		// Checks retained native references to mesh sources and controller enable flags.
 		// Query cost is linear in the number of mesh colliders and character controllers.
 		bool HasUnsignaledSourceChanges(const Scene& scene) const;
@@ -104,6 +106,13 @@ namespace TomCat {
 		std::vector<PhysicsQueryHit3D> OverlapBox(const glm::vec3& center, const glm::vec3& halfExtents,
 			const glm::vec3& eulerRadians, uint16_t layerMask = 0xFFFF, bool includeTriggers = false) const;
 		std::vector<PhysicsQueryHit3D> OverlapCapsule(const glm::vec3& center, float radius, float height,
+			int32_t directionAxis, const glm::vec3& eulerRadians,
+			uint16_t layerMask = 0xFFFF, bool includeTriggers = false) const;
+		bool CheckSphere(const glm::vec3& center, float radius,
+			uint16_t layerMask = 0xFFFF, bool includeTriggers = false) const;
+		bool CheckBox(const glm::vec3& center, const glm::vec3& halfExtents,
+			const glm::vec3& eulerRadians, uint16_t layerMask = 0xFFFF, bool includeTriggers = false) const;
+		bool CheckCapsule(const glm::vec3& center, float radius, float height,
 			int32_t directionAxis, const glm::vec3& eulerRadians,
 			uint16_t layerMask = 0xFFFF, bool includeTriggers = false) const;
 

@@ -99,7 +99,7 @@ namespace TomCat {
         const bool reload = data.GeometryRevision != assets.GetImportRevision() || data.TextureRevision != assets.GetTextureCacheRevision();
         data.GeometryRevision = assets.GetImportRevision();
         data.TextureRevision = assets.GetTextureCacheRevision();
-        auto& registry = scene.GetRegistry();
+        auto& registry = scene.m_Registry;
         auto view = registry.view<Transform, SpriteRenderer>();
         size_t index = 0;
         bool rebuild = reload;

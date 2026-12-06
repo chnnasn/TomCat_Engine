@@ -156,7 +156,7 @@ namespace TomCat {
 		// DestroySource only releases a backend voice and resets runtime fields;
 		// none of the audio backends invoke script callbacks or mutate this storage.
 		// Do not walk every non-audio entity when a validation Scene is discarded.
-		auto sources = scene.GetRegistry().view<AudioSource>();
+		auto sources = scene.m_Registry.view<AudioSource>();
 		for (const entt::entity handle : sources)
 		{
 			DestroySource(Entity(handle, &scene));

@@ -35,11 +35,40 @@ namespace TomCat {
 		template<typename T>
 		T& GetComponent()
 		{
+			if constexpr (std::is_same_v<T, Transform>)
+				m_Scene->MarkEntityTransformDirty(m_EntityHandle);
+			else if constexpr (std::is_same_v<T, Tag>)
+				m_Scene->MarkEntityVisibilityDirty(m_EntityHandle);
+			else if constexpr (std::is_same_v<T, EditorVisibility>)
+				m_Scene->MarkEntityRender3DDirty(m_EntityHandle, true);
+			else if constexpr (std::is_same_v<T, MeshComponent> || std::is_same_v<T, SkinnedMeshComponent>)
+			{
+				m_Scene->MarkEntityRender3DDirty(m_EntityHandle, false);
+				m_Scene->MarkEntityPhysics3DDirty(m_EntityHandle, false);
+			}
+			else if constexpr (std::is_same_v<T, EntityMetadata>
+				|| std::is_same_v<T, Rigidbody3D>
+				|| std::is_same_v<T, BoxCollider3D>
+				|| std::is_same_v<T, SphereCollider3D>
+				|| std::is_same_v<T, CapsuleCollider3D>
+				|| std::is_same_v<T, MeshCollider3D>
+				|| std::is_same_v<T, CharacterController3D>
+				|| std::is_same_v<T, FixedJoint3D>
+				|| std::is_same_v<T, HingeJoint3D>
+				|| std::is_same_v<T, DistanceJoint3D>
+				|| std::is_same_v<T, BallSocketJoint3D>)
+				m_Scene->MarkEntityPhysics3DDirty(m_EntityHandle, false);
 			return m_Scene->m_Registry.get<T>(m_EntityHandle);
 		}
 
 		template<typename T>
 		const T& GetComponent() const
+		{
+			return m_Scene->m_Registry.get<T>(m_EntityHandle);
+		}
+
+		template<typename T>
+		const T& ReadComponent() const
 		{
 			return m_Scene->m_Registry.get<T>(m_EntityHandle);
 		}

@@ -817,7 +817,7 @@ namespace TomCat {
 			if (!visited.emplace(entityUUID).second)
 				return false;
 
-			const auto& transform = entity.GetComponent<Transform>();
+			const auto& transform = entity.ReadComponent<Transform>();
 			const PendingWorldTransform local = localTransformOverride
 				? *localTransformOverride : PendingWorldTransform{ entity,
 					transform._LocalTranslation, transform._LocalRotation, transform._LocalScale };
@@ -843,7 +843,7 @@ namespace TomCat {
 			const glm::mat4 normalizedWorldTransform = Math::ComposeTransform(
 				pending.Translation, pending.Rotation, pending.Scale);
 			pendingTransforms.push_back(pending);
-			for (UUID childUUID : scene->GetChildrenUUIDs(entity))
+			for (UUID childUUID : scene->GetChildrenUUIDsRef(entity))
 			{
 				Entity child = scene->FindEntityByUUID(childUUID);
 				if (!child || scene->GetParent(child) != entity
@@ -1077,7 +1077,7 @@ namespace TomCat {
 
 	Scene::Scene()
 	{
-
+		ConnectRender3DSignals(true);
 	}
 
 	void Scene::SetPhysics2DSettings(const Physics2DSettings& settings)
@@ -1097,6 +1097,7 @@ namespace TomCat {
 
 	Scene::~Scene()
 	{
+		ConnectRender3DSignals(false);
 		OnRuntimeStop();
 	}
 
@@ -1299,7 +1300,7 @@ namespace TomCat {
 		tag._Tag = name;
 		m_EntityMap.emplace(uuid, (entt::entity)entity);
 		m_EntityOrder.push_back(uuid);
-		InvalidatePhysics3DSync();
+		MarkEntityPhysics3DDirty(entity.m_EntityHandle, false);
 		return entity;
 	}
 
@@ -1382,12 +1383,16 @@ namespace TomCat {
 			static_cast<bool>(parent), &requestedLocal, pendingTransforms, visited, &requestedWorld))
 			return false;
 
-		auto& transform = entity.GetComponent<Transform>();
+		auto& transform = m_Registry.get<Transform>(entity.m_EntityHandle);
 		transform._LocalTranslation = requestedLocal.Translation;
 		transform._LocalRotation = requestedLocal.Rotation;
 		transform._LocalScale = requestedLocal.Scale;
 		ApplyPendingWorldTransforms(pendingTransforms);
-		InvalidatePhysics3DSync();
+		for (const auto& pending : pendingTransforms)
+		{
+			QueueRender3DChange(pending.Target.m_EntityHandle, false, false);
+			MarkEntityPhysics3DDirty(pending.Target.m_EntityHandle, false);
+		}
 		return true;
 	}
 
@@ -1417,12 +1422,16 @@ namespace TomCat {
 			pendingTransforms, visited))
 			return false;
 
-		auto& transform = entity.GetComponent<Transform>();
+		auto& transform = m_Registry.get<Transform>(entity.m_EntityHandle);
 		transform._LocalTranslation = translation;
 		transform._LocalRotation = rotation;
 		transform._LocalScale = scale;
 		ApplyPendingWorldTransforms(pendingTransforms);
-		InvalidatePhysics3DSync();
+		for (const auto& pending : pendingTransforms)
+		{
+			QueueRender3DChange(pending.Target.m_EntityHandle, false, false);
+			MarkEntityPhysics3DDirty(pending.Target.m_EntityHandle, false);
+		}
 		return true;
 	}
 
@@ -1432,7 +1441,8 @@ namespace TomCat {
 		if (!CollectScenePendingWorldTransforms(this, m_EntityOrder, pendingTransforms))
 			return false;
 		ApplyPendingWorldTransforms(pendingTransforms);
-		InvalidatePhysics3DSync();
+		MarkAllPhysics3DDirty();
+		MarkAllRender3DDirty();
 		return true;
 	}
 
@@ -1487,10 +1497,12 @@ namespace TomCat {
 		if (entity.HasComponent<AudioSource>())
 			AudioSceneRuntime::DestroySource(entity);
 
+		UUID oldParentUUID{ 0 };
 		auto parentIt = m_ParentMap.find(entityUUID);
 		if (parentIt != m_ParentMap.end())
 		{
-			auto childrenIt = m_ChildrenMap.find(parentIt->second);
+			oldParentUUID = parentIt->second;
+			auto childrenIt = m_ChildrenMap.find(oldParentUUID);
 			if (childrenIt != m_ChildrenMap.end())
 			{
 				auto& siblings = childrenIt->second;
@@ -1555,24 +1567,32 @@ namespace TomCat {
 		for (entt::entity jointEntity : m_Registry.view<FixedJoint3D>())
 		{
 			auto& joint = m_Registry.get<FixedJoint3D>(jointEntity);
-			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; }
+			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; MarkEntityPhysics3DDirty(jointEntity, false); }
 		}
 		for (entt::entity jointEntity : m_Registry.view<HingeJoint3D>())
 		{
 			auto& joint = m_Registry.get<HingeJoint3D>(jointEntity);
-			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; }
+			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; MarkEntityPhysics3DDirty(jointEntity, false); }
 		}
 		for (entt::entity jointEntity : m_Registry.view<DistanceJoint3D>())
 		{
 			auto& joint = m_Registry.get<DistanceJoint3D>(jointEntity);
-			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; }
+			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; MarkEntityPhysics3DDirty(jointEntity, false); }
 		}
 		for (entt::entity jointEntity : m_Registry.view<BallSocketJoint3D>())
 		{
 			auto& joint = m_Registry.get<BallSocketJoint3D>(jointEntity);
-			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; }
+			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; MarkEntityPhysics3DDirty(jointEntity, false); }
 		}
-		InvalidatePhysics3DSync();
+		if (static_cast<uint64_t>(oldParentUUID) != 0)
+		{
+			if (Entity oldParent = FindEntityByUUID(oldParentUUID))
+				MarkEntityPhysics3DDirty(oldParent.m_EntityHandle, false);
+		}
+		m_DestroyedPhysics3DUUIDs.push_back(entityUUID);
+		if (!m_SuppressPhysics3DSyncInvalidation)
+			m_Physics3DSyncRequired = true;
+		m_DestroyedRender3DEntities.push_back(entity.m_EntityHandle);
 
 		// Defer Box2D destruction to the next safe synchronization point. This
 		// avoids invalidating joints implicitly (DestroyBody destroys every attached
@@ -1654,7 +1674,6 @@ namespace TomCat {
 		if (m_RuntimeRunning)
 		{
 			m_RuntimePhysicsDefinitionScanRequired = true;
-			InvalidatePhysics3DSync();
 		}
 	}
 
@@ -1834,9 +1853,10 @@ namespace TomCat {
 				return false;
 		}
 
+		UUID oldParentUUID{ 0 };
 		if (existingParentIt != m_ParentMap.end())
 		{
-			const UUID oldParentUUID = existingParentIt->second;
+			oldParentUUID = existingParentIt->second;
 			auto oldChildrenIt = m_ChildrenMap.find(oldParentUUID);
 			if (oldChildrenIt != m_ChildrenMap.end())
 			{
@@ -1856,13 +1876,21 @@ namespace TomCat {
 			m_ParentMap[childUUID] = newParentUUID;
 		}
 
-		auto& mutableTransform = child.GetComponent<Transform>();
+		auto& mutableTransform = m_Registry.get<Transform>(child.m_EntityHandle);
 		mutableTransform._LocalTranslation = localTranslation;
 		mutableTransform._LocalRotation = localRotation;
 		mutableTransform._LocalScale = localScale;
 		if (hasNewParent)
 			ApplyPendingWorldTransforms(pendingTransforms);
-		InvalidatePhysics3DSync();
+		if (static_cast<uint64_t>(oldParentUUID) != 0)
+		{
+			if (Entity oldParent = FindEntityByUUID(oldParentUUID))
+				MarkEntityPhysics3DDirty(oldParent.m_EntityHandle, false);
+		}
+		if (hasNewParent)
+			MarkEntityPhysics3DDirty(parent.m_EntityHandle, false);
+		MarkEntityPhysics3DDirty(child.m_EntityHandle, true);
+		MarkEntityRender3DDirty(child.m_EntityHandle, true);
 		return true;
 	}
 
@@ -2076,11 +2104,25 @@ namespace TomCat {
             const auto* tag = m_Registry.try_get<Tag>(entity.m_EntityHandle);
             return tag && tag->ActiveSelf;
         }
-		std::unordered_set<UUID> visited;
+		uint64_t visitedStack[32];
+		size_t visitedCount = 0;
+		std::unordered_set<uint64_t> visitedOverflow;
 		while (static_cast<uint64_t>(cursor) != 0)
 		{
-			if (!visited.emplace(cursor).second)
-				return false;
+			if (visitedCount < 32)
+			{
+				for (size_t i = 0; i < visitedCount; ++i)
+					if (visitedStack[i] == cursor)
+						return false;
+				visitedStack[visitedCount++] = cursor;
+			}
+			else
+			{
+				if (visitedOverflow.empty())
+					visitedOverflow.insert(visitedStack, visitedStack + visitedCount);
+				if (!visitedOverflow.emplace(cursor).second)
+					return false;
+			}
 			auto entityIt = m_EntityMap.find(cursor);
 			if (entityIt == m_EntityMap.end()
 				|| !m_Registry.valid(entityIt->second)
@@ -2114,11 +2156,25 @@ namespace TomCat {
 
 		UUID cursor = entity.GetUUID();
         if (!m_ParentMap.contains(cursor)) return !IsEditorHidden(entity);
-		std::unordered_set<UUID> visited;
+		uint64_t visitedStack[32];
+		size_t visitedCount = 0;
+		std::unordered_set<uint64_t> visitedOverflow;
 		while (static_cast<uint64_t>(cursor) != 0)
 		{
-			if (!visited.emplace(cursor).second)
-				return false;
+			if (visitedCount < 32)
+			{
+				for (size_t i = 0; i < visitedCount; ++i)
+					if (visitedStack[i] == cursor)
+						return false;
+				visitedStack[visitedCount++] = cursor;
+			}
+			else
+			{
+				if (visitedOverflow.empty())
+					visitedOverflow.insert(visitedStack, visitedStack + visitedCount);
+				if (!visitedOverflow.emplace(cursor).second)
+					return false;
+			}
 			auto entityIt = m_EntityMap.find(cursor);
 			if (entityIt == m_EntityMap.end()
 				|| !m_Registry.valid(entityIt->second))
@@ -2166,12 +2222,14 @@ namespace TomCat {
 			{
 				m_Registry.emplace<EditorVisibility>(entity.m_EntityHandle);
 			}
+			MarkEntityRender3DDirty(entity.m_EntityHandle, true);
 			return true;
 		}
 
 		if (!hasState)
 			return false;
 		m_Registry.remove<EditorVisibility>(entity.m_EntityHandle);
+		MarkEntityRender3DDirty(entity.m_EntityHandle, true);
 		return true;
 	}
 
@@ -2220,15 +2278,36 @@ namespace TomCat {
 
 	std::vector<UUID> Scene::GetChildrenUUIDs(Entity entity)
 	{
+		return GetChildrenUUIDsRef(entity);
+	}
+
+	const std::vector<UUID>& Scene::GetChildrenUUIDsRef(Entity entity) const
+	{
+		static const std::vector<UUID> s_Empty;
 		if (!entity || entity.m_Scene != this || !m_Registry.valid(entity.m_EntityHandle)
 			|| !entity.HasComponent<ID>())
-			return {};
+			return s_Empty;
+		return GetChildrenUUIDsByUUIDRef(entity.GetUUID());
+	}
 
-		auto childrenIt = m_ChildrenMap.find(entity.GetUUID());
+	const std::vector<UUID>& Scene::GetChildrenUUIDsByUUIDRef(UUID uuid) const
+	{
+		static const std::vector<UUID> s_Empty;
+		auto childrenIt = m_ChildrenMap.find(uuid);
 		if (childrenIt == m_ChildrenMap.end())
-			return {};
-
+			return s_Empty;
 		return childrenIt->second;
+	}
+
+	bool Scene::HasAny2DPhysicsComponents() const
+	{
+		return !m_Registry.view<Rigidbody2D>().empty()
+			|| !m_Registry.view<BoxCollider2D>().empty()
+			|| !m_Registry.view<CircleCollider2D>().empty()
+			|| !m_Registry.view<TilemapCollider2D>().empty()
+			|| !m_Registry.view<DistanceJoint2D>().empty()
+			|| !m_Registry.view<RevoluteJoint2D>().empty()
+			|| !m_Registry.view<WeldJoint2D>().empty();
 	}
 
 	std::vector<UUID> Scene::GetRootEntityUUIDs()
@@ -2717,17 +2796,23 @@ namespace TomCat {
 	{
 		RuntimePhysicsDefinitions definitions;
 		definitions.SettingsHash = ComputeRuntimePhysicsSettingsHash();
+		if (!HasAny2DPhysicsComponents())
+			return definitions;
 
 		std::unordered_set<UUID> requiredBodies;
-		for (UUID uuid : m_EntityOrder)
+		auto inspectCandidate = [&](entt::entity handle)
 		{
+			if (!m_Registry.valid(handle) || !m_Registry.all_of<ID>(handle))
+				return;
+			const UUID uuid = m_Registry.get<ID>(handle).id;
+			if (requiredBodies.contains(uuid))
+				return;
 			auto mapIt = m_EntityMap.find(uuid);
-			if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second))
-				continue;
-			const entt::entity handle = mapIt->second;
+			if (mapIt == m_EntityMap.end() || mapIt->second != handle)
+				return;
 			Entity entity(handle, const_cast<Scene*>(this));
 			if (!IsActiveInHierarchy(entity))
-				continue;
+				return;
 
 			const bool hasRigidbody = m_Registry.all_of<Rigidbody2D>(handle);
 			const bool rigidbodyEnabled = hasRigidbody
@@ -2744,49 +2829,25 @@ namespace TomCat {
 				|| (!hasRigidbody
 					&& (colliderEnabled || tilemapCollisionEnabled)))
 				requiredBodies.insert(uuid);
-		}
+		};
+		for (entt::entity h : m_Registry.view<Rigidbody2D>()) inspectCandidate(h);
+		for (entt::entity h : m_Registry.view<BoxCollider2D>()) inspectCandidate(h);
+		for (entt::entity h : m_Registry.view<CircleCollider2D>()) inspectCandidate(h);
+		for (entt::entity h : m_Registry.view<Tilemap2D, TilemapCollider2D>()) inspectCandidate(h);
 
-		// A valid distance joint also materializes implicit static endpoint bodies.
-		for (UUID uuid : m_EntityOrder)
-		{
-			auto mapIt = m_EntityMap.find(uuid);
-			if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
-				|| !m_Registry.all_of<DistanceJoint2D>(mapIt->second))
-				continue;
-			Entity entity(mapIt->second, const_cast<Scene*>(this));
-			const auto& joint = m_Registry.get<DistanceJoint2D>(mapIt->second);
-			Entity connected;
-			auto connectedIt = m_EntityMap.find(joint.ConnectedEntity);
-			if (connectedIt != m_EntityMap.end() && m_Registry.valid(connectedIt->second))
-				connected = Entity(connectedIt->second, const_cast<Scene*>(this));
-			if (!joint.Enabled || !connected || joint.ConnectedEntity == uuid
-				|| !IsActiveInHierarchy(entity) || !IsActiveInHierarchy(connected))
-				continue;
-			const bool ownerBlocked = entity.HasComponent<Rigidbody2D>()
-				&& !entity.GetComponent<Rigidbody2D>().Enabled;
-			const bool connectedBlocked = connected.HasComponent<Rigidbody2D>()
-				&& !connected.GetComponent<Rigidbody2D>().Enabled;
-			if (!ownerBlocked && !connectedBlocked)
-			{
-				requiredBodies.insert(uuid);
-				requiredBodies.insert(joint.ConnectedEntity);
-			}
-		}
-
-		// Valid revolute and weld joints materialize implicit static endpoint
-		// bodies through the same rule as distance joints.
+		// Valid distance, revolute and weld joints materialize implicit static endpoint bodies.
 		auto materializeJointEndpoints = [&](auto componentTag)
 		{
 			using JointType = decltype(componentTag);
 			(void)sizeof(componentTag);
-			for (UUID uuid : m_EntityOrder)
+			for (entt::entity handle : m_Registry.view<ID, JointType>())
 			{
+				const UUID uuid = m_Registry.get<ID>(handle).id;
 				auto mapIt = m_EntityMap.find(uuid);
-				if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
-					|| !m_Registry.all_of<JointType>(mapIt->second))
+				if (mapIt == m_EntityMap.end() || mapIt->second != handle)
 					continue;
-				Entity entity(mapIt->second, const_cast<Scene*>(this));
-				const auto& joint = m_Registry.get<JointType>(mapIt->second);
+				Entity entity(handle, const_cast<Scene*>(this));
+				const auto& joint = m_Registry.get<JointType>(handle);
 				Entity connected;
 				auto connectedIt = m_EntityMap.find(joint.ConnectedEntity);
 				if (connectedIt != m_EntityMap.end() && m_Registry.valid(connectedIt->second))
@@ -2795,9 +2856,9 @@ namespace TomCat {
 					|| !IsActiveInHierarchy(entity) || !IsActiveInHierarchy(connected))
 					continue;
 				const bool ownerBlocked = entity.HasComponent<Rigidbody2D>()
-					&& !entity.GetComponent<Rigidbody2D>().Enabled;
+					&& !m_Registry.get<Rigidbody2D>(handle).Enabled;
 				const bool connectedBlocked = connected.HasComponent<Rigidbody2D>()
-					&& !connected.GetComponent<Rigidbody2D>().Enabled;
+					&& !m_Registry.get<Rigidbody2D>(connectedIt->second).Enabled;
 				if (!ownerBlocked && !connectedBlocked)
 				{
 					requiredBodies.insert(uuid);
@@ -2805,13 +2866,12 @@ namespace TomCat {
 				}
 			}
 		};
+		materializeJointEndpoints(DistanceJoint2D{});
 		materializeJointEndpoints(RevoluteJoint2D{});
 		materializeJointEndpoints(WeldJoint2D{});
 
-		for (UUID uuid : m_EntityOrder)
+		for (UUID uuid : requiredBodies)
 		{
-			if (requiredBodies.find(uuid) == requiredBodies.end())
-				continue;
 			auto mapIt = m_EntityMap.find(uuid);
 			if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
 				|| !m_Registry.all_of<Transform>(mapIt->second))
@@ -2917,13 +2977,13 @@ namespace TomCat {
 			}
 		}
 
-		for (UUID uuid : m_EntityOrder)
+		for (entt::entity handle : m_Registry.view<ID, DistanceJoint2D, Transform>())
 		{
+			const UUID uuid = m_Registry.get<ID>(handle).id;
 			auto mapIt = m_EntityMap.find(uuid);
-			if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
-				|| !m_Registry.all_of<DistanceJoint2D, Transform>(mapIt->second))
+			if (mapIt == m_EntityMap.end() || mapIt->second != handle)
 				continue;
-			const auto& joint = m_Registry.get<DistanceJoint2D>(mapIt->second);
+			const auto& joint = m_Registry.get<DistanceJoint2D>(handle);
 			auto connectedIt = m_EntityMap.find(joint.ConnectedEntity);
 			if (!joint.Enabled || connectedIt == m_EntityMap.end()
 				|| !m_Registry.valid(connectedIt->second)
@@ -3007,13 +3067,13 @@ namespace TomCat {
 			auto&& isValidJoint, auto&& hashJointFields)
 		{
 			using JointType = decltype(componentTag);
-			for (UUID uuid : m_EntityOrder)
+			for (entt::entity handle : m_Registry.view<ID, JointType, Transform>())
 			{
+				const UUID uuid = m_Registry.get<ID>(handle).id;
 				auto mapIt = m_EntityMap.find(uuid);
-				if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
-					|| !m_Registry.all_of<JointType, Transform>(mapIt->second))
+				if (mapIt == m_EntityMap.end() || mapIt->second != handle)
 					continue;
-				const auto& joint = m_Registry.get<JointType>(mapIt->second);
+				const auto& joint = m_Registry.get<JointType>(handle);
 				auto connectedIt = m_EntityMap.find(joint.ConnectedEntity);
 				if (!joint.Enabled || connectedIt == m_EntityMap.end()
 					|| !m_Registry.valid(connectedIt->second)
@@ -4745,7 +4805,7 @@ void Scene::SynchronizeRuntimeTransforms()
 		}
 		if (DispatchPendingCollisionEvents())
 			InvalidateRuntimePhysicsDefinitionScan();
-		if (DispatchPendingCollisionEvents3D())
+		if (DispatchPendingCollisionEvents3D() && (HasAny2DPhysicsComponents() || !m_RuntimeBodies.empty()))
 			InvalidateRuntimePhysicsDefinitionScan();
 		if (!SynchronizeRuntimePhysicsDefinitions())
 			return false;
