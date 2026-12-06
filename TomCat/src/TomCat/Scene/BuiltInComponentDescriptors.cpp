@@ -195,7 +195,7 @@ namespace TomCat {
 		{
 			PropertyDescriptor result = Property(id, name, PropertyKind::Bool,
 				[member](Entity entity) -> PropertyValue
-				{ return entity.GetComponent<Component>().*member; },
+				{ return entity.ReadComponent<Component>().*member; },
 				[member](Entity entity, const PropertyValue& value, std::string&)
 				{
 					entity.GetComponent<Component>().*member = std::get<bool>(value);
@@ -211,7 +211,7 @@ namespace TomCat {
 		{
 			PropertyDescriptor result = Property(id, name, PropertyKind::Int32,
 				[member](Entity entity) -> PropertyValue
-				{ return entity.GetComponent<Component>().*member; },
+				{ return entity.ReadComponent<Component>().*member; },
 				[member](Entity entity, const PropertyValue& value, std::string&)
 				{
 					entity.GetComponent<Component>().*member = std::get<int32_t>(value);
@@ -223,7 +223,7 @@ namespace TomCat {
 
         template<typename Component>
         PropertyDescriptor UIntProperty(uint64_t id,const char* name,uint32_t Component::* member) {
-            auto result=Property(id,name,PropertyKind::UInt32,[member](Entity e)->PropertyValue{return e.GetComponent<Component>().*member;},
+            auto result=Property(id,name,PropertyKind::UInt32,[member](Entity e)->PropertyValue{return e.ReadComponent<Component>().*member;},
                 [member](Entity e,const PropertyValue& value,std::string&){e.GetComponent<Component>().*member=std::get<uint32_t>(value);return true;});
             result.DefaultValue=Component{}.*member;return result;
         }
@@ -235,7 +235,7 @@ namespace TomCat {
 		{
 			PropertyDescriptor result = Property(id, name, PropertyKind::Float,
 				[member](Entity entity) -> PropertyValue
-				{ return entity.GetComponent<Component>().*member; },
+				{ return entity.ReadComponent<Component>().*member; },
 				[member, minimum, maximum, minimumInclusive, name](Entity entity,
 					const PropertyValue& value, std::string& error)
 				{
@@ -259,7 +259,7 @@ namespace TomCat {
 		{
 			PropertyDescriptor result = Property(id, name, PropertyKind::Vector2,
 				[member](Entity entity) -> PropertyValue
-				{ return entity.GetComponent<Component>().*member; },
+				{ return entity.ReadComponent<Component>().*member; },
 				[member, positive, name](Entity entity, const PropertyValue& value,
 					std::string& error)
 				{
@@ -283,7 +283,7 @@ namespace TomCat {
 		{
 			PropertyDescriptor result = Property(id, name, PropertyKind::Vector3,
 				[member](Entity entity) -> PropertyValue
-				{ return entity.GetComponent<Component>().*member; },
+				{ return entity.ReadComponent<Component>().*member; },
 				[member, name](Entity entity, const PropertyValue& value,
 					std::string& error)
 				{
@@ -306,7 +306,7 @@ namespace TomCat {
 		{
 			PropertyDescriptor result = Property(id, name, PropertyKind::Vector4,
 				[member](Entity entity) -> PropertyValue
-				{ return entity.GetComponent<Component>().*member; },
+				{ return entity.ReadComponent<Component>().*member; },
 				[member, name](Entity entity, const PropertyValue& value,
 					std::string& error)
 				{
@@ -336,6 +336,20 @@ namespace TomCat {
 				});
 			result.DefaultValue = uint64_t(0);
 		result.AssetReference = AssetPropertyMetadata{ { type }, true };
+			return result;
+		}
+
+		// Member form: reads go through ReadComponent so a property read never
+		// marks the entity dirty for 3D render/physics; writes keep GetComponent.
+		template<typename Component>
+		PropertyDescriptor AssetProperty(uint64_t id, const char* name,
+			AssetType type, AssetHandle Component::* member)
+		{
+			PropertyDescriptor result = AssetProperty(id, name, type,
+				[member](Entity entity) -> AssetHandle&
+				{ return entity.GetComponent<Component>().*member; });
+			result.Get = [member](Entity entity) -> PropertyValue
+			{ return static_cast<uint64_t>(entity.ReadComponent<Component>().*member); };
 			return result;
 		}
 
@@ -1040,7 +1054,7 @@ namespace TomCat {
 			activeSelf.DisplayName = "Active Self";
 			 descriptor.Properties = {
 				Property(ComponentIds::TagProperties::Name, "Name", PropertyKind::String,
-					[](Entity entity) -> PropertyValue { return entity.GetComponent<Tag>()._Tag; },
+					[](Entity entity) -> PropertyValue { return entity.ReadComponent<Tag>()._Tag; },
 					[](Entity entity, const PropertyValue& value, std::string& error)
 					{
 						const std::string& name = std::get<std::string>(value);
@@ -1080,7 +1094,7 @@ namespace TomCat {
 				Property(ComponentIds::EntityMetadataProperties::GameplayTag,
 					"GameplayTag", PropertyKind::String,
 					[](Entity entity) -> PropertyValue
-					{ return entity.GetComponent<EntityMetadata>().GameplayTag; },
+					{ return entity.ReadComponent<EntityMetadata>().GameplayTag; },
 					[](Entity entity, const PropertyValue& value, std::string& error)
 					{
 						const std::string& tag = std::get<std::string>(value);
@@ -1174,7 +1188,7 @@ namespace TomCat {
 				Property(ComponentIds::CameraProperties::Primary, "Primary",
 					PropertyKind::Bool,
 					[](Entity entity) -> PropertyValue
-					{ return entity.GetComponent<C_Camera>().Primary; },
+					{ return entity.ReadComponent<C_Camera>().Primary; },
 					[](Entity entity, const PropertyValue& value, std::string& error)
 					{
 						Scene* scene = entity.GetScene();
@@ -1203,22 +1217,22 @@ namespace TomCat {
 						return true;
 					}),
 				Property(ComponentIds::CameraProperties::OrthographicSize, "OrthographicSize", PropertyKind::Float,
-					[](Entity e) -> PropertyValue { return e.GetComponent<C_Camera>()._Camera.GetOrthographicSize(); },
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C_Camera>()._Camera.GetOrthographicSize(); },
 					[](Entity e, const PropertyValue& v, std::string& error) { if (!e.GetComponent<C_Camera>()._Camera.SetOrthographicSize(std::get<float>(v))) { error = "OrthographicSize is invalid"; return false; } return true; }),
 				Property(ComponentIds::CameraProperties::OrthographicNear, "OrthographicNearClip", PropertyKind::Float,
-					[](Entity e) -> PropertyValue { return e.GetComponent<C_Camera>()._Camera.GetOrthographicNearClip(); },
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C_Camera>()._Camera.GetOrthographicNearClip(); },
 					[](Entity e, const PropertyValue& v, std::string& error) { if (!e.GetComponent<C_Camera>()._Camera.SetOrthographicNearClip(std::get<float>(v))) { error = "OrthographicNearClip is invalid"; return false; } return true; }),
 				Property(ComponentIds::CameraProperties::OrthographicFar, "OrthographicFarClip", PropertyKind::Float,
-					[](Entity e) -> PropertyValue { return e.GetComponent<C_Camera>()._Camera.GetOrthographicFarClip(); },
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C_Camera>()._Camera.GetOrthographicFarClip(); },
 					[](Entity e, const PropertyValue& v, std::string& error) { if (!e.GetComponent<C_Camera>()._Camera.SetOrthographicFarClip(std::get<float>(v))) { error = "OrthographicFarClip is invalid"; return false; } return true; }),
 				Property(ComponentIds::CameraProperties::PerspectiveFov, "PerspectiveVerticalFov", PropertyKind::Float,
-					[](Entity e) -> PropertyValue { return e.GetComponent<C_Camera>()._Camera.GetPerspectiveVerticalFOV(); },
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C_Camera>()._Camera.GetPerspectiveVerticalFOV(); },
 					[](Entity e, const PropertyValue& v, std::string& error) { if (!e.GetComponent<C_Camera>()._Camera.SetPerspectiveVerticalFOV(std::get<float>(v))) { error = "PerspectiveVerticalFov is invalid"; return false; } return true; }),
 				Property(ComponentIds::CameraProperties::PerspectiveNear, "PerspectiveNearClip", PropertyKind::Float,
-					[](Entity e) -> PropertyValue { return e.GetComponent<C_Camera>()._Camera.GetPerspectiveNearClip(); },
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C_Camera>()._Camera.GetPerspectiveNearClip(); },
 					[](Entity e, const PropertyValue& v, std::string& error) { if (!e.GetComponent<C_Camera>()._Camera.SetPerspectiveNearClip(std::get<float>(v))) { error = "PerspectiveNearClip is invalid"; return false; } return true; }),
 				Property(ComponentIds::CameraProperties::PerspectiveFar, "PerspectiveFarClip", PropertyKind::Float,
-					[](Entity e) -> PropertyValue { return e.GetComponent<C_Camera>()._Camera.GetPerspectiveFarClip(); },
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C_Camera>()._Camera.GetPerspectiveFarClip(); },
 					[](Entity e, const PropertyValue& v, std::string& error) { if (!e.GetComponent<C_Camera>()._Camera.SetPerspectiveFarClip(std::get<float>(v))) { error = "PerspectiveFarClip is invalid"; return false; } return true; }),
 				BoolProperty<C_Camera>(ComponentIds::CameraProperties::Enabled,
 					"Enabled", &C_Camera::Enabled),
@@ -1262,9 +1276,9 @@ namespace TomCat {
 			descriptor.Properties = {
 				BoolProperty<MeshComponent>(1600, "Enabled", &MeshComponent::Enabled),
 				ColorProperty<MeshComponent>(1601, "Color", &MeshComponent::Color),
-				AssetProperty(1602, "Mesh", AssetType::Mesh, [](Entity e) -> AssetHandle& { return e.GetComponent<MeshComponent>().MeshHandle; }),
+				AssetProperty<MeshComponent>(1602, "Mesh", AssetType::Mesh, &MeshComponent::MeshHandle),
 				std::move(primitive),
-				AssetProperty(1604, "Albedo", AssetType::Texture2D, [](Entity e) -> AssetHandle& { return e.GetComponent<MeshComponent>().AlbedoHandle; }),
+				AssetProperty<MeshComponent>(1604, "Albedo", AssetType::Texture2D, &MeshComponent::AlbedoHandle),
 				BoolProperty<MeshComponent>(1605, "UseTexture", &MeshComponent::UseTexture),
                 FloatProperty<MeshComponent>(1606, "Metallic", &MeshComponent::Metallic, 0.0f, 1.0f),
                 FloatProperty<MeshComponent>(1607, "Roughness", &MeshComponent::Roughness, 0.045f, 1.0f),
@@ -1276,13 +1290,13 @@ namespace TomCat {
 			};
             descriptor.SchemaVersion = 3;
             descriptor.AssetList=AssetListProperty{1613,"MaterialSlots",AssetType::Material,
-                [](Entity e)->const std::vector<AssetHandle>& { return e.GetComponent<MeshComponent>().MaterialSlots; },
+                [](Entity e)->const std::vector<AssetHandle>& { return e.ReadComponent<MeshComponent>().MaterialSlots; },
                 [](Entity e,std::vector<AssetHandle> slots) { e.GetComponent<MeshComponent>().MaterialSlots=std::move(slots); }};
 			return descriptor;
 		}
 
         template<class C> PropertyDescriptor BoneNameProperty(uint64_t id,const char* name,std::string C::* member) {
-            return Property(id,name,PropertyKind::String,[member](Entity e)->PropertyValue{return e.GetComponent<C>().*member;},
+            return Property(id,name,PropertyKind::String,[member](Entity e)->PropertyValue{return e.ReadComponent<C>().*member;},
                 [member](Entity e,const PropertyValue& value,std::string& error){const auto& n=std::get<std::string>(value);
                     if(n.size()>4096){error="Name exceeds the asset limit";return false;}
                     e.GetComponent<C>().*member=n;return true;
@@ -1294,12 +1308,12 @@ namespace TomCat {
             d.ScriptAccessible=d.UseGenericInspector=true;
             d.Properties={
                 BoolProperty<C>(2100,"Enabled",&C::Enabled),
-                AssetProperty(2101,"Mesh",AssetType::Mesh,[](Entity e)->AssetHandle&{return e.GetComponent<C>().MeshHandle;}),
-                AssetProperty(2102,"Skeleton",AssetType::Skeleton,[](Entity e)->AssetHandle&{return e.GetComponent<C>().Skeleton;}),
+                AssetProperty<C>(2101,"Mesh",AssetType::Mesh,&C::MeshHandle),
+                AssetProperty<C>(2102,"Skeleton",AssetType::Skeleton,&C::Skeleton),
                 FloatProperty<C>(2103,"BoundsPadding",&C::BoundsPadding,0.f,100000.f),
                 BoolProperty<C>(2104,"CastShadows",&C::CastShadows),BoolProperty<C>(2105,"ReceiveShadows",&C::ReceiveShadows)};
             d.AssetList=AssetListProperty{2106,"MaterialSlots",AssetType::Material,
-                [](Entity e)->const std::vector<AssetHandle>&{return e.GetComponent<C>().MaterialSlots;},
+                [](Entity e)->const std::vector<AssetHandle>&{return e.ReadComponent<C>().MaterialSlots;},
                 [](Entity e,std::vector<AssetHandle> slots){e.GetComponent<C>().MaterialSlots=std::move(slots);}};
             return d;
         }
@@ -1703,7 +1717,7 @@ namespace TomCat {
 					"PlayOnStart", &SpriteAnimator::PlayOnStart),
 				Property(ComponentIds::SpriteAnimatorProperties::InitialClip, "InitialClip",
 					PropertyKind::String,
-					[](Entity entity) -> PropertyValue { return entity.GetComponent<SpriteAnimator>().InitialClip; },
+					[](Entity entity) -> PropertyValue { return entity.ReadComponent<SpriteAnimator>().InitialClip; },
 					[](Entity entity, const PropertyValue& value, std::string& error)
 					{
 						const std::string& name = std::get<std::string>(value);
@@ -2034,7 +2048,7 @@ namespace TomCat {
 				ComponentIds::AudioSourceProperties::MinDistance, "MinDistance",
 				PropertyKind::Float,
 				[](Entity entity) -> PropertyValue
-				{ return entity.GetComponent<AudioSource>().MinDistance; },
+				{ return entity.ReadComponent<AudioSource>().MinDistance; },
 				[](Entity entity, const PropertyValue& value, std::string& error)
 				{
 					const float distance = std::get<float>(value);
@@ -2052,7 +2066,7 @@ namespace TomCat {
 				ComponentIds::AudioSourceProperties::MaxDistance, "MaxDistance",
 				PropertyKind::Float,
 				[](Entity entity) -> PropertyValue
-				{ return entity.GetComponent<AudioSource>().MaxDistance; },
+				{ return entity.ReadComponent<AudioSource>().MaxDistance; },
 				[](Entity entity, const PropertyValue& value, std::string& error)
 				{
 					const float distance = std::get<float>(value);
@@ -2099,7 +2113,7 @@ namespace TomCat {
 				std::move(mixerGroup),
                 UIntProperty<AudioSource>(ComponentIds::AudioSourceProperties::Bus,"Bus",&AudioSource::Bus),
                 Property(ComponentIds::AudioSourceProperties::SpatialMode,"SpatialMode",PropertyKind::UInt32,
-                    [](Entity e)->PropertyValue { return e.GetComponent<AudioSource>().SpatialMode; },
+                    [](Entity e)->PropertyValue { return e.ReadComponent<AudioSource>().SpatialMode; },
                     [](Entity e,const PropertyValue& value,std::string& error) {
                         const auto mode=std::get<uint32_t>(value);
                         if(mode>2) {error="Unknown audio spatial mode"; return false;}
@@ -2179,6 +2193,19 @@ namespace TomCat {
 					return true;
 				});
 			property.DefaultValue = allowZero ? uint32_t(0xffff) : uint32_t(1);
+			return property;
+		}
+
+		// Member form: reads do not mark the entity dirty (see AssetProperty).
+		template<typename Component>
+		PropertyDescriptor CollisionBitsProperty(uint64_t id, const char* name,
+			uint16_t Component::* member, bool allowZero)
+		{
+			PropertyDescriptor property = CollisionBitsProperty(id, name,
+				[member](Entity entity) -> uint16_t&
+				{ return entity.GetComponent<Component>().*member; }, allowZero);
+			property.Get = [member](Entity entity) -> PropertyValue
+			{ return static_cast<uint32_t>(entity.ReadComponent<Component>().*member); };
 			return property;
 		}
 
@@ -2759,7 +2786,7 @@ namespace TomCat {
 				Property(ComponentIds::ParticleSystem2DProperties::MaxParticles,
 					"MaxParticles", PropertyKind::Int32,
 					[](Entity entity) -> PropertyValue
-					{ return entity.GetComponent<ParticleSystem2D>().MaxParticles; },
+					{ return entity.ReadComponent<ParticleSystem2D>().MaxParticles; },
 					[](Entity entity, const PropertyValue& value, std::string& error)
 					{
 						const int32_t count = std::get<int32_t>(value);
@@ -2798,7 +2825,7 @@ namespace TomCat {
 				Property(ComponentIds::ParticleSystem2DProperties::Seed, "Seed",
 					PropertyKind::UInt32,
 					[](Entity entity) -> PropertyValue
-					{ return entity.GetComponent<ParticleSystem2D>().Seed; },
+					{ return entity.ReadComponent<ParticleSystem2D>().Seed; },
 					[](Entity entity, const PropertyValue& value, std::string&)
 					{
 						entity.GetComponent<ParticleSystem2D>().Seed = std::get<uint32_t>(value);
@@ -2890,8 +2917,8 @@ namespace TomCat {
 			d.Properties = {
 				BoolProperty<C>(2500, "Enabled", &C::Enabled),
 				BoolProperty<C>(2501, "IsTrigger", &C::IsTrigger),
-				CollisionBitsProperty(2502, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
-				CollisionBitsProperty(2503, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				CollisionBitsProperty<C>(2502, "CollisionLayer", &C::CollisionLayer, false),
+				CollisionBitsProperty<C>(2503, "CollisionMask", &C::CollisionMask, true),
 				Vector3Property<C>(2504, "Offset", &C::Offset),
 				Vector3Property<C>(2505, "Size", &C::Size),
 				FloatProperty<C>(2506, "Density", &C::Density, 0.0f),
@@ -2909,8 +2936,8 @@ namespace TomCat {
 			d.Properties = {
 				BoolProperty<C>(2600, "Enabled", &C::Enabled),
 				BoolProperty<C>(2601, "IsTrigger", &C::IsTrigger),
-				CollisionBitsProperty(2602, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
-				CollisionBitsProperty(2603, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				CollisionBitsProperty<C>(2602, "CollisionLayer", &C::CollisionLayer, false),
+				CollisionBitsProperty<C>(2603, "CollisionMask", &C::CollisionMask, true),
 				Vector3Property<C>(2604, "Offset", &C::Offset),
 				FloatProperty<C>(2605, "Radius", &C::Radius, 0.0f, std::numeric_limits<float>::max(), false),
 				FloatProperty<C>(2606, "Density", &C::Density, 0.0f),
@@ -2928,13 +2955,13 @@ namespace TomCat {
 			d.Properties = {
 				BoolProperty<C>(2700, "Enabled", &C::Enabled),
 				BoolProperty<C>(2701, "IsTrigger", &C::IsTrigger),
-				CollisionBitsProperty(2702, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
-				CollisionBitsProperty(2703, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				CollisionBitsProperty<C>(2702, "CollisionLayer", &C::CollisionLayer, false),
+				CollisionBitsProperty<C>(2703, "CollisionMask", &C::CollisionMask, true),
 				Vector3Property<C>(2704, "Offset", &C::Offset),
 				FloatProperty<C>(2705, "Radius", &C::Radius, 0.0f, std::numeric_limits<float>::max(), false),
 				FloatProperty<C>(2706, "Height", &C::Height, 0.0f, std::numeric_limits<float>::max(), false),
 				Property(2707, "Direction", PropertyKind::Int32,
-					[](Entity e) -> PropertyValue { return e.GetComponent<C>().Direction; },
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().Direction; },
 					[](Entity e, const PropertyValue& v, std::string& error) {
 						const int32_t dir = std::get<int32_t>(v);
 						if (dir < 0 || dir > 2) { error = "CapsuleCollider3D.Direction must be X (0), Y (1) or Z (2)"; return false; }
@@ -2956,9 +2983,9 @@ namespace TomCat {
 			d.Properties = {
 				BoolProperty<C>(2800, "Enabled", &C::Enabled),
 				BoolProperty<C>(2801, "IsTrigger", &C::IsTrigger),
-				CollisionBitsProperty(2802, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
-				CollisionBitsProperty(2803, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
-				AssetProperty(2804, "MeshHandle", AssetType::Mesh, [](Entity e) -> AssetHandle& { return e.GetComponent<C>().MeshHandle; }),
+				CollisionBitsProperty<C>(2802, "CollisionLayer", &C::CollisionLayer, false),
+				CollisionBitsProperty<C>(2803, "CollisionMask", &C::CollisionMask, true),
+				AssetProperty<C>(2804, "MeshHandle", AssetType::Mesh, &C::MeshHandle),
 				BoolProperty<C>(2805, "Convex", &C::Convex),
 				FloatProperty<C>(2806, "Density", &C::Density, 0.0f),
 				FloatProperty<C>(2807, "Friction", &C::Friction, 0.0f),
@@ -2974,8 +3001,8 @@ namespace TomCat {
 			d.ScriptAccessible = d.UseGenericInspector = true;
 			d.Properties = {
 				BoolProperty<C>(2900, "Enabled", &C::Enabled),
-				CollisionBitsProperty(2901, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
-				CollisionBitsProperty(2902, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				CollisionBitsProperty<C>(2901, "CollisionLayer", &C::CollisionLayer, false),
+				CollisionBitsProperty<C>(2902, "CollisionMask", &C::CollisionMask, true),
 				Vector3Property<C>(2903, "Offset", &C::Offset),
 				FloatProperty<C>(2904, "Radius", &C::Radius, 0.0f, std::numeric_limits<float>::max(), false),
 				FloatProperty<C>(2905, "Height", &C::Height, 0.0f, std::numeric_limits<float>::max(), false),
