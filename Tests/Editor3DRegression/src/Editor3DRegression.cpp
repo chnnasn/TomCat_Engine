@@ -7,6 +7,7 @@
 #include "TomCat/RHI/RenderDevice.h"
 #include <ImGui/imgui_internal.h>
 #include <yaml-cpp/yaml.h>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 
@@ -42,6 +43,8 @@ int main() {
         WindowProps props("3D Inspector regression",768,1024);props.Visible=false;props.VSync=false;
         Application application(props,true);
         ImGui::GetIO().IniFilename=nullptr;
+        // Fit the material controls in the hidden viewport regardless of desktop DPI.
+        ImGui::GetIO().FontGlobalScale=.5f;
         ContentBrowserPanel panel;
         auto project=Project::Inspect(fixture.Root/"Project.tcproj");
         Require(project && project->IsValid(),"Could not open inspector fixture");
@@ -52,7 +55,7 @@ int main() {
         Require(textureHandle!=0,"Could not import inspector drop fixture");
         enum class Drag { None, Locate, Hover, Drop };
         Drag drag=Drag::None;
-        ImRect slotRect;
+        ImGuiID slotID=0;
         auto draw=[&](const std::filesystem::path& path,const char* activate=nullptr) {
             application.GetImGuiLayer()->Begin();
             bool hidden=false;panel.OnImGuiRender(&hidden);
@@ -69,11 +72,12 @@ int main() {
             if(drag==Drag::Locate) {
                 ImGui::PushID("AssetDetails"); ImGui::PushID("EmissiveMap");
                 ImGui::SetNavWindow(window);
-                ImGui::SetNavID(ImGui::GetID("EmissiveMap  None"), ImGuiNavLayer_Main,
+                slotID=ImGui::GetID("EmissiveMap  None");
+                ImGui::SetNavID(slotID, ImGuiNavLayer_Main,
                     ImGui::GetCurrentFocusScope(), ImRect());
                 ImGui::PopID(); ImGui::PopID();
             } else if(drag==Drag::Hover || drag==Drag::Drop) {
-                const auto center=ImGui::WindowRectRelToAbs(window,slotRect).GetCenter();
+                const auto center=ImGui::WindowRectRelToAbs(window,window->NavRectRel[ImGuiNavLayer_Main]).GetCenter();
                 Require(window->ClipRect.Contains(center),"Emissive slot was outside the visible Inspector");
                 ImGui::GetIO().MousePos=center;
                 ImGui::GetIO().MouseDown[0]=(drag==Drag::Hover);
@@ -86,9 +90,9 @@ int main() {
             }
             ImGui::LogToBuffer();
             panel.DrawAssetInspector(path);
-            if(drag==Drag::Locate) {
-                slotRect=window->NavRectRel[ImGuiNavLayer_Main];
-                ImGui::ScrollToRect(window,ImGui::WindowRectRelToAbs(window,slotRect),ImGuiScrollFlags_AlwaysCenterY);
+            if(drag==Drag::Hover || drag==Drag::Drop) {
+                Require(GImGui->DragDropAcceptIdCurr==slotID,"Emissive slot did not receive the hover or drop");
+                if(drag==Drag::Drop) Require(GImGui->DragDropPayload.Delivery,"Emissive slot did not receive delivery");
             }
             std::string labels=GImGui->LogBuffer.c_str();
             ImGui::LogFinish();ImGui::End();
@@ -96,10 +100,18 @@ int main() {
             application.GetWindow().Present();
             return labels;
         };
+        auto openAsset=[&](const std::filesystem::path& path) {
+            // Project directory snapshots arrive asynchronously. Wait until the asset is editable.
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+            do {
+                if(draw(path).find("Source file is missing.")==std::string::npos) return;
+            } while(std::chrono::steady_clock::now()<deadline);
+            throw std::runtime_error("Inspector did not publish the directory containing the fixture");
+        };
         auto authored=YAML::LoadFile(material.string());
         Require(authored["Parameters"]["DoubleSided"]["Value"].as<bool>(),"Expected double-sided glass");
         Renderer3D::ResetStats();
-        draw(material);
+        openAsset(material);
         auto labels=draw(material,"Double sided");
         Require(labels.find("Render mode")!=std::string::npos && labels.find("NormalMap")!=std::string::npos &&
             Renderer3D::GetStats().MainDrawCalls>0,"PBR controls or rendered sphere missing");
@@ -113,16 +125,16 @@ int main() {
         auto saved=YAML::LoadFile(material.string());
         Require(!saved["Parameters"]["DoubleSided"]["Value"].as<bool>() && saved["Textures"]["AlbedoMap"],
             "Inspector edit did not round-trip through the validator and atomic save");
-        Require(saved["Textures"]["EmissiveMap"].as<uint64_t>()==textureHandle &&
-            saved["Parameters"]["Emission"]["Value"].as<std::vector<float>>()==std::vector<float>{1,1,1,1},
+        Require(saved["Textures"]["EmissiveMap"].as<uint64_t>()==textureHandle,"Emissive texture handle was not saved");
+        Require(saved["Parameters"]["Emission"]["Value"].as<std::vector<float>>()==std::vector<float>{1,1,1,1},
             "Dropping an emissive map on a black material did not enable emission");
-        draw(tinted);
+        openAsset(tinted);
         dropAndSave(tinted);
         auto colored=YAML::LoadFile(tinted.string());
         Require(colored["Textures"]["EmissiveMap"].as<uint64_t>()==textureHandle &&
             colored["Parameters"]["Emission"]["Value"].as<std::vector<float>>()==authoredTint,
             "Dropping an emissive map replaced the authored HDR tint");
-        draw(model);
+        openAsset(model);
         draw(model,"Play");
         Renderer3D::ResetStats();
         labels=draw(model);
