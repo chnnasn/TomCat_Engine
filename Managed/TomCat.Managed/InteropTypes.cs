@@ -85,7 +85,13 @@ public enum NativePhysicsEventKindV1 : uint
     CollisionEnter = 0,
     CollisionExit = 1,
     TriggerEnter = 2,
-    TriggerExit = 3
+    TriggerExit = 3,
+    CollisionEnter3D = 4,
+    CollisionStay3D = 5,
+    CollisionExit3D = 6,
+    TriggerEnter3D = 7,
+    TriggerStay3D = 8,
+    TriggerExit3D = 9
 }
 
 [StructLayout(LayoutKind.Sequential)]

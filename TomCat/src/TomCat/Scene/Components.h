@@ -1054,4 +1054,195 @@ namespace TomCat {
 		WeldJoint2D(const WeldJoint2D&) = default;
 	};
 
+	// 3D Physics (Jolt)
+	struct Rigidbody3D
+	{
+		bool Enabled = true;
+		enum class BodyType : int32_t { Static = 0, Dynamic = 1, Kinematic = 2 };
+		enum class CollisionDetectionMode : int32_t { Discrete = 0, Continuous = 1 };
+
+		BodyType Type = BodyType::Dynamic;
+		float Mass = 1.0f; // <= 0 computes mass from collider density
+		float LinearDamping = 0.05f;
+		float AngularDamping = 0.05f;
+		float GravityScale = 1.0f;
+		CollisionDetectionMode CollisionDetection = CollisionDetectionMode::Discrete;
+		bool FreezePositionX = false;
+		bool FreezePositionY = false;
+		bool FreezePositionZ = false;
+		bool FreezeRotationX = false;
+		bool FreezeRotationY = false;
+		bool FreezeRotationZ = false;
+		bool AllowSleep = true;
+
+		// Runtime Jolt BodyID raw index+sequence (0xFFFFFFFF = invalid)
+		uint32_t RuntimeBodyID = 0xFFFFFFFFu;
+
+		Rigidbody3D() = default;
+		Rigidbody3D(const Rigidbody3D&) = default;
+	};
+
+	struct BoxCollider3D
+	{
+		bool Enabled = true;
+		bool IsTrigger = false;
+		uint16_t CollisionLayer = 0x0001;
+		uint16_t CollisionMask = 0xFFFF;
+		glm::vec3 Offset{ 0.0f };
+		// Half-extents (matches BoxCollider2D: 0.5 matches a unit 1x1x1 Cube).
+		glm::vec3 Size{ 0.5f, 0.5f, 0.5f };
+		float Density = 1.0f;
+		float Friction = 0.5f;
+		float Restitution = 0.0f;
+
+		BoxCollider3D() = default;
+		BoxCollider3D(const BoxCollider3D&) = default;
+	};
+
+	struct SphereCollider3D
+	{
+		bool Enabled = true;
+		bool IsTrigger = false;
+		uint16_t CollisionLayer = 0x0001;
+		uint16_t CollisionMask = 0xFFFF;
+		glm::vec3 Offset{ 0.0f };
+		float Radius = 0.5f;
+		float Density = 1.0f;
+		float Friction = 0.5f;
+		float Restitution = 0.0f;
+
+		SphereCollider3D() = default;
+		SphereCollider3D(const SphereCollider3D&) = default;
+	};
+
+	struct CapsuleCollider3D
+	{
+		bool Enabled = true;
+		bool IsTrigger = false;
+		uint16_t CollisionLayer = 0x0001;
+		uint16_t CollisionMask = 0xFFFF;
+		glm::vec3 Offset{ 0.0f };
+		float Radius = 0.5f;
+		// Total capsule height including hemispherical caps (Unity convention).
+		float Height = 2.0f;
+		// Axis orientation: 0 = X, 1 = Y (default), 2 = Z (Unity convention).
+		int32_t Direction = 1;
+		float Density = 1.0f;
+		float Friction = 0.5f;
+		float Restitution = 0.0f;
+
+		CapsuleCollider3D() = default;
+		CapsuleCollider3D(const CapsuleCollider3D&) = default;
+	};
+
+	struct MeshCollider3D
+	{
+		bool Enabled = true;
+		bool IsTrigger = false;
+		uint16_t CollisionLayer = 0x0001;
+		uint16_t CollisionMask = 0xFFFF;
+		// Empty falls back to the same entity's MeshComponent geometry.
+		AssetHandle MeshHandle = AssetHandle(0);
+		// Dynamic rigidbodies automatically require convex hull shapes.
+		bool Convex = false;
+		float Density = 1.0f;
+		float Friction = 0.5f;
+		float Restitution = 0.0f;
+
+		MeshCollider3D() = default;
+		MeshCollider3D(const MeshCollider3D&) = default;
+	};
+
+	struct CharacterController3D
+	{
+		bool Enabled = true;
+		uint16_t CollisionLayer = 0x0001;
+		uint16_t CollisionMask = 0xFFFF;
+		glm::vec3 Offset{ 0.0f };
+		float Radius = 0.4f;
+		float Height = 1.8f;
+		float SlopeLimit = 45.0f;
+		float StepOffset = 0.35f;
+		float SkinWidth = 0.02f;
+		float StickToFloorDistance = 0.2f;
+		float PushForce = 100.0f;
+
+		// Runtime read-only state synchronized after each step/Move.
+		bool IsGrounded = false;
+		glm::vec3 GroundNormal{ 0.0f, 1.0f, 0.0f };
+		UUID GroundEntity{ 0 };
+		glm::vec3 Velocity{ 0.0f };
+		uint8_t CollisionFlags = 0;
+
+		CharacterController3D() = default;
+		CharacterController3D(const CharacterController3D&) = default;
+	};
+
+	struct FixedJoint3D
+	{
+		bool Enabled = true;
+		UUID ConnectedEntity{ 0 };
+		glm::vec3 Anchor{ 0.0f };
+		glm::vec3 ConnectedAnchor{ 0.0f };
+		bool CollideConnected = false;
+
+		uint64_t RuntimeJoint = 0;
+
+		FixedJoint3D() = default;
+		FixedJoint3D(const FixedJoint3D&) = default;
+	};
+
+	struct HingeJoint3D
+	{
+		bool Enabled = true;
+		UUID ConnectedEntity{ 0 };
+		glm::vec3 Anchor{ 0.0f };
+		glm::vec3 ConnectedAnchor{ 0.0f };
+		glm::vec3 Axis{ 0.0f, 1.0f, 0.0f };
+		bool EnableLimit = false;
+		float LowerAngle = -1.5707963f;
+		float UpperAngle = 1.5707963f;
+		bool EnableMotor = false;
+		float MotorSpeed = 0.0f;
+		float MaxMotorTorque = 0.0f;
+		bool CollideConnected = false;
+
+		uint64_t RuntimeJoint = 0;
+
+		HingeJoint3D() = default;
+		HingeJoint3D(const HingeJoint3D&) = default;
+	};
+
+	struct DistanceJoint3D
+	{
+		bool Enabled = true;
+		UUID ConnectedEntity{ 0 };
+		glm::vec3 Anchor{ 0.0f };
+		glm::vec3 ConnectedAnchor{ 0.0f };
+		float MinDistance = 1.0f;
+		float MaxDistance = 1.0f;
+		float Frequency = 0.0f;
+		float Damping = 0.0f;
+		bool CollideConnected = false;
+
+		uint64_t RuntimeJoint = 0;
+
+		DistanceJoint3D() = default;
+		DistanceJoint3D(const DistanceJoint3D&) = default;
+	};
+
+	struct BallSocketJoint3D
+	{
+		bool Enabled = true;
+		UUID ConnectedEntity{ 0 };
+		glm::vec3 Anchor{ 0.0f };
+		glm::vec3 ConnectedAnchor{ 0.0f };
+		bool CollideConnected = false;
+
+		uint64_t RuntimeJoint = 0;
+
+		BallSocketJoint3D() = default;
+		BallSocketJoint3D(const BallSocketJoint3D&) = default;
+	};
+
 }

@@ -3,6 +3,8 @@
 #include "Entity.h"
 #include "TomCat/Math/Math.h"
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 namespace TomCat {
 	Scene::RenderTransformCacheScope::RenderTransformCacheScope(
@@ -62,6 +64,18 @@ namespace TomCat {
 					world = Math::ComposeTransform(translation, rotation,
 						transform._Scale);
 					poseResolved = true;
+				}
+				else if (m_Physics3DWorld)
+				{
+					glm::vec3 pos;
+					glm::quat rot;
+					if (m_Physics3DWorld->GetInterpolatedPose(uuid, m_RuntimeInterpolationAlpha, pos, rot))
+					{
+						world = glm::translate(glm::mat4(1.0f), pos)
+							* glm::mat4_cast(rot)
+							* glm::scale(glm::mat4(1.0f), transform._Scale);
+						poseResolved = true;
+					}
 				}
 			}
 

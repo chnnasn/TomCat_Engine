@@ -8,6 +8,8 @@
 #include "TomCat/Project/ProjectSettings.h"
 #include "TomCat/Renderer/RenderCameraView.h"
 #include "Physics2DEvents.h"
+#include "TomCat/Physics3D/Physics3DEvents.h"
+#include "TomCat/Physics3D/Physics3DWorld.h"
 #include "SceneRenderCache.h"
 #include "SceneChunkCache.h"
 
@@ -111,6 +113,12 @@ namespace TomCat {
 		using CollisionExit2DCallback = std::function<void(const CollisionExit2D&)>;
 		using TriggerEnter2DCallback = std::function<void(const TriggerEnter2D&)>;
 		using TriggerExit2DCallback = std::function<void(const TriggerExit2D&)>;
+		using CollisionEnter3DCallback = std::function<void(const Collision3D&)>;
+		using CollisionStay3DCallback = std::function<void(const Collision3D&)>;
+		using CollisionExit3DCallback = std::function<void(const Collision3D&)>;
+		using TriggerEnter3DCallback = std::function<void(const Trigger3D&)>;
+		using TriggerStay3DCallback = std::function<void(const Trigger3D&)>;
+		using TriggerExit3DCallback = std::function<void(const Trigger3D&)>;
 		using RuntimeEntityBatchCreatedCallback =
 			std::function<void(std::span<const UUID>)>;
 
@@ -225,7 +233,8 @@ namespace TomCat {
 		// fixed poses without feeding a presentation-only pose back into physics.
 		glm::mat4 GetRuntimeRenderTransform(UUID entityID) const;
         bool HasIndependentRenderTransform(UUID id) const {
-            return !m_ParentMap.contains(id) && (!m_RuntimeRunning || !m_RuntimePhysicsPoses.contains(id));
+            return !m_ParentMap.contains(id) && (!m_RuntimeRunning
+                || (!m_RuntimePhysicsPoses.contains(id) && (!m_Physics3DWorld || !m_Physics3DWorld->HasSimulatedPose(id))));
         }
 		// Camera projection follows the Transform rotation and translation while
 		// deliberately ignoring scale, matching the authored +Z forward contract.
@@ -308,6 +317,67 @@ namespace TomCat {
 		bool SetLinearVelocity2D(UUID entityID, const glm::vec2& velocity);
 		std::optional<glm::vec2> GetLinearVelocity2D(UUID entityID);
 
+		// 3D Physics (Jolt)
+		void SetPhysics3DSettings(const Physics3DSettings& settings);
+		const Physics3DSettings& GetPhysics3DSettings() const { return m_Physics3DSettings; }
+		// After editing physics fields through a native component reference, invalidate for the
+		// next query or call SyncRuntimePhysics3D to apply the changes immediately. EnTT patch
+		// signals already invalidate. Mesh source and controller enable changes are polled.
+		void SyncRuntimePhysics3D();
+		void InvalidatePhysics3DSync();
+
+		CollisionListenerHandle AddCollisionEnter3DListener(CollisionEnter3DCallback callback);
+		CollisionListenerHandle AddCollisionStay3DListener(CollisionStay3DCallback callback);
+		CollisionListenerHandle AddCollisionExit3DListener(CollisionExit3DCallback callback);
+		CollisionListenerHandle AddTriggerEnter3DListener(TriggerEnter3DCallback callback);
+		CollisionListenerHandle AddTriggerStay3DListener(TriggerStay3DCallback callback);
+		CollisionListenerHandle AddTriggerExit3DListener(TriggerExit3DCallback callback);
+		bool RemoveCollision3DListener(CollisionListenerHandle handle);
+
+		std::optional<RaycastHit3D> Raycast3D(const glm::vec3& origin, const glm::vec3& direction,
+			float maxDistance, uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		std::vector<RaycastHit3D> RaycastAll3D(const glm::vec3& origin, const glm::vec3& direction,
+			float maxDistance, uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		std::optional<RaycastHit3D> SphereCast3D(const glm::vec3& origin, float radius,
+			const glm::vec3& direction, float maxDistance,
+			uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		std::optional<RaycastHit3D> BoxCast3D(const glm::vec3& origin, const glm::vec3& halfExtents,
+			const glm::vec3& eulerRadians, const glm::vec3& direction, float maxDistance,
+			uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		std::optional<RaycastHit3D> CapsuleCast3D(const glm::vec3& origin, float radius, float height,
+			int32_t directionAxis, const glm::vec3& eulerRadians, const glm::vec3& direction,
+			float maxDistance, uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		std::vector<PhysicsQueryHit3D> OverlapSphere3D(const glm::vec3& center, float radius,
+			uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		std::vector<PhysicsQueryHit3D> OverlapBox3D(const glm::vec3& center, const glm::vec3& halfExtents,
+			const glm::vec3& eulerRadians, uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		std::vector<PhysicsQueryHit3D> OverlapCapsule3D(const glm::vec3& center, float radius, float height,
+			int32_t directionAxis, const glm::vec3& eulerRadians,
+			uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		bool CheckSphere3D(const glm::vec3& center, float radius,
+			uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		bool CheckBox3D(const glm::vec3& center, const glm::vec3& halfExtents,
+			const glm::vec3& eulerRadians, uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+		bool CheckCapsule3D(const glm::vec3& center, float radius, float height,
+			int32_t directionAxis, const glm::vec3& eulerRadians,
+			uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
+
+		std::optional<glm::vec3> GetLinearVelocity3D(UUID entityID);
+		bool SetLinearVelocity3D(UUID entityID, const glm::vec3& velocity);
+		std::optional<glm::vec3> GetAngularVelocity3D(UUID entityID);
+		bool SetAngularVelocity3D(UUID entityID, const glm::vec3& velocity);
+		bool AddForce3D(UUID entityID, const glm::vec3& force, ForceMode3D mode = ForceMode3D::Force);
+		bool AddForceAtPosition3D(UUID entityID, const glm::vec3& force, const glm::vec3& worldPosition,
+			ForceMode3D mode = ForceMode3D::Force);
+		bool AddTorque3D(UUID entityID, const glm::vec3& torque, ForceMode3D mode = ForceMode3D::Force);
+		bool MovePosition3D(UUID entityID, const glm::vec3& position);
+		bool MoveRotation3D(UUID entityID, const glm::vec3& eulerRadians);
+		bool WakeUp3D(UUID entityID);
+		bool Sleep3D(UUID entityID);
+		bool IsSleeping3D(UUID entityID);
+		bool MoveCharacter3D(UUID entityID, const glm::vec3& displacement, float dt = 0.0f);
+		bool TeleportCharacter3D(UUID entityID, const glm::vec3& position);
+
 		// Edit mode derives outlines from authoring components. Runtime mode reads
 		// the actual Box2D fixtures, making this suitable for exact debug overlays.
 		std::vector<ColliderDebugShape> GetColliderDebugShapes(bool useRuntimeFixtures) const;
@@ -353,6 +423,13 @@ namespace TomCat {
 		const Grid2D* FindTilemapGrid2D(UUID entityID) const;
 		void SynchronizeRuntimeTransforms();
 		bool DispatchPendingCollisionEvents();
+		void StartRuntimePhysics3D();
+		void StopRuntimePhysics3D();
+		void EnsurePhysics3DSynced();
+		void ConnectPhysics3DSignals(bool connect);
+		void OnPhysics3DComponentChanged(entt::registry&, entt::entity);
+		void StepRuntimePhysics3D(float dt);
+		bool DispatchPendingCollisionEvents3D();
 		void RenderRuntimeScene();
 		struct PixelPerfectFrame ResolveRuntimeCameraFrame(Entity cameraEntity,
 			glm::mat4& projection, glm::mat4& cameraTransform);
@@ -457,6 +534,18 @@ namespace TomCat {
 		bool m_FlushingRuntimeEntityCreates = false;
 		uint64_t m_RuntimeEntityBatchFailureSerial = 0;
 		Physics2DSettings m_Physics2DSettings;
+		Physics3DSettings m_Physics3DSettings;
+		Scope<Physics3DWorld> m_Physics3DWorld;
+		bool m_Physics3DSyncRequired = true;
+		bool m_SuppressPhysics3DSyncInvalidation = false;
+		bool m_Physics3DSignalsConnected = false;
+		uint64_t m_LastPhysics3DImportRevision = ~uint64_t(0);
+		std::unordered_map<CollisionListenerHandle, CollisionEnter3DCallback> m_CollisionEnter3DListeners;
+		std::unordered_map<CollisionListenerHandle, CollisionStay3DCallback> m_CollisionStay3DListeners;
+		std::unordered_map<CollisionListenerHandle, CollisionExit3DCallback> m_CollisionExit3DListeners;
+		std::unordered_map<CollisionListenerHandle, TriggerEnter3DCallback> m_TriggerEnter3DListeners;
+		std::unordered_map<CollisionListenerHandle, TriggerStay3DCallback> m_TriggerStay3DListeners;
+		std::unordered_map<CollisionListenerHandle, TriggerExit3DCallback> m_TriggerExit3DListeners;
 		std::unordered_map<UUID, entt::entity> m_EntityMap;
 		std::unordered_map<UUID, UUID> m_ParentMap;
 		std::unordered_map<UUID, std::vector<UUID>> m_ChildrenMap;

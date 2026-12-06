@@ -1088,7 +1088,11 @@ namespace TomCat {
 		// Existing Box2D contacts must be re-evaluated after a matrix change.
 		// Reuse the normal safe definition boundary instead of mutating a locked world.
 		if (m_RuntimeRunning)
+		{
 			m_HasRuntimePhysicsDefinition = false;
+			if (m_Physics3DWorld)
+				m_Physics3DWorld->SetDefaultFixedTimestep(GetFixedTimestep());
+		}
 	}
 
 	Scene::~Scene()
@@ -1189,6 +1193,7 @@ namespace TomCat {
 		newScene->m_RuntimeUIScreenToFramebufferScale =
 			other->m_RuntimeUIScreenToFramebufferScale;
 		newScene->m_Physics2DSettings = other->m_Physics2DSettings;
+		newScene->m_Physics3DSettings = other->m_Physics3DSettings;
 
 		std::unordered_map<UUID, entt::entity> enttMap;
 		enttMap.reserve(other->m_EntityOrder.size());
@@ -1294,6 +1299,7 @@ namespace TomCat {
 		tag._Tag = name;
 		m_EntityMap.emplace(uuid, (entt::entity)entity);
 		m_EntityOrder.push_back(uuid);
+		InvalidatePhysics3DSync();
 		return entity;
 	}
 
@@ -1381,6 +1387,7 @@ namespace TomCat {
 		transform._LocalRotation = requestedLocal.Rotation;
 		transform._LocalScale = requestedLocal.Scale;
 		ApplyPendingWorldTransforms(pendingTransforms);
+		InvalidatePhysics3DSync();
 		return true;
 	}
 
@@ -1415,6 +1422,7 @@ namespace TomCat {
 		transform._LocalRotation = rotation;
 		transform._LocalScale = scale;
 		ApplyPendingWorldTransforms(pendingTransforms);
+		InvalidatePhysics3DSync();
 		return true;
 	}
 
@@ -1424,6 +1432,7 @@ namespace TomCat {
 		if (!CollectScenePendingWorldTransforms(this, m_EntityOrder, pendingTransforms))
 			return false;
 		ApplyPendingWorldTransforms(pendingTransforms);
+		InvalidatePhysics3DSync();
 		return true;
 	}
 
@@ -1543,6 +1552,27 @@ namespace TomCat {
 				affectsRuntimePhysics = true;
 			}
 		}
+		for (entt::entity jointEntity : m_Registry.view<FixedJoint3D>())
+		{
+			auto& joint = m_Registry.get<FixedJoint3D>(jointEntity);
+			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; }
+		}
+		for (entt::entity jointEntity : m_Registry.view<HingeJoint3D>())
+		{
+			auto& joint = m_Registry.get<HingeJoint3D>(jointEntity);
+			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; }
+		}
+		for (entt::entity jointEntity : m_Registry.view<DistanceJoint3D>())
+		{
+			auto& joint = m_Registry.get<DistanceJoint3D>(jointEntity);
+			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; }
+		}
+		for (entt::entity jointEntity : m_Registry.view<BallSocketJoint3D>())
+		{
+			auto& joint = m_Registry.get<BallSocketJoint3D>(jointEntity);
+			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; }
+		}
+		InvalidatePhysics3DSync();
 
 		// Defer Box2D destruction to the next safe synchronization point. This
 		// avoids invalidating joints implicitly (DestroyBody destroys every attached
@@ -1622,7 +1652,10 @@ namespace TomCat {
 	void Scene::InvalidateRuntimePhysicsDefinitionScan()
 	{
 		if (m_RuntimeRunning)
+		{
 			m_RuntimePhysicsDefinitionScanRequired = true;
+			InvalidatePhysics3DSync();
+		}
 	}
 
 	void Scene::FlushPendingRuntimeEntityCreates()
@@ -1829,6 +1862,7 @@ namespace TomCat {
 		mutableTransform._LocalScale = localScale;
 		if (hasNewParent)
 			ApplyPendingWorldTransforms(pendingTransforms);
+		InvalidatePhysics3DSync();
 		return true;
 	}
 
@@ -4456,6 +4490,7 @@ namespace TomCat {
 			OnRuntimeStop();
 			co_return false;
 		}
+		StartRuntimePhysics3D();
 		co_yield 1;
         AudioSceneRuntime::Start(*this);
         co_yield 1;
@@ -4517,6 +4552,7 @@ namespace TomCat {
 		m_RuntimePhysicsDefinitionScanRequired = true;
 		m_RuntimePhysicsDefinitionHash = 0;
 
+		StopRuntimePhysics3D();
 		delete m_PhysicsWorld;
 		m_PhysicsWorld = nullptr;
 		delete m_ContactListener;
@@ -4655,6 +4691,7 @@ void Scene::SynchronizeRuntimeTransforms()
 			m_PhysicsWorld->Step(GetFixedTimestep(), velocityIterations, positionIterations);
 		}
 		m_ContactListener->EndStep();
+		StepRuntimePhysics3D(GetFixedTimestep());
 		for (const auto& [uuid, body] : m_RuntimeBodies)
 		{
 			if (!body)
@@ -4707,6 +4744,8 @@ void Scene::SynchronizeRuntimeTransforms()
 			m_RuntimePhysicsDefinitionScanRequired = false;
 		}
 		if (DispatchPendingCollisionEvents())
+			InvalidateRuntimePhysicsDefinitionScan();
+		if (DispatchPendingCollisionEvents3D())
 			InvalidateRuntimePhysicsDefinitionScan();
 		if (!SynchronizeRuntimePhysicsDefinitions())
 			return false;
@@ -5407,6 +5446,9 @@ void Scene::SynchronizeRuntimeTransforms()
         for(auto raw:m_Registry.view<ID,ParticleSystem3D>()) {
             const auto& emitter=m_Registry.get<ParticleSystem3D>(raw);
             record(raw,emitter.Texture,"ParticleSystem3D.Texture");record(raw,emitter.MeshAsset,"ParticleSystem3D.Mesh");
+        }
+        for(auto raw:m_Registry.view<ID,MeshCollider3D>()) {
+            record(raw,m_Registry.get<MeshCollider3D>(raw).MeshHandle,"MeshCollider3D.MeshHandle");
         }
 		for (auto raw : m_Registry.view<ID, Environment3D>()) {
             if (m_Registry.get<Environment3D>(raw).Panorama != handle) continue;

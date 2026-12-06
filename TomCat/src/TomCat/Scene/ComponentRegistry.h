@@ -30,6 +30,16 @@ namespace TomCat {
         inline constexpr uint64_t SkinnedMesh=0x9f0000000000001fULL;
         inline constexpr uint64_t Animator3D=0x9f00000000000020ULL;
         inline constexpr uint64_t BoneAttachment=0x9f00000000000021ULL;
+        inline constexpr uint64_t Rigidbody3D = 0x9f00000000000022ULL;
+        inline constexpr uint64_t BoxCollider3D = 0x9f00000000000023ULL;
+        inline constexpr uint64_t SphereCollider3D = 0x9f00000000000024ULL;
+        inline constexpr uint64_t CapsuleCollider3D = 0x9f00000000000025ULL;
+        inline constexpr uint64_t MeshCollider3D = 0x9f00000000000026ULL;
+        inline constexpr uint64_t CharacterController3D = 0x9f00000000000027ULL;
+        inline constexpr uint64_t FixedJoint3D = 0x9f00000000000028ULL;
+        inline constexpr uint64_t HingeJoint3D = 0x9f00000000000029ULL;
+        inline constexpr uint64_t DistanceJoint3D = 0x9f0000000000002aULL;
+        inline constexpr uint64_t BallSocketJoint3D = 0x9f0000000000002bULL;
         inline constexpr uint64_t ParticleSystem3D=0x9f0000000000001eULL;
 		inline constexpr uint64_t MeshRenderer = 0x9f00000000000016ULL;
 		// Explicit, persisted 64-bit UUID values. These constants are deliberately

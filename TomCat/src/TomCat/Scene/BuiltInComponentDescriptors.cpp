@@ -105,6 +105,19 @@ namespace TomCat {
 		void ResetRuntime(DistanceJoint2D& component) { component.RuntimeJoint = nullptr; }
 		void ResetRuntime(RevoluteJoint2D& component) { component.RuntimeJoint = nullptr; }
 		void ResetRuntime(WeldJoint2D& component) { component.RuntimeJoint = nullptr; }
+		void ResetRuntime(Rigidbody3D& component) { component.RuntimeBodyID = 0xFFFFFFFFu; }
+		void ResetRuntime(CharacterController3D& component)
+		{
+			component.IsGrounded = false;
+			component.GroundNormal = { 0.0f, 1.0f, 0.0f };
+			component.GroundEntity = UUID(0);
+			component.Velocity = { 0.0f, 0.0f, 0.0f };
+			component.CollisionFlags = 0;
+		}
+		void ResetRuntime(FixedJoint3D& component) { component.RuntimeJoint = 0; }
+		void ResetRuntime(HingeJoint3D& component) { component.RuntimeJoint = 0; }
+		void ResetRuntime(DistanceJoint3D& component) { component.RuntimeJoint = 0; }
+		void ResetRuntime(BallSocketJoint3D& component) { component.RuntimeJoint = 0; }
 		void ResetRuntime(ParticleSystem2D& component)
 		{
 			ParticleSystem2DRuntime::Reset(component);
@@ -2831,6 +2844,234 @@ namespace TomCat {
 			return descriptor;
 		}
 
+		ComponentDescriptor MakeRigidbody3DDescriptor()
+		{
+			using C = Rigidbody3D;
+			auto d = BaseDescriptor<C>(ComponentIds::Rigidbody3D, "TomCat.Rigidbody3D", "Rigidbody 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(2400, "Enabled", &C::Enabled),
+				Property(2401, "Type", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.GetComponent<C>().Type); },
+					[](Entity e, const PropertyValue& v, std::string& error) {
+						const int32_t t = std::get<int32_t>(v);
+						if (t < 0 || t > 2) { error = "Rigidbody3D.Type must be Static (0), Dynamic (1) or Kinematic (2)"; return false; }
+						e.GetComponent<C>().Type = static_cast<C::BodyType>(t);
+						return true;
+					}, false, int32_t(1)),
+				FloatProperty<C>(2402, "Mass", &C::Mass, 0.0f),
+				FloatProperty<C>(2403, "LinearDamping", &C::LinearDamping, 0.0f),
+				FloatProperty<C>(2404, "AngularDamping", &C::AngularDamping, 0.0f),
+				FloatProperty<C>(2405, "GravityScale", &C::GravityScale),
+				Property(2406, "CollisionDetection", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.GetComponent<C>().CollisionDetection); },
+					[](Entity e, const PropertyValue& v, std::string& error) {
+						const int32_t m = std::get<int32_t>(v);
+						if (m < 0 || m > 1) { error = "Rigidbody3D.CollisionDetection must be Discrete (0) or Continuous (1)"; return false; }
+						e.GetComponent<C>().CollisionDetection = static_cast<C::CollisionDetectionMode>(m);
+						return true;
+					}, false, int32_t(0)),
+				BoolProperty<C>(2407, "FreezePositionX", &C::FreezePositionX),
+				BoolProperty<C>(2408, "FreezePositionY", &C::FreezePositionY),
+				BoolProperty<C>(2409, "FreezePositionZ", &C::FreezePositionZ),
+				BoolProperty<C>(2410, "FreezeRotationX", &C::FreezeRotationX),
+				BoolProperty<C>(2411, "FreezeRotationY", &C::FreezeRotationY),
+				BoolProperty<C>(2412, "FreezeRotationZ", &C::FreezeRotationZ),
+				BoolProperty<C>(2413, "AllowSleep", &C::AllowSleep)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeBoxCollider3DDescriptor()
+		{
+			using C = BoxCollider3D;
+			auto d = BaseDescriptor<C>(ComponentIds::BoxCollider3D, "TomCat.BoxCollider3D", "Box Collider 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(2500, "Enabled", &C::Enabled),
+				BoolProperty<C>(2501, "IsTrigger", &C::IsTrigger),
+				CollisionBitsProperty(2502, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
+				CollisionBitsProperty(2503, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				Vector3Property<C>(2504, "Offset", &C::Offset),
+				Vector3Property<C>(2505, "Size", &C::Size),
+				FloatProperty<C>(2506, "Density", &C::Density, 0.0f),
+				FloatProperty<C>(2507, "Friction", &C::Friction, 0.0f),
+				FloatProperty<C>(2508, "Restitution", &C::Restitution, 0.0f, 1.0f)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeSphereCollider3DDescriptor()
+		{
+			using C = SphereCollider3D;
+			auto d = BaseDescriptor<C>(ComponentIds::SphereCollider3D, "TomCat.SphereCollider3D", "Sphere Collider 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(2600, "Enabled", &C::Enabled),
+				BoolProperty<C>(2601, "IsTrigger", &C::IsTrigger),
+				CollisionBitsProperty(2602, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
+				CollisionBitsProperty(2603, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				Vector3Property<C>(2604, "Offset", &C::Offset),
+				FloatProperty<C>(2605, "Radius", &C::Radius, 0.0f, std::numeric_limits<float>::max(), false),
+				FloatProperty<C>(2606, "Density", &C::Density, 0.0f),
+				FloatProperty<C>(2607, "Friction", &C::Friction, 0.0f),
+				FloatProperty<C>(2608, "Restitution", &C::Restitution, 0.0f, 1.0f)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeCapsuleCollider3DDescriptor()
+		{
+			using C = CapsuleCollider3D;
+			auto d = BaseDescriptor<C>(ComponentIds::CapsuleCollider3D, "TomCat.CapsuleCollider3D", "Capsule Collider 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(2700, "Enabled", &C::Enabled),
+				BoolProperty<C>(2701, "IsTrigger", &C::IsTrigger),
+				CollisionBitsProperty(2702, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
+				CollisionBitsProperty(2703, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				Vector3Property<C>(2704, "Offset", &C::Offset),
+				FloatProperty<C>(2705, "Radius", &C::Radius, 0.0f, std::numeric_limits<float>::max(), false),
+				FloatProperty<C>(2706, "Height", &C::Height, 0.0f, std::numeric_limits<float>::max(), false),
+				Property(2707, "Direction", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return e.GetComponent<C>().Direction; },
+					[](Entity e, const PropertyValue& v, std::string& error) {
+						const int32_t dir = std::get<int32_t>(v);
+						if (dir < 0 || dir > 2) { error = "CapsuleCollider3D.Direction must be X (0), Y (1) or Z (2)"; return false; }
+						e.GetComponent<C>().Direction = dir;
+						return true;
+					}, false, int32_t(1)),
+				FloatProperty<C>(2708, "Density", &C::Density, 0.0f),
+				FloatProperty<C>(2709, "Friction", &C::Friction, 0.0f),
+				FloatProperty<C>(2710, "Restitution", &C::Restitution, 0.0f, 1.0f)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeMeshCollider3DDescriptor()
+		{
+			using C = MeshCollider3D;
+			auto d = BaseDescriptor<C>(ComponentIds::MeshCollider3D, "TomCat.MeshCollider3D", "Mesh Collider 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(2800, "Enabled", &C::Enabled),
+				BoolProperty<C>(2801, "IsTrigger", &C::IsTrigger),
+				CollisionBitsProperty(2802, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
+				CollisionBitsProperty(2803, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				AssetProperty(2804, "MeshHandle", AssetType::Mesh, [](Entity e) -> AssetHandle& { return e.GetComponent<C>().MeshHandle; }),
+				BoolProperty<C>(2805, "Convex", &C::Convex),
+				FloatProperty<C>(2806, "Density", &C::Density, 0.0f),
+				FloatProperty<C>(2807, "Friction", &C::Friction, 0.0f),
+				FloatProperty<C>(2808, "Restitution", &C::Restitution, 0.0f, 1.0f)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeCharacterController3DDescriptor()
+		{
+			using C = CharacterController3D;
+			auto d = BaseDescriptor<C>(ComponentIds::CharacterController3D, "TomCat.CharacterController3D", "Character Controller 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(2900, "Enabled", &C::Enabled),
+				CollisionBitsProperty(2901, "CollisionLayer", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionLayer; }, false),
+				CollisionBitsProperty(2902, "CollisionMask", [](Entity e) -> uint16_t& { return e.GetComponent<C>().CollisionMask; }, true),
+				Vector3Property<C>(2903, "Offset", &C::Offset),
+				FloatProperty<C>(2904, "Radius", &C::Radius, 0.0f, std::numeric_limits<float>::max(), false),
+				FloatProperty<C>(2905, "Height", &C::Height, 0.0f, std::numeric_limits<float>::max(), false),
+				FloatProperty<C>(2906, "SlopeLimit", &C::SlopeLimit, 0.0f, 89.0f),
+				FloatProperty<C>(2907, "StepOffset", &C::StepOffset, 0.0f),
+				FloatProperty<C>(2908, "SkinWidth", &C::SkinWidth, 0.001f, 0.5f),
+				FloatProperty<C>(2909, "StickToFloorDistance", &C::StickToFloorDistance, 0.0f),
+				FloatProperty<C>(2910, "PushForce", &C::PushForce, 0.0f)
+			};
+			return d;
+		}
+
+		template<typename JointT>
+		PropertyDescriptor ConnectedEntity3DProperty(uint64_t id)
+		{
+			return Property(id, "ConnectedEntity", PropertyKind::UInt64,
+				[](Entity e) -> PropertyValue { return static_cast<uint64_t>(e.GetComponent<JointT>().ConnectedEntity); },
+				[](Entity e, const PropertyValue& v, std::string& error) {
+					const uint64_t target = std::get<uint64_t>(v);
+					if (target != 0 && target == static_cast<uint64_t>(e.GetUUID())) { error = "Joint cannot connect an entity to itself"; return false; }
+					e.GetComponent<JointT>().ConnectedEntity = UUID(target);
+					return true;
+				}, true, uint64_t(0));
+		}
+
+		ComponentDescriptor MakeFixedJoint3DDescriptor()
+		{
+			using C = FixedJoint3D;
+			auto d = BaseDescriptor<C>(ComponentIds::FixedJoint3D, "TomCat.FixedJoint3D", "Fixed Joint 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3000, "Enabled", &C::Enabled),
+				ConnectedEntity3DProperty<C>(3001),
+				Vector3Property<C>(3002, "Anchor", &C::Anchor),
+				Vector3Property<C>(3003, "ConnectedAnchor", &C::ConnectedAnchor),
+				BoolProperty<C>(3004, "CollideConnected", &C::CollideConnected)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeHingeJoint3DDescriptor()
+		{
+			using C = HingeJoint3D;
+			auto d = BaseDescriptor<C>(ComponentIds::HingeJoint3D, "TomCat.HingeJoint3D", "Hinge Joint 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3100, "Enabled", &C::Enabled),
+				ConnectedEntity3DProperty<C>(3101),
+				Vector3Property<C>(3102, "Anchor", &C::Anchor),
+				Vector3Property<C>(3103, "ConnectedAnchor", &C::ConnectedAnchor),
+				Vector3Property<C>(3104, "Axis", &C::Axis),
+				BoolProperty<C>(3105, "EnableLimit", &C::EnableLimit),
+				FloatProperty<C>(3106, "LowerAngle", &C::LowerAngle),
+				FloatProperty<C>(3107, "UpperAngle", &C::UpperAngle),
+				BoolProperty<C>(3108, "EnableMotor", &C::EnableMotor),
+				FloatProperty<C>(3109, "MotorSpeed", &C::MotorSpeed),
+				FloatProperty<C>(3110, "MaxMotorTorque", &C::MaxMotorTorque, 0.0f),
+				BoolProperty<C>(3111, "CollideConnected", &C::CollideConnected)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeDistanceJoint3DDescriptor()
+		{
+			using C = DistanceJoint3D;
+			auto d = BaseDescriptor<C>(ComponentIds::DistanceJoint3D, "TomCat.DistanceJoint3D", "Distance Joint 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3200, "Enabled", &C::Enabled),
+				ConnectedEntity3DProperty<C>(3201),
+				Vector3Property<C>(3202, "Anchor", &C::Anchor),
+				Vector3Property<C>(3203, "ConnectedAnchor", &C::ConnectedAnchor),
+				FloatProperty<C>(3204, "MinDistance", &C::MinDistance, 0.0f),
+				FloatProperty<C>(3205, "MaxDistance", &C::MaxDistance, 0.0f),
+				FloatProperty<C>(3206, "Frequency", &C::Frequency, 0.0f),
+				FloatProperty<C>(3207, "Damping", &C::Damping, 0.0f, 1.0f),
+				BoolProperty<C>(3208, "CollideConnected", &C::CollideConnected)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeBallSocketJoint3DDescriptor()
+		{
+			using C = BallSocketJoint3D;
+			auto d = BaseDescriptor<C>(ComponentIds::BallSocketJoint3D, "TomCat.BallSocketJoint3D", "Ball Socket Joint 3D");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3300, "Enabled", &C::Enabled),
+				ConnectedEntity3DProperty<C>(3301),
+				Vector3Property<C>(3302, "Anchor", &C::Anchor),
+				Vector3Property<C>(3303, "ConnectedAnchor", &C::ConnectedAnchor),
+				BoolProperty<C>(3304, "CollideConnected", &C::CollideConnected)
+			};
+			return d;
+		}
+
 	}
 
 	std::vector<ComponentDescriptor> MakeBuiltInComponentDescriptors()
@@ -2868,6 +3109,16 @@ namespace TomCat {
 		result.emplace_back(MakeTilemapCollider2DDescriptor());
 		result.emplace_back(MakePostProcess2DDescriptor());
 		result.emplace_back(MakePixelPerfectCamera2DDescriptor());
+		result.emplace_back(MakeRigidbody3DDescriptor());
+		result.emplace_back(MakeBoxCollider3DDescriptor());
+		result.emplace_back(MakeSphereCollider3DDescriptor());
+		result.emplace_back(MakeCapsuleCollider3DDescriptor());
+		result.emplace_back(MakeMeshCollider3DDescriptor());
+		result.emplace_back(MakeCharacterController3DDescriptor());
+		result.emplace_back(MakeFixedJoint3DDescriptor());
+		result.emplace_back(MakeHingeJoint3DDescriptor());
+		result.emplace_back(MakeDistanceJoint3DDescriptor());
+		result.emplace_back(MakeBallSocketJoint3DDescriptor());
 		return result;
 	}
 
