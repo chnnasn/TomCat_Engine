@@ -205,7 +205,22 @@ namespace TomCat {
 		}
 
 		if (shape)
+		{
+			// Every distinct world scale (0.001 steps) adds an entry, so an animated
+			// mesh-collider scale would grow the cache forever. Bodies hold their
+			// own references; once full, drop shapes only the cache still owns.
+			constexpr size_t kMaxScaledMeshShapes = 1024;
+			if (ScaledMeshShapeCache.size() >= kMaxScaledMeshShapes)
+			{
+				std::erase_if(ScaledMeshShapeCache, [](const auto& kv)
+				{
+					return !kv.second || kv.second->GetRefCount() <= 1;
+				});
+				if (ScaledMeshShapeCache.size() >= kMaxScaledMeshShapes)
+					ScaledMeshShapeCache.clear();
+			}
 			ScaledMeshShapeCache.emplace(key, shape);
+		}
 		return shape;
 	}
 
