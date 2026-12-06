@@ -9,12 +9,14 @@
 #include <glm/glm.hpp>
 #include <vector>
 #include <optional>
+#include <span>
 
 namespace TomCat {
 
 	class Model;
     struct PBRMaterial3D;
     struct GpuSceneCache;
+    struct RenderBounds;
 
 	class Renderer3D
 	{
@@ -26,6 +28,7 @@ namespace TomCat {
 			float Intensity = 3, Range = 10, InnerAngle = 20, OuterAngle = 30;
 			bool CastShadows = true;
 			float ShadowBias = 0.002f, ShadowExtent = 30;
+			uint64_t EntityID = 0;
 		};
 		struct Environment
 		{
@@ -50,9 +53,17 @@ namespace TomCat {
 		// Call between BeginScene and submission. An empty list intentionally disables direct light.
 		static void SetLighting(const std::vector<Light>& lights, const Environment& environment);
 		static void SetGpuSceneCache(GpuSceneCache* cache);
+		static void SetShadowCacheScope(uint64_t sceneToken, bool editorView, bool globalDirty,
+			std::span<const RenderBounds> dirtyBounds);
+		static void SetGpuSceneThreshold(uint32_t enterCount, uint32_t exitCount);
+		static void GetGpuSceneThreshold(uint32_t& enterCount, uint32_t& exitCount);
+		static bool SubmitPersistentGpuScene(GpuSceneCache& cache);
+		static uint32_t GetAlbedoSlotLimit();
         static void SetSurface(const Surface& surface);
         static const glm::mat4& GetViewProjection();
+        static glm::vec3 GetCameraPosition();
         static std::vector<glm::mat4> GetShadowViewProjections();
+        static std::vector<glm::mat4> GetActiveShadowViewProjections();
 		static void Init();
 		static void Shutdown();
 
@@ -76,6 +87,8 @@ namespace TomCat {
             uint32_t SubmittedSubmeshes = 0, MainVisibleCount = 0, ShadowVisibleCount = 0;
             uint32_t EnvironmentBakes = 0;
             uint32_t MainDrawCalls = 0, ShadowDrawCalls = 0, InstancedBatches = 0;
+            uint32_t ShadowTilesCached = 0, ShadowTilesRedrawn = 0;
+            uint64_t GpuUploadBytes = 0;
             float CpuSubmitMs = 0, CpuFlushMs = 0;
 		};
 

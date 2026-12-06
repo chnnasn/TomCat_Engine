@@ -1,11 +1,13 @@
 #pragma once
 #include "TomCat/Renderer/Mesh.h"
+#include <array>
 #include <span>
 #include <functional>
 #include <optional>
 #include <unordered_map>
 
 namespace TomCat {
+class Texture2D;
 struct alignas(16) InstanceData {
     glm::mat4 Model{1};
     glm::vec4 Color{1}, Params{0, .5f, 1, 0}, Emission{0};
@@ -47,11 +49,46 @@ class GpuDrawStream {
     virtual GpuCountReadback Dispatch(const GpuCullView &view) = 0;
     virtual uint32_t Draw(uint32_t first, uint32_t count) = 0;
 };
+constexpr uint32_t MaxGpuBatchMaterials = 64;
+struct alignas(16) GpuMaterialData {
+    glm::vec4 UV{1, 1, 0, 0}, Params{1, .5f, 0, 0};
+    glm::ivec4 Maps{-1};
+};
+struct GpuPersistentBatch {
+    uint32_t First = 0, Count = 0, Slots = 0, MaterialCount = 1;
+    bool Cull = false, MainCull = false, Mirrored = false, HasCutout = false;
+    std::array<Texture2D *, 16> Textures{};
+    std::array<GpuMaterialData, MaxGpuBatchMaterials> Materials{};
+};
+struct GpuSolidCube {
+    glm::vec3 Center{};
+    float ExtentSq = 0.f;
+    uint32_t ObjectIndex = 0;
+    float HalfExtent = 0.5f;
+    uint32_t CastShadow = 1;
+};
+struct ShadowTileCacheEntry {
+    uint64_t LightEntityID = 0;
+    bool EditorView = false;
+    bool Valid = false;
+    glm::mat4 VP{1};
+};
+struct ShadowCacheState {
+    uint64_t OwnerToken = 0;
+    ShadowTileCacheEntry Cascades[4]{};
+    ShadowTileCacheEntry Spots[2]{};
+};
 struct GpuSceneCache {
     Ref<GpuDrawStream> Stream;
     std::vector<GpuGeometry> Geometry;
     std::vector<GpuObject> Objects;
+    std::vector<GpuPersistentBatch> PersistentBatches;
+    std::vector<GpuSolidCube> SolidCubes;
+    std::vector<uint32_t> InteriorObjects; // Sorted GPU slots that need two-sided drawing in the current main view.
+    uint32_t FrameUploadCount = 0;
+    bool PersistentReady = false;
     bool Unavailable = false;
+    ShadowCacheState ShadowCache;
 };
 const char *GpuPyramidKernel();
 const char *GpuCullKernel();

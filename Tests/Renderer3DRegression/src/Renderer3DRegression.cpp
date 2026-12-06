@@ -763,6 +763,433 @@ static void TestLargeSceneGpuEntry(const Ref<Framebuffer> &buffer) {
               << " indirect=" << stats.IndirectDrawCalls << std::endl;
 }
 
+static void TestCachedVisibilityTransitions(const Ref<Framebuffer>& buffer)
+{
+    uint32_t enter, leave;
+    Renderer3D::GetGpuSceneThreshold(enter, leave);
+    for (bool indirect : {false, true}) {
+        Renderer3D::SetGpuSceneThreshold(indirect ? 1 : 10000, indirect ? 1 : 8000);
+        Scene scene;
+        auto camera = scene.CreateEntity("Camera");
+        camera.AddComponent<C_Camera>()._Camera.SetPerspective(glm::radians(60.f), .1f, 100.f);
+        scene.OnViewportResize(128, 128);
+        auto front = scene.CreateEntity("Front");
+        auto rear = scene.CreateEntity("Rear");
+        auto& mesh = front.AddComponent<MeshComponent>();
+        mesh.PrimitiveType = 1;
+        mesh.InstanceMaterials = {CreateRef<PBRMaterial3D>()};
+        rear.AddComponent<MeshComponent>().PrimitiveType = 1;
+        rear.GetComponent<Transform>()._Translation.z = 7.f;
+        rear.GetComponent<Transform>()._Scale = {.4f,.4f,.003f};
+        auto& pose = front.GetComponent<Transform>();
+        pose._Translation.z = 3.f;
+        pose._Scale = {3.f,3.f,.2f};
+        auto checkPick = [&](Entity expected, const char* message) {
+            buffer->Bind();
+            RenderCommand::Clear();
+            buffer->ClearAttachment(1, -1);
+            Renderer3D::ResetStats();
+            scene.OnRenderRuntime();
+            Check(buffer->ReadPixel(1, 64, 64) == static_cast<int>(entt::entity(expected)), message);
+        };
+        checkPick(front, "Initial opaque foreground missing");
+        auto mat = front.GetComponent<MeshComponent>().InstanceMaterials[0];
+        mat->Mode = RenderMode3D::AlphaCutout;
+        mat->BaseColor.a = 0.f;
+        checkPick(rear, "Cutout foreground incorrectly occluded rear mesh");
+        front.GetComponent<MeshComponent>().InstanceMaterials[0]->Mode = RenderMode3D::Opaque;
+        mat->BaseColor.a = 1.f;
+        checkPick(front, "Opaque foreground missing after material transition");
+        pose._Translation.x = 200.f;
+        scene.MarkEntityTransformDirty(front);
+        checkPick(rear, "Retained transform left a stale foreground");
+        pose._Translation.x = 0.f;
+        pose._Scale.z = 2.f;
+        scene.MarkEntityTransformDirty(front);
+        camera.GetComponent<Transform>()._Translation.z = 3.f;
+        checkPick(front, "Camera inside closed mesh lost its interior faces");
+        camera.GetComponent<Transform>()._Translation.z = 0.f;
+        checkPick(front, "Exterior faces missing after leaving mesh");
+        const auto old = entt::entity(front);
+        scene.DestroyEntity(front);
+        auto replacement = scene.CreateEntity("Replacement");
+        Check(entt::to_entity(old) == entt::to_entity(entt::entity(replacement)), "Expected recycled mesh index");
+        replacement.AddComponent<MeshComponent>().PrimitiveType = 1;
+        replacement.GetComponent<Transform>()._Translation.z = 3.f;
+        checkPick(replacement, "Recycled mesh entity was lost during refresh");
+        auto& rawPose = scene.GetRegistry().get<Transform>(entt::entity(replacement));
+        checkPick(replacement, "Registry access changed the visible mesh");
+        rawPose._Translation.x = -200.f;
+        scene.GetRegistry().patch<Transform>(entt::entity(replacement));
+        const auto hit = scene.GetRenderCache().Raycast(scene, {0,0,0}, {0,0,1}, 20.f);
+        Check(hit && hit->EntityID == rear.GetUUID(), "Mesh raycast used the stale retained registry transform");
+        checkPick(rear, "Render after mesh raycast used stale bounds");
+    }
+    Renderer3D::SetGpuSceneThreshold(enter, leave);
+    std::cout << "Cached visibility transitions passed\n";
+}
+
+static void TestIncrementalRenderCache100kCameraPan(const Ref<Framebuffer>& buffer)
+{
+    Scene scene;
+    scene.OnViewportResize(128, 128);
+    auto camera = scene.CreateEntity("PanCamera");
+    camera.AddComponent<C_Camera>()._Camera.SetPerspective(glm::radians(50.f), .1f, 200.f);
+    camera.AddComponent<Light3D>().Enabled = false;
+
+    auto targetCube = scene.CreateEntity("TargetCenter");
+    targetCube.AddComponent<MeshComponent>().PrimitiveType = 1;
+    targetCube.GetComponent<Transform>()._Translation = { 0.f, 0.f, 5.f };
+    targetCube.GetComponent<Transform>()._Scale = { 0.8f, 0.8f, 0.8f };
+
+    auto doorCube = scene.CreateEntity("MovingDoorCube");
+    doorCube.AddComponent<MeshComponent>().PrimitiveType = 1;
+    doorCube.GetComponent<Transform>()._Translation = { -3.f, 0.f, 5.f };
+    doorCube.GetComponent<Transform>()._Scale = { 0.5f, 0.5f, 0.5f };
+
+    auto& registry = scene.GetRegistry();
+    for (int i = 2; i < 100000; ++i) {
+        const auto entity = registry.create();
+        registry.emplace<ID>(entity, UUID());
+        registry.emplace<Tag>(entity);
+        registry.emplace<MeshComponent>(entity).PrimitiveType = 1;
+        auto& t = registry.emplace<Transform>(entity);
+        const int gx = (i % 500) - 250;
+        const int gy = (i / 500) - 100;
+        t._Translation = { float(gx) * 2.5f, float(gy) * 2.5f, 20.f };
+        t._Scale = glm::vec3(0.4f);
+    }
+
+    buffer->Bind();
+    // Warmup frame builds static tree & persistent GPU scene
+    RenderCommand::Clear();
+    buffer->ClearAttachment(1, -1);
+    Renderer3D::ResetStats();
+    scene.OnRenderRuntime();
+    const auto warmStats = Renderer3D::GetStats();
+    const bool hasIndirect = warmStats.IndirectDrawCalls > 0;
+    Check(buffer->ReadPixel(1, 64, 64) == static_cast<int>(static_cast<uint32_t>(targetCube)),
+        "100k pan warmup picking failed");
+
+    // 20 camera pan frames: ZERO entity changes -> ZERO proxy refreshes, ZERO tree rebuilds, ZERO GPU uploads!
+    scene.GetRenderCache().ResetStats();
+    std::vector<float> submitMs, flushMs;
+    uint32_t totalUpdates = 0, totalIndirect = 0;
+    for (int f = 0; f < 20; ++f) {
+        camera.GetComponent<Transform>()._Translation.x = (f == 19) ? 0.f : (float(f - 10) * 0.35f);
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1, -1);
+        Renderer3D::ResetStats();
+        scene.OnRenderRuntime();
+        const auto s = Renderer3D::GetStats();
+        totalUpdates += s.GpuObjectUpdates;
+        totalIndirect += s.IndirectDrawCalls;
+        submitMs.push_back(s.CpuSubmitMs);
+        flushMs.push_back(s.CpuFlushMs);
+    }
+    const auto panCacheStats = scene.GetRenderCache().GetStats();
+    Check(panCacheStats.RefreshedProxies == 0 && panCacheStats.BoundsRecomputed == 0 && panCacheStats.StaticTreeRebuilds == 0,
+        "100k camera pan unexpectedly refreshed static proxies or rebuilt static tree");
+    Check(totalUpdates == 0, "100k camera pan uploaded GPU objects when no entity changed");
+    if (hasIndirect)
+        Check(totalIndirect >= 20, "100k camera pan dropped off GPU indirect path");
+    Check(buffer->ReadPixel(1, 64, 64) == static_cast<int>(static_cast<uint32_t>(targetCube)),
+        "100k pan return-to-center picking failed");
+
+    // Move 1 single entity: must refresh 1 proxy, NOT rebuild static tree, and upload 1 GPU object!
+    scene.GetRenderCache().ResetStats();
+    doorCube.GetComponent<Transform>()._Translation.x = -2.0f;
+    RenderCommand::Clear();
+    buffer->ClearAttachment(1, -1);
+    Renderer3D::ResetStats();
+    scene.OnRenderRuntime();
+    const auto moveCacheStats = scene.GetRenderCache().GetStats();
+    const auto moveRenderStats = Renderer3D::GetStats();
+    Check(moveCacheStats.StaticTreeRebuilds == 0, "Moving 1 entity in 100k scene rebuilt static tree");
+    Check(moveCacheStats.RefreshedProxies == 1, "Moving 1 entity refreshed " + std::to_string(moveCacheStats.RefreshedProxies) + " proxies instead of 1");
+    if (hasIndirect)
+        Check(moveRenderStats.GpuObjectUpdates == 1, "Moving 1 entity uploaded " + std::to_string(moveRenderStats.GpuObjectUpdates) + " GPU objects instead of 1");
+
+    std::sort(submitMs.begin(), submitMs.end());
+    std::sort(flushMs.begin(), flushMs.end());
+    std::cout << "Incremental 100k camera pan: median submit=" << submitMs[submitMs.size() / 2]
+        << " ms (P95=" << submitMs[(submitMs.size() * 95) / 100] << " ms), flush=" << flushMs[flushMs.size() / 2]
+        << " ms, indirect=" << totalIndirect << ", single-move updates=" << moveRenderStats.GpuObjectUpdates << "\n";
+}
+
+static void TestPbrCity30kGpuBatching(const Ref<Framebuffer>& buffer)
+{
+    uint32_t enterT = 0, exitT = 0;
+    Renderer3D::GetGpuSceneThreshold(enterT, exitT);
+    Check(enterT == 16384 && exitT == 12288, "Unexpected default GPU scene hysteresis thresholds");
+
+    auto makeSolidTex = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+        auto tex = Texture2D::Create(2, 2);
+        uint8_t px[16];
+        for (int i = 0; i < 4; ++i) { px[i * 4 + 0] = r; px[i * 4 + 1] = g; px[i * 4 + 2] = b; px[i * 4 + 3] = a; }
+        tex->SetData(px, sizeof(px));
+        return tex;
+    };
+    auto albedoRed = makeSolidTex(230, 50, 40, 255);
+    auto albedoBlue = makeSolidTex(40, 90, 235, 255);
+    auto normalFlat = makeSolidTex(128, 128, 255, 255);
+    auto mrMatte = makeSolidTex(255, 220, 10, 255);  // G=roughness ~0.86, B=metallic ~0.04
+    auto mrMetal = makeSolidTex(255, 50, 240, 255);  // G=roughness ~0.20, B=metallic ~0.94
+    auto cutoutOpaque = makeSolidTex(60, 220, 80, 255);
+
+    auto matFacadeA = CreateRef<PBRMaterial3D>();
+    matFacadeA->Mode = RenderMode3D::Opaque;
+    matFacadeA->Albedo = albedoRed;
+    matFacadeA->Normal = normalFlat;
+    matFacadeA->MetallicRoughness = mrMatte;
+    matFacadeA->UVScaleOffset = { 2.f, 2.f, 0.1f, 0.2f };
+
+    auto matFacadeB = CreateRef<PBRMaterial3D>();
+    matFacadeB->Mode = RenderMode3D::Opaque;
+    matFacadeB->Albedo = albedoBlue;
+    matFacadeB->Normal = normalFlat;
+    matFacadeB->MetallicRoughness = mrMetal;
+    matFacadeB->Metallic = 1.0f;
+    matFacadeB->Roughness = 1.0f;
+    matFacadeB->UVScaleOffset = { 3.f, 3.f, 0.f, 0.f };
+
+    auto matCutout = CreateRef<PBRMaterial3D>();
+    matCutout->Mode = RenderMode3D::AlphaCutout;
+    matCutout->Albedo = cutoutOpaque;
+    matCutout->AlphaCutoff = 0.5f;
+
+    Scene scene;
+    scene.OnViewportResize(128, 128);
+    auto camera = scene.CreateEntity("CityCam");
+    camera.AddComponent<C_Camera>()._Camera.SetPerspective(glm::radians(55.f), .1f, 300.f);
+    auto sun = scene.CreateEntity("CitySun");
+    auto& sunL = sun.AddComponent<Light3D>();
+    sunL.Type = 0; sunL.Intensity = 4.f; sunL.CastShadows = true; sunL.ShadowExtent = 20.f;
+    sun.GetComponent<Transform>()._Rotation = glm::radians(glm::vec3(10.f, 15.f, 0.f));
+
+    // Two prominent hero PBR facades directly in front of camera for color & picking verification
+    auto heroA = scene.CreateEntity("HeroFacadeA");
+    auto& meshA = heroA.AddComponent<MeshComponent>();
+    meshA.PrimitiveType = 1; meshA.InstanceMaterials = { matFacadeA };
+    heroA.GetComponent<Transform>()._Translation = { -1.2f, 0.f, 4.f };
+    heroA.GetComponent<Transform>()._Scale = { 1.4f, 2.f, 1.f };
+
+    auto heroB = scene.CreateEntity("HeroFacadeB");
+    auto& meshB = heroB.AddComponent<MeshComponent>();
+    meshB.PrimitiveType = 1; meshB.InstanceMaterials = { matFacadeB };
+    heroB.GetComponent<Transform>()._Translation = { 1.2f, 0.f, 4.f };
+    heroB.GetComponent<Transform>()._Scale = { 1.4f, 2.f, 1.f };
+
+    // 30,000 PBR city parts (with Normal + MetallicRoughness + UVScaleOffset + AlphaCutout)
+    auto& registry = scene.GetRegistry();
+    const Ref<PBRMaterial3D> mats[3] = { matFacadeA, matFacadeB, matCutout };
+    for (int i = 2; i < 30000; ++i) {
+        const auto entity = registry.create();
+        registry.emplace<ID>(entity, UUID());
+        registry.emplace<Tag>(entity);
+        auto& mc = registry.emplace<MeshComponent>(entity);
+        mc.PrimitiveType = 1;
+        mc.InstanceMaterials = { mats[i % 3] };
+        auto& t = registry.emplace<Transform>(entity);
+        t._Translation = { float((i % 200) - 100) * 3.f, float((i / 200) - 75) * 3.f, 35.f };
+        t._Scale = { 0.8f, 1.2f, 0.8f };
+    }
+
+    buffer->Bind();
+    RenderCommand::Clear();
+    buffer->ClearAttachment(1, -1);
+    Renderer3D::ResetStats();
+    scene.OnRenderRuntime();
+    const auto warmStats = Renderer3D::GetStats();
+    Check(warmStats.SubmittedSubmeshes == 30000, "30k PBR city submitted count mismatch");
+
+    // Verify picking & distinct PBR shading of HeroFacadeA (red matte) vs HeroFacadeB (blue metallic)
+    Check(buffer->ReadPixel(1, 38, 64) == static_cast<int>(static_cast<uint32_t>(heroA)), "30k PBR HeroFacadeA picking failed");
+    Check(buffer->ReadPixel(1, 90, 64) == static_cast<int>(static_cast<uint32_t>(heroB)), "30k PBR HeroFacadeB picking failed");
+    std::vector<uint8_t> pixels;
+    Check(buffer->ReadColorAttachment(0, pixels), "30k PBR color readback failed");
+    const size_t idxA = (64 * 128 + 38) * 4;
+    const size_t idxB = (64 * 128 + 90) * 4;
+    Check(pixels[idxA + 0] > pixels[idxA + 2] + 30, "30k PBR HeroFacadeA lost red albedo/material table lookup");
+    Check(pixels[idxB + 2] > pixels[idxB + 0] + 20, "30k PBR HeroFacadeB lost blue albedo/material table lookup");
+
+    if (warmStats.IndirectDrawCalls > 0) {
+        Check(warmStats.MainDrawCalls <= 8, "30k PBR city produced too many main draw calls: " + std::to_string(warmStats.MainDrawCalls));
+        // Steady-state static frames: 0 uploads, 0 shadow redraws!
+        std::vector<float> submitMs, flushMs;
+        for (int f = 0; f < 8; ++f) {
+            RenderCommand::Clear();
+            buffer->ClearAttachment(1, -1);
+            Renderer3D::ResetStats();
+            scene.OnRenderRuntime();
+            const auto st = Renderer3D::GetStats();
+            Check(st.GpuObjectUpdates == 0, "30k PBR steady frame re-uploaded GPU objects");
+            Check(st.ShadowTilesRedrawn == 0 && st.ShadowTilesCached >= 4, "30k PBR steady frame redrew cached sun cascades");
+            submitMs.push_back(st.CpuSubmitMs);
+            flushMs.push_back(st.CpuFlushMs);
+        }
+        std::sort(submitMs.begin(), submitMs.end());
+        std::sort(flushMs.begin(), flushMs.end());
+        std::cout << "PBR City 30k GPU batching: mainDraws=" << warmStats.MainDrawCalls
+            << ", steady submit=" << submitMs[submitMs.size() / 2] << " ms, flush=" << flushMs[flushMs.size() / 2]
+            << " ms, initUploadKB=" << (warmStats.GpuUploadBytes / 1024) << "\n";
+    }
+}
+
+static void TestShadowCachingStaticAndMovingDoor(const Ref<Framebuffer>& buffer)
+{
+    auto buildStreet = [&]() {
+        auto sc = CreateRef<Scene>();
+        sc->OnViewportResize(128, 128);
+        auto cam = sc->CreateEntity("StreetCam");
+        cam.AddComponent<C_Camera>()._Camera.SetPerspective(glm::radians(60.f), .1f, 100.f);
+        auto env = sc->CreateEntity("StreetEnv");
+        env.AddComponent<Environment3D>().AmbientIntensity = 0.03f;
+
+        // Directional sun casting diagonally from +X so an offscreen building casts into view
+        auto sun = sc->CreateEntity("Sun");
+        auto& sl = sun.AddComponent<Light3D>();
+        sl.Type = 0; sl.Intensity = 3.0f; sl.CastShadows = true; sl.ShadowExtent = 12.f;
+        sun.GetComponent<Transform>()._Rotation = { 0.f, glm::radians(-35.f), 0.f };
+
+        // Spot A shining slightly diagonally through the Door onto the main receiver wall
+        auto spotA = sc->CreateEntity("SpotDoorway");
+        auto& la = spotA.AddComponent<Light3D>();
+        la.Type = 2; la.Intensity = 40.f; la.Range = 14.f; la.InnerAngle = 25.f; la.OuterAngle = 42.f; la.CastShadows = true;
+        spotA.GetComponent<Transform>()._Translation = { 1.3f, 0.f, 0.5f };
+        spotA.GetComponent<Transform>()._Rotation = { 0.f, glm::radians(-18.f), 0.f };
+
+        // Spot B shining on a completely separate far alley (out of door's range)
+        auto spotB = sc->CreateEntity("SpotFarAlley");
+        auto& lb = spotB.AddComponent<Light3D>();
+        lb.Type = 2; lb.Intensity = 25.f; lb.Range = 12.f; lb.InnerAngle = 20.f; lb.OuterAngle = 30.f; lb.CastShadows = true;
+        spotB.GetComponent<Transform>()._Translation = { 120.f, 0.f, 0.5f };
+
+        // Main receiver wall at z = 5 facing -Z
+        auto wall = sc->CreateEntity("ReceiverWall");
+        auto& wm = wall.AddComponent<MeshComponent>();
+        wm.PrimitiveType = 2; wm.Color = { 0.8f, 0.75f, 0.7f, 1.f };
+        wall.GetComponent<Transform>()._Translation = { 0.f, 0.f, 5.f };
+        wall.GetComponent<Transform>()._Rotation = { 0.f, glm::pi<float>(), 0.f };
+        wall.GetComponent<Transform>()._Scale = { 6.f, 6.f, 1.f };
+
+        // Far alley receiver wall for Spot B
+        auto farWall = sc->CreateEntity("FarWall");
+        farWall.AddComponent<MeshComponent>().PrimitiveType = 2;
+        farWall.GetComponent<Transform>()._Translation = { 120.f, 0.f, 5.f };
+        farWall.GetComponent<Transform>()._Rotation = { 0.f, glm::pi<float>(), 0.f };
+        farWall.GetComponent<Transform>()._Scale = { 4.f, 4.f, 1.f };
+
+        // Offscreen static building casting directional shadow onto right side of wall
+        auto offscreen = sc->CreateEntity("OffscreenCaster");
+        offscreen.AddComponent<MeshComponent>().PrimitiveType = 1;
+        offscreen.GetComponent<Transform>()._Translation = { 2.8f, 0.f, 2.5f };
+        offscreen.GetComponent<Transform>()._Scale = { 0.8f, 2.5f, 0.8f };
+
+        // Movable Door positioned to the right of camera center, casting a clear shadow across the center wall
+        auto door = sc->CreateEntity("Door");
+        door.AddComponent<MeshComponent>().PrimitiveType = 1;
+        door.GetComponent<Transform>()._Translation = { 0.85f, 0.f, 3.0f };
+        door.GetComponent<Transform>()._Scale = { 0.55f, 1.8f, 0.25f };
+
+        return std::tuple{ sc, door, wall };
+    };
+
+    auto [scene, door, wall] = buildStreet();
+    buffer->Bind();
+    auto renderFrame = [&](std::vector<uint8_t>& outPixels) {
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1, -1);
+        Renderer3D::ResetStats();
+        scene->OnRenderRuntime();
+        auto st = Renderer3D::GetStats();
+        Check(buffer->ReadColorAttachment(0, outPixels), "Shadow cache color readback failed");
+        return st;
+    };
+
+    // Phase 1: warmup frame draws all shadow tiles
+    std::vector<uint8_t> warmPixels;
+    const auto warmStats = renderFrame(warmPixels);
+    Check(warmStats.ShadowTilesRedrawn >= 4, "Shadow cache warmup did not draw shadow tiles");
+
+    // Phase 2: 5 static frames -> ZERO shadow redraws, pixel-identical output!
+    std::vector<uint8_t> staticPixels;
+    uint32_t totalRedrawn = 0, totalCached = 0, totalShadowDraws = 0;
+    for (int f = 0; f < 5; ++f) {
+        const auto st = renderFrame(staticPixels);
+        totalRedrawn += st.ShadowTilesRedrawn;
+        totalCached += st.ShadowTilesCached;
+        totalShadowDraws += st.ShadowDrawCalls;
+    }
+    Check(totalRedrawn == 0 && totalShadowDraws == 0, "Static street scene redrew cached shadows");
+    Check(totalCached >= 20, "Static street scene did not report cached shadow tiles");
+    Check(staticPixels == warmPixels, "Cached shadow frame differed visually from warmup frame");
+
+    // Hierarchy propagation can move a sleeping child and restore its simulated pose within one step.
+    const auto pose = door.ReadComponent<Transform>();
+    auto restoreDoor = [&]() {
+        Check(scene->SetWorldTransform(door, pose._Translation, pose._Rotation, pose._Scale), "Could not restore door pose");
+    };
+    Check(scene->SetWorldTransform(door, pose._Translation + glm::vec3(1,0,0), pose._Rotation, pose._Scale),
+        "Could not move door temporarily");
+    restoreDoor();
+    Check(renderFrame(staticPixels).ShadowTilesRedrawn == 0 && staticPixels == warmPixels,
+        "Restored pose invalidated stationary caster shadows");
+    door.GetComponent<MeshComponent>().CastShadows = false;
+    restoreDoor();
+    Check(renderFrame(staticPixels).ShadowTilesRedrawn > 0, "Pose notification masked a changed shadow caster");
+    door.GetComponent<MeshComponent>().CastShadows = true;
+    renderFrame(staticPixels);
+    Check(staticPixels == warmPixels, "Re-enabling door shadows did not restore the warm frame");
+
+    // Phase 3: open Door (move away from Spot A beam, still far from Spot B at x=120!)
+    door.GetComponent<Transform>()._Translation = { -5.0f, 0.f, 3.0f };
+    std::vector<uint8_t> openedPixels;
+    const auto moveStats = renderFrame(openedPixels);
+    Check(moveStats.ShadowTilesRedrawn > 0, "Moving door failed to invalidate its shadow tiles");
+    Check(moveStats.ShadowTilesCached > 0, "Moving door unnecessarily invalidated unaffected shadow tiles (Spot B / far cascades)");
+    // Count ReceiverWall pixels that brightened once the door's shadow was cleared!
+    const int wallEntity = static_cast<int>(static_cast<uint32_t>(wall));
+    int brightenedWallPixels = 0;
+    for (int y = 0; y < 128; ++y) {
+        for (int x = 0; x < 128; ++x) {
+            const size_t idx = (size_t(y) * 128 + size_t(x)) * 4;
+            if (int(openedPixels[idx]) > int(warmPixels[idx]) + 20 && buffer->ReadPixel(1, x, y) == wallEntity)
+                ++brightenedWallPixels;
+        }
+    }
+    Check(brightenedWallPixels > 30,
+        "Opening door did not clear its old shadow on receiver wall (brightened pixels=" + std::to_string(brightenedWallPixels) + ")");
+
+    // Phase 4: static again -> back to 0 redraws
+    std::vector<uint8_t> settledPixels;
+    const auto settledStats = renderFrame(settledPixels);
+    Check(settledStats.ShadowTilesRedrawn == 0 && settledStats.ShadowTilesCached >= 4,
+        "Shadow cache did not re-stabilize after door stopped moving");
+
+    // Phase 5: cross-scene isolation (render another scene, then come back -> must redraw cleanly!)
+    {
+        Scene otherScene;
+        otherScene.OnViewportResize(128, 128);
+        auto c2 = otherScene.CreateEntity("OtherCam");
+        c2.AddComponent<C_Camera>()._Camera.SetPerspective(glm::radians(60.f), .1f, 50.f);
+        auto s2 = otherScene.CreateEntity("OtherSun");
+        s2.AddComponent<Light3D>().CastShadows = true;
+        auto box2 = otherScene.CreateEntity("OtherBox");
+        box2.AddComponent<MeshComponent>().PrimitiveType = 1;
+        box2.GetComponent<Transform>()._Translation = { 0.f, 0.f, 4.f };
+        otherScene.OnRenderRuntime();
+    }
+    std::vector<uint8_t> restoredPixels;
+    const auto restoredStats = renderFrame(restoredPixels);
+    Check(restoredStats.ShadowTilesRedrawn >= 4, "Switching scenes failed to invalidate shared shadow atlas ownership");
+    Check(restoredPixels == settledPixels, "Cross-scene shadow atlas restoration altered rendered output");
+
+    std::cout << "Shadow caching passed (warmup redrawn=" << warmStats.ShadowTilesRedrawn
+        << ", 5 static frames redrawn=0 cached=" << totalCached
+        << ", door-move redrawn=" << moveStats.ShadowTilesRedrawn << " cached=" << moveStats.ShadowTilesCached << ")\n";
+}
+
 static void TestSpatialChanges(const Ref<Framebuffer>& buffer)
 {
     Scene scene;
@@ -1451,6 +1878,10 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         TestImportedLods(buffer);
         TestLargeScene(buffer);
         TestLargeSceneGpuEntry(buffer);
+        TestCachedVisibilityTransitions(buffer);
+        TestIncrementalRenderCache100kCameraPan(buffer);
+        TestPbrCity30kGpuBatching(buffer);
+        TestShadowCachingStaticAndMovingDoor(buffer);
         TestTextureBatches(buffer);
         TestSpatialChanges(buffer);
         {

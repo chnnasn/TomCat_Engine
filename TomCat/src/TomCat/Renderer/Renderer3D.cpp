@@ -79,15 +79,22 @@ namespace TomCat
             std::vector<Renderer3D::Light> Lights;
             std::vector<Submission> Queue, MaterialQueue;
             GpuSceneCache* GpuCache = nullptr;
-            struct Batch {
-                uint32_t First{}, Count{}, Slots{};
-                bool Cull{}, MainCull{}, Mirrored{};
-                std::array<Texture2D*,16> Textures{};
-            };
-            std::vector<Batch> GpuBatches;
+            GpuSceneCache* PersistentGpu = nullptr;
+            bool PersistentGpuSubmitted = false;
+            std::vector<GpuPersistentBatch> GpuBatches;
             std::vector<std::pair<bool,GpuCountReadback>> PendingCounts;
             bool GpuReady = false;
             size_t GpuCount=0;
+            uint32_t GpuEnterThreshold = 16384, GpuExitThreshold = 12288;
+            bool ShadowScopeActive = false;
+            uint64_t ShadowSceneToken = 0;
+            bool ShadowEditorView = false;
+            bool ShadowGlobalDirty = true;
+            std::vector<RenderBounds> ShadowDirtyBounds;
+            std::vector<RenderBounds> SkinnedShadowBounds;
+            bool HasUnboundedSkinnedShadow = false;
+            uint64_t LastCascadeAtlasOwner = 0;
+            uint64_t LastSpotAtlasOwner = 0;
             Renderer3D::Statistics Stats;
             struct IBLCache {
                 Ref<Framebuffer> Irradiance, Prefilter, Brdf;
@@ -171,12 +178,23 @@ void main() {
  color=vec4(sum/max(weight,0.0001),1);
 }
 )GLSL";
-        struct alignas(16) MaterialData {
-            glm::vec4 UV{1,1,0,0}, Params{1,.5f,0,0};
-            glm::ivec4 Maps{-1};
+        struct alignas(16) MaterialTable {
+            GpuMaterialData Entries[MaxGpuBatchMaterials]{};
         };
+        static_assert(sizeof(GpuMaterialData) == 48 && sizeof(MaterialTable) == 48 * MaxGpuBatchMaterials);
+        bool MaterialDataEqual(const GpuMaterialData& a, const GpuMaterialData& b) {
+            return a.UV == b.UV && a.Params == b.Params && a.Maps == b.Maps;
+        }
+        bool Mat4NearEqual(const glm::mat4& a, const glm::mat4& b) {
+            for (int c = 0; c < 4; ++c)
+                for (int r = 0; r < 4; ++r)
+                    if (std::abs(a[c][r] - b[c][r]) > 1e-6f)
+                        return false;
+            return true;
+        }
         const std::string MaterialBlock=R"GLSL(
-layout(std140,binding=3) uniform Material3D { vec4 u_UVScaleOffset,u_MaterialParams; ivec4 u_Maps; };
+struct MaterialEntry { vec4 UVScaleOffset, MaterialParams; ivec4 Maps; };
+layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
 )GLSL";
         const std::string SkinFunctions=R"GLSL(
 #ifdef TC_SKINNED
@@ -212,7 +230,9 @@ void main() {
  mat3 basis=mat3(model);
  float orientation=determinant(basis);
  v_Normal=abs(orientation)>1e-8 ? transpose(inverse(basis))*a_Normal : a_Normal;
- v_Position=w.xyz; v_UV=(a_UV+vec2(a_Entity.zw))*u_UVScaleOffset.xy+u_UVScaleOffset.zw;
+ int matIdx=a_Entity.y>=0 ? clamp(a_Entity.y>>8,0,63) : 0;
+ vec4 uvScaleOffset=u_Materials[matIdx].UVScaleOffset;
+ v_Position=w.xyz; v_UV=(a_UV+vec2(a_Entity.zw))*uvScaleOffset.xy+uvScaleOffset.zw;
  float handedness=orientation<0.0 ? -1.0 : 1.0;
  v_Tangent=vec4(basis*a_Tangent.xyz,a_Tangent.w*handedness);
  u_Color=a_Color; u_Params=a_Params; u_Entity=a_Entity;
@@ -250,7 +270,7 @@ float cascade(int c,float bias) {
  return shadowTile(u_ShadowMap,u_Cascades[c],0.5*vec2(c%2,c/2),vec2(0.5),bias);
 }
 float visibility(int index,vec3 n,vec3 l) {
- if(u_Entity.y==0) return 1.0;
+ if((u_Entity.y&1)==0) return 1.0;
  float slope=max(0.2,1.0-dot(n,l));
  if(u_Shadow.x>0.5 && index==int(u_Shadow.w)) {
   float d=dot(vec4(v_Position,1),u_ViewDepth);
@@ -273,6 +293,9 @@ void main() {
  vec2 uvDx=dFdx(v_UV), uvDy=dFdy(v_UV);
  if(u_Params.w>=0.0) base*=sampleAlbedo(int(u_Params.w),v_UV,uvDx,uvDy);
  if(u_Entity.y<0){color=vec4(displayColor(base.rgb),base.a);entity=-1;return;}
+ int matIdx=clamp(u_Entity.y>>8,0,63);
+ vec4 u_MaterialParams=u_Materials[matIdx].MaterialParams;
+ ivec4 u_Maps=u_Materials[matIdx].Maps;
  vec3 n=normalize(v_Normal), v=normalize(u_CameraPosition.xyz-v_Position);
  if(u_MaterialParams.z==1.0 && base.a<u_MaterialParams.y) discard;
  if(u_MaterialParams.w>0.5) {
@@ -360,7 +383,17 @@ void main() {
             s.SubmitStarted = Clock::now();
             CollectGpuCounts(false);
             s.GpuCache = nullptr;
+            s.PersistentGpu = nullptr;
+            s.PersistentGpuSubmitted = false;
             s.GpuReady = false;
+            s.GpuCount = 0;
+            s.ShadowScopeActive = false;
+            s.ShadowSceneToken = 0;
+            s.ShadowEditorView = false;
+            s.ShadowGlobalDirty = true;
+            s.ShadowDirtyBounds.clear();
+            s.SkinnedShadowBounds.clear();
+            s.HasUnboundedSkinnedShadow = false;
             s.Camera = {vp, glm::inverse(vp), glm::vec4(position, 1)};
             s.Queue.clear();
             s.HasMaterial=s.HasTransparent=false;
@@ -416,7 +449,7 @@ void main() {
                 const float texel=2.f*radius/(ShadowSize/2);
                 const glm::vec3 viewCenter=rotation*glm::vec4(center,1);
                 const auto snap=glm::round(glm::vec2(viewCenter)/texel)*texel;
-                const float z=-viewCenter.z;
+                const float z=std::round((-viewCenter.z)/texel)*texel;
                 result.Matrices.push_back(glm::ortho(snap.x-radius,snap.x+radius,snap.y-radius,snap.y+radius,
                     z-radius-extent*2.f,z+radius+extent)*rotation);
                 previous=split-(split-previous)*.1f;
@@ -498,7 +531,9 @@ void main() {
                     throw std::logic_error("Instance buffer layout and CPU stride differ");
                 s.InstanceCapacity = capacity;
             }
-            s.InstanceBuffer->SetData(s.Instances.data(), static_cast<uint32_t>(s.Instances.size() * sizeof(InstanceData)));
+            const size_t bytes = s.Instances.size() * sizeof(InstanceData);
+            s.InstanceBuffer->SetData(s.Instances.data(), static_cast<uint32_t>(bytes));
+            s.Stats.GpuUploadBytes += bytes;
         }
 
         // Bound the projected sphere even at the edges of a perspective viewport.
@@ -521,57 +556,57 @@ void main() {
             return std::min(levels - 1, h < .08f ? 3u : h < .2f ? 2u : h < .4f ? 1u : 0u);
         }
 
+        bool IsShadowTileHit(const ShadowTileCacheEntry& tile, uint64_t atlasOwner, uint64_t lightEntityID, const glm::mat4& vp) {
+            if (!s.ShadowScopeActive || !s.GpuCache || s.ShadowSceneToken == 0 || atlasOwner != s.ShadowSceneToken)
+                return false;
+            if (!tile.Valid || tile.EditorView != s.ShadowEditorView || tile.LightEntityID != lightEntityID)
+                return false;
+            if (s.ShadowGlobalDirty || s.HasUnboundedSkinnedShadow || !Mat4NearEqual(tile.VP, vp))
+                return false;
+            if (!s.ShadowDirtyBounds.empty() || !s.SkinnedShadowBounds.empty()) {
+                const Frustum frustum(vp);
+                for (const auto& b : s.ShadowDirtyBounds)
+                    if (b.Valid && frustum.Intersects(b))
+                        return false;
+                for (const auto& b : s.SkinnedShadowBounds)
+                    if (b.Valid && frustum.Intersects(b))
+                        return false;
+            }
+            return true;
+        }
+
         bool PrepareGpuScene() {
             auto *cache = s.GpuCache;
-            if (!cache || cache->Unavailable || s.Queue.size() < 100000)
+            if (!cache || cache->Unavailable)
                 return false;
-            s.GpuCount=s.Queue.size();
-            if(s.HasMaterial) {
-                auto simple=[](const Submission& item) {
-                    if(item.Skin || item.Particle) return false;
-                    const auto& m=item.Material;
-                    return !m || (m->Mode==RenderMode3D::Opaque && !m->Normal && !m->MetallicRoughness &&
-                        !m->Occlusion && !m->Emissive && m->UVScaleOffset==glm::vec4(1,1,0,0));
+            const bool wasActive = cache->Stream != nullptr && !cache->Objects.empty();
+            const uint32_t threshold = wasActive ? s.GpuExitThreshold : s.GpuEnterThreshold;
+            if (s.Queue.size() < threshold)
+                return false;
+            s.GpuCount = s.Queue.size();
+            if (s.HasMaterial) {
+                auto eligible = [](const Submission& item) {
+                    if (item.Skin || item.Particle) return false;
+                    const auto& m = item.Material;
+                    return !m || m->Mode != RenderMode3D::Transparent;
                 };
                 s.MaterialQueue.clear();
-                size_t count=0;
-                for(size_t i=0;i<s.Queue.size();++i) {
-                    if(!simple(s.Queue[i])) s.MaterialQueue.push_back(std::move(s.Queue[i]));
+                size_t count = 0;
+                for (size_t i = 0; i < s.Queue.size(); ++i) {
+                    if (!eligible(s.Queue[i])) s.MaterialQueue.push_back(std::move(s.Queue[i]));
                     else {
-                        if(i!=count) s.Queue[count]=std::move(s.Queue[i]);
+                        if (i != count) s.Queue[count] = std::move(s.Queue[i]);
                         ++count;
                     }
                 }
-                s.GpuCount=count;
-                for(auto& item:s.MaterialQueue) s.Queue[count++]=std::move(item);
+                s.GpuCount = count;
+                for (auto& item : s.MaterialQueue) s.Queue[count++] = std::move(item);
                 s.MaterialQueue.clear();
-                if(!s.GpuCount) return false;
+                if (s.GpuCount < threshold) return false;
             }
             if (!cache->Stream) {
                 cache->Stream = GpuDrawStream::Create();
-                s.GpuCount=s.Queue.size();
-            if(s.HasMaterial) {
-                auto simple=[](const Submission& item) {
-                    if(item.Skin || item.Particle) return false;
-                    const auto& m=item.Material;
-                    return !m || (m->Mode==RenderMode3D::Opaque && !m->Normal && !m->MetallicRoughness &&
-                        !m->Occlusion && !m->Emissive && m->UVScaleOffset==glm::vec4(1,1,0,0));
-                };
-                s.MaterialQueue.clear();
-                size_t count=0;
-                for(size_t i=0;i<s.Queue.size();++i) {
-                    if(!simple(s.Queue[i])) s.MaterialQueue.push_back(std::move(s.Queue[i]));
-                    else {
-                        if(i!=count) s.Queue[count]=std::move(s.Queue[i]);
-                        ++count;
-                    }
-                }
-                s.GpuCount=count;
-                for(auto& item:s.MaterialQueue) s.Queue[count++]=std::move(item);
-                s.MaterialQueue.clear();
-                if(!s.GpuCount) return false;
-            }
-            if (!cache->Stream) {
+                if (!cache->Stream) {
                     cache->Unavailable = true;
                     return false;
                 }
@@ -612,47 +647,104 @@ void main() {
                 cache->Objects.resize(n);
             }
             s.GpuBatches.clear();
+            cache->SolidCubes.clear();
             size_t firstDirty = n, lastDirty = 0;
             auto upload = [&]() {
                 if (firstDirty < n) {
+                    const size_t count = lastDirty - firstDirty + 1;
                     stream.Update(
                         firstDirty,
-                        std::span<const GpuObject>(cache->Objects).subspan(firstDirty, lastDirty - firstDirty + 1));
-                    s.Stats.GpuObjectUpdates += static_cast<uint32_t>(lastDirty - firstDirty + 1);
+                        std::span<const GpuObject>(cache->Objects).subspan(firstDirty, count));
+                    s.Stats.GpuObjectUpdates += static_cast<uint32_t>(count);
+                    s.Stats.GpuUploadBytes += count * sizeof(GpuObject);
                     firstDirty = n;
                 }
             };
             for (uint32_t i = 0; i < n; ++i) {
                 const auto &item = s.Queue[i];
-                auto *texture = item.Texture.get();
+                const auto *material = item.Material.get();
+                Texture2D *needed[5]{};
+                uint32_t neededCount = 0;
+                auto pushNeeded = [&](Texture2D *tex) {
+                    if (!tex) return;
+                    for (uint32_t k = 0; k < neededCount; ++k) if (needed[k] == tex) return;
+                    needed[neededCount++] = tex;
+                };
+                pushNeeded(item.Texture.get());
+                if (material) {
+                    pushNeeded(material->Normal.get());
+                    pushNeeded(material->MetallicRoughness.get());
+                    pushNeeded(material->Occlusion.get());
+                    pushNeeded(material->Emissive.get());
+                }
+
                 auto *batch = s.GpuBatches.empty() ? nullptr : &s.GpuBatches.back();
-                int slot = -1;
-                if (batch && texture)
-                    slot = static_cast<int>(
-                        std::find(batch->Textures.begin(), batch->Textures.begin() + batch->Slots, texture) -
-                        batch->Textures.begin());
-                if (!batch || batch->Cull != item.Cull || batch->MainCull != item.MainCull ||
-                    batch->Mirrored != item.Mirrored || slot == int(s.AlbedoSlots)) {
+                auto fitsBatch = [&](const GpuPersistentBatch &b) -> bool {
+                    if (b.Cull != item.Cull || b.MainCull != item.MainCull || b.Mirrored != item.Mirrored)
+                        return false;
+                    uint32_t extra = 0;
+                    for (uint32_t k = 0; k < neededCount; ++k) {
+                        if (std::find(b.Textures.begin(), b.Textures.begin() + b.Slots, needed[k]) == b.Textures.begin() + b.Slots)
+                            ++extra;
+                    }
+                    if (b.Slots + extra > s.AlbedoSlots) return false;
+                    return b.MaterialCount < MaxGpuBatchMaterials;
+                };
+                if (!batch || !fitsBatch(*batch)) {
                     batch = &s.GpuBatches.emplace_back();
                     batch->First = i;
                     batch->Cull = item.Cull;
                     batch->MainCull = item.MainCull;
                     batch->Mirrored = item.Mirrored;
-                    slot = texture ? 0 : -1;
+                    batch->MaterialCount = 0;
                 }
-                if (texture && slot == int(batch->Slots))
-                    batch->Textures[batch->Slots++] = texture;
+                auto findOrAddTex = [&](Texture2D *tex) -> int {
+                    if (!tex) return -1;
+                    auto it = std::find(batch->Textures.begin(), batch->Textures.begin() + batch->Slots, tex);
+                    if (it != batch->Textures.begin() + batch->Slots)
+                        return static_cast<int>(it - batch->Textures.begin());
+                    const int slot = static_cast<int>(batch->Slots);
+                    batch->Textures[batch->Slots++] = tex;
+                    return slot;
+                };
+                const int albedoSlot = findOrAddTex(item.Texture.get());
+                GpuMaterialData matData{};
+                if (material) {
+                    matData.UV = material->UVScaleOffset;
+                    matData.Params = {material->NormalScale, material->AlphaCutoff, float(material->Mode), 0.f};
+                    matData.Maps = {
+                        findOrAddTex(material->Normal.get()),
+                        findOrAddTex(material->MetallicRoughness.get()),
+                        findOrAddTex(material->Occlusion.get()),
+                        findOrAddTex(material->Emissive.get())
+                    };
+                }
+                uint32_t matIdx = batch->MaterialCount;
+                for (uint32_t mi = 0; mi < batch->MaterialCount; ++mi) {
+                    if (MaterialDataEqual(batch->Materials[mi], matData)) { matIdx = mi; break; }
+                }
+                if (matIdx == batch->MaterialCount)
+                    batch->Materials[batch->MaterialCount++] = matData;
+                if (material && material->Mode == RenderMode3D::AlphaCutout)
+                    batch->HasCutout = true;
                 ++batch->Count;
+
                 const auto &g = cache->Geometry[lookup.at(item.Geometry.get())];
                 GpuObject record;
                 record.Instance = item.Instance;
-                record.Instance.Params.w = float(slot);
+                record.Instance.Params.w = float(albedoSlot);
+                record.Instance.Entity.y = (static_cast<int>(matIdx) << 8) | (item.Instance.Entity.y & 1);
                 record.Center = glm::vec4(item.Bounds.Center, 0);
                 record.Extent = glm::vec4(item.Bounds.Extent, 0);
                 record.First = g.First;
                 record.Count = g.Count;
                 record.Draw = {g.BaseVertex, item.Geometry->GetLodCount(), item.Cast ? 1u : 0u,
                                item.Bounds.Valid ? 1u : 0u};
+                if (item.Geometry->IsSolidCube() && item.Bounds.Valid && (!material || material->Mode == RenderMode3D::Opaque)) {
+                    glm::vec3 lo, hi;
+                    const float half = item.Geometry->GetBounds(lo, hi) ? (hi.x - lo.x) * 0.5f : 0.5f;
+                    cache->SolidCubes.push_back({item.Bounds.Center, glm::dot(item.Bounds.Extent, item.Bounds.Extent), i, half, item.Cast ? 1u : 0u});
+                }
                 if (!resize && !std::memcmp(&cache->Objects[i], &record, sizeof(record)))
                     continue;
                 if (firstDirty < n && i - lastDirty > 32)
@@ -668,11 +760,9 @@ void main() {
 
         // A rectangle wholly inside a projected cube face is a conservative occluder.
         // Imported/open geometry never claims coverage. The pyramid is rebuilt per view.
-        void AddOccluder(const Submission &item, GpuCullView &view) {
-            glm::vec3 lo, hi;
-            if (!item.Geometry->GetBounds(lo, hi))
-                return;
-            const auto m = view.VP * item.Instance.Model;
+        void AddOccluder(const glm::mat4 &model, float halfExtent, GpuCullView &view) {
+            const glm::vec3 lo(-halfExtent), hi(halfExtent);
+            const auto m = view.VP * model;
             glm::vec3 p[8];
             for (unsigned i = 0; i < 8; ++i) {
                 const auto clip = m * glm::vec4(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z, 1);
@@ -724,42 +814,75 @@ void main() {
 
         void DrawGpuScene(const glm::mat4 &vp, bool shadow) {
             auto &stream = *s.GpuCache->Stream;
+            const auto &objects = s.GpuCache->Objects;
+            const auto &batches = s.PersistentGpuSubmitted ? s.PersistentGpu->PersistentBatches : s.GpuBatches;
             GpuCullView view;
             view.VP = vp;
             const auto size = RenderCommand::GetRendererAPI().GetViewportSize();
             view.Info = {std::max(1u, size.x), std::max(1u, size.y), static_cast<unsigned>(s.GpuCount),
                          shadow ? 1u : 0u};
             // Rank by approximate projected radius first; only project faces of the largest cubes.
-            std::array<std::pair<float, const Submission *>, 16> candidates{};
-            for (const auto &item : std::span(s.Queue).first(s.GpuCount)) {
-                if (!item.Geometry->IsSolidCube() || !item.Bounds.Valid || (shadow && !item.Cast))
+            // Uses contiguous GpuSolidCube metadata and row-3 dot product without per-cube division.
+            std::array<std::pair<float, uint32_t>, 16> candidates{};
+            const float r3x = vp[0][3], r3y = vp[1][3], r3z = vp[2][3], r3w = vp[3][3];
+            float minScore = 0.f;
+            const auto &cubes = s.GpuCache->SolidCubes;
+            for (uint32_t idx = 0, count = static_cast<uint32_t>(cubes.size()); idx < count; ++idx) {
+                const auto &cube = cubes[idx];
+                if (cube.ExtentSq <= 0.f || (shadow && cube.CastShadow == 0u))
                     continue;
-                const auto clip = vp * glm::vec4(item.Bounds.Center, 1);
-                if (clip.w <= 0)
+                const float cw = r3x * cube.Center.x + r3y * cube.Center.y + r3z * cube.Center.z + r3w;
+                if (cw <= 0.f)
                     continue;
-                const float score = glm::dot(item.Bounds.Extent, item.Bounds.Extent) / (clip.w * clip.w);
-                if (score <= candidates.back().first)
+                const float cw2 = cw * cw;
+                if (cube.ExtentSq <= minScore * cw2)
                     continue;
+                const float score = cube.ExtentSq / cw2;
                 auto it = std::lower_bound(candidates.begin(), candidates.end(), score,
                                            [](const auto &a, float b) { return a.first > b; });
                 std::move_backward(it, candidates.end() - 1, candidates.end());
-                *it = {score, &item};
+                *it = {score, idx};
+                minScore = candidates.back().first;
             }
             for (auto &c : candidates)
-                if (c.second)
-                    AddOccluder(*c.second, view);
+                if (c.first > 0.f) {
+                    const auto &cube = cubes[c.second];
+                    if (cube.ObjectIndex < objects.size())
+                        AddOccluder(objects[cube.ObjectIndex].Instance.Model, cube.HalfExtent, view);
+                }
             s.PendingCounts.emplace_back(shadow, stream.Dispatch(view));
             if (!shadow)
                 for (unsigned i = 0; i < s.AlbedoSlots; ++i)
                     s.WhiteTexture->Bind(i + 2);
-            for (auto &batch : s.GpuBatches) {
-                if (!shadow)
+            for (const auto &batch : batches) {
+                const uint32_t matCount = std::max(1u, std::min(batch.MaterialCount, MaxGpuBatchMaterials));
+                s.MaterialUBO->SetData(batch.Materials.data(), matCount * sizeof(GpuMaterialData));
+                if (!shadow || batch.HasCutout)
                     for (unsigned i = 0; i < batch.Slots; ++i)
                         batch.Textures[i]->Bind(i + 2);
+                uint32_t calls = 0;
+                auto drawRange = [&](uint32_t first, uint32_t end, bool cull) {
+                    if (first >= end) return;
+                    RenderCommand::SetCullFaces(cull);
+                    RenderCommand::SetFrontClockwise((glm::determinant(vp) > 0) != (cull && batch.Mirrored));
+                    calls += stream.Draw(first, end - first);
+                };
+                uint32_t first = batch.First;
+                const uint32_t end = first + batch.Count;
                 const bool cull = shadow ? batch.Cull : batch.MainCull;
-                RenderCommand::SetCullFaces(cull);
-                RenderCommand::SetFrontClockwise((glm::determinant(vp) > 0) != (cull && batch.Mirrored));
-                const uint32_t calls = stream.Draw(batch.First, batch.Count);
+                if (cull && !shadow && s.PersistentGpuSubmitted) {
+                    const auto& interior = s.GpuCache->InteriorObjects;
+                    auto it = std::lower_bound(interior.begin(), interior.end(), first);
+                    while (it != interior.end() && *it < end) {
+                        const uint32_t inside = *it;
+                        if (inside < first) { ++it; continue; }
+                        drawRange(first, inside, true);
+                        first = inside;
+                        do { ++it; ++first; } while (it != interior.end() && *it == first && first < end);
+                        drawRange(inside, first, false);
+                    }
+                }
+                drawRange(first, end, cull);
                 s.Stats.IndirectDrawCalls += calls;
                 s.Stats.DrawCalls += calls;
                 (shadow ? s.Stats.ShadowDrawCalls : s.Stats.MainDrawCalls) += calls;
@@ -770,16 +893,15 @@ void main() {
         void DrawPass(const glm::mat4 &vp, bool shadow, bool transparent=false, bool picking=false) {
             if (s.GpuReady && !transparent) {
                 (shadow?s.Depth:s.Lit)->Bind();
-                MaterialData material;
-                s.MaterialUBO->SetData(&material,sizeof(material));
                 DrawGpuScene(vp, shadow);
             }
-            if(s.GpuReady && s.Queue.size()==s.GpuCount) return;
+            const size_t queueStart = (s.GpuReady && !s.PersistentGpuSubmitted) ? s.GpuCount : 0;
+            if (queueStart >= s.Queue.size()) return;
             const Frustum frustum(vp);
             const bool clockwise = glm::determinant(vp) > 0;
             s.Visible.clear();
             glm::uvec2 viewport{};
-            for (auto &item : std::span(s.Queue).subspan(s.GpuReady?s.GpuCount:0)) {
+            for (auto &item : std::span(s.Queue).subspan(queueStart)) {
                 if ((picking && item.Particle) || (shadow && !item.Cast) || ((!shadow) && (bool(item.Material && item.Material->Mode==RenderMode3D::Transparent)!=transparent)) || !frustum.Intersects(item.Bounds))
                     continue;
                 const unsigned levels = item.Geometry->GetLodCount();
@@ -830,7 +952,7 @@ void main() {
                     s.BonesUBO->SetData(palette.data(),sizeof(palette));
                     (shadow?s.SkinnedDepth:s.SkinnedLit)->Bind();
                 } else (shadow?s.Depth:s.Lit)->Bind();
-                MaterialData data;
+                GpuMaterialData data{};
                 if(auto material=first->Material) {
                     data.UV=material->UVScaleOffset;
                     data.Params={material->NormalScale,material->AlphaCutoff,float(material->Mode),picking?1.f:0.f};
@@ -931,15 +1053,26 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
  layout(location=0) in vec3 a_Position;
  layout(location=4) in mat4 a_Model;
  layout(location=2) in vec2 a_UV; layout(location=8) in vec4 a_Color; layout(location=9) in vec4 a_Params;
- layout(location=0) out vec2 v_UV; layout(location=1) flat out vec2 v_Mask;
- void main(){v_UV=a_UV*u_UVScaleOffset.xy+u_UVScaleOffset.zw;v_Mask=vec2(a_Color.a,a_Params.w);
- gl_Position=u_ShadowVP*a_Model*deformation()*vec4(a_Position,1);}
+ layout(location=11) in ivec4 a_Entity;
+ layout(location=0) out vec2 v_UV; layout(location=1) flat out vec2 v_Mask; layout(location=2) flat out int v_MatIdx;
+ void main(){
+  int matIdx=a_Entity.y>=0 ? clamp(a_Entity.y>>8,0,63) : 0;
+  vec4 uvso=u_Materials[matIdx].UVScaleOffset;
+  v_UV=(a_UV+vec2(a_Entity.zw))*uvso.xy+uvso.zw;
+  v_Mask=vec2(a_Color.a,a_Params.w);
+  v_MatIdx=matIdx;
+  gl_Position=u_ShadowVP*a_Model*deformation()*vec4(a_Position,1);
+ }
  )GLSL";
         const auto depthFragment=header + MaterialBlock + AlbedoSampler(s.AlbedoSlots) + R"GLSL(
- layout(location=0) in vec2 v_UV;layout(location=1) flat in vec2 v_Mask;
- void main(){if(u_MaterialParams.z==1.0){
- float alpha=v_Mask.x;if(v_Mask.y>=0.0)alpha*=sampleAlbedo(int(v_Mask.y),v_UV,dFdx(v_UV),dFdy(v_UV)).a;
- if(alpha<u_MaterialParams.y) discard;}}
+ layout(location=0) in vec2 v_UV; layout(location=1) flat in vec2 v_Mask; layout(location=2) flat in int v_MatIdx;
+ void main(){
+  vec4 mp=u_Materials[v_MatIdx].MaterialParams;
+  if(mp.z==1.0){
+   float alpha=v_Mask.x;if(v_Mask.y>=0.0)alpha*=sampleAlbedo(int(v_Mask.y),v_UV,dFdx(v_UV),dFdy(v_UV)).a;
+   if(alpha<mp.y) discard;
+  }
+ }
  )GLSL";
         s.Depth=Shader::Create("TomCat.Renderer3D.Shadow",header+depthVertex,depthFragment);
         s.SkinnedDepth=Shader::Create("TomCat.Renderer3D.SkinnedDepth",skinned+depthVertex,depthFragment);
@@ -956,7 +1089,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
  vec3 d=normalize(b.xyz/b.w-a.xyz/a.w);color=vec4(displayColor(environment(d)),1);entity=-1;}
  )GLSL");
         s.BonesUBO=UniformBuffer::Create(MaxSkinBones*sizeof(glm::mat4),4);
-        s.MaterialUBO=UniformBuffer::Create(sizeof(MaterialData),3);
+        s.MaterialUBO=UniformBuffer::Create(sizeof(MaterialTable),3);
         s.CameraUBO = UniformBuffer::Create(sizeof(CameraData), 0);
         s.LightingUBO = UniformBuffer::Create(sizeof(LightingData), 2);
         s.SkyArray = VertexArray::Create();
@@ -993,6 +1126,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Lights = lights;
         s.Environment = environment;
     }
+    glm::vec3 Renderer3D::GetCameraPosition() { return s.Camera.Position; }
     const glm::mat4& Renderer3D::GetViewProjection() { return s.Camera.VP; }
 
     std::vector<glm::mat4> Renderer3D::GetShadowViewProjections()
@@ -1011,7 +1145,78 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         }
         return projections;
     }
+    std::vector<glm::mat4> Renderer3D::GetActiveShadowViewProjections()
+    {
+        if (!s.ShadowScopeActive || !s.GpuCache)
+            return GetShadowViewProjections();
+        std::vector<glm::mat4> projections;
+        bool directional = false;
+        int spots = 0;
+        const auto& cache = s.GpuCache->ShadowCache;
+        for (size_t i = 0; i < std::min(s.Lights.size(), size_t(MaxLights)); ++i) {
+            const auto& light = s.Lights[i];
+            if (!light.CastShadows || light.Intensity <= 0) continue;
+            if (light.Type == 0 && !directional) {
+                directional = true;
+                auto views = BuildShadowViews(light);
+                if (views.Matrices.size() == 4) {
+                    for (int c = 0; c < 4; ++c) {
+                        if (!IsShadowTileHit(cache.Cascades[c], s.LastCascadeAtlasOwner, light.EntityID, views.Matrices[c]))
+                            projections.push_back(views.Matrices[c]);
+                    }
+                }
+            } else if (light.Type == 2 && spots < 2) {
+                const int spotIdx = spots++;
+                auto views = BuildShadowViews(light);
+                if (!views.Matrices.empty()) {
+                    if (!IsShadowTileHit(cache.Spots[spotIdx], s.LastSpotAtlasOwner, light.EntityID, views.Matrices.front()))
+                        projections.push_back(views.Matrices.front());
+                }
+            }
+        }
+        return projections;
+    }
     void Renderer3D::SetGpuSceneCache(GpuSceneCache* cache) { s.GpuCache = cache; }
+    void Renderer3D::SetShadowCacheScope(uint64_t sceneToken, bool editorView, bool globalDirty,
+        std::span<const RenderBounds> dirtyBounds)
+    {
+        s.ShadowScopeActive = true;
+        s.ShadowSceneToken = sceneToken;
+        s.ShadowEditorView = editorView;
+        s.ShadowGlobalDirty = globalDirty;
+        s.ShadowDirtyBounds.assign(dirtyBounds.begin(), dirtyBounds.end());
+    }
+    void Renderer3D::SetGpuSceneThreshold(uint32_t enterCount, uint32_t exitCount)
+    {
+        s.GpuEnterThreshold = std::max(1u, enterCount);
+        s.GpuExitThreshold = std::min(s.GpuEnterThreshold, exitCount);
+    }
+    void Renderer3D::GetGpuSceneThreshold(uint32_t& enterCount, uint32_t& exitCount)
+    {
+        enterCount = s.GpuEnterThreshold;
+        exitCount = s.GpuExitThreshold;
+    }
+    bool Renderer3D::SubmitPersistentGpuScene(GpuSceneCache& cache)
+    {
+        if (!cache.PersistentReady || !cache.Stream || cache.Objects.empty())
+            return false;
+        s.GpuCache = &cache;
+        s.PersistentGpu = &cache;
+        s.PersistentGpuSubmitted = true;
+        s.Stats.SubmittedSubmeshes += static_cast<uint32_t>(cache.Objects.size());
+        if (cache.FrameUploadCount > 0) {
+            s.Stats.GpuObjectUpdates += cache.FrameUploadCount;
+            s.Stats.GpuUploadBytes += uint64_t(cache.FrameUploadCount) * sizeof(GpuObject);
+            cache.FrameUploadCount = 0;
+        }
+        return true;
+    }
+    uint32_t Renderer3D::GetAlbedoSlotLimit()
+    {
+        if (!s.AlbedoSlots)
+            Init();
+        return s.AlbedoSlots;
+    }
     void Renderer3D::SetSurface(const Surface &surface)
     {
         s.Surface = surface;
@@ -1025,7 +1230,12 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         const auto flushStarted = Clock::now();
         s.Stats.CpuSubmitMs += std::chrono::duration<float, std::milli>(flushStarted - s.SubmitStarted).count();
         s.SubmitStarted = flushStarted;
-        if (s.Queue.empty() && !s.Environment.ShowSky) return;
+        const bool hasGeometry = !s.Queue.empty() || s.PersistentGpuSubmitted;
+        if (!hasGeometry && !s.Environment.ShowSky) {
+            if (s.ShadowScopeActive && s.GpuCache && (s.ShadowGlobalDirty || !s.ShadowDirtyBounds.empty()))
+                s.GpuCache->ShadowCache = {};
+            return;
+        }
         auto state = RenderCommand::CaptureState();
         Init();
         RenderCommand::SetDepthTest(true);
@@ -1066,32 +1276,94 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             }
         }
         s.CameraUBO->SetData(&s.Camera, sizeof(s.Camera));
-        if (!s.Queue.empty()) UpdateIBL();
+        if (hasGeometry) UpdateIBL();
         s.LightingUBO->SetData(&b, sizeof(b));
-        MaterialData defaults;
-        s.MaterialUBO->SetData(&defaults,sizeof(defaults));
-        s.GpuReady = PrepareGpuScene();
-        if ((shadow >= 0 || spotCount) && !s.Queue.empty())
+        MaterialTable defaults{};
+        s.MaterialUBO->SetData(&defaults, sizeof(defaults));
+        if (s.PersistentGpuSubmitted && s.PersistentGpu && s.PersistentGpu->PersistentReady) {
+            s.GpuReady = true;
+            s.GpuCount = s.PersistentGpu->Objects.size();
+        } else {
+            s.GpuReady = PrepareGpuScene();
+        }
+        if (s.ShadowScopeActive && s.GpuCache) {
+            if (shadow < 0) {
+                for (auto& c : s.GpuCache->ShadowCache.Cascades) c = {};
+            }
+            for (int k = spotCount; k < 2; ++k)
+                s.GpuCache->ShadowCache.Spots[k] = {};
+        }
+        if ((shadow >= 0 || spotCount) && hasGeometry)
         {
-
-            s.Depth->Bind();
-            std::array<int,16> slots{};std::iota(slots.begin(),slots.end(),2);
-            s.Depth->SetIntArray("u_Albedos",slots.data(),s.AlbedoSlots);
-            for(uint32_t i=0;i<s.AlbedoSlots;++i)s.WhiteTexture->Bind(i+2);
-            auto drawAtlas=[&](const Ref<Framebuffer>& target, const glm::mat4* matrices, int count) {
-                target->Bind();
-                target->ClearDepth();
-                DrawGroup group;
-                for(int j=0;j<count;++j) {
-                    constexpr auto size=ShadowSize/2;
-                    RenderCommand::SetViewport((j%2)*size,(j/2)*size,size,size);
-                    b.ShadowVP=matrices[j];
-                    s.LightingUBO->SetData(&b,sizeof(b));
-                    DrawPass(b.ShadowVP,true);
+            auto drawAtlas=[&](const Ref<Framebuffer>& target, const glm::mat4* matrices, int count,
+                               ShadowTileCacheEntry* cacheEntries, uint64_t& atlasOwner, const uint64_t* lightIDs) {
+                const bool useCache = s.ShadowScopeActive && s.GpuCache != nullptr && cacheEntries != nullptr;
+                bool needRedraw[4]{};
+                int redrawCount = 0;
+                for (int j = 0; j < count; ++j) {
+                    if (useCache && IsShadowTileHit(cacheEntries[j], atlasOwner, lightIDs[j], matrices[j])) {
+                        ++s.Stats.ShadowTilesCached;
+                        needRedraw[j] = false;
+                    } else {
+                        needRedraw[j] = true;
+                        ++redrawCount;
+                    }
                 }
+                if (!useCache)
+                    atlasOwner = 0;
+                if (redrawCount == 0)
+                    return;
+
+                s.Depth->Bind();
+                std::array<int,16> slots{};std::iota(slots.begin(),slots.end(),2);
+                s.Depth->SetIntArray("u_Albedos",slots.data(),s.AlbedoSlots);
+                for(uint32_t i=0;i<s.AlbedoSlots;++i)s.WhiteTexture->Bind(i+2);
+
+                target->Bind();
+                const bool clearWhole = !useCache || redrawCount == count;
+                if (clearWhole)
+                    target->ClearDepth();
+                {
+                    DrawGroup group;
+                    for(int j=0;j<count;++j) {
+                        if (!needRedraw[j])
+                            continue;
+                        constexpr uint32_t size = ShadowSize / 2;
+                        const uint32_t tx = static_cast<uint32_t>((j % 2) * size);
+                        const uint32_t ty = static_cast<uint32_t>((j / 2) * size);
+                        if (!clearWhole)
+                            target->ClearDepthRect(tx, ty, size, size);
+                        RenderCommand::SetViewport(tx, ty, size, size);
+                        b.ShadowVP=matrices[j];
+                        s.LightingUBO->SetData(&b,sizeof(b));
+                        DrawPass(b.ShadowVP,true);
+                        ++s.Stats.ShadowTilesRedrawn;
+                        if (useCache) {
+                            cacheEntries[j].LightEntityID = lightIDs[j];
+                            cacheEntries[j].EditorView = s.ShadowEditorView;
+                            cacheEntries[j].VP = matrices[j];
+                            cacheEntries[j].Valid = true;
+                        }
+                    }
+                }
+                if (useCache)
+                    atlasOwner = s.ShadowSceneToken;
             };
-            if(shadow>=0) drawAtlas(s.ShadowTarget,b.Cascades,4);
-            if(spotCount) drawAtlas(s.SpotTarget,b.Spots,spotCount);
+            if(shadow>=0) {
+                const uint64_t dirID = s.Lights[shadow].EntityID;
+                const uint64_t dirIDs[4] = {dirID, dirID, dirID, dirID};
+                drawAtlas(s.ShadowTarget, b.Cascades, 4,
+                          s.GpuCache ? s.GpuCache->ShadowCache.Cascades : nullptr,
+                          s.LastCascadeAtlasOwner, dirIDs);
+            }
+            if(spotCount) {
+                uint64_t spotIDs[2]{};
+                for (int k = 0; k < spotCount; ++k)
+                    spotIDs[k] = s.Lights[b.SpotIndices[k]].EntityID;
+                drawAtlas(s.SpotTarget, b.Spots, spotCount,
+                          s.GpuCache ? s.GpuCache->ShadowCache.Spots : nullptr,
+                          s.LastSpotAtlasOwner, spotIDs);
+            }
         }
         state->RestoreTarget();
         {
@@ -1184,6 +1456,10 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         const bool doubleSided = s.Surface.DoubleSided || (material && material->DoubleSided);
         m.Emission = glm::vec4(material?material->Emission:s.Surface.Emission, doubleSided ? 1.f : 0.f);
         m.Entity = {entityID, item.Particle ? -1 : (s.Surface.ReceiveShadows ? 1 : 0), s.Surface.AtlasCell.x,s.Surface.AtlasCell.y};
+        if (item.Skin && item.Cast) {
+            if (item.Bounds.Valid) s.SkinnedShadowBounds.push_back(item.Bounds);
+            else s.HasUnboundedSkinnedShadow = true;
+        }
         s.Queue.push_back(std::move(item));
     }
     void Renderer3D::DrawModel(const Ref<Model> &model, const glm::mat4 &transform, int entityID, const glm::vec4 &tint,

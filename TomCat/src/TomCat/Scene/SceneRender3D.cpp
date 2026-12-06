@@ -56,6 +56,7 @@ namespace TomCat {
         case 13: instance->Occlusion=map;break;
         case 14: instance->Emissive=map;break;
         }
+        MarkRender3DMaterialDirty();
         return true;
     }
 
@@ -75,14 +76,39 @@ namespace TomCat {
                 if (!light.Enabled || !visible(raw)) continue;
                 const auto transform = scene.GetRuntimeRenderTransform(lights.get<ID>(raw).id);
                 Renderer3D::Light l;
+                const uint64_t lightID = static_cast<uint64_t>(lights.get<ID>(raw).id);
+                l.EntityID = lightID;
                 l.Position = glm::vec3(transform[3]); l.Direction = glm::vec3(transform * glm::vec4(0, 0, 1, 0));
                 l.Type = light.Type; l.Color = glm::vec3(light.Color); l.Intensity = light.Intensity;
                 l.Range = light.Range; l.InnerAngle = light.InnerAngle; l.OuterAngle = light.OuterAngle;
                 l.CastShadows = light.CastShadows; l.ShadowBias = light.ShadowBias; l.ShadowExtent = light.ShadowExtent;
-                orderedLights.emplace_back(static_cast<uint64_t>(lights.get<ID>(raw).id), l);
+                orderedLights.emplace_back(lightID, l);
             }
-            std::sort(orderedLights.begin(), orderedLights.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            if (orderedLights.size() <= 16) {
+                std::sort(orderedLights.begin(), orderedLights.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            } else {
+                const glm::mat4 vp = Renderer3D::GetViewProjection();
+                const Frustum frustum(vp);
+                const glm::mat4 invVP = glm::inverse(vp);
+                const glm::vec4 camW = invVP * glm::vec4(0, 0, -1, 1);
+                const glm::vec3 camPos = std::abs(camW.w) > 1e-6f ? glm::vec3(camW) / camW.w : glm::vec3(0);
+                auto priority = [&](const std::pair<uint64_t, Renderer3D::Light>& entry) {
+                    const auto& l = entry.second;
+                    if (l.Type == 0) return std::tuple<int, int, float, uint64_t>{2, l.CastShadows ? 1 : 0, l.Intensity, ~entry.first};
+                    const float range = std::max(l.Range, 0.01f);
+                    const RenderBounds bounds{l.Position, glm::vec3(range), true};
+                    const int inView = frustum.Intersects(bounds) ? 1 : 0;
+                    const glm::vec3 delta = l.Position - camPos;
+                    const float distSq = std::max(glm::dot(delta, delta), 0.25f);
+                    const float score = (l.Intensity * range) / distSq;
+                    return std::tuple<int, int, float, uint64_t>{inView, l.CastShadows ? 1 : 0, score, ~entry.first};
+                };
+                std::sort(orderedLights.begin(), orderedLights.end(), [&](const auto& a, const auto& b) {
+                    return priority(a) > priority(b);
+                });
+            }
             std::vector<Renderer3D::Light> renderLights;
+            renderLights.reserve(std::min(orderedLights.size(), size_t(16)));
             for (const auto& [id, l] : orderedLights) renderLights.push_back(l);
             // Legacy scenes without light components retain a default directional light.
             // Once a component exists, disabling every light deliberately leaves only the environment.
