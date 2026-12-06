@@ -210,10 +210,13 @@ layout(location=7) out vec4 v_Tangent;
 void main() {
  mat4 model=a_Model*deformation();vec4 w=model*vec4(a_Position,1);
  mat3 basis=mat3(model);
- v_Normal=abs(determinant(basis))>1e-8 ? transpose(inverse(basis))*a_Normal : a_Normal;
+ float orientation=determinant(basis);
+ v_Normal=abs(orientation)>1e-8 ? transpose(inverse(basis))*a_Normal : a_Normal;
  v_Position=w.xyz; v_UV=(a_UV+vec2(a_Entity.zw))*u_UVScaleOffset.xy+u_UVScaleOffset.zw;
- v_Tangent=vec4(basis*a_Tangent.xyz,a_Tangent.w*(determinant(basis)<0.0?-1.0:1.0));
- u_Color=a_Color; u_Params=a_Params; u_Emission=a_Emission; u_Entity=a_Entity;
+ float handedness=orientation<0.0 ? -1.0 : 1.0;
+ v_Tangent=vec4(basis*a_Tangent.xyz,a_Tangent.w*handedness);
+ u_Color=a_Color; u_Params=a_Params; u_Entity=a_Entity;
+ u_Emission=vec4(a_Emission.rgb,a_Emission.w*handedness);
  gl_Position=u_VP*w;
 }
 )GLSL";
@@ -276,12 +279,15 @@ void main() {
   if(base.a<=0.1) discard;
   entity=u_Entity.x; color=vec4(0); return;
  }
+ // Double-sided instances share a draw even when their model transforms have opposite parity.
+ float faceSign=u_Emission.w!=0.0 && (gl_FrontFacing!=(u_Emission.w>0.0)) ? -1.0 : 1.0;
+ n*=faceSign;
  if(u_Maps.x>=0){
   vec3 t=v_Tangent.xyz-n*dot(n,v_Tangent.xyz);
   if(dot(t,t)>1e-10){
    t=normalize(t); vec3 b=cross(n,t)*v_Tangent.w;
    vec3 local=sampleAlbedo(u_Maps.x,v_UV,uvDx,uvDy).xyz*2.0-1.0;
-   local.xy*=u_MaterialParams.x; n=normalize(mat3(t,b,n)*local);
+   local.xy*=u_MaterialParams.x; n=normalize(mat3(t*faceSign,b,n)*local);
   }
  }
  vec4 mr=u_Maps.y>=0?sampleAlbedo(u_Maps.y,v_UV,uvDx,uvDy):vec4(1);
@@ -752,8 +758,7 @@ void main() {
                         batch.Textures[i]->Bind(i + 2);
                 const bool cull = shadow ? batch.Cull : batch.MainCull;
                 RenderCommand::SetCullFaces(cull);
-                if (cull)
-                    RenderCommand::SetFrontClockwise((glm::determinant(vp) > 0) != batch.Mirrored);
+                RenderCommand::SetFrontClockwise((glm::determinant(vp) > 0) != (cull && batch.Mirrored));
                 const uint32_t calls = stream.Draw(batch.First, batch.Count);
                 s.Stats.IndirectDrawCalls += calls;
                 s.Stats.DrawCalls += calls;
@@ -871,8 +876,7 @@ void main() {
                 UploadInstances();
                 const bool cull = shadow ? first->Cull : first->MainCull;
                 RenderCommand::SetCullFaces(cull);
-                if (cull)
-                    RenderCommand::SetFrontClockwise(clockwise != first->Mirrored);
+                RenderCommand::SetFrontClockwise(clockwise != (cull && first->Mirrored));
                 const auto indices = first->Geometry->GetIndexCount(first->Lod);
                 (shadow ? s.Stats.ShadowTriangles : s.Stats.MainTriangles) += uint64_t(indices / 3) * (end - begin);
                 RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod),
@@ -1177,7 +1181,8 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         m.Color = material ? color*material->BaseColor : color;
         m.Params = {s.Surface.Metallic, s.Surface.Roughness, s.Surface.AmbientOcclusion, item.Texture ? 1.0f : 0.0f};
         if(material) {m.Params.x=material->Metallic;m.Params.y=material->Roughness;m.Params.z=material->AO;}
-        m.Emission = glm::vec4(material?material->Emission:s.Surface.Emission, 0);
+        const bool doubleSided = s.Surface.DoubleSided || (material && material->DoubleSided);
+        m.Emission = glm::vec4(material?material->Emission:s.Surface.Emission, doubleSided ? 1.f : 0.f);
         m.Entity = {entityID, item.Particle ? -1 : (s.Surface.ReceiveShadows ? 1 : 0), s.Surface.AtlasCell.x,s.Surface.AtlasCell.y};
         s.Queue.push_back(std::move(item));
     }
