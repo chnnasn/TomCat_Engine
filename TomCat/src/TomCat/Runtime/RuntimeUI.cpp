@@ -96,8 +96,53 @@ namespace TomCat {
 			return nullptr;
 		}
 
-		bool IsRaycastTarget(Entity entity)
+		float ResolveCanvasGroupAlpha(Scene& scene, Entity entity)
 		{
+			float alpha = 1.0f;
+			for (Entity current = entity; current; current = scene.GetParent(current))
+			{
+				if (current.HasComponent<CanvasGroup>())
+				{
+					const auto& group = current.GetComponent<CanvasGroup>();
+					if (group.Enabled && Finite(group.Alpha))
+						alpha *= std::clamp(group.Alpha, 0.0f, 1.0f);
+				}
+			}
+			return alpha;
+		}
+
+		bool IsCanvasGroupInteractable(Scene& scene, Entity entity)
+		{
+			for (Entity current = entity; current; current = scene.GetParent(current))
+			{
+				if (current.HasComponent<CanvasGroup>())
+				{
+					const auto& group = current.GetComponent<CanvasGroup>();
+					if (group.Enabled && !group.Interactable)
+						return false;
+				}
+			}
+			return true;
+		}
+
+		bool DoesCanvasGroupBlockRaycasts(Scene& scene, Entity entity)
+		{
+			for (Entity current = entity; current; current = scene.GetParent(current))
+			{
+				if (current.HasComponent<CanvasGroup>())
+				{
+					const auto& group = current.GetComponent<CanvasGroup>();
+					if (group.Enabled && !group.BlocksRaycasts)
+						return false;
+				}
+			}
+			return true;
+		}
+
+		bool IsRaycastTarget(Scene& scene, Entity entity)
+		{
+			if (!DoesCanvasGroupBlockRaycasts(scene, entity))
+				return false;
 			return (entity.HasComponent<UIImage>() && entity.GetComponent<UIImage>().Enabled
 				&& entity.GetComponent<UIImage>().RaycastTarget)
 				|| (entity.HasComponent<UIText>() && entity.GetComponent<UIText>().Enabled
@@ -337,6 +382,108 @@ namespace TomCat {
 			}
 		}
 
+		void DrawClippedRadial360UIQuad(const UIRect& rectangle,
+			const glm::mat4& elementTransform,
+			const std::vector<RuntimeUIClipRegion>& clipRegions,
+			const Ref<Texture2D>& texture, const glm::vec2& uvMin,
+			const glm::vec2& uvMax, const glm::vec4& color, float fillAmount,
+			int entityID)
+		{
+			const float fill = std::clamp(fillAmount, 0.0f, 1.0f);
+			if (fill <= 0.0f || rectangle.IsEmpty() || !Finite(uvMin) || !Finite(uvMax))
+				return;
+			if (fill >= 0.9999f)
+			{
+				DrawClippedUIQuad(rectangle, elementTransform, clipRegions,
+					texture, uvMin, uvMax, color, entityID);
+				return;
+			}
+			// Clockwise radial sweep from 12 o'clock (normalized rect coords [0,1]x[0,1], y-up).
+			auto samplePoint = [&](const glm::vec2& norm, UIClipVertex& out) -> bool
+			{
+				const glm::vec2 local(rectangle.X + norm.x * rectangle.Width,
+					rectangle.Y + norm.y * rectangle.Height);
+				glm::vec2 transformed;
+				if (!TransformUIPosition(elementTransform, local, transformed))
+					return false;
+				out = { transformed, glm::mix(uvMin, uvMax, norm) };
+				return true;
+			};
+			auto clipAndDrawTriangle = [&](const UIClipVertex& a, const UIClipVertex& b, const UIClipVertex& c)
+			{
+				std::vector<UIClipVertex> poly{ a, b, c };
+				for (const RuntimeUIClipRegion& region : clipRegions)
+				{
+					glm::mat4 inverse(1.0f);
+					if (!InvertUITransform(region.Transform, inverse))
+						return;
+					for (UIClipVertex& v : poly)
+					{
+						glm::vec2 local;
+						if (!TransformUIPosition(inverse, v.Position, local))
+							return;
+						v.Position = local;
+					}
+					poly = ClipPolygonToRectangle(std::move(poly), region.Rectangle);
+					if (poly.size() < 3)
+						return;
+					for (UIClipVertex& v : poly)
+					{
+						glm::vec2 transformed;
+						if (!TransformUIPosition(region.Transform, v.Position, transformed))
+							return;
+						v.Position = transformed;
+					}
+				}
+				for (size_t i = 1; i + 1 < poly.size(); ++i)
+				{
+					const std::array<glm::vec3, 4> positions = {{
+						{ poly[0].Position, 0.0f },
+						{ poly[i].Position, 0.0f },
+						{ poly[i + 1].Position, 0.0f },
+						{ poly[0].Position, 0.0f }
+					}};
+					const std::array<glm::vec2, 4> uvs = {{
+						poly[0].UV, poly[i].UV, poly[i + 1].UV, poly[0].UV
+					}};
+					Renderer2D::DrawTexturedQuadVertices(positions, texture, uvs, color, entityID);
+				}
+			};
+			// 8 perimeter landmarks at 45-degree increments clockwise from top-center.
+			const glm::vec2 ring[9] = {
+				{ 0.5f, 1.0f }, { 1.0f, 1.0f }, { 1.0f, 0.5f }, { 1.0f, 0.0f },
+				{ 0.5f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.5f }, { 0.0f, 1.0f },
+				{ 0.5f, 1.0f }
+			};
+			const float totalAngle = fill * 6.283185307179586f;
+			UIClipVertex center{};
+			if (!samplePoint({ 0.5f, 0.5f }, center))
+				return;
+			constexpr float sectorStep = 0.7853981633974483f; // pi/4
+			for (int s = 0; s < 8; ++s)
+			{
+				const float startAngle = s * sectorStep;
+				if (totalAngle <= startAngle + 1e-5f)
+					break;
+				const float endAngle = std::min(totalAngle, (s + 1) * sectorStep);
+				UIClipVertex v0{}, v1{};
+				if (!samplePoint(ring[s], v0))
+					return;
+				glm::vec2 endNorm = ring[s + 1];
+				if (endAngle < (s + 1) * sectorStep - 1e-5f)
+				{
+					const float dx = std::sin(endAngle);
+					const float dy = std::cos(endAngle);
+					const float scale = 0.5f / std::max(std::abs(dx), std::abs(dy));
+					endNorm = { 0.5f + dx * scale, 0.5f + dy * scale };
+				}
+				if (!samplePoint(endNorm, v1))
+					return;
+				// Emit CCW winding matching DrawClippedUIQuad.
+				clipAndDrawTriangle(center, v1, v0);
+			}
+		}
+
 		glm::vec4 MultiplyColor(const glm::vec4& first, const glm::vec4& second)
 		{
 			return first * second;
@@ -346,7 +493,7 @@ namespace TomCat {
 			const std::vector<RuntimeUIClipRegion>& inheritedClipRegions,
 			float canvasScale,
 			const glm::mat4& elementTransform, int entityID, float horizontalOffset = 0.0f,
-			bool parseMarkup = true)
+			bool parseMarkup = true, float groupAlpha = 1.0f)
 		{
 			if (!text.Enabled || text.Text.empty() || !Finite(text.FontSize)
 				|| text.FontSize <= 0.0f || !Finite(canvasScale)
@@ -371,13 +518,47 @@ namespace TomCat {
 				rectangle.Y + std::max(0.0f, rectangle.Height - layout.Height));
 			std::vector<RuntimeUIClipRegion> clipRegions = inheritedClipRegions;
 			clipRegions.push_back({ rectangle, elementTransform });
+			const bool drawOutline = Finite(text.OutlineWidth) && text.OutlineWidth > 0.0f
+				&& Finite(text.OutlineColor) && text.OutlineColor.a > 0.0f;
+			if (drawOutline)
+			{
+				const float offset = text.OutlineWidth * canvasScale;
+				std::vector<RuntimeUIClipRegion> outlineClipRegions = inheritedClipRegions;
+				const UIRect expandedRect = horizontalOffset > 0.0f
+					? rectangle
+					: UIRect{ rectangle.X - offset, rectangle.Y - offset,
+						rectangle.Width + offset * 2.0f, rectangle.Height + offset * 2.0f };
+				outlineClipRegions.push_back({ expandedRect, elementTransform });
+				const glm::vec2 offsets[4] = {
+					{ -offset, -offset }, { offset, -offset },
+					{ -offset,  offset }, { offset,  offset }
+				};
+				for (const TextGlyphQuad& glyph : layout.Glyphs)
+				{
+					glm::vec4 fgColor = RichTextColorAt(markup, glyph.SourceBegin, text.Color);
+					fgColor.a *= groupAlpha;
+					if (fgColor.a <= 0.0001f) continue;
+					glm::vec4 outCol = text.OutlineColor;
+					outCol.a *= fgColor.a;
+					for (const glm::vec2& delta : offsets)
+					{
+						const UIRect outlineRect{ origin.x + glyph.Rect.X + delta.x,
+							origin.y + glyph.Rect.Y + delta.y, glyph.Rect.Width, glyph.Rect.Height };
+						DrawClippedUIQuad(outlineRect, elementTransform, outlineClipRegions,
+							font->GetTexture(), glyph.UVMin, glyph.UVMax,
+							outCol, entityID);
+					}
+				}
+			}
 			for (const TextGlyphQuad& glyph : layout.Glyphs)
 			{
 				const UIRect original{ origin.x + glyph.Rect.X,
 					origin.y + glyph.Rect.Y, glyph.Rect.Width, glyph.Rect.Height };
+				glm::vec4 glyphColor = RichTextColorAt(markup, glyph.SourceBegin, text.Color);
+				glyphColor.a *= groupAlpha;
 				DrawClippedUIQuad(original, elementTransform, clipRegions,
 					font->GetTexture(), glyph.UVMin, glyph.UVMax,
-					RichTextColorAt(markup, glyph.SourceBegin, text.Color), entityID);
+					glyphColor, entityID);
 			}
 		}
 
@@ -406,6 +587,9 @@ namespace TomCat {
 					|| clip == layout.Clips.end()
 					|| elementTransform == layout.Transforms.end()
 					|| clipRegions == layout.ClipRegions.end())
+					continue;
+				const float groupAlpha = ResolveCanvasGroupAlpha(scene, entity);
+				if (groupAlpha <= 0.0001f)
 					continue;
 
 				if (entity.HasComponent<UIImage>())
@@ -450,7 +634,8 @@ namespace TomCat {
 								&& entity.GetComponent<UIButton>().Enabled)
 							{
 								const auto& button = entity.GetComponent<UIButton>();
-								glm::vec4 state = !button.Interactable
+								const bool buttonInteractable = button.Interactable && IsCanvasGroupInteractable(scene, entity);
+								glm::vec4 state = !buttonInteractable
 									? button.DisabledColor
 									: button.RuntimePressed ? button.PressedColor
 									: button.RuntimeHovered ? button.HoverColor
@@ -462,11 +647,51 @@ namespace TomCat {
 									: 1.0f;
 								color = MultiplyColor(color, state * multiplier);
 							}
+							color.a *= groupAlpha;
 							if (static_cast<uint64_t>(image.Image) == 0 || texture)
-								DrawClippedUIQuad(geometry.Rect,
-									elementTransform->second, clipRegions->second,
-									texture, geometry.UVMin, geometry.UVMax, color,
-									static_cast<int>(static_cast<entt::entity>(entity)));
+							{
+								const float fill = Finite(image.FillAmount)
+									? std::clamp(image.FillAmount, 0.0f, 1.0f) : 1.0f;
+								if (image.FillMethod == UIImageFillMethod::Horizontal)
+								{
+									if (fill > 0.0f)
+									{
+										UIRect filled = geometry.Rect;
+										filled.Width *= fill;
+										glm::vec2 uvMax = geometry.UVMax;
+										uvMax.x = glm::mix(geometry.UVMin.x, geometry.UVMax.x, fill);
+										DrawClippedUIQuad(filled, elementTransform->second,
+											clipRegions->second, texture, geometry.UVMin, uvMax, color,
+											static_cast<int>(static_cast<entt::entity>(entity)));
+									}
+								}
+								else if (image.FillMethod == UIImageFillMethod::Vertical)
+								{
+									if (fill > 0.0f)
+									{
+										UIRect filled = geometry.Rect;
+										filled.Height *= fill;
+										glm::vec2 uvMax = geometry.UVMax;
+										uvMax.y = glm::mix(geometry.UVMin.y, geometry.UVMax.y, fill);
+										DrawClippedUIQuad(filled, elementTransform->second,
+											clipRegions->second, texture, geometry.UVMin, uvMax, color,
+											static_cast<int>(static_cast<entt::entity>(entity)));
+									}
+								}
+								else if (image.FillMethod == UIImageFillMethod::Radial360)
+								{
+									DrawClippedRadial360UIQuad(geometry.Rect, elementTransform->second,
+										clipRegions->second, texture, geometry.UVMin, geometry.UVMax,
+										color, fill, static_cast<int>(static_cast<entt::entity>(entity)));
+								}
+								else
+								{
+									DrawClippedUIQuad(geometry.Rect,
+										elementTransform->second, clipRegions->second,
+										texture, geometry.UVMin, geometry.UVMax, color,
+										static_cast<int>(static_cast<entt::entity>(entity)));
+								}
+							}
 						}
 					}
 				}
@@ -480,9 +705,12 @@ namespace TomCat {
 					if (slider.Vertical) fill.Height *= amount; else fill.Width *= amount;
 					glm::vec4 accent = slider.FillColor;
 					if (const auto* theme = FindScope<UITheme>(scene, entity)) accent = theme->AccentColor;
-					if (!slider.Interactable) accent.a *= 0.5f;
+					if (!slider.Interactable || !IsCanvasGroupInteractable(scene, entity)) accent.a *= 0.5f;
+					glm::vec4 trackColor = slider.TrackColor;
+					trackColor.a *= groupAlpha;
+					accent.a *= groupAlpha;
 					DrawClippedUIQuad(rectangle->second, elementTransform->second, clipRegions->second,
-						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, slider.TrackColor, static_cast<int>(static_cast<entt::entity>(entity)));
+						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, trackColor, static_cast<int>(static_cast<entt::entity>(entity)));
 					DrawClippedUIQuad(fill, elementTransform->second, clipRegions->second,
 						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, accent, static_cast<int>(static_cast<entt::entity>(entity)));
 				}
@@ -541,7 +769,7 @@ namespace TomCat {
 								{
 									glm::vec4 selectionColor{ 0.3f, 0.6f, 1.0f, 1.0f };
 									if (const auto* theme = FindScope<UITheme>(scene, entity)) selectionColor = theme->AccentColor;
-									selectionColor.a *= 0.45f;
+									selectionColor.a *= 0.45f * groupAlpha;
 									const UIRect selection{ rectangle->second.X + std::min(caretX, anchorX) - horizontalOffset,
 										bottom, std::abs(caretX - anchorX), caretLayout.Height };
 									DrawClippedUIQuad(selection, elementTransform->second, inputClipRegions,
@@ -554,7 +782,9 @@ namespace TomCat {
                                     const size_t end = start + (field.Password ? UnicodeText::GraphemeBoundaries(field.RuntimePreedit).size()-1 : field.RuntimePreedit.size());
                                     const float x0 = caretLayout.Carets.contains(start) ? caretLayout.Carets.at(start).x : caretX;
                                     const float x1 = caretLayout.Carets.contains(end) ? caretLayout.Carets.at(end).x : caretX;
-                                    DrawClippedUIQuad({rectangle->second.X+std::min(x0,x1)-horizontalOffset,bottom,std::max(1.f,std::abs(x1-x0)),std::max(1.f,scale)},elementTransform->second,inputClipRegions,{}, {0,0},{1,1},text.Color,static_cast<int>(static_cast<entt::entity>(entity)));
+                                    glm::vec4 preeditColor = text.Color;
+                                    preeditColor.a *= groupAlpha;
+                                    DrawClippedUIQuad({rectangle->second.X+std::min(x0,x1)-horizontalOffset,bottom,std::max(1.f,std::abs(x1-x0)),std::max(1.f,scale)},elementTransform->second,inputClipRegions,{}, {0,0},{1,1},preeditColor,static_cast<int>(static_cast<entt::entity>(entity)));
                                 }
 							}
 						}
@@ -566,10 +796,14 @@ namespace TomCat {
 						clipRegions->second, layout.Scales.at(id),
 						elementTransform->second,
 						static_cast<int>(static_cast<entt::entity>(entity)), horizontalOffset,
-						!entity.HasComponent<UIInputField>());
+						!entity.HasComponent<UIInputField>(), groupAlpha);
 					if (caretRectangle)
+					{
+						glm::vec4 caretColor = text.Color;
+						caretColor.a *= groupAlpha;
 						DrawClippedUIQuad(*caretRectangle, elementTransform->second, inputClipRegions,
-							{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, text.Color, static_cast<int>(static_cast<entt::entity>(entity)));
+							{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, caretColor, static_cast<int>(static_cast<entt::entity>(entity)));
+					}
 				}
 			}
 			Renderer2D::EndScene();
@@ -618,10 +852,37 @@ namespace TomCat {
 				}
 				UILayoutGroup* group = parent.HasComponent<UILayoutGroup>()
 					? &parent.GetComponent<UILayoutGroup>() : nullptr;
-				float horizontalCursor = contentRect.X
-					+ (group ? group->Padding.x * scale : 0.0f);
-				float verticalCursor = contentRect.Y + contentRect.Height
-					- (group ? group->Padding.w * scale : 0.0f);
+				const glm::vec4 safePadding = (group && Finite(group->Padding))
+					? glm::max(glm::vec4(0.0f), group->Padding) : glm::vec4(0.0f);
+				const float safeSpacing = (group && Finite(group->Spacing))
+					? std::max(0.0f, group->Spacing) : 0.0f;
+				float horizontalCursor = contentRect.X + safePadding.x * scale;
+				float verticalCursor = contentRect.Y + contentRect.Height - safePadding.w * scale;
+				int32_t gridIndex = 0;
+				float gridRowHeight = 0.0f;
+				std::vector<float> gridColumnWidths;
+				if (group && group->Enabled && group->Direction == UILayoutDirection::Grid && !group->ControlChildSize)
+				{
+					const int32_t cols = std::max(1, group->GridColumns);
+					gridColumnWidths.assign(static_cast<size_t>(cols), 0.0f);
+					int32_t preIdx = 0;
+					uint32_t preSlot = 0;
+					for (UUID childID : SceneValue.GetChildrenUUIDs(parent))
+					{
+						const uint32_t slot = preSlot++;
+						if (virtualized && slot >= virtualList->RuntimeVisibleCount) continue;
+						Entity child = SceneValue.FindEntityByUUID(childID);
+						if (!child || !child.HasComponent<RectTransform>()
+							|| child.HasComponent<Canvas>()
+							|| !IsVisible(SceneValue, child, Visibility)
+							|| Visited.count(static_cast<uint64_t>(childID)) != 0)
+							continue;
+						const UIRect measured = ResolveAnchors(child.GetComponent<RectTransform>(), contentRect, scale);
+						const size_t colIdx = static_cast<size_t>(preIdx % cols);
+						gridColumnWidths[colIdx] = std::max(gridColumnWidths[colIdx], std::max(0.0f, measured.Width));
+						++preIdx;
+					}
+				}
 				for (UUID childID : SceneValue.GetChildrenUUIDs(parent))
 				{
                     const uint32_t slot = virtualSlot++;
@@ -642,16 +903,35 @@ namespace TomCat {
 						if (group->Direction == UILayoutDirection::Horizontal)
 						{
 							rectangle = { horizontalCursor,
-								contentRect.Y + group->Padding.y * scale,
+								contentRect.Y + safePadding.y * scale,
 								controlled.x, controlled.y };
-							horizontalCursor += controlled.x + group->Spacing * scale;
+							horizontalCursor += controlled.x + safeSpacing * scale;
+						}
+						else if (group->Direction == UILayoutDirection::Grid)
+						{
+							const int32_t cols = std::max(1, group->GridColumns);
+							const int32_t col = gridIndex % cols;
+							if (col == 0 && gridIndex > 0)
+							{
+								horizontalCursor = contentRect.X + safePadding.x * scale;
+								verticalCursor -= gridRowHeight + safeSpacing * scale;
+								gridRowHeight = 0.0f;
+							}
+							rectangle = { horizontalCursor, verticalCursor - controlled.y,
+								controlled.x, controlled.y };
+							const float colAdvance = (!gridColumnWidths.empty() && static_cast<size_t>(col) < gridColumnWidths.size())
+								? std::max(controlled.x, gridColumnWidths[static_cast<size_t>(col)])
+								: controlled.x;
+							horizontalCursor += colAdvance + safeSpacing * scale;
+							gridRowHeight = std::max(gridRowHeight, controlled.y);
+							++gridIndex;
 						}
 						else
 						{
 							verticalCursor -= controlled.y;
-							rectangle = { contentRect.X + group->Padding.x * scale,
+							rectangle = { contentRect.X + safePadding.x * scale,
 								verticalCursor, controlled.x, controlled.y };
-							verticalCursor -= group->Spacing * scale;
+							verticalCursor -= safeSpacing * scale;
 						}
 					}
                     if (virtualized) {
@@ -739,8 +1019,10 @@ namespace TomCat {
 		}
 
 
-		bool CanFocus(Entity entity)
+		bool CanFocus(Scene& scene, Entity entity)
 		{
+			if (!IsCanvasGroupInteractable(scene, entity))
+				return false;
 			return (entity.HasComponent<UIButton>() && entity.GetComponent<UIButton>().Enabled && entity.GetComponent<UIButton>().Interactable)
 				|| (entity.HasComponent<UISlider>() && entity.GetComponent<UISlider>().Enabled && entity.GetComponent<UISlider>().Interactable)
 				|| (entity.HasComponent<UIInputField>() && entity.GetComponent<UIInputField>().Enabled && entity.GetComponent<UIInputField>().Interactable);
@@ -875,19 +1157,19 @@ namespace TomCat {
 			for (UUID id : layout.RenderOrder)
 			{
 				Entity entity = scene.FindEntityByUUID(id);
-				if (entity && CanFocus(entity)) focusable.push_back(entity);
+				if (entity && CanFocus(scene, entity)) focusable.push_back(entity);
 			}
 			for (auto value : registry.view<UIInputField>())
 			{
 				Entity entity(value, &scene);
-				if (!enabled || !layout.Rectangles.contains(entity.GetUUID()) || !CanFocus(entity))
-					entity.GetComponent<UIInputField>().RuntimeFocused = false;
+				if (!enabled || !layout.Rectangles.contains(entity.GetUUID()) || !CanFocus(scene, entity))
+					SetFocus(entity, false);
 			}
 			for (auto value : registry.view<UISlider>())
 			{
 				Entity entity(value, &scene);
 				auto& slider = entity.GetComponent<UISlider>();
-				if (!enabled || !layout.Rectangles.contains(entity.GetUUID()) || !CanFocus(entity))
+				if (!enabled || !layout.Rectangles.contains(entity.GetUUID()) || !CanFocus(scene, entity))
 					slider.RuntimeFocused = slider.RuntimeDragging = false;
 			}
 			if (!enabled) return result;
@@ -896,13 +1178,13 @@ namespace TomCat {
 			for (auto item = layout.RenderOrder.rbegin(); item != layout.RenderOrder.rend(); ++item)
 			{
 				Entity entity = scene.FindEntityByUUID(*item);
-				if (entity && IsRaycastTarget(entity) && ContainsTransformedPoint(layout, *item, point)) { hit = entity; break; }
+				if (entity && IsRaycastTarget(scene, entity) && ContainsTransformedPoint(layout, *item, point)) { hit = entity; break; }
 			}
 			if (input.MousePressed)
 			{
 				Entity target;
 				for (Entity current = hit; current; current = scene.GetParent(current))
-					if (CanFocus(current)) { target = current; break; }
+					if (CanFocus(scene, current)) { target = current; break; }
 				for (Entity entity : focusable) SetFocus(entity, entity == target);
 				if (target && target.HasComponent<UISlider>()) target.GetComponent<UISlider>().RuntimeDragging = true;
 			}
@@ -926,7 +1208,7 @@ namespace TomCat {
 				{
 					if (!current.HasComponent<UIScrollView>() || !layout.Rectangles.contains(current.GetUUID())) continue;
 					auto& scroll = current.GetComponent<UIScrollView>();
-					if (!scroll.Enabled) continue;
+					if (!scroll.Enabled || !IsCanvasGroupInteractable(scene, current)) continue;
 					result.Handled = true;
 					const auto& rect = layout.Rectangles.at(current.GetUUID());
 					const float scale = layout.Scales.at(current.GetUUID());
@@ -1014,7 +1296,7 @@ namespace TomCat {
 			for (UUID id : layout.RenderOrder)
 			{
 				Entity entity = scene.FindEntityByUUID(id);
-				if (!entity || !CanFocus(entity)) continue;
+				if (!entity || !CanFocus(scene, entity)) continue;
 				if (entity.HasComponent<UIInputField>() && entity.GetComponent<UIInputField>().RuntimeFocused)
 					return true;
 				if (entity.HasComponent<UISlider>())
@@ -1036,6 +1318,7 @@ namespace TomCat {
 					continue;
 				const auto& button = entity.GetComponent<UIButton>();
 				if (button.Enabled && button.Interactable
+					&& IsCanvasGroupInteractable(scene, entity)
 					&& scene.IsActiveInHierarchy(entity))
 					buttons.push_back(entity);
 			}
@@ -1049,10 +1332,15 @@ namespace TomCat {
 				Entity target = scene.FindEntityByUUID(*item);
 				if (!target || !ContainsTransformedPoint(layout, *item, mousePoint))
 					continue;
-				if (!IsRaycastTarget(target))
+				if (!IsRaycastTarget(scene, target))
 					continue;
-				if (input.ScrollDelta != glm::vec2(0.0f) && FindScope<UIScrollView>(scene, target))
-					return true;
+				if (input.ScrollDelta != glm::vec2(0.0f))
+				{
+					for (Entity current = target; current; current = scene.GetParent(current))
+						if (current.HasComponent<UIScrollView>() && current.GetComponent<UIScrollView>().Enabled
+							&& IsCanvasGroupInteractable(scene, current))
+							return true;
+				}
 				pointerHandled = true;
 				break;
 			}
@@ -1065,7 +1353,7 @@ namespace TomCat {
 			{
 				Entity captured = scene.FindEntityByUUID(*s_PointerCaptureTarget);
 				validPointerCapture = captured && scene.IsActiveInHierarchy(captured)
-					&& IsRaycastTarget(captured);
+					&& IsRaycastTarget(scene, captured);
 			}
 			// Mirror UpdateWithInput's capture transition without mutating it:
 			// a new press replaces the old target, while an idle frame releases it.
@@ -1882,6 +2170,7 @@ namespace TomCat {
 				continue;
 			auto& button = entity.GetComponent<UIButton>();
 			if (!button.Enabled || !button.Interactable
+				|| !IsCanvasGroupInteractable(scene, entity)
 				|| !scene.IsActiveInHierarchy(entity))
 				continue;
 			buttons.push_back({ entity, layout.Rectangles.at(id) });
@@ -1932,7 +2221,7 @@ namespace TomCat {
 			Entity target = scene.FindEntityByUUID(*item);
 			if (!target || !ContainsTransformedPoint(layout, *item, mousePoint))
 				continue;
-			if (!IsRaycastTarget(target))
+			if (!IsRaycastTarget(scene, target))
 				continue;
 
 			// The first graphic in reverse render order owns the pointer. Bubble the
@@ -1981,7 +2270,7 @@ namespace TomCat {
 		{
 			Entity captured = scene.FindEntityByUUID(*s_PointerCaptureTarget);
 			validPointerCapture = captured && scene.IsActiveInHierarchy(captured)
-				&& IsRaycastTarget(captured);
+				&& IsRaycastTarget(scene, captured);
 			if (!validPointerCapture)
 				ClearPointerCapture();
 		}
@@ -2338,7 +2627,7 @@ namespace TomCat {
 		if (!entity || !entity.HasComponent<UIButton>())
 			return false;
 		auto& target = entity.GetComponent<UIButton>();
-		if (!target.Enabled || !target.Interactable || !scene.IsActiveInHierarchy(entity))
+		if (!target.Enabled || !target.Interactable || !IsCanvasGroupInteractable(scene, entity) || !scene.IsActiveInHierarchy(entity))
 			return false;
 		for (const entt::entity value : registry.view<UIButton>())
 			registry.get<UIButton>(value).RuntimeFocused = value == static_cast<entt::entity>(entity);

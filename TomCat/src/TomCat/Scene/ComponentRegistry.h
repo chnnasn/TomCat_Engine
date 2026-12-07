@@ -40,6 +40,7 @@ namespace TomCat {
         inline constexpr uint64_t HingeJoint3D = 0x9f00000000000029ULL;
         inline constexpr uint64_t DistanceJoint3D = 0x9f0000000000002aULL;
         inline constexpr uint64_t BallSocketJoint3D = 0x9f0000000000002bULL;
+        inline constexpr uint64_t TrailRenderer3D = 0x9f0000000000002cULL;
         inline constexpr uint64_t ParticleSystem3D=0x9f0000000000001eULL;
 		inline constexpr uint64_t MeshRenderer = 0x9f00000000000016ULL;
 		// Explicit, persisted 64-bit UUID values. These constants are deliberately
@@ -199,6 +200,7 @@ namespace TomCat {
 			inline constexpr uint64_t Start = 802;
 			inline constexpr uint64_t End = 803;
 			inline constexpr uint64_t Width = 804;
+			inline constexpr uint64_t WorldSpace = 805;
 		}
 		namespace AudioSourceProperties {
 			inline constexpr uint64_t Enabled = 900;
@@ -376,6 +378,13 @@ namespace TomCat {
 			inline constexpr uint64_t Key = 0x9f01e00000000002ULL;
             inline constexpr uint64_t Parameters = 0x9f01e00000000003ULL;
 		}
+		inline constexpr uint64_t CanvasGroup = 0x9f0100000000000fULL;
+		namespace CanvasGroupProperties {
+			inline constexpr uint64_t Enabled = 0x9f01f00000000001ULL;
+			inline constexpr uint64_t Alpha = 0x9f01f00000000002ULL;
+			inline constexpr uint64_t Interactable = 0x9f01f00000000003ULL;
+			inline constexpr uint64_t BlocksRaycasts = 0x9f01f00000000004ULL;
+		}
 
 
 			namespace TextRendererProperties {
@@ -413,6 +422,8 @@ namespace TomCat {
 			inline constexpr uint64_t Color = 0x9f01400000000003ULL;
 			inline constexpr uint64_t RaycastTarget = 0x9f01400000000004ULL;
 			inline constexpr uint64_t PreserveAspect = 0x9f01400000000005ULL;
+			inline constexpr uint64_t FillMethod = 0x9f01400000000006ULL;
+			inline constexpr uint64_t FillAmount = 0x9f01400000000007ULL;
 		}
 		namespace UITextProperties {
 			inline constexpr uint64_t Enabled = 0x9f01500000000001ULL;
@@ -426,6 +437,8 @@ namespace TomCat {
 			inline constexpr uint64_t RaycastTarget = 0x9f01500000000009ULL;
 			inline constexpr uint64_t FallbackFont = 0x9f0150000000000aULL;
 			inline constexpr uint64_t EmojiFont = 0x9f0150000000000bULL;
+			inline constexpr uint64_t OutlineColor = 0x9f0150000000000cULL;
+			inline constexpr uint64_t OutlineWidth = 0x9f0150000000000dULL;
 		}
 		namespace UIButtonProperties {
 			inline constexpr uint64_t Enabled = 0x9f01600000000001ULL;
@@ -449,6 +462,7 @@ namespace TomCat {
 			inline constexpr uint64_t Padding = 0x9f01800000000004ULL;
 			inline constexpr uint64_t ControlChildSize = 0x9f01800000000005ULL;
 			inline constexpr uint64_t ChildSize = 0x9f01800000000006ULL;
+			inline constexpr uint64_t GridColumns = 0x9f01800000000007ULL;
 		}
 	}
 

@@ -26,13 +26,19 @@ namespace TomCat {
         {
             return glm::all(glm::lessThanEqual(glm::abs(outer.Center - inner.Center) + inner.Extent, outer.Extent));
         }
-        int PackEntityReceiveAndMaterial(bool receiveShadows, uint32_t matIndex)
+        int PackEntityReceiveAndMaterial(bool receiveShadows, uint32_t matIndex, const PBRMaterial3D* material)
         {
-            return static_cast<int>((matIndex << 8) | (receiveShadows ? 1u : 0u));
+            const uint32_t shadingBits = material ? ((static_cast<uint32_t>(material->Shading) & 3u) << 1) : 0u;
+            const uint32_t toonBits = material ? ((static_cast<uint32_t>(glm::clamp(material->ToonSteps, 2, 8)) & 15u) << 3) : (3u << 3);
+            return static_cast<int>((matIndex << 8) | (receiveShadows ? 1u : 0u) | shadingBits | toonBits);
         }
         bool MaterialDataEqual(const GpuMaterialData& a, const GpuMaterialData& b)
         {
-            return a.UV == b.UV && a.Params == b.Params && a.Maps == b.Maps;
+            return a.UV == b.UV && a.Params == b.Params && a.Stylized == b.Stylized && a.Maps == b.Maps;
+        }
+        bool RequiresCpuFallback(const Ref<PBRMaterial3D>& material)
+        {
+            return material && (material->Mode == RenderMode3D::Transparent || material->Additive || material->CustomShader != nullptr);
         }
     }
 
@@ -714,7 +720,7 @@ namespace TomCat {
             const bool doubleSided = material && material->DoubleSided;
             inst.Emission = glm::vec4(material ? material->Emission : glm::vec3(comp.Emission) * comp.EmissionIntensity,
                 doubleSided ? 1.f : 0.f);
-            inst.Entity = {static_cast<int>(p.Entity), PackEntityReceiveAndMaterial(comp.ReceiveShadows, matIndex), 0, 0};
+            inst.Entity = {static_cast<int>(p.Entity), PackEntityReceiveAndMaterial(comp.ReceiveShadows, matIndex, material.get()), 0, 0};
             RenderBounds bounds = p.World;
             if (!comp.Model && p.Geometry == meshPtr) {
                 bounds = p.World;
@@ -753,7 +759,7 @@ namespace TomCat {
                     break;
                 }
                 const auto material = comp.SlotMaterial(0);
-                if (material && material->Mode == RenderMode3D::Transparent) {
+                if (RequiresCpuFallback(material)) {
                     m_PersistentGpuFullRebuild = true;
                     break;
                 }
@@ -780,6 +786,7 @@ namespace TomCat {
                 if (material) {
                     matData.UV = material->UVScaleOffset;
                     matData.Params = {material->NormalScale, material->AlphaCutoff, float(material->Mode), 0.f};
+                    matData.Stylized = {material->RimColor.r, material->RimColor.g, material->RimColor.b, material->RimPower};
                     Texture2D* maps[4] = {material->Normal.get(), material->MetallicRoughness.get(), material->Occlusion.get(), material->Emissive.get()};
                     bool missingTex = false;
                     for (int m = 0; m < 4; ++m) {
@@ -858,7 +865,7 @@ namespace TomCat {
                 for (size_t j = 0; j < parts.size(); ++j) {
                     const auto override = comp.SlotMaterial(j);
                     const auto mat = override ? override : parts[j].Material;
-                    if (mat && mat->Mode == RenderMode3D::Transparent) { hasTransparent = true; break; }
+                    if (RequiresCpuFallback(mat)) { hasTransparent = true; break; }
                 }
                 if (hasTransparent) { m_FallbackProxySlots.push_back(slot); continue; }
                 for (size_t j = 0; j < parts.size(); ++j) {
@@ -876,7 +883,7 @@ namespace TomCat {
             } else {
                 if (!comp.MeshAsset || !comp.MeshAsset->GetVertexArray()) continue;
                 const auto mat = comp.SlotMaterial(0);
-                if (mat && mat->Mode == RenderMode3D::Transparent) { m_FallbackProxySlots.push_back(slot); continue; }
+                if (RequiresCpuFallback(mat)) { m_FallbackProxySlots.push_back(slot); continue; }
                 const bool useTex = comp.UseTexture && (comp.InstanceMaterials.empty() || !comp.InstanceMaterials[0]);
                 Texture2D* albedoTex = mat && mat->Albedo ? mat->Albedo.get() : (useTex && comp.AlbedoTexture ? comp.AlbedoTexture.get() : nullptr);
                 const bool cull = mat ? !mat->DoubleSided : comp.MeshAsset->IsClosedPrimitive();
@@ -987,6 +994,7 @@ namespace TomCat {
             if (e.Material) {
                 matData.UV = e.Material->UVScaleOffset;
                 matData.Params = {e.Material->NormalScale, e.Material->AlphaCutoff, float(e.Material->Mode), 0.f};
+                matData.Stylized = {e.Material->RimColor.r, e.Material->RimColor.g, e.Material->RimColor.b, e.Material->RimPower};
                 matData.Maps = {
                     findOrAddTex(e.Material->Normal.get()),
                     findOrAddTex(e.Material->MetallicRoughness.get()),

@@ -24,7 +24,8 @@ namespace TomCat {
 
 	class Mesh;
 	class Model;
-    struct PBRMaterial3D;
+	struct PBRMaterial3D;
+	struct SkeletonArtifact;
 	struct MeshComponent
 	{
 		bool Enabled = true;
@@ -71,14 +72,38 @@ namespace TomCat {
         float Speed=1,BlendDuration=0;
         AssetHandle Clip{0};
         std::string ClipName;
+        struct OverlayLayer {
+            AssetHandle Clip{0};
+            std::string ClipName;
+            std::string MaskRootBone;
+            float Weight = 0.0f;
+            float Speed = 1.0f;
+            float Time = 0.0f;
+            bool Loop = true;
+            Ref<Model> ExternalModel;
+            AssetHandle CheckedClip{0}, ClipOwner{0};
+            uint64_t ClipRevision = ~uint64_t(0);
+            std::string ResolvedClipName;
+        };
+        struct BoneOverride {
+            std::string BoneName;
+            glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+            float Weight = 1.0f;
+            bool Additive = true;
+        };
         struct State {
             const Model* ModelIdentity=nullptr;
+            const Model* CurrentRigModel=nullptr;
             AssetHandle CheckedClip{0},ClipOwner{0};
+            Ref<Model> ExternalModel;
+            Ref<Model> PreviousModel;
             std::string ResolvedClipName;
             uint64_t ClipRevision=~uint64_t(0);
             int Current=-1,Previous=-1;
             float Time=0,PreviousTime=0,BlendTime=0;
             uint64_t Restart=0,AppliedRestart=0;
+            OverlayLayer Overlay;
+            std::vector<BoneOverride> BoneOverrides;
         } Runtime;
     };
     struct BoneAttachmentComponent {
@@ -113,6 +138,17 @@ namespace TomCat {
 		float AmbientIntensity = 0.3f;
 		float Rotation = 0.0f; // Degrees about world Y.
 		float Exposure = 1.0f;
+		float BloomStrength = 0.06f;
+		float AOStrength = 0.8f;
+		bool FogEnabled = false;
+		glm::vec4 FogColor{ 0.55f, 0.62f, 0.72f, 1.0f };
+		float FogStart = 20.0f;
+		float FogEnd = 100.0f;
+		bool OutlineEnabled = false;
+		glm::vec4 OutlineColor{ 0.05f, 0.05f, 0.08f, 1.0f };
+		float OutlineThickness = 1.0f;
+		float OutlineDepthSensitivity = 0.8f;
+		float OutlineNormalSensitivity = 0.45f;
 	};
 	
 
@@ -352,6 +388,8 @@ namespace TomCat {
 		glm::vec3 Start{ -0.5f, 0.0f, 0.0f };
 		glm::vec3 End{ 0.5f, 0.0f, 0.0f };
 		float Width = 1.0f;
+		bool WorldSpace = false;
+		std::vector<glm::vec3> Points;
 
 		LineRenderer() = default;
 		LineRenderer(const LineRenderer&) = default;
@@ -482,22 +520,41 @@ namespace TomCat {
 
     struct ParticleSystem3D {
         bool Enabled=true, Emitting=true, Preview=false, Additive=false;
+        bool WorldSpace=false, Loop=true;
         int32_t Shape=0, RenderMode=0, Burst=0, MaxParticles=256, Columns=1, Rows=1;
         float Rate=10, Lifetime=1, Speed=1, EndSpeed=1, Drag=0, Radius=.1f, ConeAngle=25;
         float StartSize=.2f, EndSize=0, Stretch=1;
+        float Duration=5.0f, SpeedVariance=0.0f, LifetimeVariance=0.0f, SizeVariance=0.0f, AngularVelocity=0.0f;
         glm::vec3 Gravity{0,-1,0};
         glm::vec4 StartColor{1}, EndColor{1,1,1,0};
         AssetHandle Texture{0}, MeshAsset{0};
-        struct Particle {glm::vec3 Position{}, Velocity{};float Age=0;};
+        struct Particle {
+            glm::vec3 Position{}, Velocity{};
+            float Age=0, MaxAge=1, SizeScale=1, Rotation=0;
+        };
         struct State {
             std::vector<Particle> Live;
             double Accumulator=0;
+            float Elapsed=0;
             uint32_t Random=1;
             bool Started=false;
             Ref<PBRMaterial3D> Material;
             AssetHandle ResolvedTexture{0};
             uint64_t TextureCacheRevision = 0;
             MeshComponent Geometry;
+        } Runtime;
+    };
+
+    struct TrailRenderer3D {
+        bool Enabled = true, Emitting = true, Additive = true;
+        float Time = 0.5f, MinVertexDistance = 0.05f;
+        float StartWidth = 0.25f, EndWidth = 0.0f, EmissionIntensity = 1.0f;
+        glm::vec4 StartColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+        glm::vec4 EndColor{ 1.0f, 1.0f, 1.0f, 0.0f };
+        struct Sample { glm::vec3 Position{}; float Age = 0.0f; };
+        struct State {
+            std::vector<Sample> Points;
+            Ref<PBRMaterial3D> Material;
         } Runtime;
     };
 
@@ -756,6 +813,14 @@ namespace TomCat {
 		float RuntimeScale = 1.0f;
 	};
 
+	enum class UIImageFillMethod : int32_t
+	{
+		None = 0,
+		Horizontal = 1,
+		Vertical = 2,
+		Radial360 = 3
+	};
+
 	struct UIImage
 	{
 		bool Enabled = true;
@@ -763,6 +828,8 @@ namespace TomCat {
 		glm::vec4 Color{ 1.0f };
 		bool RaycastTarget = true;
 		bool PreserveAspect = false;
+		UIImageFillMethod FillMethod = UIImageFillMethod::None;
+		float FillAmount = 1.0f;
 	};
 
 	struct UIText
@@ -778,6 +845,8 @@ namespace TomCat {
 		bool Wrap = true;
 		float LineSpacing = 1.0f;
 		bool RaycastTarget = false;
+		glm::vec4 OutlineColor{ 0.0f, 0.0f, 0.0f, 0.0f };
+		float OutlineWidth = 0.0f;
 	};
 
 	// Persistent, authoring-time listener for UIButton.OnClick. TargetAttachmentID
@@ -906,7 +975,8 @@ namespace TomCat {
 	enum class UILayoutDirection : int32_t
 	{
 		Horizontal = 0,
-		Vertical = 1
+		Vertical = 1,
+		Grid = 2
 	};
 
 	struct UILayoutGroup
@@ -918,6 +988,15 @@ namespace TomCat {
 		glm::vec4 Padding{ 0.0f };
 		bool ControlChildSize = false;
 		glm::vec2 ChildSize{ 100.0f, 32.0f };
+		int32_t GridColumns = 3;
+	};
+
+	struct CanvasGroup
+	{
+		bool Enabled = true;
+		float Alpha = 1.0f;
+		bool Interactable = true;
+		bool BlocksRaycasts = true;
 	};
 
 

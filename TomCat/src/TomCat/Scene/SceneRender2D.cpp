@@ -237,10 +237,33 @@ namespace TomCat {
 
 				const glm::mat4 worldTransform = scene.GetRuntimeRenderTransform(
 					registry.get<ID>(entity).id);
-				const glm::vec3 worldStart = glm::vec3(worldTransform * glm::vec4(line.Start, 1.0f));
-				const glm::vec3 worldEnd = glm::vec3(worldTransform * glm::vec4(line.End, 1.0f));
 				Renderer2D::SetLineWidth(line.Width);
-				Renderer2D::DrawLine(worldStart, worldEnd, line._Color, static_cast<int>(entity));
+				auto finiteVec3 = [](const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+				if (line.Points.size() >= 2)
+				{
+					for (size_t i = 0; i + 1 < line.Points.size(); ++i)
+					{
+						if (!finiteVec3(line.Points[i]) || !finiteVec3(line.Points[i + 1]))
+							continue;
+						const glm::vec3 a = line.WorldSpace ? line.Points[i] : glm::vec3(worldTransform * glm::vec4(line.Points[i], 1.0f));
+						const glm::vec3 b = line.WorldSpace ? line.Points[i + 1] : glm::vec3(worldTransform * glm::vec4(line.Points[i + 1], 1.0f));
+						Renderer2D::DrawLine(a, b, line._Color, static_cast<int>(entity));
+					}
+				}
+				else if (finiteVec3(line.Start) && finiteVec3(line.End))
+				{
+					const glm::vec3 worldStart = line.WorldSpace ? line.Start : glm::vec3(worldTransform * glm::vec4(line.Start, 1.0f));
+					const glm::vec3 worldEnd = line.WorldSpace ? line.End : glm::vec3(worldTransform * glm::vec4(line.End, 1.0f));
+					Renderer2D::DrawLine(worldStart, worldEnd, line._Color, static_cast<int>(entity));
+				}
+				renderedLine = true;
+			}
+
+			if (!scene.m_DebugLines.empty())
+			{
+				Renderer2D::SetLineWidth(1.5f);
+				for (const auto& dbg : scene.m_DebugLines)
+					Renderer2D::DrawLine(dbg.Start, dbg.End, dbg.Color, -1);
 				renderedLine = true;
 			}
 

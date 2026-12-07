@@ -22,6 +22,8 @@ namespace TomCat {
             if(!a.Enabled || !a.Playing || (editor?!IsVisibleInEditorScene(entity):!IsActiveInHierarchy(entity))) continue;
             const float step=delta*std::clamp(a.Speed,0.f,100.f);
             a.Runtime.Time+=step;a.Runtime.PreviousTime+=step;a.Runtime.BlendTime+=delta;
+            if (a.Runtime.Overlay.Weight > 0.0f)
+                a.Runtime.Overlay.Time += delta * std::clamp(a.Runtime.Overlay.Speed, 0.0f, 100.0f);
         }
     }
     void Scene::SubmitSkinnedMeshes(bool editor) {
@@ -55,31 +57,115 @@ namespace TomCat {
             std::vector<BonePose> pose;
             if(a && a->Enabled){
                 auto& state=a->Runtime;
+                const bool meshChanged = state.ModelIdentity != mesh.Model.get();
+                if (meshChanged) {
+                    state.CheckedClip = AssetHandle(0);
+                    state.Overlay.CheckedClip = AssetHandle(0);
+                }
+                const Ref<Model> prevActiveModel = state.ExternalModel ? state.ExternalModel : mesh.Model;
                 if(uint64_t(a->Clip) && (state.CheckedClip!=a->Clip || state.ClipRevision!=assets.GetImportRevision())) {
+                    state.ClipOwner = AssetHandle(0);
+                    state.ResolvedClipName.clear();
                     assets.ResolveRigChild(a->Clip,AssetType::SkeletalClip,state.ClipOwner,state.ResolvedClipName);
                     state.CheckedClip=a->Clip;state.ClipRevision=assets.GetImportRevision();
+                    state.ExternalModel.reset();
+                    if(uint64_t(state.ClipOwner) && state.ClipOwner!=mesh.MeshHandle) {
+                        auto ext = assets.LoadMesh(state.ClipOwner);
+                        if(ext.Succeeded()) state.ExternalModel = Model::FromArtifact(ext.Asset);
+                    }
+                } else if (!uint64_t(a->Clip) && state.ExternalModel) {
+                    state.ExternalModel.reset();
+                    state.CheckedClip = AssetHandle(0);
+                    state.ClipOwner = AssetHandle(0);
+                    state.ResolvedClipName.clear();
                 }
+                const bool unresolvedExternal = uint64_t(a->Clip) != 0 && state.ClipOwner != mesh.MeshHandle && !state.ExternalModel;
+                const bool useExternal = uint64_t(a->Clip) != 0 && state.ClipOwner != mesh.MeshHandle && state.ExternalModel != nullptr;
+                const Model* activeRigModel = useExternal ? state.ExternalModel.get() : mesh.Model.get();
+                const SkeletonArtifact& activeRig = useExternal ? state.ExternalModel->GetSkeleton() : rig;
                 const auto& name=uint64_t(a->Clip)?state.ResolvedClipName:a->ClipName;
-                const bool valid=!uint64_t(a->Clip) || state.ClipOwner==mesh.MeshHandle;
-                const int current=valid?(name.empty() && !rig.Clips.empty()?0:rig.FindClip(name)):-1;
+                const int current=unresolvedExternal ? -1 : ((name.empty() && !activeRig.Clips.empty())?0:activeRig.FindClip(name));
                 if(state.ModelIdentity!=mesh.Model.get()){
-                    state.ModelIdentity=mesh.Model.get();state.Current=current;state.Previous=-1;
+                    state.ModelIdentity=mesh.Model.get();state.CurrentRigModel=activeRigModel;
+                    state.Current=current;state.Previous=-1;state.PreviousModel.reset();
                 }
-                if(state.Current!=current || state.Restart!=state.AppliedRestart) {
-                    state.Previous=state.Current;state.PreviousTime=state.Time;
-                    state.Current=current;state.Time=0;state.BlendTime=0;state.AppliedRestart=state.Restart;
+                if(state.Current!=current || state.CurrentRigModel!=activeRigModel || state.Restart!=state.AppliedRestart) {
+                    state.Previous=state.Current;state.PreviousModel=prevActiveModel;state.PreviousTime=state.Time;
+                    state.Current=current;state.CurrentRigModel=activeRigModel;state.Time=0;state.BlendTime=0;state.AppliedRestart=state.Restart;
                 }
-                rig.Sample(current,ClipTime(rig,current,state.Time,a->Loop),pose);
-                if(state.Previous>=0 && state.BlendTime<a->BlendDuration) {
+                if (useExternal)
+                    rig.SampleFrom(activeRig, current, ClipTime(activeRig, current, state.Time, a->Loop), pose);
+                else
+                    rig.Sample(current, ClipTime(rig, current, state.Time, a->Loop), pose);
+                if(state.Previous>=0 && state.BlendTime<a->BlendDuration && a->BlendDuration>0.0f) {
                     std::vector<BonePose> from;
-                    rig.Sample(state.Previous,ClipTime(rig,state.Previous,state.PreviousTime,a->Loop),from);
+                    const SkeletonArtifact& prevRig = state.PreviousModel ? state.PreviousModel->GetSkeleton() : rig;
+                    if (&prevRig == &rig)
+                        rig.Sample(state.Previous, ClipTime(rig, state.Previous, state.PreviousTime, a->Loop), from);
+                    else
+                        rig.SampleFrom(prevRig, state.Previous, ClipTime(prevRig, state.Previous, state.PreviousTime, a->Loop), from);
                     const float mix=state.BlendTime/a->BlendDuration;
-                    for(size_t i=0;i<pose.size();++i) {
+                    for(size_t i=0;i<pose.size() && i<from.size();++i) {
                         pose[i].Translation=glm::mix(from[i].Translation,pose[i].Translation,mix);
                         pose[i].Scale=glm::mix(from[i].Scale,pose[i].Scale,mix);
                         pose[i].Rotation=glm::normalize(glm::slerp(from[i].Rotation,pose[i].Rotation,mix));
                     }
-                } else state.Previous=-1;
+                } else { state.Previous=-1; state.PreviousModel.reset(); }
+
+                // Optional AvatarMask overlay layer (e.g., upper-body shooting/reloading over lower-body walk).
+                auto& ov = state.Overlay;
+                if (ov.Weight > 0.001f && (uint64_t(ov.Clip) || !ov.ClipName.empty())) {
+                    if (uint64_t(ov.Clip) && (ov.CheckedClip != ov.Clip || ov.ClipRevision != assets.GetImportRevision())) {
+                        ov.ClipOwner = AssetHandle(0);
+                        ov.ResolvedClipName.clear();
+                        assets.ResolveRigChild(ov.Clip, AssetType::SkeletalClip, ov.ClipOwner, ov.ResolvedClipName);
+                        ov.CheckedClip = ov.Clip; ov.ClipRevision = assets.GetImportRevision();
+                        ov.ExternalModel.reset();
+                        if (uint64_t(ov.ClipOwner) && ov.ClipOwner != mesh.MeshHandle) {
+                            auto ext = assets.LoadMesh(ov.ClipOwner);
+                            if (ext.Succeeded()) ov.ExternalModel = Model::FromArtifact(ext.Asset);
+                        }
+                    } else if (!uint64_t(ov.Clip) && ov.ExternalModel) {
+                        ov.ExternalModel.reset();
+                        ov.CheckedClip = AssetHandle(0);
+                        ov.ClipOwner = AssetHandle(0);
+                        ov.ResolvedClipName.clear();
+                    }
+                    const bool ovUnresolved = uint64_t(ov.Clip) != 0 && ov.ClipOwner != mesh.MeshHandle && !ov.ExternalModel;
+                    const bool ovExt = uint64_t(ov.Clip) != 0 && ov.ClipOwner != mesh.MeshHandle && ov.ExternalModel != nullptr;
+                    const SkeletonArtifact& ovRig = ovExt ? ov.ExternalModel->GetSkeleton() : rig;
+                    const std::string& ovName = uint64_t(ov.Clip) ? ov.ResolvedClipName : ov.ClipName;
+                    const int ovIdx = ovUnresolved ? -1 : ((ovName.empty() && !ovRig.Clips.empty()) ? 0 : ovRig.FindClip(ovName));
+                    const int maskRoot = ov.MaskRootBone.empty() ? -1 : rig.FindBone(ov.MaskRootBone);
+                    const bool validMask = ov.MaskRootBone.empty() || maskRoot >= 0;
+                    if (ovIdx >= 0 && validMask) {
+                        std::vector<BonePose> ovPose;
+                        const float ovTime = ClipTime(ovRig, ovIdx, ov.Time, ov.Loop);
+                        if (ovExt) rig.SampleFrom(ovRig, ovIdx, ovTime, ovPose);
+                        else rig.Sample(ovIdx, ovTime, ovPose);
+                        const float w = std::clamp(ov.Weight, 0.0f, 1.0f);
+                        for (size_t i = 0; i < pose.size() && i < ovPose.size(); ++i) {
+                            if (maskRoot >= 0 && !rig.IsDescendantOf(int(i), maskRoot)) continue;
+                            pose[i].Translation = glm::mix(pose[i].Translation, ovPose[i].Translation, w);
+                            pose[i].Scale = glm::mix(pose[i].Scale, ovPose[i].Scale, w);
+                            pose[i].Rotation = glm::normalize(glm::slerp(pose[i].Rotation, ovPose[i].Rotation, w));
+                        }
+                    }
+                }
+
+                // Procedural bone overrides (Aim / LookAt / MultiAimConstraint equivalent).
+                for (const auto& bo : state.BoneOverrides) {
+                    const int boneIdx = rig.FindBone(bo.BoneName);
+                    if (boneIdx < 0 || size_t(boneIdx) >= pose.size()) continue;
+                    const float qLenSq = glm::dot(bo.Rotation, bo.Rotation);
+                    if (!std::isfinite(qLenSq) || qLenSq < 1e-6f) continue;
+                    const glm::quat unitOverride = glm::normalize(bo.Rotation);
+                    const float w = std::clamp(bo.Weight, 0.0f, 1.0f);
+                    const glm::quat targetRot = bo.Additive
+                        ? glm::normalize(unitOverride * pose[boneIdx].Rotation)
+                        : unitOverride;
+                    pose[boneIdx].Rotation = glm::normalize(glm::slerp(pose[boneIdx].Rotation, targetRot, w));
+                }
             } else rig.Sample(-1,0,pose);
             if(!mesh.Palette)mesh.Palette=CreateRef<std::vector<glm::mat4>>();
             rig.Matrices(pose,mesh.Bones,*mesh.Palette);

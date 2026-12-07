@@ -305,8 +305,17 @@ namespace TomCat {
 				const ComponentDescriptor& current, Entity entity,
 				const YAML::Node& propertiesNode, std::string& error)
 			{
+				auto isOptionalExtensionProperty = [](uint64_t propertyId)
+				{
+					using namespace ComponentIds;
+					return propertyId == UIImageProperties::FillMethod
+						|| propertyId == UIImageProperties::FillAmount
+						|| propertyId == UITextProperties::OutlineColor
+						|| propertyId == UITextProperties::OutlineWidth
+						|| propertyId == UILayoutGroupProperties::GridColumns;
+				};
 				if (!propertiesNode || !propertiesNode.IsSequence()
-					|| propertiesNode.size() != current.Properties.size())
+					|| propertiesNode.size() > current.Properties.size())
 				{
 					error = current.StableName + ".Properties has an incompatible shape";
 					return false;
@@ -324,17 +333,31 @@ namespace TomCat {
 						if (id == 0 || !values.emplace(id, node).second)
 							throw std::runtime_error("property IDs must be nonzero and unique");
 					}
+					size_t matched = 0;
 					for (const PropertyDescriptor& property : current.Properties)
 					{
 						const uint64_t id = static_cast<uint64_t>(property.PropertyId);
 						const auto found = values.find(id);
-						if (found == values.end()
-							|| found->second["StableName"].as<std::string>() != property.StableName)
+						if (found == values.end())
+						{
+							if (isOptionalExtensionProperty(id))
+							{
+								if (property.DefaultValue.has_value()
+									&& !property.Set(entity, *property.DefaultValue, error))
+									throw std::runtime_error(error.empty() ? "property default reset failed" : error);
+								continue;
+							}
+							throw std::runtime_error("property identity mismatch");
+						}
+						if (found->second["StableName"].as<std::string>() != property.StableName)
 							throw std::runtime_error("property identity mismatch");
 						if (!property.Set(entity,
 							ReadValue(found->second["Value"], property.Kind), error))
 							throw std::runtime_error(error.empty() ? "property validation failed" : error);
+						++matched;
 					}
+					if (matched != values.size())
+						throw std::runtime_error("property identity mismatch");
 					if (validateWhole && !validateWhole(entity.GetComponent<Component>(), error))
 						throw std::runtime_error(error.empty() ? "component validation failed" : error);
 					ResetTransient(entity.GetComponent<Component>());
@@ -508,7 +531,14 @@ namespace TomCat {
 				&::TomCat::UIImage::Image, AssetType::Texture2D, true),
 			MemberProperty(UIImageProperties::Color, "Color", "Color", &::TomCat::UIImage::Color, FiniteColor()),
 			MemberProperty(UIImageProperties::RaycastTarget, "RaycastTarget", "Raycast Target", &::TomCat::UIImage::RaycastTarget),
-			MemberProperty(UIImageProperties::PreserveAspect, "PreserveAspect", "Preserve Aspect", &::TomCat::UIImage::PreserveAspect)
+			MemberProperty(UIImageProperties::PreserveAspect, "PreserveAspect", "Preserve Aspect", &::TomCat::UIImage::PreserveAspect),
+			MemberProperty(UIImageProperties::FillMethod, "FillMethod", "Fill Method", &::TomCat::UIImage::FillMethod,
+				[](const UIImageFillMethod& value, std::string& error) {
+					if (value < UIImageFillMethod::None || value > UIImageFillMethod::Radial360)
+					{ error = "invalid UIImage fill method"; return false; }
+					return true;
+				}),
+			MemberProperty(UIImageProperties::FillAmount, "FillAmount", "Fill Amount", &::TomCat::UIImage::FillAmount, FiniteFloat(0.0f, 1.0f))
 		}));
 
 		result.push_back(MakeDescriptor<::TomCat::UIText>(
@@ -527,7 +557,9 @@ namespace TomCat {
 				[](const TextAlignment& value, std::string& error) { if (value < TextAlignment::Left || value > TextAlignment::Right) { error = "invalid text alignment"; return false; } return true; }),
 			MemberProperty(UITextProperties::Wrap, "Wrap", "Wrap", &::TomCat::UIText::Wrap),
 			MemberProperty(UITextProperties::LineSpacing, "LineSpacing", "Line Spacing", &::TomCat::UIText::LineSpacing, FiniteFloat(0.1f, 10.0f)),
-			MemberProperty(UITextProperties::RaycastTarget, "RaycastTarget", "Raycast Target", &::TomCat::UIText::RaycastTarget)
+			MemberProperty(UITextProperties::RaycastTarget, "RaycastTarget", "Raycast Target", &::TomCat::UIText::RaycastTarget),
+			MemberProperty(UITextProperties::OutlineColor, "OutlineColor", "Outline Color", &::TomCat::UIText::OutlineColor, FiniteColor()),
+			MemberProperty(UITextProperties::OutlineWidth, "OutlineWidth", "Outline Width", &::TomCat::UIText::OutlineWidth, FiniteFloat(0.0f, 64.0f))
 		}));
 
 		auto buttonDescriptor = MakeDescriptor<::TomCat::UIButton>(
@@ -688,13 +720,15 @@ namespace TomCat {
 			"TomCat.UILayoutGroup", "UI Layout Group", {
 			MemberProperty(UILayoutGroupProperties::Enabled, "Enabled", "Enabled", &::TomCat::UILayoutGroup::Enabled),
 			MemberProperty(UILayoutGroupProperties::Direction, "Direction", "Direction", &::TomCat::UILayoutGroup::Direction,
-				[](const UILayoutDirection& value, std::string& error) { if (value < UILayoutDirection::Horizontal || value > UILayoutDirection::Vertical) { error = "invalid UI layout direction"; return false; } return true; }),
+				[](const UILayoutDirection& value, std::string& error) { if (value < UILayoutDirection::Horizontal || value > UILayoutDirection::Grid) { error = "invalid UI layout direction"; return false; } return true; }),
 			MemberProperty(UILayoutGroupProperties::Spacing, "Spacing", "Spacing", &::TomCat::UILayoutGroup::Spacing, FiniteFloat(0.0f, 100000.0f)),
 			MemberProperty(UILayoutGroupProperties::Padding, "Padding", "Padding L/B/R/T", &::TomCat::UILayoutGroup::Padding,
 				[](const glm::vec4& value, std::string& error) { if (!Finite(value) || glm::any(glm::lessThan(value, glm::vec4(0.0f)))) { error = "layout padding must be finite and nonnegative"; return false; } return true; }),
 			MemberProperty(UILayoutGroupProperties::ControlChildSize, "ControlChildSize", "Control Child Size", &::TomCat::UILayoutGroup::ControlChildSize),
 			MemberProperty(UILayoutGroupProperties::ChildSize, "ChildSize", "Child Size", &::TomCat::UILayoutGroup::ChildSize,
-				[](const glm::vec2& value, std::string& error) { if (!Finite(value) || glm::any(glm::lessThan(value, glm::vec2(0.0f)))) { error = "child size must be finite and nonnegative"; return false; } return true; })
+				[](const glm::vec2& value, std::string& error) { if (!Finite(value) || glm::any(glm::lessThan(value, glm::vec2(0.0f)))) { error = "child size must be finite and nonnegative"; return false; } return true; }),
+			MemberProperty(UILayoutGroupProperties::GridColumns, "GridColumns", "Grid Columns", &::TomCat::UILayoutGroup::GridColumns,
+				[](const int32_t& value, std::string& error) { if (value < 1 || value > 256) { error = "grid columns must be in [1, 256]"; return false; } return true; })
 		}));
 		result.push_back(MakeDescriptor<::TomCat::UISlider>(ComponentIds::UISlider, "TomCat.UISlider", "UISlider", {
 			MemberProperty(UISliderProperties::Enabled, "Enabled", "Enabled", &::TomCat::UISlider::Enabled),
@@ -747,6 +781,12 @@ namespace TomCat {
 			MemberProperty(UILocalizedTextProperties::Enabled, "Enabled", "Enabled", &::TomCat::UILocalizedText::Enabled),
 			MemberProperty(UILocalizedTextProperties::Key, "Key", "Key", &::TomCat::UILocalizedText::Key, ValidText()),
             MemberProperty(UILocalizedTextProperties::Parameters, "Parameters", "Parameters", &::TomCat::UILocalizedText::Parameters, ValidText())
+		}));
+		result.push_back(MakeDescriptor<::TomCat::CanvasGroup>(ComponentIds::CanvasGroup, "TomCat.CanvasGroup", "Canvas Group", {
+			MemberProperty(CanvasGroupProperties::Enabled, "Enabled", "Enabled", &::TomCat::CanvasGroup::Enabled),
+			MemberProperty(CanvasGroupProperties::Alpha, "Alpha", "Alpha", &::TomCat::CanvasGroup::Alpha, FiniteFloat(0.0f, 1.0f)),
+			MemberProperty(CanvasGroupProperties::Interactable, "Interactable", "Interactable", &::TomCat::CanvasGroup::Interactable),
+			MemberProperty(CanvasGroupProperties::BlocksRaycasts, "BlocksRaycasts", "Blocks Raycasts", &::TomCat::CanvasGroup::BlocksRaycasts)
 		}));
 		return result;
 	}

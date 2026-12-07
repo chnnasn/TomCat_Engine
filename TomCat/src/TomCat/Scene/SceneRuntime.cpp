@@ -602,6 +602,9 @@ namespace TomCat {
 		ResetSpriteAnimations(m_Registry);
 		ResetParticleSystems(m_Registry);
         for(auto raw:m_Registry.view<ParticleSystem3D>()) m_Registry.get<ParticleSystem3D>(raw).Runtime={};
+        for(auto raw:m_Registry.view<TrailRenderer3D>()) m_Registry.get<TrailRenderer3D>(raw).Runtime={};
+        for(auto raw:m_Registry.view<Animator3DComponent>()) m_Registry.get<Animator3DComponent>(raw).Runtime={};
+        for(auto raw:m_Registry.view<LineRenderer>()) m_Registry.get<LineRenderer>(raw).Points.clear();
 		RuntimeUISystem::Reset(m_Registry);
 		SetRuntimeEntityBatchCreatedCallback({});
 		++m_RuntimeSessionGeneration;
@@ -613,6 +616,7 @@ namespace TomCat {
 			m_ContactListener->Clear();
 
 		ResetRuntimePhysicsPointers();
+		ClearDebugLines();
 		m_RuntimeBodies.clear();
 		m_RuntimeBoxFixtures.clear();
 		m_RuntimeCircleFixtures.clear();
@@ -854,6 +858,7 @@ void Scene::SynchronizeRuntimeTransforms()
 		const float frameDelta = std::isfinite(rawFrameDelta) && rawFrameDelta > 0.0f
 			? std::min(rawFrameDelta, MaximumRuntimeFrameDelta)
 			: 0.0f;
+		AdvanceDebugLines(frameDelta);
 		m_RuntimeAccumulator += static_cast<double>(frameDelta);
 
 		uint32_t substeps = 0;
@@ -1183,6 +1188,38 @@ void Scene::SynchronizeRuntimeTransforms()
 		RuntimeUISystem::RenderEditorCanvas(*this, m_Registry,
 			view.ViewProjection,
 			RuntimeUIVisibilityMode::Editor);
+	}
+
+	void Scene::AddDebugLine(const glm::vec3& start, const glm::vec3& end,
+		const glm::vec4& color, float duration)
+	{
+		if (!std::isfinite(start.x) || !std::isfinite(start.y) || !std::isfinite(start.z)
+			|| !std::isfinite(end.x) || !std::isfinite(end.y) || !std::isfinite(end.z)
+			|| !std::isfinite(color.r) || !std::isfinite(color.g) || !std::isfinite(color.b) || !std::isfinite(color.a))
+			return;
+		constexpr size_t MaxDebugLines = 16384;
+		if (m_DebugLines.size() >= MaxDebugLines)
+			return;
+		const float clampedDuration = std::isfinite(duration) && duration > 0.0f ? duration : 0.0f;
+		m_DebugLines.push_back({ start, end, color, clampedDuration });
+	}
+
+	void Scene::AdvanceDebugLines(float dt)
+	{
+		if (m_DebugLines.empty())
+			return;
+		std::erase_if(m_DebugLines, [dt](DebugLine3D& line)
+		{
+			if (line.RemainingSeconds <= 0.0f)
+				return true;
+			line.RemainingSeconds -= dt;
+			return line.RemainingSeconds <= 0.0f;
+		});
+	}
+
+	void Scene::ClearDebugLines()
+	{
+		m_DebugLines.clear();
 	}
 
 	void Scene::OnRenderRuntime()

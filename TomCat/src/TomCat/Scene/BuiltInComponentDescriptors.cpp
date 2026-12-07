@@ -71,7 +71,9 @@ namespace TomCat {
 		template<typename Component>
 		void ResetRuntime(Component&) {}
         void ResetRuntime(ParticleSystem3D& p) {p.Runtime={};}
+        void ResetRuntime(TrailRenderer3D& t) {t.Runtime={};}
         void ResetRuntime(Animator3DComponent& component) {component.Runtime={};}
+        void ResetRuntime(LineRenderer& component) {component.Points.clear();}
 		void ResetRuntime(SpriteRenderer& component)
 		{
 			component.Sprite.reset();
@@ -1370,7 +1372,33 @@ namespace TomCat {
                 ColorProperty<ParticleSystem3D>(2021,"StartColor",&ParticleSystem3D::StartColor),
                 ColorProperty<ParticleSystem3D>(2022,"EndColor",&ParticleSystem3D::EndColor),
                 AssetProperty(2023,"Texture",AssetType::Texture2D,[](Entity e)->AssetHandle& {return e.GetComponent<ParticleSystem3D>().Texture;}),
-                AssetProperty(2024,"MeshAsset",AssetType::Mesh,[](Entity e)->AssetHandle& {return e.GetComponent<ParticleSystem3D>().MeshAsset;})
+                AssetProperty(2024,"MeshAsset",AssetType::Mesh,[](Entity e)->AssetHandle& {return e.GetComponent<ParticleSystem3D>().MeshAsset;}),
+                BoolProperty<ParticleSystem3D>(2025,"WorldSpace",&ParticleSystem3D::WorldSpace),
+                BoolProperty<ParticleSystem3D>(2026,"Loop",&ParticleSystem3D::Loop),
+                FloatProperty<ParticleSystem3D>(2027,"Duration",&ParticleSystem3D::Duration,0.01f,3600.f),
+                FloatProperty<ParticleSystem3D>(2028,"SpeedVariance",&ParticleSystem3D::SpeedVariance,0.f,1000.f),
+                FloatProperty<ParticleSystem3D>(2029,"LifetimeVariance",&ParticleSystem3D::LifetimeVariance,0.f,3600.f),
+                FloatProperty<ParticleSystem3D>(2030,"SizeVariance",&ParticleSystem3D::SizeVariance,0.f,100.f),
+                FloatProperty<ParticleSystem3D>(2031,"AngularVelocity",&ParticleSystem3D::AngularVelocity,-720.f,720.f)
+            };
+            return d;
+        }
+
+        ComponentDescriptor MakeTrailRenderer3DDescriptor() {
+            using C = TrailRenderer3D;
+            auto d = BaseDescriptor<C>(ComponentIds::TrailRenderer3D, "TomCat.TrailRenderer3D", "Trail Renderer 3D");
+            d.UseGenericInspector = d.ScriptAccessible = true;
+            d.Properties = {
+                BoolProperty<C>(2400, "Enabled", &C::Enabled),
+                BoolProperty<C>(2401, "Emitting", &C::Emitting),
+                BoolProperty<C>(2402, "Additive", &C::Additive),
+                FloatProperty<C>(2403, "Time", &C::Time, 0.01f, 60.0f),
+                FloatProperty<C>(2404, "MinVertexDistance", &C::MinVertexDistance, 0.001f, 100.0f),
+                FloatProperty<C>(2405, "StartWidth", &C::StartWidth, 0.0f, 100.0f),
+                FloatProperty<C>(2406, "EndWidth", &C::EndWidth, 0.0f, 100.0f),
+                FloatProperty<C>(2407, "EmissionIntensity", &C::EmissionIntensity, 0.0f, 100.0f),
+                ColorProperty<C>(2408, "StartColor", &C::StartColor),
+                ColorProperty<C>(2409, "EndColor", &C::EndColor)
             };
             return d;
         }
@@ -1411,7 +1439,18 @@ namespace TomCat {
                 FloatProperty<Environment3D>(1805, "Intensity", &Environment3D::Intensity, 0.0f, 10000.0f),
                 FloatProperty<Environment3D>(1806, "AmbientIntensity", &Environment3D::AmbientIntensity, 0.0f, 10000.0f),
                 FloatProperty<Environment3D>(1807, "Rotation", &Environment3D::Rotation, -360.0f, 360.0f),
-                FloatProperty<Environment3D>(1808, "Exposure", &Environment3D::Exposure, 0.0f, 1000.0f)
+                FloatProperty<Environment3D>(1808, "Exposure", &Environment3D::Exposure, 0.0f, 1000.0f),
+                FloatProperty<Environment3D>(1809, "BloomStrength", &Environment3D::BloomStrength, 0.0f, 4.0f),
+                FloatProperty<Environment3D>(1810, "AOStrength", &Environment3D::AOStrength, 0.0f, 4.0f),
+                BoolProperty<Environment3D>(1811, "FogEnabled", &Environment3D::FogEnabled),
+                ColorProperty<Environment3D>(1812, "FogColor", &Environment3D::FogColor),
+                FloatProperty<Environment3D>(1813, "FogStart", &Environment3D::FogStart, 0.0f, 100000.0f),
+                FloatProperty<Environment3D>(1814, "FogEnd", &Environment3D::FogEnd, 0.01f, 100000.0f),
+                BoolProperty<Environment3D>(1815, "OutlineEnabled", &Environment3D::OutlineEnabled),
+                ColorProperty<Environment3D>(1816, "OutlineColor", &Environment3D::OutlineColor),
+                FloatProperty<Environment3D>(1817, "OutlineThickness", &Environment3D::OutlineThickness, 0.25f, 8.0f),
+                FloatProperty<Environment3D>(1818, "OutlineDepthSensitivity", &Environment3D::OutlineDepthSensitivity, 0.0f, 8.0f),
+                FloatProperty<Environment3D>(1819, "OutlineNormalSensitivity", &Environment3D::OutlineNormalSensitivity, 0.0f, 8.0f)
             };
             return d;
         }
@@ -1738,8 +1777,10 @@ namespace TomCat {
 		{
 			auto descriptor = BaseDescriptor<LineRenderer>(ComponentIds::LineRenderer,
 				"TomCat.LineRenderer", "Line Renderer");
+			descriptor.SchemaVersion = 2;
+			descriptor.ScriptAccessible = true;
 			descriptor.EncodeLegacyFields = LegacyFlatMap("LineRenderer");
-			descriptor.DecodeLegacyFields = LegacyFlatDecode("LineRenderer");
+			descriptor.DecodeLegacyFields = LegacyFlatDecode("LineRenderer", false, {}, { "WorldSpace" });
 			descriptor.Properties = {
 				BoolProperty<LineRenderer>(ComponentIds::LineRendererProperties::Enabled,
 					"Enabled", &LineRenderer::Enabled),
@@ -1751,7 +1792,9 @@ namespace TomCat {
 					"End", &LineRenderer::End),
 				FloatProperty<LineRenderer>(ComponentIds::LineRendererProperties::Width,
 					"Width", &LineRenderer::Width, 0.0f,
-					std::numeric_limits<float>::max(), false)
+					std::numeric_limits<float>::max(), false),
+				BoolProperty<LineRenderer>(ComponentIds::LineRendererProperties::WorldSpace,
+					"WorldSpace", &LineRenderer::WorldSpace)
 			};
 			return descriptor;
 		}
@@ -3114,6 +3157,7 @@ namespace TomCat {
 		result.emplace_back(MakeMeshDescriptor());
         result.emplace_back(MakeLight3DDescriptor());
         result.emplace_back(MakeParticle3DDescriptor());
+        result.emplace_back(MakeTrailRenderer3DDescriptor());
         result.emplace_back(MakeSkinnedDescriptor());result.emplace_back(MakeAnimator3DDescriptor());result.emplace_back(MakeBoneAttachmentDescriptor());
         result.emplace_back(MakeEnvironment3DDescriptor());
 		result.emplace_back(MakeSpriteAnimatorDescriptor());

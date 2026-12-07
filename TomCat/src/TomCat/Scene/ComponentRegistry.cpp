@@ -249,7 +249,37 @@ namespace TomCat {
 						return false;
 					}
 				}
-				if (values.size() != descriptor.Properties.size() + (descriptor.AssetList ? 1 : 0))
+				auto isOptionalExtensionProperty = [&descriptor](uint64_t id)
+				{
+					const uint64_t typeId = static_cast<uint64_t>(descriptor.TypeId);
+					if (typeId == ComponentIds::Environment3D && id >= 1809ULL && id <= 1819ULL)
+						return true;
+					if (typeId == ComponentIds::ParticleSystem3D && id >= 2025ULL && id <= 2031ULL)
+						return true;
+					if (typeId == ComponentIds::LineRenderer && id == ComponentIds::LineRendererProperties::WorldSpace)
+						return true;
+					return false;
+				};
+				size_t requiredCount = descriptor.AssetList ? 1 : 0;
+				for (const PropertyDescriptor& property : descriptor.Properties)
+				{
+					const uint64_t id = static_cast<uint64_t>(property.PropertyId);
+					if (!isOptionalExtensionProperty(id))
+					{
+						if (values.find(id) == values.end())
+						{
+							error = descriptor.StableName + " is missing one or more properties";
+							return false;
+						}
+						++requiredCount;
+					}
+				}
+				if (descriptor.AssetList && values.find(descriptor.AssetList->Id) == values.end())
+				{
+					error = descriptor.StableName + " is missing one or more properties";
+					return false;
+				}
+				if (values.size() < requiredCount)
 				{
 					error = descriptor.StableName + " is missing one or more properties";
 					return false;
@@ -264,8 +294,15 @@ namespace TomCat {
 				// keeping YAML maps/sequences semantically order-independent.
 				for (const PropertyDescriptor& property : descriptor.Properties)
 				{
-					const YAML::Node& propertyNode = values.at(
-						static_cast<uint64_t>(property.PropertyId));
+					const auto found = values.find(static_cast<uint64_t>(property.PropertyId));
+					if (found == values.end())
+					{
+						if (property.Set && property.DefaultValue.has_value()
+							&& !property.Set(entity, *property.DefaultValue, error))
+							return false;
+						continue;
+					}
+					const YAML::Node& propertyNode = found->second;
 					if (!property.Set || !property.Set(entity,
 						ReadPropertyValue(propertyNode["Value"], property.Kind), error))
 						return false;
@@ -319,6 +356,34 @@ namespace TomCat {
                         added["Value"] = false;
                     }
                     prepared["Properties"].push_back(added);
+                    prepared["SchemaVersion"] = 2;
+                    compatible = true;
+                    return true;
+                }
+                if (version == 1 && descriptor.SchemaVersion == 2
+                    && static_cast<uint64_t>(descriptor.TypeId) == ComponentIds::LineRenderer)
+                {
+                    prepared = YAML::Clone(source);
+                    bool hasWorldSpace = false;
+                    if (prepared["Properties"] && prepared["Properties"].IsSequence())
+                    {
+                        for (const YAML::Node& prop : prepared["Properties"])
+                        {
+                            if (prop["PropertyId"] && prop["PropertyId"].as<uint64_t>(0) == ComponentIds::LineRendererProperties::WorldSpace)
+                            {
+                                hasWorldSpace = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!hasWorldSpace)
+                    {
+                        YAML::Node added;
+                        added["PropertyId"] = ComponentIds::LineRendererProperties::WorldSpace;
+                        added["StableName"] = "WorldSpace";
+                        added["Value"] = false;
+                        prepared["Properties"].push_back(added);
+                    }
                     prepared["SchemaVersion"] = 2;
                     compatible = true;
                     return true;

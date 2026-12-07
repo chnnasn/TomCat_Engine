@@ -27,6 +27,7 @@ namespace TomCat {
 	struct PrefabInstantiateOptions
 	{
 		std::optional<glm::vec3> RootWorldPosition;
+		std::optional<glm::vec3> RootWorldRotation;
 		std::optional<UUID> Parent;
 		bool ResolveAssets = true;
 		// Optional identities for staging linked authoring updates in an empty Scene.

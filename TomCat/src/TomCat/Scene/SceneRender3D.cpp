@@ -9,13 +9,15 @@
 namespace TomCat {
     bool Scene::SetMaterialInstanceValue(MeshComponent& mesh,uint32_t slot,int field,glm::vec4 value,AssetHandle texture)
     {
-        if(slot>=4096 || field<0 || field>14) return false;
+        if(slot>=4096 || field<0 || field>19) return false;
         for(int i=0;i<4;++i) if(!std::isfinite(value[i])) return false;
         if((field>=1 && field<=3 || field==5) && (value.x<0 || value.x>1)) return false;
         if(field==6 && value.x<0) return false;
-        if(field==8 && (value.x<0 || value.x>2 || std::floor(value.x)!=value.x)) return false;
+        if((field==8 || field==15) && (value.x<0 || value.x>2 || std::floor(value.x)!=value.x)) return false;
+        if(field==16 && (value.x<2 || value.x>8)) return false;
+        if(field==18 && value.x<0.1f) return false;
         Ref<Texture2D> map;
-        if(field>=10 && uint64_t(texture)) {
+        if(field>=10 && field<=14 && uint64_t(texture)) {
             map=AssetManager::Get().LoadTexture(texture);
             if(!map) return false;
         }
@@ -55,6 +57,11 @@ namespace TomCat {
         case 12: instance->MetallicRoughness=map;break;
         case 13: instance->Occlusion=map;break;
         case 14: instance->Emissive=map;break;
+        case 15: instance->Shading=ShadingModel3D(int(value.x));break;
+        case 16: instance->ToonSteps=glm::clamp(int(std::lround(value.x)), 2, 8);break;
+        case 17: instance->RimColor=glm::vec3(value);break;
+        case 18: instance->RimPower=value.x;break;
+        case 19: instance->Additive=value.x!=0.0f;break;
         }
         MarkRender3DMaterialDirty();
         return true;
@@ -125,6 +132,13 @@ namespace TomCat {
                 environment.SkyColor = glm::vec3(e.SkyColor); environment.GroundColor = glm::vec3(e.GroundColor);
                 environment.Intensity = e.Intensity; environment.AmbientIntensity = e.AmbientIntensity;
                 environment.Rotation = e.Rotation; environment.Exposure = e.Exposure;
+                environment.BloomStrength = e.BloomStrength; environment.AOStrength = e.AOStrength;
+                environment.FogEnabled = e.FogEnabled; environment.FogColor = glm::vec3(e.FogColor);
+                environment.FogStart = e.FogStart; environment.FogEnd = e.FogEnd;
+                environment.OutlineEnabled = e.OutlineEnabled; environment.OutlineColor = glm::vec3(e.OutlineColor);
+                environment.OutlineThickness = e.OutlineThickness;
+                environment.OutlineDepthSensitivity = e.OutlineDepthSensitivity;
+                environment.OutlineNormalSensitivity = e.OutlineNormalSensitivity;
             }
             if ((environments.begin() != environments.end()) && chosen == UINT64_MAX) environment.AmbientIntensity = 0;
             Renderer3D::SetLighting(renderLights, environment);

@@ -739,15 +739,15 @@ namespace TomCat {
 		}
 		Entity stagedRoot = staged->FindEntityByUUID(
 			localToGenerated.at(UUID(archive.RootLocalID)));
-		if (options.RootWorldPosition.has_value())
+		if (options.RootWorldPosition.has_value() || options.RootWorldRotation.has_value())
 		{
-			glm::mat4 world = stagedRoot.GetComponent<Transform>().GetTransform();
-			world[3][0] = options.RootWorldPosition->x;
-			world[3][1] = options.RootWorldPosition->y;
-			world[3][2] = options.RootWorldPosition->z;
+			const Transform& rootTransform = stagedRoot.GetComponent<Transform>();
+			const glm::vec3 pos = options.RootWorldPosition.value_or(rootTransform._Translation);
+			const glm::vec3 rot = options.RootWorldRotation.value_or(rootTransform._Rotation);
+			const glm::mat4 world = Math::ComposeTransform(pos, rot, rootTransform._Scale);
 			if (!staged->SetWorldTransform(stagedRoot, world))
 			{
-				error = "Prefab root position is not a finite decomposable transform";
+				error = "Prefab root transform is not a finite decomposable transform";
 				return false;
 			}
 		}
