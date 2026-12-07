@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "productName": "MyGame",
+  "companyName": "DefaultCompany",
+  "version": "1.0.0",
+  "icon": 0,
+  "display": {
+    "width": 1280,
+    "height": 720,
+    "windowMode": "Windowed",
+    "resizable": true,
+    "vSync": true,
+    "defaultIsNativeResolution": false
+  },
+  "directories": {
+    "save": "Saves",
+    "log": "Logs",
+    "crash": "Crashes"
+  },
+  "useCustomStartupVideo": false
+}

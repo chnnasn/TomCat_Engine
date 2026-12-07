@@ -1,0 +1,9 @@
+SchemaVersion: 2
+Asset:
+  Handle: 8401019960668840259
+  Type: Texture2D
+  ImportSettings:
+    PixelsPerUnit: 100
+    SpriteSize: PixelsPerUnit
+  SubAssets:
+    []

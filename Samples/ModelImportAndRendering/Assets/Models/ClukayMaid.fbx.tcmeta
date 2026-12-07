@@ -1,0 +1,12 @@
+SchemaVersion: 2
+Asset:
+  Handle: 4096162720004362348
+  Type: Mesh
+  ImportSettings:
+    flipUVs: false
+    modelScale: 0.01
+  SubAssets:
+    - Handle: 13216459372689202903
+      PersistentID: skeleton
+      Name: Skeleton
+      Type: Skeleton

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 3,
+  "tagsAndLayers": {
+    "tags": ["Untagged"],
+    "layerNames": ["Default", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+  },
+  "physics2D": {
+    "gravityX": 0,
+    "gravityY": -9.8,
+    "fixedTimestep": 0.016666668,
+    "collisionMasks": [65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535]
+  }
+}

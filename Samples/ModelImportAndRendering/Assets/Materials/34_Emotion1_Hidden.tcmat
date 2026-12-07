@@ -1,0 +1,20 @@
+SchemaVersion: 1
+Shader: 12007672766582722999
+Parameters:
+  BaseColor: {Type: Float4, Value: [1, 1, 1, 0]}
+  Metallic: {Type: Float, Value: 0}
+  Roughness: {Type: Float, Value: 0.6}
+  AO: {Type: Float, Value: 1}
+  Emission: {Type: Float4, Value: [0, 0, 0, 1]}
+  NormalScale: {Type: Float, Value: 0.0}
+  RimColor: {Type: Float3, Value: [0.5, 0.5, 0.5]}
+  RimPower: {Type: Float, Value: 4.0}
+  RenderMode: {Type: Int, Value: 1}
+  AlphaCutoff: {Type: Float, Value: 1.0}
+  DoubleSided: {Type: Bool, Value: false}
+Textures:
+  AlbedoMap: 0
+  NormalMap: 0
+  MetallicRoughnessMap: 0
+  OcclusionMap: 0
+  EmissiveMap: 0
