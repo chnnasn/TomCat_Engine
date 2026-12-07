@@ -587,13 +587,66 @@ namespace TomCat {
 		return true;
 	}
 
+	static bool ParseModelImportOptions(const AssetImportSettings& settings,
+		float& outScale, bool& outFlipUVs, bool& outImportAnimations, std::string& error)
+	{
+		outScale = 1.0f;
+		outFlipUVs = true;
+		outImportAnimations = true;
+		if (auto it = settings.find("modelScale"); it != settings.end() && !it->second.empty())
+		{
+			float v = 1.0f;
+			if (!ParseFloat(it->second, v) || !std::isfinite(v) || v <= 0.0f || v > 10000.0f)
+			{
+				error = "modelScale must be a finite number in (0, 10000]";
+				return false;
+			}
+			outScale = v;
+		}
+		if (auto it = settings.find("flipUVs"); it != settings.end())
+		{
+			if (it->second == "false" || it->second == "0") outFlipUVs = false;
+			else if (it->second == "true" || it->second == "1") outFlipUVs = true;
+			else { error = "flipUVs must be true or false"; return false; }
+		}
+		if (auto it = settings.find("importAnimations"); it != settings.end())
+		{
+			if (it->second == "false" || it->second == "0") outImportAnimations = false;
+			else if (it->second == "true" || it->second == "1") outImportAnimations = true;
+			else { error = "importAnimations must be true or false"; return false; }
+		}
+		return true;
+	}
+
+	static void ScaleSkeleton(SkeletonArtifact& rig, float scale)
+	{
+		if (std::abs(scale - 1.0f) <= 1e-6f) return;
+		for (auto& bone : rig.Bones)
+		{
+			bone.Rest.Translation *= scale;
+			bone.InverseBind[3][0] *= scale;
+			bone.InverseBind[3][1] *= scale;
+			bone.InverseBind[3][2] *= scale;
+		}
+		for (auto& clip : rig.Clips)
+			for (auto& track : clip.Tracks)
+				for (auto& key : track.Position)
+					key.Value *= scale;
+	}
+
 	static bool BuildBaseMeshArtifact(std::span<const uint8_t> source,
 		const std::filesystem::path& sourcePath,
+		const AssetImportSettings& importSettings,
 		std::vector<uint8_t>& artifact, std::string& error, std::vector<MeshArtifactMaterial>* materials=nullptr,
         SkeletonArtifact* skeleton=nullptr,std::vector<uint32_t>* vertexRemap=nullptr)
 	{
 		artifact.clear();
 		error.clear();
+		float modelScale = 1.0f;
+		bool flipUVs = true;
+		bool importAnimations = true;
+		if (!ParseModelImportOptions(importSettings, modelScale, flipUVs, importAnimations, error))
+			return false;
 #ifndef TC_PLATFORM_WEB
 		const auto extension = LowerExtension(sourcePath);
 		if (extension == ".fbx" || extension == ".gltf" || extension == ".glb"
@@ -602,15 +655,55 @@ namespace TomCat {
 			if (source.empty() || source.size() > kMaximumSourceBytes) { error = "Model source is empty or oversized"; return false; }
 			Assimp::Importer importer;
 			importer.SetIOHandler(new ModelSourceIO(sourcePath, source));
-			// Pre-transform bakes node hierarchy into vertices, matching the original Model loader.
-			const auto* scene = importer.ReadFile(PathToUTF8(sourcePath), aiProcess_Triangulate
-				| aiProcess_JoinIdenticalVertices | aiProcess_GenNormals | aiProcess_FlipUVs);
-			if (!scene || !scene->HasMeshes()) { error = importer.GetErrorString(); return false; }
-            bool rigged=scene->HasAnimations();
+			unsigned flags = aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_GenNormals;
+			if (flipUVs) flags |= aiProcess_FlipUVs;
+			const auto* scene = importer.ReadFile(PathToUTF8(sourcePath), flags);
+			if (!scene) { error = importer.GetErrorString(); return false; }
+			if (!scene->HasMeshes())
+			{
+				if (!importAnimations || !scene->HasAnimations() || !skeleton)
+				{
+					error = importer.GetErrorString();
+					if (error.empty()) error = "Model contains no meshes";
+					return false;
+				}
+				std::vector<glm::mat4> meshWorld;
+				if (!ImportSkeleton(*scene, *skeleton, meshWorld, error))
+					return false;
+				if (skeleton->Bones.empty())
+				{
+					error = "Animation-only model contains no skeleton bones";
+					return false;
+				}
+				ScaleSkeleton(*skeleton, modelScale);
+				skeleton->Skin.assign(3, SkinWeights{ { 0, 0, 0, 0 }, { 1.0f, 0.0f, 0.0f, 0.0f } });
+				// Non-degenerate microscopic triangle so the OBJ parser and bounds stay valid.
+				const std::string placeholder = "v 0 0 0\nv 0.001 0 0\nv 0 0.001 0\nvn 0 0 1\nvt 0 0\nf 1/1/1 2/1/1 3/1/1\n";
+				std::vector<uint32_t> remap;
+				if (!BuildBaseMeshArtifact(
+					{ reinterpret_cast<const uint8_t*>(placeholder.data()), placeholder.size() },
+					"placeholder.obj", { { "flipUVs", "false" } }, artifact, error, nullptr, nullptr, &remap))
+					return false;
+				if (vertexRemap) *vertexRemap = remap;
+				if (materials) materials->assign(1, MeshArtifactMaterial{});
+				AppendU32(artifact, 1u);
+				AppendU32(artifact, 0u);
+				AppendU32(artifact, 3u);
+				for (float c : std::array<float, 4>{ 1.0f, 1.0f, 1.0f, 1.0f }) AppendFloat(artifact, c);
+				AppendU32(artifact, 0u);
+				if (artifact.size() > UINT32_MAX) { error = "Model artifact too large"; artifact.clear(); return false; }
+				artifact[4] = 2;
+				for (uint32_t i = 0; i < 4; ++i) artifact[28 + i] = static_cast<uint8_t>(artifact.size() >> (i * 8));
+				MeshArtifactView validation;
+				return ParseMeshArtifact(artifact, validation, error);
+			}
+            bool rigged = importAnimations && scene->HasAnimations();
             for(unsigned i=0;i<scene->mNumMeshes;++i) rigged|=scene->mMeshes[i]->HasBones();
             std::vector<glm::mat4> meshWorld;
             if(rigged) {
                 if(!skeleton || !ImportSkeleton(*scene,*skeleton,meshWorld,error))return false;
+                if(!importAnimations) skeleton->Clips.clear();
+                ScaleSkeleton(*skeleton, modelScale);
             } else {
                 scene=importer.ApplyPostProcessing(aiProcess_PreTransformVertices);
                 if(!scene){error=importer.GetErrorString();return false;}
@@ -677,6 +770,7 @@ namespace TomCat {
                         const auto norm=glm::normalize(glm::inverseTranspose(glm::mat3(meshWorld[m]))*glm::vec3(n.x,n.y,n.z));
                         p={w.x,w.y,w.z};n={norm.x,norm.y,norm.z};
                     }
+                    p *= modelScale;
                     const auto uv = mesh->HasTextureCoords(0) ? mesh->mTextureCoords[0][v] : aiVector3D();
 					obj << "v " << p.x << ' ' << p.y << ' ' << p.z << '\n';
 					obj << "vn " << n.x << ' ' << n.y << ' ' << n.z << '\n';
@@ -697,7 +791,7 @@ namespace TomCat {
 			}
 			const std::string text = obj.str();
 			std::vector<uint32_t> remap;
-            if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", artifact, error,nullptr,nullptr,rigged?&remap:nullptr)) return false;
+            if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", { { "flipUVs", "false" } }, artifact, error,nullptr,nullptr,rigged?&remap:nullptr)) return false;
             if(rigged){
                 auto original=std::move(skeleton->Skin);skeleton->Skin.clear();
                 for(auto index:remap)skeleton->Skin.push_back(original.at(index));
@@ -774,6 +868,7 @@ namespace TomCat {
 						return fail("vertex homogeneous coordinate is invalid or zero");
 					value.X /= w; value.Y /= w; value.Z /= w;
 				}
+				value.X *= modelScale; value.Y *= modelScale; value.Z *= modelScale;
 				positions.push_back(value);
 			}
 			else if (tokens[0] == "vt")
@@ -787,6 +882,8 @@ namespace TomCat {
 				float ignored = 0.0f;
 				if (tokens.size() == 4 && !ParseFloat(tokens[3], ignored))
 					return fail("texture coordinate contains an invalid third number");
+				if (flipUVs && importSettings.find("flipUVs") != importSettings.end())
+					value.Y = 1.0f - value.Y;
 				texCoords.push_back(value);
 			}
 			else if (tokens[0] == "vn")
@@ -963,9 +1060,15 @@ namespace TomCat {
     bool BuildMeshArtifact(std::span<const uint8_t> source, const std::filesystem::path& path,
 		std::vector<uint8_t>& artifact, std::string& error)
 	{
+		return BuildMeshArtifact(source, path, AssetImportSettings{}, artifact, error);
+	}
+
+    bool BuildMeshArtifact(std::span<const uint8_t> source, const std::filesystem::path& path,
+		const AssetImportSettings& settings, std::vector<uint8_t>& artifact, std::string& error)
+	{
 		std::vector<MeshArtifactMaterial> materials;
 		SkeletonArtifact rig;
-        if (!BuildBaseMeshArtifact(source, path, artifact, error,&materials,&rig)) return false;
+        if (!BuildBaseMeshArtifact(source, path, settings, artifact, error,&materials,&rig)) return false;
 		MeshArtifactView view;
 		if (!ParseMeshArtifact(artifact, view, error)) return false;
 		const size_t offset = view.PackedIndices.data() - artifact.data() + view.PackedIndices.size();

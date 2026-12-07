@@ -98,11 +98,30 @@ namespace TomCat {
     int SkeletonArtifact::FindClip(const std::string& name) const {
         for(size_t i=0;i<Clips.size();++i)if(Clips[i].Name==name)return int(i);return -1;
     }
+    bool SkeletonArtifact::IsDescendantOf(int boneIndex, int ancestorIndex) const {
+        if (ancestorIndex < 0 || boneIndex < 0 || size_t(boneIndex) >= Bones.size()) return false;
+        for (int cursor = boneIndex; cursor >= 0; cursor = Bones[cursor].Parent)
+            if (cursor == ancestorIndex) return true;
+        return false;
+    }
     void SkeletonArtifact::Sample(int index,float time,std::vector<BonePose>& pose) const {
         pose.resize(Bones.size());for(size_t i=0;i<Bones.size();++i)pose[i]=Bones[i].Rest;
         if(index<0 || size_t(index)>=Clips.size())return;
         for(const auto& t:Clips[index].Tracks){auto& p=pose[t.Bone];p.Translation=Interpolate(t.Position,time,p.Translation);
             p.Rotation=Interpolate(t.Rotation,time,p.Rotation);p.Scale=Interpolate(t.Scale,time,p.Scale);}
+    }
+    void SkeletonArtifact::SampleFrom(const SkeletonArtifact& sourceRig,int index,float time,std::vector<BonePose>& pose) const {
+        pose.resize(Bones.size());for(size_t i=0;i<Bones.size();++i)pose[i]=Bones[i].Rest;
+        if(index<0 || size_t(index)>=sourceRig.Clips.size())return;
+        for(const auto& t:sourceRig.Clips[index].Tracks){
+            if(t.Bone>=sourceRig.Bones.size())continue;
+            const int dst=FindBone(sourceRig.Bones[t.Bone].Name);
+            if(dst<0)continue;
+            auto& p=pose[dst];
+            p.Translation=Interpolate(t.Position,time,p.Translation);
+            p.Rotation=Interpolate(t.Rotation,time,p.Rotation);
+            p.Scale=Interpolate(t.Scale,time,p.Scale);
+        }
     }
     void SkeletonArtifact::Matrices(std::span<const BonePose> pose,std::vector<glm::mat4>& globals,std::vector<glm::mat4>& skin) const {
         globals.resize(Bones.size());skin.resize(Bones.size());

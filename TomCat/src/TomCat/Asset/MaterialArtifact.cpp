@@ -178,7 +178,9 @@ namespace TomCat {
 				}
 				const auto shader = root["Shader"].Scalar();
                 material.Shader = AssetHandle(shader == "BuiltinSprite2D" ? BuiltinSprite2DShader :
-                    shader == "BuiltinPBR3D" ? BuiltinPBR3DShader : root["Shader"].as<uint64_t>());
+                    shader == "BuiltinPBR3D" ? BuiltinPBR3DShader :
+                    shader == "BuiltinToon3D" ? BuiltinToon3DShader :
+                    shader == "BuiltinUnlit3D" ? BuiltinUnlit3DShader : root["Shader"].as<uint64_t>());
 				if (static_cast<uint64_t>(material.Shader) == 0)
 				{
 					error = "material.Shader must be a non-zero AssetHandle";
@@ -290,7 +292,8 @@ namespace TomCat {
 						material.Parameters.push_back(std::move(parameter));
 					}
 				}
-                if (static_cast<uint64_t>(material.Shader) == BuiltinPBR3DShader)
+                const uint64_t shaderId = static_cast<uint64_t>(material.Shader);
+                if (shaderId == BuiltinPBR3DShader || shaderId == BuiltinToon3DShader || shaderId == BuiltinUnlit3DShader)
                 {
                     for (const auto& texture : material.Textures)
                     {
@@ -306,15 +309,22 @@ namespace TomCat {
                         const auto& n = parameter.Name;
                         const auto type = parameter.Type;
                         const float value = std::bit_cast<float>(parameter.Value[0]);
+                        const int32_t intValue = std::bit_cast<int32_t>(parameter.Value[0]);
                         bool valid = false;
-                        if (n == "BaseColor" || n == "Emission" || n == "UVScaleOffset")
+                        if (n == "BaseColor" || n == "UVScaleOffset")
                             valid = type == MaterialParameterType::Float4;
-                        else if (n == "RenderMode")
-                            valid = type == MaterialParameterType::Int && parameter.Value[0] <= 2;
-                        else if (n == "DoubleSided")
+                        else if (n == "Emission" || n == "RimColor")
+                            valid = type == MaterialParameterType::Float3 || type == MaterialParameterType::Float4;
+                        else if (n == "RenderMode" || n == "ShadingModel")
+                            valid = type == MaterialParameterType::Int && intValue >= 0 && intValue <= 2;
+                        else if (n == "ToonSteps")
+                            valid = type == MaterialParameterType::Int && intValue >= 2 && intValue <= 8;
+                        else if (n == "DoubleSided" || n == "Additive")
                             valid = type == MaterialParameterType::Bool;
                         else if (n == "NormalScale")
                             valid = type == MaterialParameterType::Float && value >= 0;
+                        else if (n == "RimPower")
+                            valid = type == MaterialParameterType::Float && value >= 0.1f;
                         else if (n == "Metallic" || n == "Roughness" || n == "AO" || n == "AlphaCutoff")
                             valid = type == MaterialParameterType::Float && value >= 0 && value <= 1;
                         if (!valid) {
@@ -544,7 +554,9 @@ namespace TomCat {
 		SourceMaterial material;
 		if (!ParseSource(source, material, error))
 			return false;
-		if (static_cast<uint64_t>(material.Shader) != BuiltinSprite2DShader && static_cast<uint64_t>(material.Shader) != BuiltinPBR3DShader)
+		const uint64_t shaderId = static_cast<uint64_t>(material.Shader);
+		if (shaderId != BuiltinSprite2DShader && shaderId != BuiltinPBR3DShader
+			&& shaderId != BuiltinToon3DShader && shaderId != BuiltinUnlit3DShader)
             dependencies.push_back({ "Shader", material.Shader, AssetType::Shader });
 		for (const SourceTexture& texture : material.Textures)
 		{

@@ -103,5 +103,9 @@ namespace TomCat {
 	[[nodiscard]] bool BuildMeshArtifact(std::span<const uint8_t> source,
 		const std::filesystem::path& sourcePath,
 		std::vector<uint8_t>& artifact, std::string& error);
+	[[nodiscard]] bool BuildMeshArtifact(std::span<const uint8_t> source,
+		const std::filesystem::path& sourcePath,
+		const AssetImportSettings& settings,
+		std::vector<uint8_t>& artifact, std::string& error);
 
 }

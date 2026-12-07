@@ -12,6 +12,8 @@
 
 namespace TomCat {
     inline constexpr uint64_t BuiltinPBR3DShader = 0x5443504252334400ULL;
+    inline constexpr uint64_t BuiltinToon3DShader = 0x5443544F4F4E3344ULL;
+    inline constexpr uint64_t BuiltinUnlit3DShader = 0x5443554E4C495433ULL;
     inline constexpr uint64_t BuiltinSprite2DShader = 0x5443535052495445ULL;
 
 	enum class MaterialParameterType : uint32_t

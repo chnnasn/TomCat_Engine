@@ -48,10 +48,25 @@ namespace TomCat {
 		PostProcessPipeline(const PostProcessPipeline&) = delete;
 		PostProcessPipeline& operator=(const PostProcessPipeline&) = delete;
 
+		struct Stylized3DSettings
+		{
+			glm::vec3 CameraPosition{ 0.0f };
+			bool FogEnabled = false;
+			glm::vec3 FogColor{ 0.55f, 0.62f, 0.72f };
+			float FogStart = 20.0f;
+			float FogEnd = 100.0f;
+			bool OutlineEnabled = false;
+			glm::vec3 OutlineColor{ 0.05f, 0.05f, 0.08f };
+			float OutlineThickness = 1.0f;
+			float OutlineDepthSensitivity = 0.8f;
+			float OutlineNormalSensitivity = 0.45f;
+		};
+
 		// Built-in fullscreen post-process effects. Neutral or non-finite
 		// parameters early-out without touching GPU resources.
         void Apply3D(RenderState& target, const glm::mat4& vp, const glm::mat4& inverseVP,
-            float exposure, float saturation, float bloomStrength, float aoStrength);
+            float exposure, float saturation, float bloomStrength, float aoStrength,
+            const Stylized3DSettings& stylized = {});
 		void ApplyColorGrade(float exposure, float saturation, float vignette);
 
 		// Exact four-pair palette swap; samples the captured target with
@@ -86,9 +101,9 @@ namespace TomCat {
 
 	private:
 		RendererAPI& m_RendererAPI;
-        std::array<Ref<Shader>,6> m_HDRShaders;
+        std::array<Ref<Shader>,7> m_HDRShaders;
         Ref<UniformBuffer> m_HDRParameters;
-        Ref<Framebuffer> m_AO,m_FilteredAO,m_Tone;
+        Ref<Framebuffer> m_AO,m_FilteredAO,m_Tone,m_Stylized;
         std::array<Ref<Framebuffer>,5> m_BloomDown;
         std::array<Ref<Framebuffer>,4> m_BloomUp;
         Ref<Texture2D> m_WhiteAO, m_BlackBloom;

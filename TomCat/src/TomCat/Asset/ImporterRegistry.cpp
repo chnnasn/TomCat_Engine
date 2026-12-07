@@ -619,13 +619,16 @@ namespace TomCat {
 					result.Error = "cancelled";
 					return result;
 				}
-				if (!request.Settings.empty())
+				for (const auto& [key, val] : request.Settings)
 				{
-					result.Error = "the built-in OBJ importer has no import settings";
-					return result;
+					if (key != "modelScale" && key != "flipUVs" && key != "importAnimations")
+					{
+						result.Error = "unsupported model import setting: " + key;
+						return result;
+					}
 				}
 				if (!BuildMeshArtifact(request.SourceBytes, request.SourcePath,
-					result.ArtifactBytes, result.Error))
+					request.Settings, result.ArtifactBytes, result.Error))
 					return result;
                 if(result.ArtifactBytes.size()>4 && result.ArtifactBytes[4]==5) {
                     result.Format="mesh/skinned-v5";

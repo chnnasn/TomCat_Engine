@@ -107,7 +107,7 @@ void main(){
 
 	void PostProcessPipeline::Release()
 	{
-        m_HDRShaders={}; m_HDRParameters.reset(); m_AO.reset(); m_FilteredAO.reset(); m_Tone.reset();
+        m_HDRShaders={}; m_HDRParameters.reset(); m_AO.reset(); m_FilteredAO.reset(); m_Tone.reset(); m_Stylized.reset();
         m_BloomDown={}; m_BloomUp={}; m_WhiteAO.reset(); m_BlackBloom.reset();
 		m_ColorGrade.Reset();
 		m_PaletteSwap.Reset();
@@ -160,14 +160,29 @@ void main(){
 	}
 
     void PostProcessPipeline::Apply3D(RenderState& target, const glm::mat4& vp,const glm::mat4& inverseVP,
-        float exposure,float saturation,float bloomStrength,float aoStrength)
+        float exposure,float saturation,float bloomStrength,float aoStrength,
+        const Stylized3DSettings& stylized)
     {
         TC_PROFILE_SCOPE("HDR 3D post-processing");
         const auto size=m_RendererAPI.GetViewportSize();
         if(!size.x || !size.y) return;
         // Descriptors are rebound for each pass; the only draw to the scene target
         // samples a separate display-space image and writes to color zero.
-        struct Params { glm::mat4 VP,InverseVP; glm::vec4 Settings; } params{vp,inverseVP,{exposure,saturation,bloomStrength,aoStrength}};
+        struct Params {
+            glm::mat4 VP, InverseVP;
+            glm::vec4 Settings;
+            glm::vec4 FogColorStart;
+            glm::vec4 OutlineColorThick;
+            glm::vec4 StylizedParams; // x=fogEnabled, y=fogEnd, z=outlineDepthSens, w=outlineNormalSens
+            glm::vec4 CameraPosition;
+        } params{
+            vp, inverseVP,
+            { exposure, saturation, bloomStrength, aoStrength },
+            { stylized.FogColor.r, stylized.FogColor.g, stylized.FogColor.b, stylized.FogStart },
+            { stylized.OutlineColor.r, stylized.OutlineColor.g, stylized.OutlineColor.b, stylized.OutlineEnabled ? std::max(0.5f, stylized.OutlineThickness) : 0.0f },
+            { stylized.FogEnabled ? 1.0f : 0.0f, std::max(stylized.FogEnd, stylized.FogStart + 0.01f), stylized.OutlineDepthSensitivity, stylized.OutlineNormalSensitivity },
+            { stylized.CameraPosition.x, stylized.CameraPosition.y, stylized.CameraPosition.z, 1.0f }
+        };
         if(!m_HDRParameters) m_HDRParameters=UniformBuffer::Create(sizeof(params),2);
         m_HDRParameters->SetData(&params,sizeof(params));
         auto resize=[](Ref<Framebuffer>& fb,glm::uvec2 extent,FramebufferTextureFormat format) {
@@ -179,11 +194,12 @@ void main(){
         };
         const bool useAO = aoStrength > 0.f;
         const bool useBloom = bloomStrength > 0.f;
+        const bool useStylized = stylized.FogEnabled || stylized.OutlineEnabled;
         const auto half = glm::max(glm::uvec2(1), (size+1u)/2u);
         resize(m_Tone, size, FramebufferTextureFormat::RGBA8);
         static const char* common=R"GLSL(#version 450 core
 layout(location=0) in vec2 v_UV;layout(location=0) out vec4 color;
-layout(std140,binding=2) uniform HDRParams { mat4 vp,invVP;vec4 settings; };
+layout(std140,binding=2) uniform HDRParams { mat4 vp,invVP; vec4 settings; vec4 fogColorStart; vec4 outlineColorThick; vec4 stylizedParams; vec4 cameraPosition; };
 vec2 bounded(sampler2D t,vec2 uv){vec2 h=0.5/vec2(textureSize(t,0));return clamp(uv,h,1.0-h);}
 vec3 rgb(sampler2D t,vec2 uv){return texture(t,bounded(t,uv)).rgb;}
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
@@ -247,8 +263,55 @@ void main(){vec2 px=1./vec2(textureSize(sourceTex,0));vec4 center=texture(source
  dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+max(.0078125,(nw+ne+sw+se)/32.)),-8.,8.)*px;
  vec3 a=.5*(rgb(sourceTex,v_UV-dir/6.)+rgb(sourceTex,v_UV+dir/6.));
  vec3 b=.5*a+.25*(rgb(sourceTex,v_UV-.5*dir)+rgb(sourceTex,v_UV+.5*dir));
- color=vec4(luma(b)<lo||luma(b)>hi?a:b,center.a);})GLSL"};
-        static const char* names[]={"SSAO","BilateralAO","BloomDown","BloomUp","ToneMap","FXAA"};
+ color=vec4(luma(b)<lo||luma(b)>hi?a:b,center.a);})GLSL",
+R"GLSL(layout(binding=0) uniform sampler2D sourceTex;layout(binding=1) uniform sampler2D depthTex;
+vec3 posAt(vec2 uv, out float rawD){
+ rawD=texture(depthTex,bounded(depthTex,uv)).r;
+ vec4 p=invVP*vec4(uv*2.-1.,rawD*2.-1.,1.);
+ return abs(p.w)>1e-6 ? p.xyz/p.w : cameraPosition.xyz;
+}
+void main(){
+ vec4 scene=texture(sourceTex,v_UV);
+ vec3 c=scene.rgb;
+ vec2 px=1./vec2(textureSize(depthTex,0));
+ float dCenter=1.0;
+ vec3 pCenter=posAt(v_UV, dCenter);
+ float distCenter=length(pCenter-cameraPosition.xyz);
+ if(stylizedParams.x>0.5 && dCenter<0.999999){
+  float fog=clamp((distCenter-fogColorStart.w)/max(stylizedParams.y-fogColorStart.w,0.01),0.,1.);
+  c=mix(c,fogColorStart.rgb,fog);
+ }
+ if(outlineColorThick.w>0.1){
+  vec2 stepPx=px*outlineColorThick.w;
+  float dL,dR,dD,dU;
+  vec3 pL=posAt(v_UV+vec2(-stepPx.x,0.),dL);
+  vec3 pR=posAt(v_UV+vec2( stepPx.x,0.),dR);
+  vec3 pD=posAt(v_UV+vec2(0.,-stepPx.y),dD);
+  vec3 pU=posAt(v_UV+vec2(0., stepPx.y),dU);
+  float distL=dL<0.999999?length(pL-cameraPosition.xyz):1e4;
+  float distR=dR<0.999999?length(pR-cameraPosition.xyz):1e4;
+  float distD=dD<0.999999?length(pD-cameraPosition.xyz):1e4;
+  float distU=dU<0.999999?length(pU-cameraPosition.xyz):1e4;
+  float refDist=max(min(min(distL,distR),min(distD,distU)),0.5);
+  float dxDist=abs(distR-distL)/refDist;
+  float dyDist=abs(distU-distD)/refDist;
+  float depthEdge=sqrt(dxDist*dxDist+dyDist*dyDist)*stylizedParams.z;
+  float normalEdge=0.0;
+  if(dCenter<0.999999 && dL<0.999999 && dR<0.999999 && dD<0.999999 && dU<0.999999){
+   vec3 nA=cross(pR-pCenter,pU-pCenter);
+   vec3 nB=cross(pL-pCenter,pD-pCenter);
+   float lA=dot(nA,nA), lB=dot(nB,nB);
+   if(lA>1e-12 && lB>1e-12){
+    nA*=inversesqrt(lA); nB*=inversesqrt(lB);
+    normalEdge=length(nA-nB)*stylizedParams.w;
+   }
+  }
+  float edge=clamp(smoothstep(0.15,0.45,max(depthEdge,normalEdge)),0.,1.);
+  c=mix(c,outlineColorThick.rgb,edge);
+ }
+ color=vec4(c,scene.a);
+})GLSL"};
+        static const char* names[]={"SSAO","BilateralAO","BloomDown","BloomUp","ToneMap","FXAA","Stylized3D"};
         auto draw=[&](size_t i,const Ref<Framebuffer>& destination) {
             if(destination) destination->Bind(); else target.RestoreTarget();
             if(!m_HDRShaders[i]) m_HDRShaders[i]=Shader::Create(std::string("TomCat.HDR.")+names[i],kFullscreenVertexShader,std::string(common)+bodies[i]);
@@ -297,7 +360,16 @@ void main(){vec2 px=1./vec2(textureSize(sourceTex,0));vec4 center=texture(source
         if (useAO) m_FilteredAO->BindColorAttachment(2);
         else bindSolid(m_WhiteAO, 0xffffffffu, 2);
         draw(4,m_Tone);
-        m_Tone->BindColorAttachment(0);draw(5,nullptr);
+        if (useStylized) {
+            resize(m_Stylized, size, FramebufferTextureFormat::RGBA8);
+            target.BindHdrSource(0, 1);
+            m_Tone->BindColorAttachment(0);
+            draw(6, m_Stylized);
+            m_Stylized->BindColorAttachment(0);
+        } else {
+            m_Tone->BindColorAttachment(0);
+        }
+        draw(5,nullptr);
     }
 
 	void PostProcessPipeline::ApplyColorGrade(float exposure, float saturation, float vignette)

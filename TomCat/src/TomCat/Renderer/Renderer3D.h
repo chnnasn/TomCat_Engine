@@ -37,6 +37,14 @@ namespace TomCat {
 			glm::vec3 SkyColor{0.3f, 0.5f, 0.8f}, GroundColor{0.08f, 0.07f, 0.06f};
 			float Saturation = 1, BloomStrength = .06f, AOStrength = .8f;
 			float Intensity = 1, AmbientIntensity = 0.3f, Rotation = 0, Exposure = 1;
+			bool FogEnabled = false;
+			glm::vec3 FogColor{0.55f, 0.62f, 0.72f};
+			float FogStart = 20.0f, FogEnd = 100.0f;
+			bool OutlineEnabled = false;
+			glm::vec3 OutlineColor{0.05f, 0.05f, 0.08f};
+			float OutlineThickness = 1.0f;
+			float OutlineDepthSensitivity = 0.8f;
+			float OutlineNormalSensitivity = 0.45f;
 		};
 		struct Surface
 		{

@@ -181,9 +181,9 @@ void main() {
         struct alignas(16) MaterialTable {
             GpuMaterialData Entries[MaxGpuBatchMaterials]{};
         };
-        static_assert(sizeof(GpuMaterialData) == 48 && sizeof(MaterialTable) == 48 * MaxGpuBatchMaterials);
+        static_assert(sizeof(GpuMaterialData) == 64 && sizeof(MaterialTable) == 64 * MaxGpuBatchMaterials);
         bool MaterialDataEqual(const GpuMaterialData& a, const GpuMaterialData& b) {
-            return a.UV == b.UV && a.Params == b.Params && a.Maps == b.Maps;
+            return a.UV == b.UV && a.Params == b.Params && a.Stylized == b.Stylized && a.Maps == b.Maps;
         }
         bool Mat4NearEqual(const glm::mat4& a, const glm::mat4& b) {
             for (int c = 0; c < 4; ++c)
@@ -193,7 +193,7 @@ void main() {
             return true;
         }
         const std::string MaterialBlock=R"GLSL(
-struct MaterialEntry { vec4 UVScaleOffset, MaterialParams; ivec4 Maps; };
+struct MaterialEntry { vec4 UVScaleOffset, MaterialParams, Stylized; ivec4 Maps; };
 layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
 )GLSL";
         const std::string SkinFunctions=R"GLSL(
@@ -295,7 +295,11 @@ void main() {
  if(u_Entity.y<0){color=vec4(displayColor(base.rgb),base.a);entity=-1;return;}
  int matIdx=clamp(u_Entity.y>>8,0,63);
  vec4 u_MaterialParams=u_Materials[matIdx].MaterialParams;
+ vec4 u_Stylized=u_Materials[matIdx].Stylized;
  ivec4 u_Maps=u_Materials[matIdx].Maps;
+ int shadingModel=(u_Entity.y>>1)&3;
+ int toonStepsInt=(u_Entity.y>>3)&15;
+ float toonSteps=float(max(toonStepsInt>0?toonStepsInt:3,2));
  vec3 n=normalize(v_Normal), v=normalize(u_CameraPosition.xyz-v_Position);
  if(u_MaterialParams.z==1.0 && base.a<u_MaterialParams.y) discard;
  if(u_MaterialParams.w>0.5) {
@@ -317,8 +321,42 @@ void main() {
  float ao=u_Params.z*(u_Maps.z>=0?sampleAlbedo(u_Maps.z,v_UV,uvDx,uvDy).r:1.0);
  vec3 emissive=u_Emission.rgb*(u_Maps.w>=0?sampleAlbedo(u_Maps.w,v_UV,uvDx,uvDy).rgb:vec3(1));
  float nv=max(dot(n,v),0.001), metal=clamp(u_Params.x*mr.b,0.0,1.0), rough=clamp(u_Params.y*mr.g,0.045,1.0);
+ vec3 rimGlow=u_Stylized.rgb*pow(1.0-clamp(nv,0.0,1.0),max(u_Stylized.a,0.25));
+ vec3 result=vec3(0);
+ if(shadingModel==2) {
+  result=base.rgb+rimGlow+emissive;
+  color=vec4(displayColor(result),base.a); entity=u_Entity.x;
+  return;
+ }
+ if(shadingModel==1) {
+  for(int i=0;i<16;i++) {
+   if(i>=u_Counts.x) break;
+   Light light=u_Lights[i]; vec3 l=-light.directionRange.xyz; float atten=1.0;
+   if(light.positionType.w>0.5) {
+    vec3 delta=light.positionType.xyz-v_Position; float dist=length(delta);
+    l=delta/max(dist,0.0001);
+    float cutoff=pow(clamp(1.0-pow(dist/light.directionRange.w,4.0),0.0,1.0),2.0);
+    atten=cutoff/max(dist*dist,0.01);
+    if(light.positionType.w>1.5)
+     atten*=smoothstep(light.cone.y,light.cone.x,dot(-l,light.directionRange.xyz));
+   }
+   float nl=max(dot(n,l),0.0);
+   if(nl==0.0 || atten==0.0) continue;
+   float band=clamp(nl*toonSteps,0.0,toonSteps);
+   float stepped=(floor(band)+smoothstep(0.45,0.55,fract(band)))/toonSteps;
+   vec3 h=normalize(v+l);
+   float nh=max(dot(n,h),0.0);
+   float specCut=0.92-(1.0-rough)*0.20;
+   float specBand=smoothstep(specCut,specCut+0.04,nh)*(1.0-rough)*0.65;
+   float shadow=visibility(i,n,l);
+   result+=(base.rgb*stepped+vec3(specBand))*light.colorIntensity.rgb*light.colorIntensity.a*atten*shadow;
+  }
+  result+=base.rgb*environment(n)*u_Ground.a*ao+rimGlow+emissive;
+  color=vec4(displayColor(result),base.a); entity=u_Entity.x;
+  return;
+ }
  float a=rough*rough, a2=a*a;
- vec3 f0=mix(vec3(0.04),base.rgb,metal), result=vec3(0);
+ vec3 f0=mix(vec3(0.04),base.rgb,metal);
  for(int i=0;i<16;i++) {
   if(i>=u_Counts.x) break;
   Light light=u_Lights[i]; vec3 l=-light.directionRange.xyz; float atten=1.0;
@@ -352,7 +390,7 @@ void main() {
 #else
  result+=((1.0-f)*(1.0-metal)*base.rgb*environment(n)+f*environment(reflect(-v,n)))*u_Ground.a*ao;
 #endif
- result+=emissive;
+ result+=rimGlow+emissive;
  color=vec4(displayColor(result),base.a); entity=u_Entity.x;
 }
 )GLSL";
@@ -588,7 +626,7 @@ void main() {
                 auto eligible = [](const Submission& item) {
                     if (item.Skin || item.Particle) return false;
                     const auto& m = item.Material;
-                    return !m || m->Mode != RenderMode3D::Transparent;
+                    return !m || (m->Mode != RenderMode3D::Transparent && !m->Additive && !m->CustomShader);
                 };
                 s.MaterialQueue.clear();
                 size_t count = 0;
@@ -712,6 +750,7 @@ void main() {
                 if (material) {
                     matData.UV = material->UVScaleOffset;
                     matData.Params = {material->NormalScale, material->AlphaCutoff, float(material->Mode), 0.f};
+                    matData.Stylized = {material->RimColor.r, material->RimColor.g, material->RimColor.b, material->RimPower};
                     matData.Maps = {
                         findOrAddTex(material->Normal.get()),
                         findOrAddTex(material->MetallicRoughness.get()),
@@ -733,7 +772,7 @@ void main() {
                 GpuObject record;
                 record.Instance = item.Instance;
                 record.Instance.Params.w = float(albedoSlot);
-                record.Instance.Entity.y = (static_cast<int>(matIdx) << 8) | (item.Instance.Entity.y & 1);
+                record.Instance.Entity.y = (static_cast<int>(matIdx) << 8) | (item.Instance.Entity.y & 0x7F);
                 record.Center = glm::vec4(item.Bounds.Center, 0);
                 record.Extent = glm::vec4(item.Bounds.Extent, 0);
                 record.First = g.First;
@@ -902,7 +941,7 @@ void main() {
             s.Visible.clear();
             glm::uvec2 viewport{};
             for (auto &item : std::span(s.Queue).subspan(queueStart)) {
-                if ((picking && item.Particle) || (shadow && !item.Cast) || ((!shadow) && (bool(item.Material && item.Material->Mode==RenderMode3D::Transparent)!=transparent)) || !frustum.Intersects(item.Bounds))
+                if ((picking && item.Particle) || (shadow && !item.Cast) || ((!shadow) && (bool(item.Additive || (item.Material && item.Material->Mode==RenderMode3D::Transparent))!=transparent)) || !frustum.Intersects(item.Bounds))
                     continue;
                 const unsigned levels = item.Geometry->GetLodCount();
                 if (levels > 1 && !item.Particle) {
@@ -946,16 +985,36 @@ void main() {
                 const auto *first = s.Visible[begin];
                 uint32_t used = 0;
                 std::array<Texture2D *, 16> textures{};
+                const bool useCustomShader = !shadow && first->Material && first->Material->CustomShader;
+                const Ref<Shader>& fallbackShader = first->Skin ? (shadow ? s.SkinnedDepth : s.SkinnedLit) : (shadow ? s.Depth : s.Lit);
                 if(first->Skin) {
                     std::array<glm::mat4,MaxSkinBones> palette{};
                     std::copy_n(first->Skin->begin(),std::min(first->Skin->size(),palette.size()),palette.begin());
                     s.BonesUBO->SetData(palette.data(),sizeof(palette));
-                    (shadow?s.SkinnedDepth:s.SkinnedLit)->Bind();
-                } else (shadow?s.Depth:s.Lit)->Bind();
+                }
+                if (useCustomShader) {
+                    const Ref<Shader>& cs = first->Material->CustomShader;
+                    cs->Bind();
+                    BindEnvironment(cs);
+                    std::array<int, 16> slots{};
+                    std::iota(slots.begin(), slots.end(), 2);
+                    cs->SetIntArray("u_Albedos", slots.data(), s.AlbedoSlots);
+                    cs->SetInt("u_ShadowMap", 0);
+                    if (s.SpotTarget) cs->SetInt("u_SpotMap", s.AlbedoSlots + 5);
+                    if (s.IBL.Source) {
+                        const auto slot = s.AlbedoSlots + 2;
+                        cs->SetInt("u_Irradiance", slot);
+                        cs->SetInt("u_Prefilter", slot + 1);
+                        cs->SetInt("u_Brdf", slot + 2);
+                    }
+                } else {
+                    fallbackShader->Bind();
+                }
                 GpuMaterialData data{};
                 if(auto material=first->Material) {
                     data.UV=material->UVScaleOffset;
                     data.Params={material->NormalScale,material->AlphaCutoff,float(material->Mode),picking?1.f:0.f};
+                    data.Stylized={material->RimColor.r,material->RimColor.g,material->RimColor.b,material->RimPower};
                     if(!shadow) {
                         const Ref<Texture2D> maps[]={material->Normal,material->MetallicRoughness,material->Occlusion,material->Emissive};
                         for(int j=0;j<4;++j) if(maps[j]) {
@@ -1001,8 +1060,22 @@ void main() {
                 RenderCommand::SetFrontClockwise(clockwise != (cull && first->Mirrored));
                 const auto indices = first->Geometry->GetIndexCount(first->Lod);
                 (shadow ? s.Stats.ShadowTriangles : s.Stats.MainTriangles) += uint64_t(indices / 3) * (end - begin);
-                RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod),
-                                                    indices, static_cast<uint32_t>(end - begin));
+                if (useCustomShader) {
+                    try {
+                        RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod),
+                                                            indices, static_cast<uint32_t>(end - begin));
+                    } catch (const std::exception& ex) {
+                        static std::unordered_set<const Shader*> s_WarnedCustomShaders;
+                        if (s_WarnedCustomShaders.insert(first->Material->CustomShader.get()).second)
+                            TC_Core_Warn("Custom 3D shader draw failed ('{}'); falling back to built-in 3D shader", ex.what());
+                        fallbackShader->Bind();
+                        RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod),
+                                                            indices, static_cast<uint32_t>(end - begin));
+                    }
+                } else {
+                    RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod),
+                                                        indices, static_cast<uint32_t>(end - begin));
+                }
                 ++s.Stats.DrawCalls;
                 if (shadow)
                     ++s.Stats.ShadowDrawCalls;
@@ -1012,6 +1085,7 @@ void main() {
                     ++s.Stats.InstancedBatches;
                 begin = end;
             }
+            RenderCommand::GetRendererAPI().SetAdditive(false);
             RenderCommand::SetCullFaces(false);
         }
     } // namespace
@@ -1411,7 +1485,18 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         }
         if(b.Counts.y) {
             state->RestoreTarget();
-            PostProcessPipeline::Get().Apply3D(*state,s.Camera.VP,s.Camera.InverseVP,env.Exposure,env.Saturation,env.BloomStrength,env.AOStrength);
+            PostProcessPipeline::Stylized3DSettings stylized{};
+            stylized.CameraPosition = glm::vec3(s.Camera.Position);
+            stylized.FogEnabled = env.FogEnabled;
+            stylized.FogColor = env.FogColor;
+            stylized.FogStart = env.FogStart;
+            stylized.FogEnd = env.FogEnd;
+            stylized.OutlineEnabled = env.OutlineEnabled;
+            stylized.OutlineColor = env.OutlineColor;
+            stylized.OutlineThickness = env.OutlineThickness;
+            stylized.OutlineDepthSensitivity = env.OutlineDepthSensitivity;
+            stylized.OutlineNormalSensitivity = env.OutlineNormalSensitivity;
+            PostProcessPipeline::Get().Apply3D(*state,s.Camera.VP,s.Camera.InverseVP,env.Exposure,env.Saturation,env.BloomStrength,env.AOStrength,stylized);
         }
         state.reset();
         s.Stats.CpuFlushMs += std::chrono::duration<float, std::milli>(Clock::now() - flushStarted).count();
@@ -1427,12 +1512,12 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         item.Geometry = mesh;
         item.Material=s.Surface.Material;
         item.Skin=mesh->HasSkin()?s.Surface.Skin:nullptr;
-        item.Particle=s.Surface.Particle; item.Additive=s.Surface.Additive;
+        item.Particle=s.Surface.Particle; item.Additive=s.Surface.Additive || (s.Surface.Material && s.Surface.Material->Additive);
         const auto* material=item.Material.get();
         s.HasMaterial|=material!=nullptr || bool(item.Skin);
-        s.HasTransparent|=material && material->Mode==RenderMode3D::Transparent;
+        s.HasTransparent|=item.Additive || (material && material->Mode==RenderMode3D::Transparent);
         item.Texture = material && material->Albedo ? material->Albedo : (useTexture ? texture : nullptr);
-        item.Cast = s.Surface.CastShadows && (!material || material->Mode!=RenderMode3D::Transparent);
+        item.Cast = s.Surface.CastShadows && !item.Additive && (!material || material->Mode!=RenderMode3D::Transparent);
         item.Cull = (material ? !material->DoubleSided : mesh->IsClosedPrimitive()) && !s.Surface.DoubleSided;
         item.Mirrored = item.Cull && glm::determinant(glm::mat3(transform)) < 0;
         glm::vec3 lo, hi;
@@ -1455,7 +1540,9 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         if(material) {m.Params.x=material->Metallic;m.Params.y=material->Roughness;m.Params.z=material->AO;}
         const bool doubleSided = s.Surface.DoubleSided || (material && material->DoubleSided);
         m.Emission = glm::vec4(material?material->Emission:s.Surface.Emission, doubleSided ? 1.f : 0.f);
-        m.Entity = {entityID, item.Particle ? -1 : (s.Surface.ReceiveShadows ? 1 : 0), s.Surface.AtlasCell.x,s.Surface.AtlasCell.y};
+        const int shadingBits = material ? ((static_cast<int>(material->Shading) & 3) << 1) : 0;
+        const int toonBits = material ? ((glm::clamp(material->ToonSteps, 2, 8) & 15) << 3) : (3 << 3);
+        m.Entity = {entityID, item.Particle ? -1 : ((s.Surface.ReceiveShadows ? 1 : 0) | shadingBits | toonBits), s.Surface.AtlasCell.x,s.Surface.AtlasCell.y};
         if (item.Skin && item.Cast) {
             if (item.Bounds.Valid) s.SkinnedShadowBounds.push_back(item.Bounds);
             else s.HasUnboundedSkinnedShadow = true;

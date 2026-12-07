@@ -51,7 +51,7 @@ class GpuDrawStream {
 };
 constexpr uint32_t MaxGpuBatchMaterials = 64;
 struct alignas(16) GpuMaterialData {
-    glm::vec4 UV{1, 1, 0, 0}, Params{1, .5f, 0, 0};
+    glm::vec4 UV{1, 1, 0, 0}, Params{1, .5f, 0, 0}, Stylized{0, 0, 0, 3.0f};
     glm::ivec4 Maps{-1};
 };
 struct GpuPersistentBatch {

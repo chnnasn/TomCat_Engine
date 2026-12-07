@@ -40,7 +40,9 @@ namespace TomCat {
         std::vector<AnimationClipArtifact3D> Clips;
         int FindBone(const std::string& name) const;
         int FindClip(const std::string& name) const;
+        bool IsDescendantOf(int boneIndex, int ancestorIndex) const;
         void Sample(int clip,float seconds,std::vector<BonePose>& pose) const;
+        void SampleFrom(const SkeletonArtifact& sourceRig,int clip,float seconds,std::vector<BonePose>& pose) const;
         void Matrices(std::span<const BonePose> pose,std::vector<glm::mat4>& globals,std::vector<glm::mat4>& skin) const;
     };
     void WriteSkeleton(const SkeletonArtifact& rig,std::vector<uint8_t>& bytes);
