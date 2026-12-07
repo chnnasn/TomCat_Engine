@@ -1,0 +1,147 @@
+SchemaVersion: 11
+SceneName: Main
+Entities:
+  - Entity: 701
+    Tag:
+      Tag: Camera
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 0, -5]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [0, 0, -5]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    Camera:
+      Camera:
+        ProjectionType: 1
+        PerspectiveFOV: 0.87266463
+        PerspectiveNear: 0.100000001
+        PerspectiveFar: 150
+        OrthographicSize: 20
+        OrthographicNear: 0
+        OrthographicFar: 1000
+      Primary: true
+      FixedAspectRatio: false
+      BackgroundColor: [0.529999971, 0.810000002, 0.920000017, 1]
+      Exposure: 0
+      Saturation: 1
+      Vignette: 0
+    AudioListener:
+      Enabled: true
+      Primary: true
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 701
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Camera
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 0, -5]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 0, -5]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+      - TypeId: 11457157452030541829
+        StableName: TomCat.Camera
+        SchemaVersion: 5
+        Properties:
+          - PropertyId: 300
+            StableName: Primary
+            Value: true
+          - PropertyId: 301
+            StableName: FixedAspectRatio
+            Value: false
+          - PropertyId: 302
+            StableName: BackgroundColor
+            Value: [0.529999971, 0.810000002, 0.920000017, 1]
+          - PropertyId: 303
+            StableName: ProjectionType
+            Value: 1
+          - PropertyId: 304
+            StableName: OrthographicSize
+            Value: 10
+          - PropertyId: 305
+            StableName: OrthographicNearClip
+            Value: 0
+          - PropertyId: 306
+            StableName: OrthographicFarClip
+            Value: 1000
+          - PropertyId: 307
+            StableName: PerspectiveVerticalFov
+            Value: 0.87266463
+          - PropertyId: 308
+            StableName: PerspectiveNearClip
+            Value: 0.100000001
+          - PropertyId: 309
+            StableName: PerspectiveFarClip
+            Value: 150
+          - PropertyId: 310
+            StableName: Enabled
+            Value: true
+          - PropertyId: 311
+            StableName: Exposure
+            Value: 0
+          - PropertyId: 312
+            StableName: Saturation
+            Value: 1
+          - PropertyId: 313
+            StableName: Vignette
+            Value: 0
+      - TypeId: 11457157452030541835
+        StableName: TomCat.AudioListener
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 920
+            StableName: Enabled
+            Value: true
+          - PropertyId: 921
+            StableName: Primary
+            Value: true
+    Parent: 0

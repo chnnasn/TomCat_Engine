@@ -1,0 +1,27 @@
+* text=auto
+
+# TomCat project and authoring formats
+*.tcproj text eol=lf
+*.tomcat text eol=lf
+*.tcmeta text eol=lf
+*.tcmat text eol=lf
+*.tcprefab text eol=lf
+*.json text
+*.cs text
+
+# Imported assets and archives
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.tga binary
+*.ttf binary
+*.otf binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.mp4 binary
+*.fbx binary
+*.glb binary
+*.obj text
+*.tcpak binary
+*.zip binary

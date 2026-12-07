@@ -9,6 +9,7 @@
 | 项目介绍、构建与功能范围 | [项目总览](../README.zh-CN.md) | [Overview](../README.md) |
 | 当前交付、分支边界与验收汇总 | [项目状态](PROJECT_STATUS.zh-CN.md) | — |
 | 功能演进、提交映射与历史归档 | [Git 主线记录](PROJECT_HISTORY.zh-CN.md) | — |
+| 新建游戏、目录结构与 Git 规则 | [TomCat 游戏项目模板](../Templates/GameProject/README.md) | [可复制的工程](../Templates/GameProject/) |
 | 项目配置、资产、场景、格式与发布 | [项目系统](../PROJECT_SYSTEM.md) | — |
 | 引擎使用全流程：资产/场景/C#/Tilemap/后处理/打包/排障/Godot 移植 | [引擎使用指南](ENGINE_USAGE_GUIDE.zh-CN.md) | — |
 | C# 脚本、原生 ABI 与生命周期 | [托管脚本](../Managed/README.zh-CN.md) | [Managed scripting](../Managed/README.md) |

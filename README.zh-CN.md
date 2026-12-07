@@ -10,6 +10,8 @@ Player 则负责脱离编辑器运行打包后的游戏。
 
 **语言**：[English](README.md) | 简体中文
 
+制作新游戏可复制 [TomCat 游戏项目模板](Templates/GameProject/README.md)，其中包含起始场景、共享设置和 Git 规则。
+
 ## Linux 支持
 
 Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.com/chnnasn/TomCat_Engine/commit/9a9a303a56893d50eb02a6280603324a6741f9cc) 合入 `main`，包含 Editor、Hub、Player、CLI 的 CMake 构建、C#/.NET 10、OpenAL Soft 音频与原生游戏导出。当前目标为 Ubuntu 24.04、X11/XWayland 和 OpenGL 4.5+。构建方法、CI 证据和桌面验收边界见 [Linux 使用说明](docs/LINUX.zh-CN.md)。

@@ -1,0 +1,15 @@
+# Local TomCat data
+/Library/
+/Cache/
+/UserSettings/
+
+# Player exports, packages, screenshots and regression logs
+/Build/
+
+# Legacy migration backups
+/ProjectSettings/MigrationBackups/
+/ProjectSettings/.migration-journal.json
+
+# Python tool caches
+__pycache__/
+*.pyc

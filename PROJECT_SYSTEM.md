@@ -4,6 +4,8 @@
 
 ## 文件与职责
 
+新游戏可从仓库内的 [TomCat 游戏项目模板](Templates/GameProject/README.md) 起步。模板包含可直接打开和导出的起始场景、共享项目设置、Git 规则，以及 2D 和 3D 项目共用的目录约定。
+
 每个项目使用根目录下的 `Project.tcproj`。该文件是可纳入版本控制的 YAML 项目配置；Hub 的最近打开时间、已知项目列表和本机目录等用户状态不写入项目文件或 `imgui.ini`，而是保存在真实外部目录 `%LOCALAPPDATA%\TomCat\Hub\hub.json`。
 
 Hub 默认在自身 exe 同级创建 `Projects` 和 `Editors`，不依赖启动工作目录。用户可在设置中切换目录，同一位置的 Hub 重启后保留选择。旧配置没有目录归属信息、或 Hub 被复制到新位置时，目录恢复为新 exe 同级的默认值；已有项目文件不会移动或删除。`Editors` 只作为安装扫描目录，创建空目录不会自动安装 Editor。

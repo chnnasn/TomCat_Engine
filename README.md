@@ -12,6 +12,8 @@ through visual authoring tools, while the Player runs packaged games independent
 
 **Languages**: English | [简体中文](README.zh-CN.md)
 
+Start a game with the [TomCat game project template](Templates/GameProject/README.md). It includes a playable starter scene, shared project settings, and Git rules.
+
 ## Linux support
 
 Initial Linux x86_64 support is part of `main` as of [9a9a303a](https://github.com/chnnasn/TomCat_Engine/commit/9a9a303a56893d50eb02a6280603324a6741f9cc) (2026-10-22): CMake builds for Editor, Hub, Player and CLI, C#/.NET 10 hosting, OpenAL Soft audio and native game export. The initial target is Ubuntu 24.04 with X11/XWayland and OpenGL 4.5+. See the [Linux build guide, CI evidence and desktop validation limits](docs/LINUX.zh-CN.md).
