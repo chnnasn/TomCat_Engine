@@ -248,8 +248,7 @@ namespace TomCat {
 			settings.Volume = source.Volume;
 			settings.Pitch = source.Pitch;
 			std::string createError;
-			const bool streaming = EffectiveStreaming(source);
-			source.RuntimeVoice = streaming
+			source.RuntimeVoice = source.Streaming
 				? engine.CreateStreamingVoice(source.Clip,
 					ToMixerGroup(source.MixerGroup), settings, createError)
 				: engine.CreateVoice(source.Clip,
@@ -261,7 +260,7 @@ namespace TomCat {
 				return false;
 			}
 			source.RuntimeClipHandle = source.Clip;
-			source.RuntimeStreaming = streaming;
+			source.RuntimeStreaming = engine.IsVoiceStreaming(source.RuntimeVoice);
 		}
 		if (!ApplySettings(entity) || !engine.Play(source.RuntimeVoice))
 		{
