@@ -4,12 +4,23 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/quaternion.hpp>
+#include <glm/gtx/euler_angles.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 
 #include <algorithm>
 #include <cmath>
 
 namespace TomCat::Math {
+
+	// ComposeTransform uses Rz * Ry * Rx. atan2 retains the small cosine
+	// near vertical Y turns, where float quaternion-to-Euler loses precision.
+	static glm::vec3 RotationEulerZYX(const glm::quat& orientation)
+	{
+		const auto basis = glm::mat4_cast(glm::normalize(glm::dquat(orientation)));
+		glm::dvec3 angles;
+		glm::extractEulerAngleZYX(basis, angles.z, angles.y, angles.x);
+		return glm::vec3(angles);
+	}
 
 	glm::mat4 ComposeTransform(const glm::vec3& translation, const glm::vec3& rotation, const glm::vec3& scale)
 	{
@@ -66,7 +77,7 @@ namespace TomCat::Math {
 		const float orientationLength = glm::length(orientation);
 		if (!std::isfinite(orientationLength) || orientationLength <= tolerance)
 			return false;
-		const glm::vec3 newRotation = glm::eulerAngles(glm::normalize(orientation));
+		const glm::vec3 newRotation = RotationEulerZYX(orientation);
 		if (!finite3(newRotation))
 			return false;
 
@@ -113,7 +124,7 @@ namespace TomCat::Math {
 		glm::mat3 basis = glm::mat3_cast(glm::quat(newRotation));
 		for (glm::length_t axis = 0; axis < 3; ++axis)
 			basis[axis] *= flips[axis];
-		newRotation = glm::eulerAngles(glm::normalize(glm::quat_cast(basis)));
+		newRotation = RotationEulerZYX(glm::quat_cast(basis));
 		newScale *= flips;
 		translation = newTranslation;
 		rotation = newRotation;
