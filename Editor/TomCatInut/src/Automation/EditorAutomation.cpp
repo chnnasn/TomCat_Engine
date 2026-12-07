@@ -452,7 +452,7 @@ std::string EditorLayer::ExecuteAutomation(const std::string& request)
                 bool Started = false;
                 ~FailedStartScope() { if (!Started) Input::ClearAutomationFrame(); }
             } inputScope;
-            OnScenePlay();
+            OnScenePlay(true);
             Require(IsSceneRunning(), "PLAY_FAILED", "Compile and enable the saved scene in Build Settings; inspect console diagnostics.");
             inputScope.Started = true;
             OnScenePause();
@@ -1117,7 +1117,7 @@ std::string EditorLayer::ExecuteAutomation(const std::string& request)
             else if (tool == "editor_play")
             {
                 Require(m_SceneState == SceneState::Edit, "INVALID_STATE", "Play requires Edit mode.");
-                OnScenePlay();
+                OnScenePlay(true);
                 Require(IsSceneRunning(), "PLAY_FAILED", "Play was rejected; read console_get_entries for diagnostics.");
             }
             else if (tool == "editor_pause")

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -17,6 +18,7 @@
 #include <sstream>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -206,16 +208,115 @@ namespace TomCat {
 		return changed;
 	}
 
-	void EditorLayer::OnScenePlay()
+	namespace {
+		std::unordered_set<AssetHandle> CollectStartupSceneDependencies(const Ref<Scene>& scene, AssetHandle sceneHandle)
+		{
+			std::unordered_set<AssetHandle> deps;
+			auto& assets = AssetManager::Get();
+			auto addWithTransitive = [&](AssetHandle root)
+			{
+				std::vector<AssetHandle> stack;
+				stack.push_back(root);
+				while (!stack.empty())
+				{
+					const AssetHandle h = stack.back();
+					stack.pop_back();
+					if (static_cast<uint64_t>(h) == 0 || !deps.insert(h).second)
+						continue;
+					if (const AssetMetadata* owner = assets.GetRegistry().GetSubAssetOwner(h))
+						stack.push_back(owner->Handle);
+					for (AssetHandle d : assets.GetDatabase().GetDependencies(h))
+					{
+						if (static_cast<uint64_t>(d) != 0)
+							stack.push_back(d);
+					}
+				}
+			};
+
+			if (static_cast<uint64_t>(sceneHandle) != 0)
+				addWithTransitive(sceneHandle);
+
+			if (!scene)
+				return deps;
+			const auto& registry = scene->GetConstRegistry();
+			for (auto raw : registry.view<const MeshComponent>())
+			{
+				const auto& mesh = registry.get<const MeshComponent>(raw);
+				addWithTransitive(mesh.MeshHandle);
+				addWithTransitive(mesh.AlbedoHandle);
+				for (AssetHandle m : mesh.MaterialSlots)
+				{
+					addWithTransitive(m);
+					if (auto mat = assets.GetRuntimeMaterial(m))
+					{
+						addWithTransitive(mat->Shader);
+						for (const auto& tex : mat->Textures)
+							addWithTransitive(tex.Texture);
+					}
+				}
+			}
+			for (auto raw : registry.view<const SkinnedMeshComponent>())
+			{
+				const auto& skin = registry.get<const SkinnedMeshComponent>(raw);
+				addWithTransitive(skin.MeshHandle);
+				addWithTransitive(skin.AlbedoHandle);
+				addWithTransitive(skin.Skeleton);
+				for (AssetHandle m : skin.MaterialSlots)
+				{
+					addWithTransitive(m);
+					if (auto mat = assets.GetRuntimeMaterial(m))
+					{
+						addWithTransitive(mat->Shader);
+						for (const auto& tex : mat->Textures)
+							addWithTransitive(tex.Texture);
+					}
+				}
+			}
+			for (auto raw : registry.view<const Animator3DComponent>())
+			{
+				const auto& anim = registry.get<const Animator3DComponent>(raw);
+				addWithTransitive(anim.Clip);
+				addWithTransitive(anim.Runtime.Overlay.Clip);
+			}
+			for (auto raw : registry.view<const Environment3D>())
+				addWithTransitive(registry.get<const Environment3D>(raw).Panorama);
+			for (auto raw : registry.view<const SpriteRenderer>())
+			{
+				const auto& sr = registry.get<const SpriteRenderer>(raw);
+				addWithTransitive(sr.SpriteHandle);
+				addWithTransitive(sr.NormalMap);
+				addWithTransitive(sr.MaterialHandle);
+			}
+			return deps;
+		}
+	}
+
+	void EditorLayer::CancelPlayPreparation()
+	{
+		if (!m_PlayPrep.Active)
+			return;
+		m_PlayPrep = {};
+		m_ConsolePanel.Push(ConsoleMessageSeverity::Info,
+			"Play preparation cancelled (existing asset caches preserved).",
+			"Scene Manager");
+	}
+
+	void EditorLayer::OnScenePlay(bool synchronous)
 	{
 		if (m_SceneState != SceneState::Edit || !m_EditorScene)
 			return;
+		if (m_PlayPrep.Active && !synchronous)
+		{
+			CancelPlayPreparation();
+			return;
+		}
 		m_ConsolePanel.OnPlayStarted();
         m_ProfilerPanel.OnPlayStarted();
 		if (m_SceneHistory.HasActiveTransaction())
 			CommitSceneTransaction();
 		auto blockPlay = [this](std::string message)
 		{
+			m_PlayPrep = {};
 			m_ShowConsolePanel = true;
 			m_PendingPanelFocus = "Console";
 			m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
@@ -226,9 +327,13 @@ namespace TomCat {
 			blockPlay("Play requires an open project with BuildSettings.json.");
 			return;
 		}
-		if (!AssetManager::Get().Refresh())
+		auto& assets = AssetManager::Get();
+		const auto prepStart = std::chrono::steady_clock::now();
+		const AssetCacheDiagnostics startDiag = assets.GetCacheDiagnostics();
+		AssetRegistryChangeSet registryChanges;
+		if (!assets.SyncRegistry(&registryChanges))
 		{
-			blockPlay("Play was blocked because the Asset Registry could not be refreshed.");
+			blockPlay("Play was blocked because the Asset Registry could not be synchronized.");
 			return;
 		}
 		const AssetHandle currentSceneHandle = GetSavedEditorSceneHandle();
@@ -254,7 +359,7 @@ namespace TomCat {
 				return scene.Enabled && scene.Handle == buildSettings.EntrySceneHandle;
 			});
 		const AssetMetadata* entryMetadata = entry != buildSettings.Scenes.end()
-			? AssetManager::Get().GetRegistry().GetMetadata(buildSettings.EntrySceneHandle)
+			? assets.GetRegistry().GetMetadata(buildSettings.EntrySceneHandle)
 			: nullptr;
 		if (!entryMetadata || entryMetadata->IsMissing
 			|| entryMetadata->Type != AssetType::Scene)
@@ -288,8 +393,123 @@ namespace TomCat {
 				return;
 			}
 		}
-		if (!PrepareManagedRuntime())
+
+		m_PlayPrep = {};
+		m_PlayPrep.Active = true;
+		m_PlayPrep.StartupSceneHandle = currentSceneHandle;
+		m_PlayPrep.RequiredAssets = CollectStartupSceneDependencies(m_EditorScene, currentSceneHandle);
+		m_PlayPrep.StartedAt = prepStart;
+		m_PlayPrep.StartDiagnostics = startDiag;
+		if (assets.GetImportCoordinator().IsRunning())
+		{
+			m_PlayPrep.TargetScanSequence = assets.RequestAssetScan(true);
+			m_PlayPrep.ScanCompleted = (m_PlayPrep.TargetScanSequence == 0)
+				|| (assets.GetCompletedAssetScanSequence() >= m_PlayPrep.TargetScanSequence);
+		}
+		else
+		{
+			m_PlayPrep.ScanCompleted = true;
+		}
+
+		if (synchronous || m_AutomationStarting)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+			while (m_PlayPrep.Active && std::chrono::steady_clock::now() < deadline)
+			{
+				TickPlayPreparation();
+				if (!m_PlayPrep.Active)
+					return;
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			if (m_PlayPrep.Active)
+				blockPlay("Play preparation timed out while waiting for startup asset imports.");
+		}
+		else
+		{
+			TickPlayPreparation();
+		}
+	}
+
+	void EditorLayer::TickPlayPreparation()
+	{
+		if (!m_PlayPrep.Active)
 			return;
+		if (m_SceneState != SceneState::Edit || !m_EditorScene || !m_CurrentProject)
+		{
+			m_PlayPrep = {};
+			return;
+		}
+		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+		{
+			CancelPlayPreparation();
+			return;
+		}
+
+		auto& assets = AssetManager::Get();
+		auto& coordinator = assets.GetImportCoordinator();
+		(void)assets.PumpImportCoordinator();
+
+		if (!m_PlayPrep.ScanCompleted)
+		{
+			if (!coordinator.IsRunning()
+				|| assets.GetCompletedAssetScanSequence() >= m_PlayPrep.TargetScanSequence)
+			{
+				m_PlayPrep.ScanCompleted = true;
+				m_PlayPrep.ScanMs = std::chrono::duration<double, std::milli>(
+					std::chrono::steady_clock::now() - m_PlayPrep.StartedAt).count();
+				(void)assets.PumpImportCoordinator();
+			}
+			else
+			{
+				return;
+			}
+		}
+
+		if (coordinator.HasPendingImportsFor(m_PlayPrep.RequiredAssets))
+			return;
+
+		for (AssetHandle handle : m_PlayPrep.RequiredAssets)
+		{
+			if (auto importErr = coordinator.GetLastImportError(handle))
+			{
+				const std::filesystem::path p = assets.ResolvePath(handle);
+				const std::string label = p.empty()
+					? ("Asset " + std::to_string(static_cast<uint64_t>(handle)))
+					: PathToUTF8(p);
+				m_PlayPrep = {};
+				m_ShowConsolePanel = true;
+				m_PendingPanelFocus = "Console";
+				m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+					"Play was blocked because startup asset '" + label
+					+ "' failed to import: " + *importErr, "Scene Manager");
+				return;
+			}
+		}
+
+		(void)FinalizeScenePlay();
+	}
+
+	bool EditorLayer::FinalizeScenePlay()
+	{
+		if (!m_PlayPrep.Active || m_SceneState != SceneState::Edit || !m_EditorScene || !m_CurrentProject)
+		{
+			m_PlayPrep = {};
+			return false;
+		}
+		const PlayPreparationState prep = std::move(m_PlayPrep);
+		m_PlayPrep = {};
+		const AssetHandle currentSceneHandle = prep.StartupSceneHandle;
+		const BuildSettings& buildSettings = m_CurrentProject->GetBuildSettings();
+		auto blockPlay = [this](std::string message)
+		{
+			m_ShowConsolePanel = true;
+			m_PendingPanelFocus = "Console";
+			m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+				std::move(message), "Scene Manager");
+		};
+
+		if (!PrepareManagedRuntime())
+			return false;
 		// Publish the project's per-game data directories so gameplay save
 		// APIs resolve identically in Play mode and in the packaged Player.
 		{
@@ -299,7 +519,7 @@ namespace TomCat {
 			{
 				blockPlay("Play was blocked because PlayerSettings are invalid: "
 					+ settingsError);
-				return;
+				return false;
 			}
 			const auto gameDataPaths = m_AutomationStarting
                 ? ApplicationPaths::ResolveGameDataPaths(m_CurrentProject->GetLibraryPath() / "Automation" / m_AutomationSession,
@@ -334,7 +554,7 @@ namespace TomCat {
 			{
 				blockPlay("Play was blocked because game data initialization "
 					"failed: " + dataError);
-				return;
+				return false;
 			}
 			ApplicationPaths::SetRuntimeGameDataPaths(*gameDataPaths);
 		}
@@ -342,13 +562,13 @@ namespace TomCat {
 		{
 			blockPlay("Play could not configure Build Settings: "
 				+ m_RuntimeSceneManager.GetLastError());
-			return;
+			return false;
 		}
 		if (!m_RuntimeSceneManager.ActivateRuntime())
 		{
 			blockPlay("Play could not activate SceneManager: "
 				+ m_RuntimeSceneManager.GetLastError());
-			return;
+			return false;
 		}
 		Window& applicationWindow = Application::Get().GetWindow();
 		const glm::vec2 screenToFramebufferScale{
@@ -368,7 +588,10 @@ namespace TomCat {
             Scripting::ScriptEngine::Get().SetInputEnabled(true);
             Scripting::ScriptEngine::Get().CaptureInputState();
         }
+		const auto copyStart = std::chrono::steady_clock::now();
 		Ref<Scene> preparedScene = Scene::Copy(m_EditorScene);
+		const double copyMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - copyStart).count();
 		if (!preparedScene || !m_RuntimeSceneManager.StartPreparedScene(
 			preparedScene, currentSceneHandle))
 		{
@@ -376,7 +599,7 @@ namespace TomCat {
 				? m_RuntimeSceneManager.GetLastError() : "the Editor Scene could not be copied";
 			m_RuntimeSceneManager.Stop();
 			blockPlay("Play could not start the current build Scene: " + detail);
-			return;
+			return false;
 		}
 		m_ActiveScene = m_RuntimeSceneManager.GetActiveScene();
 		m_ContentBrowserPanel.SetActiveScenePath(m_EditorScenePath);
@@ -387,9 +610,20 @@ namespace TomCat {
 		m_SceneHierarchyPanel.SetContext(m_ActiveScene, false, true);
 		ResetSceneInteractionState();
 
+		const double totalMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - prep.StartedAt).count();
+		const AssetCacheDiagnostics endDiag = AssetManager::Get().GetCacheDiagnostics();
+		TC_Core_Info("[PlayStart] total={:.2f}ms scan={:.2f}ms copy={:.2f}ms | deps={} | texHits={} texDecodes={} modelHits={} modelBuilds={} globalInvalidations={}",
+			totalMs, prep.ScanMs, copyMs, prep.RequiredAssets.size(),
+			endDiag.TextureCacheHits - prep.StartDiagnostics.TextureCacheHits,
+			endDiag.TextureDecodes - prep.StartDiagnostics.TextureDecodes,
+			endDiag.ModelCacheHits - prep.StartDiagnostics.ModelCacheHits,
+			endDiag.ModelBuilds - prep.StartDiagnostics.ModelBuilds,
+			endDiag.GlobalInvalidations - prep.StartDiagnostics.GlobalInvalidations);
+
 		// 切换到Game窗口焦点
 		ImGui::SetWindowFocus("Game");
-
+		return true;
 	}
 
 	void EditorLayer::OnScenePause()
@@ -410,6 +644,11 @@ namespace TomCat {
 	void EditorLayer::OnSceneStop()
 	{
         struct InputCleanup { ~InputCleanup() { Input::ClearAutomationFrame(); } } inputCleanup;
+		if (m_PlayPrep.Active)
+		{
+			CancelPlayPreparation();
+			return;
+		}
 		if (!IsSceneRunning())
 			return;
 
@@ -544,6 +783,14 @@ namespace TomCat {
 		}
 	}
 
+	void EditorLayer::InvalidateScenePicking(bool clearHovered)
+	{
+		++m_PickSceneToken;
+		m_LastHoverPick = {};
+		if (clearHovered)
+			m_HoveredEntity = {};
+	}
+
 	void EditorLayer::ResetSceneInteractionState()
 	{
 		if (m_GizmoTransactionActive)
@@ -551,7 +798,7 @@ namespace TomCat {
 			m_GizmoTransactionActive = false;
 			CommitSceneTransaction();
 		}
-		m_HoveredEntity = {};
+		InvalidateScenePicking(true);
 		m_ViewportCameraDragOwned = false;
 		m_GizmoDragActive = false;
 		m_GizmoHandleHovered = false;

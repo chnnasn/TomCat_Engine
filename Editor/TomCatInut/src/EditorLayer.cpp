@@ -480,6 +480,7 @@ namespace TomCat {
 		RestorePanelLayoutBeforePersistence();
 		if (IsSceneRunning())
 			OnSceneStop();
+		CancelPlayPreparation();
 		CommitSceneTransaction();
 		std::string recoveryError;
 		if (!m_RecoveryService.Flush(recoveryError))
@@ -509,9 +510,12 @@ namespace TomCat {
 		TC_PROFILE_FUNCTION();
 		if (m_PendingProjectOpen)
 		{
+			CancelPlayPreparation();
 			auto open = std::exchange(m_PendingProjectOpen, {});
 			open();
 		}
+		if (m_PlayPrep.Active)
+			TickPlayPreparation();
 		if (m_SceneState == SceneState::Edit && !m_SceneHistory.HasActiveTransaction()
 			&& m_PrefabImportRevision != AssetManager::Get().GetImportRevision())
 		{
@@ -653,6 +657,40 @@ namespace TomCat {
         }
 
 		// Mouse picking for Scene viewport
+		m_LastScreenToFramebufferScale = screenToFramebufferScale;
+		const bool pickContextChanged = m_LastPickScene != m_ActiveScene.get()
+			|| m_LastPickViewportSize.x != sceneWidth
+			|| m_LastPickViewportSize.y != sceneHeight;
+		const bool pickHistoryChanged = history != m_LastPickHistory;
+		if (pickContextChanged || pickHistoryChanged)
+		{
+			m_LastPickScene = m_ActiveScene.get();
+			m_LastPickViewportSize = { sceneWidth, sceneHeight };
+			m_LastPickHistory = history;
+			InvalidateScenePicking(pickContextChanged);
+		}
+		auto resolvePickedEntity = [this](int pixelData) -> Entity {
+			if (pixelData < 0 || !m_ActiveScene)
+				return {};
+			const auto entity = static_cast<entt::entity>(pixelData);
+			if (!m_ActiveScene->GetRegistry().valid(entity))
+				return {};
+			return Entity(entity, m_ActiveScene.get());
+		};
+		AsyncPixelPickResult completedPick{};
+		if (m_Framebuffer->TryConsumePixelReadback(completedPick))
+		{
+			if (completedPick.Valid
+				&& completedPick.SceneToken == m_PickSceneToken
+				&& completedPick.ViewportWidth == sceneWidth
+				&& completedPick.ViewportHeight == sceneHeight
+				&& completedPick.RequestSeq >= m_LastHoverPick.RequestSeq)
+			{
+				m_LastHoverPick = completedPick;
+				m_HoveredEntity = resolvePickedEntity(completedPick.Value);
+			}
+		}
+
 		auto [mx, my] = ImGui::GetMousePos();
 		mx -= m_ViewportBounds[0].x;
 		my -= m_ViewportBounds[0].y;
@@ -668,12 +706,17 @@ namespace TomCat {
 			&& mouseX < static_cast<int>(sceneWidth)
 			&& mouseY < static_cast<int>(sceneHeight))
 		{
-			int pixelData = m_Framebuffer->ReadPixel(1, mouseX, mouseY);
-			m_HoveredEntity = pixelData == -1 ? Entity() : Entity((entt::entity)pixelData, m_ActiveScene.get());
+			if (!m_Framebuffer->RequestPixelReadback(1, mouseX, mouseY, m_PickSceneToken, ++m_HoverPickSeq))
+			{
+				int pixelData = m_Framebuffer->ReadPixel(1, mouseX, mouseY);
+				m_LastHoverPick = { true, m_HoverPickSeq, m_PickSceneToken, sceneWidth, sceneHeight, mouseX, mouseY, pixelData };
+				m_HoveredEntity = resolvePickedEntity(pixelData);
+			}
 		}
 		else
 		{
 			m_HoveredEntity = {};
+			m_LastHoverPick = {};
 		}
 		// Collider editing remains a visual overlay. It intentionally renders after
 		// picking so its non-pickable handles cannot erase an Entity ID underneath.
@@ -948,7 +991,44 @@ namespace TomCat {
 			if (m_ViewportCanvasHovered && !m_GizmoHandleHovered
 				&& !m_GizmoDragActive && !altDown)
 			{
-				m_SceneHierarchyPanel.SetSelectedEntity(m_HoveredEntity);
+				Entity clickedEntity = m_HoveredEntity;
+				if (m_Framebuffer && m_ActiveScene)
+				{
+					auto [mx, my] = ImGui::GetMousePos();
+					mx -= m_ViewportBounds[0].x;
+					my -= m_ViewportBounds[0].y;
+					const glm::vec2 viewportSize = m_ViewportBounds[1] - m_ViewportBounds[0];
+					my = viewportSize.y - my;
+					const int clickX = static_cast<int>(std::floor(mx * m_LastScreenToFramebufferScale.x));
+					const int clickY = static_cast<int>(std::floor(my * m_LastScreenToFramebufferScale.y));
+					const auto& spec = m_Framebuffer->GetSpecification();
+					if (mx >= 0.0f && my >= 0.0f && mx < viewportSize.x && my < viewportSize.y
+						&& clickX >= 0 && clickY >= 0
+						&& clickX < static_cast<int>(spec.Width)
+						&& clickY < static_cast<int>(spec.Height))
+					{
+						const bool exactHover = m_LastHoverPick.Valid
+							&& m_LastHoverPick.SceneToken == m_PickSceneToken
+							&& m_LastHoverPick.ViewportWidth == spec.Width
+							&& m_LastHoverPick.ViewportHeight == spec.Height
+							&& m_LastHoverPick.X == clickX
+							&& m_LastHoverPick.Y == clickY;
+						int pixelData = exactHover ? m_LastHoverPick.Value : -1;
+						if (!exactHover)
+						{
+							m_Framebuffer->Bind();
+							pixelData = m_Framebuffer->ReadPixel(1, clickX, clickY);
+							m_Framebuffer->Unbind();
+							m_LastHoverPick = { true, ++m_HoverPickSeq, m_PickSceneToken, spec.Width, spec.Height, clickX, clickY, pixelData };
+						}
+						if (pixelData >= 0 && m_ActiveScene->GetRegistry().valid(static_cast<entt::entity>(pixelData)))
+							clickedEntity = Entity(static_cast<entt::entity>(pixelData), m_ActiveScene.get());
+						else
+							clickedEntity = {};
+						m_HoveredEntity = clickedEntity;
+					}
+				}
+				m_SceneHierarchyPanel.SetSelectedEntity(clickedEntity);
 				return true;
 			}
 		}

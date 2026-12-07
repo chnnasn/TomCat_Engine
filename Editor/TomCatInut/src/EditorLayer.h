@@ -123,10 +123,13 @@ namespace TomCat {
 		void CheckForRecovery();
 		bool RestorePendingRecovery();
 
-		void OnScenePlay();
+		void OnScenePlay(bool synchronous = false);
 		void OnScenePause();
 		void OnSceneStep();
 		void OnSceneStop();
+		void CancelPlayPreparation();
+		void TickPlayPreparation();
+		bool FinalizeScenePlay();
 		// Fast Play re-entry: rebuilds only the managed script session on the
 		// live runtime Scene (fresh statics, current C# build) without
 		// recopying the Scene or tearing down physics/audio.
@@ -207,6 +210,14 @@ namespace TomCat {
 		std::filesystem::path m_EditorScenePath;
 
 		Entity m_HoveredEntity;
+		uint64_t m_PickSceneToken = 1;
+		uint64_t m_HoverPickSeq = 0;
+		const Scene* m_LastPickScene = nullptr;
+		uint64_t m_LastPickHistory = 0;
+		glm::uvec2 m_LastPickViewportSize{ 0, 0 };
+		glm::vec2 m_LastScreenToFramebufferScale{ 1.0f, 1.0f };
+		AsyncPixelPickResult m_LastHoverPick{};
+		void InvalidateScenePicking(bool clearHovered = true);
 
 		EditorCamera m_EditorCamera;
 
@@ -266,6 +277,17 @@ namespace TomCat {
 		};
 
 		SceneState m_SceneState = SceneState::Edit;
+		struct PlayPreparationState
+		{
+			bool Active = false;
+			bool ScanCompleted = false;
+			uint64_t TargetScanSequence = 0;
+			AssetHandle StartupSceneHandle = AssetHandle(0);
+			std::unordered_set<AssetHandle> RequiredAssets;
+			std::chrono::steady_clock::time_point StartedAt{};
+			double ScanMs = 0.0;
+			AssetCacheDiagnostics StartDiagnostics{};
+		} m_PlayPrep;
 		bool m_StepRequested = false;
 		bool m_Is2DMode = false;
         bool m_SceneViewVisible = true, m_GameViewVisible = true;
