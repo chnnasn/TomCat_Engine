@@ -93,6 +93,8 @@ namespace TomCat {
             uint32_t MainLodCounts[4]{};
             uint32_t IndirectDrawCalls = 0, GpuObjectUpdates = 0;
             uint32_t SubmittedSubmeshes = 0, MainVisibleCount = 0, ShadowVisibleCount = 0;
+            uint32_t BoneUploads = 0;
+            uint64_t BoneUploadBytes = 0;
             uint32_t EnvironmentBakes = 0;
             uint32_t MainDrawCalls = 0, ShadowDrawCalls = 0, InstancedBatches = 0;
             uint32_t ShadowTilesCached = 0, ShadowTilesRedrawn = 0;

@@ -80,7 +80,7 @@ namespace TomCat {
             float Speed = 1.0f;
             float Time = 0.0f;
             bool Loop = true;
-            Ref<Model> ExternalModel;
+            Ref<const SkeletonArtifact> ExternalSkeleton;
             AssetHandle CheckedClip{0}, ClipOwner{0};
             uint64_t ClipRevision = ~uint64_t(0);
             std::string ResolvedClipName;
@@ -93,10 +93,10 @@ namespace TomCat {
         };
         struct State {
             const Model* ModelIdentity=nullptr;
-            const Model* CurrentRigModel=nullptr;
+            const SkeletonArtifact* CurrentRig=nullptr;
             AssetHandle CheckedClip{0},ClipOwner{0};
-            Ref<Model> ExternalModel;
-            Ref<Model> PreviousModel;
+            Ref<const SkeletonArtifact> ExternalSkeleton;
+            Ref<const SkeletonArtifact> PreviousSkeleton;
             std::string ResolvedClipName;
             uint64_t ClipRevision=~uint64_t(0);
             int Current=-1,Previous=-1;

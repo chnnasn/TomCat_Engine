@@ -1611,6 +1611,126 @@ static void TestOptionalHDRPasses(const Ref<Framebuffer>& buffer)
     Check(render(-1,-1,2,12)==neutral, "Disabling effects after use did not restore neutral inputs");
 }
 
+static void TestCrossSceneReuseAndMultiPoseSkinning(const Ref<Framebuffer>& buffer) {
+    struct Fixture {
+        std::filesystem::path Root = std::filesystem::temp_directory_path() / ("tomcat_reuse_" + std::to_string(uint64_t(UUID())));
+        ~Fixture() { AssetManager::Get().Shutdown(); std::error_code ignored; std::filesystem::remove_all(Root, ignored); }
+    } fixture;
+    std::filesystem::create_directories(fixture.Root);
+    std::filesystem::copy("Samples/Production3D/Assets", fixture.Root / "Assets", std::filesystem::copy_options::recursive);
+    auto& assets = AssetManager::Get();
+    Check(assets.Initialize(fixture.Root / "Assets", fixture.Root / "Library"), "Reuse fixture initialization failed");
+
+    // 1. Cross-scene shared read-only model reuse across Scene::Copy() + Play state isolation.
+    Ref<Scene> editScene = CreateRef<Scene>();
+    auto editRobot = editScene->CreateEntity("EditRig");
+    auto& editMesh = editRobot.AddComponent<SkinnedMeshComponent>();
+    editMesh.MeshHandle = AssetHandle(RobotMesh);
+    auto& editAnim = editRobot.AddComponent<Animator3DComponent>();
+    editAnim.ClipName = "Attack";
+    auto editGlassEntity = editScene->CreateEntity("MatTarget");
+    auto& editGlass = editGlassEntity.AddComponent<MeshComponent>();
+    editGlass.PrimitiveType = 3;
+    editGlass.MaterialSlots = { AssetHandle(RobotMesh + 5) };
+
+    RenderCameraView camera;
+    camera.ViewProjection = glm::scale(glm::mat4(1), glm::vec3(0.45f, 0.8f, 0.2f));
+    camera.Position = { 0, 0, -3 };
+    auto renderScene = [&](Scene& target, float dt) {
+        buffer->Bind();
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1, -1);
+        target.OnUpdateEditor(Timestep(dt), camera);
+    };
+
+    renderScene(*editScene, 0.0f);
+    Check(editMesh.Model != nullptr, "Edit scene failed to resolve shared rigged model");
+    const Ref<Model> editSharedModel = editMesh.Model;
+    const float editOriginalRoughness = editGlass.SlotMaterial(0)->Roughness;
+    const float editOriginalTime = editAnim.Runtime.Time;
+
+    const auto diagBeforePlay = assets.GetCacheDiagnostics();
+    Ref<Scene> playScene = Scene::Copy(editScene);
+    Check(playScene != nullptr, "Scene::Copy failed for reuse regression");
+    // Mutate Play scene material instance and advance Play animation.
+    auto findByUuid = [](Scene& target, UUID id) -> Entity {
+        for (auto raw : target.GetRegistry().view<ID>())
+            if (Entity(raw, &target).GetUUID() == id)
+                return Entity(raw, &target);
+        return {};
+    };
+    auto playGlassEntity = findByUuid(*playScene, editGlassEntity.GetUUID());
+    Check(bool(playGlassEntity), "Copied Play scene missing MatTarget");
+    auto& playGlass = playGlassEntity.GetComponent<MeshComponent>();
+    Check(playScene->SetMaterialInstanceValue(playGlass, 0, 2, glm::vec4(0.91f), AssetHandle(0)),
+        "Failed to override material instance in Play scene");
+    renderScene(*playScene, 0.45f);
+    const auto diagAfterPlay = assets.GetCacheDiagnostics();
+    auto playRobot = findByUuid(*playScene, editRobot.GetUUID());
+    Check(bool(playRobot) && playRobot.GetComponent<SkinnedMeshComponent>().Model == editSharedModel,
+        "Copied Play scene did not reuse the read-only shared Model");
+    Check(diagAfterPlay.GlobalInvalidations == diagBeforePlay.GlobalInvalidations,
+        "Play scene resolution triggered global cache invalidation");
+    Check(diagAfterPlay.ModelCacheHits > diagBeforePlay.ModelCacheHits,
+        "Play scene did not hit the project-scoped Model cache");
+    Check(diagAfterPlay.ModelBuilds == diagBeforePlay.ModelBuilds
+        && diagAfterPlay.MeshDecodes == diagBeforePlay.MeshDecodes
+        && diagAfterPlay.StaticGpuBufferCreates == diagBeforePlay.StaticGpuBufferCreates,
+        "Play scene redundantly rebuilt models or static GPU buffers on warm reuse");
+    // Destroy Play scene (simulating Stop) and verify Edit scene is completely unpolluted.
+    playScene.reset();
+    Check(std::abs(editGlass.SlotMaterial(0)->Roughness - editOriginalRoughness) < 1e-5f,
+        "Play material override polluted the Edit scene");
+    Check(std::abs(editAnim.Runtime.Time - editOriginalTime) < 1e-5f,
+        "Play animation state polluted the Edit scene");
+
+    // 2. Multi-pose A -> B -> A bone atlas packing in one flush + unchanged pose upload skip.
+    Scene multiPose;
+    auto spawnRig = [&](const char* name, float x, const char* clip, float time) {
+        auto e = multiPose.CreateEntity(name);
+        e.GetComponent<Transform>()._Translation = { x, 0.0f, 0.0f };
+        auto& sm = e.AddComponent<SkinnedMeshComponent>();
+        sm.MeshHandle = AssetHandle(RobotMesh);
+        sm.CastShadows = false;
+        auto& anim = e.AddComponent<Animator3DComponent>();
+        anim.ClipName = clip;
+        anim.Runtime.Time = time;
+        anim.Playing = false;
+        return e;
+    };
+    auto leftA = spawnRig("RigA_Left", -1.4f, "Attack", 0.0f);
+    auto midB = spawnRig("RigB_Mid", 0.0f, "Attack", 0.5f);
+    auto rightA = spawnRig("RigA_Right", 1.4f, "Attack", 0.0f);
+    (void)leftA; (void)midB; (void)rightA;
+
+    Renderer3D::ResetStats();
+    renderScene(multiPose, 0.0f);
+    const auto firstStats = Renderer3D::GetStats();
+    Check(firstStats.BoneUploads == 1 && firstStats.BoneUploadBytes > 0,
+        "Multi-pose A->B->A flush did not pack all poses into a single bone atlas upload");
+
+    // Verify all 3 entities rendered and leftA / midB / rightA picked cleanly.
+    auto countPicked = [&](Entity e) {
+        int hits = 0;
+        for (int y = 8; y < 120; y += 3)
+            for (int x = 0; x < 128; x += 2)
+                hits += (buffer->ReadPixel(1, x, y) == int(uint32_t(e))) ? 1 : 0;
+        return hits;
+    };
+    const int hitsLeft = countPicked(leftA);
+    const int hitsMid = countPicked(midB);
+    const int hitsRight = countPicked(rightA);
+    Check(hitsLeft > 15 && hitsMid > 15 && hitsRight > 15,
+        "Multi-pose A->B->A skinned entities failed to render cleanly");
+
+    // Re-rendering the exact same static poses must skip bone texture upload completely.
+    Renderer3D::ResetStats();
+    renderScene(multiPose, 0.0f);
+    const auto secondStats = Renderer3D::GetStats();
+    Check(secondStats.BoneUploads == 0 && secondStats.BoneUploadBytes == 0,
+        "Unchanged bone poses triggered redundant GPU bone upload");
+}
+
 static void TestDoubleSidedLighting(const Ref<Framebuffer>& buffer)
 {
     SceneCamera camera;
@@ -1870,6 +1990,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             buffer->Bind();
         }
         TestRiggedScene(buffer);
+        TestCrossSceneReuseAndMultiPoseSkinning(buffer);
         TestDoubleSidedLighting(buffer);
         TestMaterialQueues(buffer);
         TestLightingPixels(buffer);

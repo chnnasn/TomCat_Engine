@@ -68,6 +68,8 @@ namespace TomCat
             uint32_t BoneTexSlot = 0;
             uint32_t BoneTexRows = 0;
             std::vector<glm::mat4> BoneUploadBuffer;
+            std::vector<glm::mat4> LastUploadedBoneData;
+            bool BoneTextureValid = false;
             Ref<Shader> SkinnedLit,SkinnedDepth;
             bool HasMaterial=false, HasTransparent=false;
             Ref<VertexBuffer> InstanceBuffer;
@@ -213,10 +215,10 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
                    "  texelFetch(u_BoneTex,ivec2(col+2,row),0),\n"
                    "  texelFetch(u_BoneTex,ivec2(col+3,row),0));\n"
                    "}\n"
-                   "mat4 deformation(){return fetchBone(a_Bones.x)*a_Weights.x+fetchBone(a_Bones.y)*a_Weights.y+\n"
-                   " fetchBone(a_Bones.z)*a_Weights.z+fetchBone(a_Bones.w)*a_Weights.w;}\n"
+                   "mat4 deformation(int base){return fetchBone(base+a_Bones.x)*a_Weights.x+fetchBone(base+a_Bones.y)*a_Weights.y+\n"
+                   " fetchBone(base+a_Bones.z)*a_Weights.z+fetchBone(base+a_Bones.w)*a_Weights.w;}\n"
                    "#else\n"
-                   "mat4 deformation(){return mat4(1);}\n"
+                   "mat4 deformation(int base){return mat4(1);}\n"
                    "#endif\n";
         }
         Ref<Texture2D> CreateBonePaletteTexture(uint32_t rows) {
@@ -261,13 +263,20 @@ layout(location=1) out vec3 v_Normal;
 layout(location=2) out vec2 v_UV;
 layout(location=7) out vec4 v_Tangent;
 void main() {
- mat4 model=a_Model*deformation();vec4 w=model*vec4(a_Position,1);
+#ifdef TC_SKINNED
+ mat4 model=a_Model*deformation(a_Entity.z);
+ vec2 atlasOffset=vec2(0.0);
+#else
+ mat4 model=a_Model*deformation(0);
+ vec2 atlasOffset=vec2(a_Entity.zw);
+#endif
+ vec4 w=model*vec4(a_Position,1);
  mat3 basis=mat3(model);
  float orientation=determinant(basis);
  v_Normal=abs(orientation)>1e-8 ? transpose(inverse(basis))*a_Normal : a_Normal;
  int matIdx=a_Entity.y>=0 ? clamp(a_Entity.y>>8,0,63) : 0;
  vec4 uvScaleOffset=u_Materials[matIdx].UVScaleOffset;
- v_Position=w.xyz; v_UV=(a_UV+vec2(a_Entity.zw))*uvScaleOffset.xy+uvScaleOffset.zw;
+ v_Position=w.xyz; v_UV=(a_UV+atlasOffset)*uvScaleOffset.xy+uvScaleOffset.zw;
  float handedness=orientation<0.0 ? -1.0 : 1.0;
  v_Tangent=vec4(basis*a_Tangent.xyz,a_Tangent.w*handedness);
  u_Color=a_Color; u_Params=a_Params; u_Entity=a_Entity;
@@ -964,6 +973,79 @@ void main() {
             RenderCommand::SetCullFaces(false);
         }
 
+        void PrepareBonePaletteForFlush() {
+            struct PoseRegion {
+                uint64_t Hash = 0;
+                uint32_t BoneOffset = 0;
+                uint32_t BoneCount = 0;
+            };
+            std::vector<PoseRegion> regions;
+            s.BoneUploadBuffer.clear();
+            bool hasSkinned = false;
+            auto hashPose = [](const std::vector<glm::mat4>& pose) -> uint64_t {
+                uint64_t h = 14695981039346656037ULL;
+                const auto* bytes = reinterpret_cast<const uint8_t*>(pose.data());
+                const size_t len = pose.size() * sizeof(glm::mat4);
+                for (size_t i = 0; i < len; ++i) {
+                    h ^= bytes[i];
+                    h *= 1099511628211ULL;
+                }
+                return h;
+            };
+            for (auto& item : s.Queue) {
+                if (!item.Skin) continue;
+                hasSkinned = true;
+                const auto& pose = *item.Skin;
+                const uint32_t count = std::max<uint32_t>(1u, static_cast<uint32_t>(pose.size()));
+                const uint64_t h = pose.empty() ? 0ULL : hashPose(pose);
+                uint32_t assignedOffset = UINT32_MAX;
+                for (const auto& r : regions) {
+                    if (r.Hash == h && r.BoneCount == count) {
+                        if (pose.empty() || std::memcmp(
+                                s.BoneUploadBuffer.data() + r.BoneOffset,
+                                pose.data(), pose.size() * sizeof(glm::mat4)) == 0) {
+                            assignedOffset = r.BoneOffset;
+                            break;
+                        }
+                    }
+                }
+                if (assignedOffset == UINT32_MAX) {
+                    assignedOffset = static_cast<uint32_t>(s.BoneUploadBuffer.size());
+                    if (pose.empty()) {
+                        s.BoneUploadBuffer.push_back(glm::mat4(1.0f));
+                    } else {
+                        s.BoneUploadBuffer.insert(s.BoneUploadBuffer.end(), pose.begin(), pose.end());
+                    }
+                    regions.push_back({ h, assignedOffset, count });
+                }
+                item.Instance.Entity.z = static_cast<int>(assignedOffset);
+            }
+            if (!hasSkinned)
+                return;
+            const uint32_t totalBones = std::max<uint32_t>(1u, static_cast<uint32_t>(s.BoneUploadBuffer.size()));
+            const uint32_t neededRows = (totalBones + 63u) / 64u;
+            if (!s.BoneTexture || s.BoneTexRows < neededRows) {
+                s.BoneTexture = CreateBonePaletteTexture(neededRows);
+                s.BoneTexRows = neededRows;
+                s.BoneTextureValid = false;
+            }
+            const size_t targetSize = static_cast<size_t>(s.BoneTexRows) * 64u;
+            if (s.BoneUploadBuffer.size() < targetSize)
+                s.BoneUploadBuffer.resize(targetSize, glm::mat4(1.0f));
+            const size_t payloadBytes = s.BoneUploadBuffer.size() * sizeof(glm::mat4);
+            const bool unchanged = s.BoneTextureValid
+                && s.LastUploadedBoneData.size() == s.BoneUploadBuffer.size()
+                && std::memcmp(s.LastUploadedBoneData.data(), s.BoneUploadBuffer.data(), payloadBytes) == 0;
+            if (!unchanged) {
+                s.BoneTexture->SetData(s.BoneUploadBuffer.data(), static_cast<uint32_t>(payloadBytes));
+                s.LastUploadedBoneData = s.BoneUploadBuffer;
+                s.BoneTextureValid = true;
+                ++s.Stats.BoneUploads;
+                s.Stats.BoneUploadBytes += payloadBytes;
+            }
+            s.BoneTexture->Bind(s.BoneTexSlot);
+        }
+
         void DrawPass(const glm::mat4 &vp, bool shadow, bool transparent=false, bool picking=false) {
             if (s.GpuReady && !transparent) {
                 (shadow?s.Depth:s.Lit)->Bind();
@@ -1001,7 +1083,7 @@ void main() {
                 const bool cull = shadow ? item->Cull : item->MainCull;
                 const auto mode = item->Material ? item->Material->Mode : RenderMode3D::Opaque;
                 return std::tuple{mode, item->Particle, item->Additive, cull, cull && item->Mirrored, reinterpret_cast<uintptr_t>(item->Geometry.get()),
-                                  item->Lod,reinterpret_cast<uintptr_t>(item->Skin.get()),reinterpret_cast<uintptr_t>(item->Material.get())};
+                                  item->Lod, item->Skin != nullptr, reinterpret_cast<uintptr_t>(item->Material.get())};
             };
             std::stable_sort(s.Visible.begin(), s.Visible.end(), [&](const Submission *a, const Submission *b) {
                 if (transparent) return a->SortDepth>b->SortDepth;
@@ -1022,20 +1104,8 @@ void main() {
                 std::array<Texture2D *, 16> textures{};
                 const bool useCustomShader = !shadow && first->Material && first->Material->CustomShader;
                 const Ref<Shader>& fallbackShader = first->Skin ? (shadow ? s.SkinnedDepth : s.SkinnedLit) : (shadow ? s.Depth : s.Lit);
-                if(first->Skin) {
-                    const uint32_t boneCount = std::max<uint32_t>(1u, static_cast<uint32_t>(first->Skin->size()));
-                    const uint32_t neededRows = (boneCount + 63u) / 64u;
-                    if (!s.BoneTexture || s.BoneTexRows < neededRows) {
-                        s.BoneTexture = CreateBonePaletteTexture(neededRows);
-                        s.BoneTexRows = neededRows;
-                    }
-                    s.BoneUploadBuffer.assign(static_cast<size_t>(s.BoneTexRows) * 64u, glm::mat4(1.0f));
-                    if (!first->Skin->empty())
-                        std::copy(first->Skin->begin(), first->Skin->end(), s.BoneUploadBuffer.begin());
-                    s.BoneTexture->SetData(s.BoneUploadBuffer.data(),
-                        static_cast<uint32_t>(s.BoneUploadBuffer.size() * sizeof(glm::mat4)));
+                if (first->Skin && s.BoneTexture)
                     s.BoneTexture->Bind(s.BoneTexSlot);
-                }
                 if (useCustomShader) {
                     const Ref<Shader>& cs = first->Material->CustomShader;
                     cs->Bind();
@@ -1179,10 +1249,17 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
  void main(){
   int matIdx=a_Entity.y>=0 ? clamp(a_Entity.y>>8,0,63) : 0;
   vec4 uvso=u_Materials[matIdx].UVScaleOffset;
-  v_UV=(a_UV+vec2(a_Entity.zw))*uvso.xy+uvso.zw;
+#ifdef TC_SKINNED
+  vec2 atlasOffset=vec2(0.0);
+  mat4 def=deformation(a_Entity.z);
+#else
+  vec2 atlasOffset=vec2(a_Entity.zw);
+  mat4 def=deformation(0);
+#endif
+  v_UV=(a_UV+atlasOffset)*uvso.xy+uvso.zw;
   v_Mask=vec2(a_Color.a,a_Params.w);
   v_MatIdx=matIdx;
-  gl_Position=u_ShadowVP*a_Model*deformation()*vec4(a_Position,1);
+  gl_Position=u_ShadowVP*a_Model*def*vec4(a_Position,1);
  }
  )GLSL";
         const auto depthFragment=header + MaterialBlock + AlbedoSampler(s.AlbedoSlots) + R"GLSL(
@@ -1420,6 +1497,8 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             for (int k = spotCount; k < 2; ++k)
                 s.GpuCache->ShadowCache.Spots[k] = {};
         }
+        if (hasGeometry)
+            PrepareBonePaletteForFlush();
         if ((shadow >= 0 || spotCount) && hasGeometry)
         {
             auto drawAtlas=[&](const Ref<Framebuffer>& target, const glm::mat4* matrices, int count,

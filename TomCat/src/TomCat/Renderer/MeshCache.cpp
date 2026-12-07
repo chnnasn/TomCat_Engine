@@ -64,29 +64,9 @@ namespace TomCat {
         mesh.MeshAsset = entry.Geometry.lock();
         mesh.Model = entry.ImportedModel.lock();
         if (mesh.MeshAsset || mesh.Model) return;
-        auto loaded = assets.LoadMesh(mesh.MeshHandle);
-        if (!loaded.Succeeded()) {
-            TC_Core_Warn("Mesh load failed: {0}", loaded.Error);
-            return;
-        }
-        if (!loaded.Asset.GetParts().empty()) {
-            mesh.Model = Model::FromArtifact(loaded.Asset);
+        if (assets.ResolveSharedMeshResource(mesh.MeshHandle, mesh.MeshAsset, mesh.Model)) {
+            entry.Geometry = mesh.MeshAsset;
             entry.ImportedModel = mesh.Model;
-            return;
         }
-        std::vector<Vertex> vertices(loaded.Asset.GetVertexCount());
-        std::vector<uint32_t> indices(loaded.Asset.GetIndexCount());
-        for (uint32_t i = 0; i < vertices.size(); ++i) {
-            MeshArtifactVertex v;
-            if (!loaded.Asset.DecodeVertex(i, v)) return;
-            vertices[i] = {{v.Position[0], v.Position[1], v.Position[2]},
-                {v.Normal[0], v.Normal[1], v.Normal[2]}, {v.TexCoord[0], v.TexCoord[1]},
-                {v.Tangent[0], v.Tangent[1], v.Tangent[2], v.Tangent[3]}};
-        }
-        for (uint32_t i = 0; i < indices.size(); ++i)
-            if (!loaded.Asset.DecodeIndex(i, indices[i])) return;
-        mesh.MeshAsset = Mesh::Create(vertices, indices);
-        mesh.MeshAsset->SetLods(loaded.Asset.GetLods());
-        entry.Geometry = mesh.MeshAsset;
     }
 }
