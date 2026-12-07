@@ -1,0 +1,68 @@
+{
+  "date": "2026-12-07",
+  "capture": "Single foreground desktop video stream of the maximized native window with cursor enabled. Edited after recording. No separate title bar or cursor layer.",
+  "configuration": "Windows x64 Release",
+  "combined": "TomCat-showcase.mp4",
+  "recorders": {
+    "Builder/bin/Release-windows-x86_64/Manager/Manager.exe": "d82ebf629cdfce8d654eff43a1b0fc113a2c6d72ab96e38921e853e77e170149",
+    "Editor/bin/Release-windows-x86_64/TomCatInut/TomCatInut.exe": "6ff31608c1f0aa498623a8d94f6ddb115c8f195e6cf8c423ed14094f99b01db1"
+  },
+  "outputs": [
+    {
+      "subject": "Choose a project template",
+      "gif": "01-hub-templates.gif",
+      "frames": 81,
+      "duration_ms": 5400,
+      "width": 1280,
+      "height": 758
+    },
+    {
+      "subject": "A block lands",
+      "gif": "02-2d-physics-play.gif",
+      "frames": 24,
+      "duration_ms": 1600,
+      "width": 1280,
+      "height": 758
+    },
+    {
+      "subject": "Move and collect coins",
+      "gif": "03-2d-coinrunner.gif",
+      "frames": 70,
+      "duration_ms": 4670,
+      "width": 1280,
+      "height": 758
+    },
+    {
+      "subject": "Ten PBR material spheres",
+      "gif": "04-3d-pbr-lighting.gif",
+      "frames": 138,
+      "duration_ms": 9200,
+      "width": 1280,
+      "height": 758
+    },
+    {
+      "subject": "A skeletal walk cycle",
+      "gif": "05-3d-skeletal-animation.gif",
+      "frames": 136,
+      "duration_ms": 9070,
+      "width": 1280,
+      "height": 758
+    },
+    {
+      "subject": "A scripted FBX showcase",
+      "gif": "06-3d-model-import-render.gif",
+      "frames": 157,
+      "duration_ms": 10470,
+      "width": 1280,
+      "height": 758
+    },
+    {
+      "subject": "A particle emitter",
+      "gif": "07-3d-particles.gif",
+      "frames": 229,
+      "duration_ms": 15270,
+      "width": 1280,
+      "height": 758
+    }
+  ]
+}
