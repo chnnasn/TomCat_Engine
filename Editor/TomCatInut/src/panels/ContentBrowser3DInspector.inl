@@ -134,7 +134,7 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
                     auto source=YAML::Dump(root);
                     std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(source.data()),source.size());
                     if(BuildMaterialArtifact(bytes,artifact,error) && FileSystem::WriteFileAtomically(path,source,error)) {
-                        m_MaterialSource=source; m_MaterialDirty=false; assets.ImportAsset(path);
+                        m_MaterialSource=source; m_MaterialDirty=false; assets.ImportAsset(metadata.FilePath);
                         RefreshInspectorDetails(path,AssetType::Material,false);
                     }
                 } catch(const YAML::Exception& ex) {error=ex.what();}
@@ -207,7 +207,8 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
                     }
                     std::string err;
                     if (FileSystem::WriteFileAtomically(matPath, matYaml.str(), err)) {
-                        if (!uint64_t(assets.ImportAsset(matPath)) && extractError.empty())
+                        const auto assetPath = metadata.FilePath.parent_path() / matPath.filename();
+                        if (!uint64_t(assets.ImportAsset(assetPath)) && extractError.empty())
                             extractError = "Material written, but asset import failed for " + PathToUTF8(matPath.filename());
                     } else if (extractError.empty()) {
                         extractError = err;

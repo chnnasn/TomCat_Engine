@@ -96,7 +96,7 @@ namespace TomCat {
 		// ActiveTextureSlots is the backend's real fragment texture-unit budget,
 		// resolved once in Init, so devices below 32 never see an oversized
 		// sampler array.
-		static const uint32_t MaxTextureSlots = 32;
+		static constexpr uint32_t MaxTextureSlots = 32;
 		uint32_t ActiveTextureSlots = MaxTextureSlots;
 
 		Ref<VertexArray> QuadVertexArray;
