@@ -39,7 +39,8 @@ namespace TomCat {
 		void RemoveProjectFromHub(Ref<Project> project);
 		void RenderSidebar(const ImVec2& size);
 		void RenderProjectList();
-		void RenderProjectRow(Ref<Project> project, int index, const ImVec2& rowMin, const ImVec2& rowMax);
+		void RenderProjectRow(Ref<Project> project, int index, const ImVec2& rowMin, const ImVec2& rowMax,
+			float modifiedW, float versionW, float actionsW);
 		void RenderInstallsPage(const ImVec2& size);
 		void RenderNewProjectDialog();
 		void RenderSettingsDialog();
