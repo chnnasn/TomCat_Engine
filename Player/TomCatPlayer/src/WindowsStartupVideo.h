@@ -55,8 +55,12 @@ namespace TomCat {
 		cls.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
 		cls.lpszClassName = L"TomCatStartupVideo";
 		RegisterClassW(&cls);
-		const HWND canvas = CreateWindowExW(0, cls.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
+		const HWND canvas = CreateWindowExW(0, cls.lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
 			0, 0, area.right, area.bottom, parent, nullptr, cls.hInstance, nullptr);
+		// Media Foundation positions HWND playback at the host origin. Center the
+		// host itself inside a black canvas, independent of the video renderer.
+		const HWND videoHost = canvas ? CreateWindowExW(0, cls.lpszClassName, L"", WS_CHILD,
+			0, 0, 1, 1, canvas, nullptr, cls.hInstance, nullptr) : nullptr;
 		if (canvas) UpdateWindow(canvas);
 		glfwShowWindow(window);
 		auto events = Microsoft::WRL::Make<StartupPlaybackEvents>();
@@ -67,12 +71,12 @@ namespace TomCat {
 		ComPtr<IMFMediaEngineEx> player;
 		ComPtr<IMFByteStream> stream;
 		const HRESULT startup = MFStartup(MF_VERSION);
-		HRESULT hr = !canvas || !events ? E_FAIL : startup;
+		HRESULT hr = !videoHost || !events ? E_FAIL : startup;
 		if (SUCCEEDED(hr)) hr = CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr,
 			CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
 		if (SUCCEEDED(hr)) hr = MFCreateAttributes(&attributes, 2);
 		if (SUCCEEDED(hr)) hr = attributes->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, events.Get());
-		if (SUCCEEDED(hr)) hr = attributes->SetUINT64(MF_MEDIA_ENGINE_PLAYBACK_HWND, reinterpret_cast<UINT_PTR>(canvas));
+		if (SUCCEEDED(hr)) hr = attributes->SetUINT64(MF_MEDIA_ENGINE_PLAYBACK_HWND, reinterpret_cast<UINT_PTR>(videoHost));
 		if (SUCCEEDED(hr)) hr = factory->CreateInstance(0, attributes.Get(), &engine);
 		if (SUCCEEDED(hr)) hr = engine.As(&player);
 		if (SUCCEEDED(hr)) hr = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST,
@@ -87,6 +91,7 @@ namespace TomCat {
 		auto lastProgress = GetTickCount64();
 		double previous = -1.0;
 		bool requestedPlay = false;
+		RECT lastVideoRect{};
 		while (SUCCEEDED(hr))
 		{
 			glfwWaitEventsTimeout(0.012);
@@ -119,19 +124,27 @@ namespace TomCat {
 			}
 			RECT current{};
 			GetClientRect(parent, &current);
-			if (ready || !EqualRect(&area, &current))
+			if (!EqualRect(&area, &current))
 			{
 				area = current;
 				MoveWindow(canvas, 0, 0, area.right, area.bottom, TRUE);
-				DWORD width = 0, height = 0;
-				if (SUCCEEDED(player->GetVideoAspectRatio(&width, &height)) && width && height)
+			}
+			DWORD width = 0, height = 0;
+			if (area.right > 0 && area.bottom > 0 &&
+				SUCCEEDED(player->GetVideoAspectRatio(&width, &height)) && width && height)
+			{
+				const double scale = std::min(double(area.right) / width, double(area.bottom) / height);
+				const LONG w = std::max(1L, LONG(std::lround(width * scale)));
+				const LONG h = std::max(1L, LONG(std::lround(height * scale)));
+				const LONG x = (area.right - w) / 2, y = (area.bottom - h) / 2;
+				const RECT bounds{x, y, x + w, y + h};
+				if (!EqualRect(&lastVideoRect, &bounds))
 				{
-					const double scale = std::min(double(area.right) / width, double(area.bottom) / height);
-					const LONG w = LONG(std::lround(width * scale)), h = LONG(std::lround(height * scale));
-					const LONG x = (area.right - w) / 2, y = (area.bottom - h) / 2;
-					const RECT destination{x, y, x + w, y + h};
+					SetWindowPos(videoHost, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+					const RECT destination{0, 0, w, h};
 					const MFARGB black{0, 0, 0, 255};
 					player->UpdateVideoStream(nullptr, &destination, &black);
+					lastVideoRect = bounds;
 				}
 			}
 			if (GetTickCount64() - lastProgress > 15000) { hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT); break; }
