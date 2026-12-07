@@ -244,19 +244,25 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
     else for (auto& vertex : array->GetVertexBuffers()) {
         auto* source = dynamic_cast<VulkanVertexBuffer*>(vertex.get());
         if (!source) throw std::invalid_argument("Mixed backend vertex buffer");
-        auto data = source->Data();
-        // Each draw owns a snapshot until its submission completes, even if the
-        // CPU buffer is updated again before this frame reaches the GPU.
-        auto buffer = m_Device->Upload(data.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, data.data(), 4);
-        buffers.push_back(buffer.Buffer); offsets.push_back(buffer.Offset);
+        if (auto resident = source->ResidentBuffer(*m_Device)) {
+            m_Device->Keep(resident);
+            buffers.push_back(resident->Buffer); offsets.push_back(0);
+        } else {
+            auto data = source->Data();
+            // Each draw owns a snapshot until its submission completes, even if the
+            // CPU buffer is updated again before this frame reaches the GPU.
+            auto buffer = m_Device->Upload(data.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, data.data(), 4);
+            buffers.push_back(buffer.Buffer); offsets.push_back(buffer.Offset);
+        }
     }
     VulkanBufferSlice indices{};
     if (indirect) indices.Buffer = indirect->Indices;
     else if (indexed) {
         auto* source = dynamic_cast<VulkanIndexBuffer*>(array->GetIndexBuffer().get());
         if (!source || count > source->GetCount()) throw std::invalid_argument("Invalid index buffer/count");
-        auto data = source->Data();
-        indices = m_Device->Upload(VkDeviceSize(count) * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, data.data(), alignof(uint32_t));
+        auto resident = source->ResidentBuffer(*m_Device);
+        m_Device->Keep(resident);
+        indices = {resident->Buffer, 0, VkDeviceSize(count) * sizeof(uint32_t), nullptr};
     }
     std::vector<VkDescriptorSet> sets;
     for (auto layout : m_Layouts) sets.push_back(m_Device->AllocateDescriptor(layout));

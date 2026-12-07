@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct GLFWwindow;
@@ -107,6 +108,7 @@ public:
     void Keep(std::shared_ptr<void> object);
     VulkanBufferSlice Upload(VkDeviceSize size, VkBufferUsageFlags usage, const void* data, VkDeviceSize alignment = 1);
     std::shared_ptr<VulkanBufferAllocation> Buffer(VkDeviceSize size, VkBufferUsageFlags usage, const void* data = nullptr);
+    std::shared_ptr<VulkanBufferAllocation> DeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, const void* data);
     std::shared_ptr<VulkanImageAllocation> Image(uint32_t width, uint32_t height, VkFormat format,
         VkImageUsageFlags usage, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT, uint32_t mips = 1,
         const TextureSampling& sampling = {});
@@ -138,6 +140,7 @@ private:
         uint64_t Serial = 0, ProfileFrame = 0;
         uint32_t DescriptorSets = 0;
         std::vector<std::shared_ptr<void>> Retained;
+        std::unordered_set<const void*> RetainedSet;
         std::vector<UploadPage> UploadPages;
         VkDeviceSize UploadUsed = 0;
     };

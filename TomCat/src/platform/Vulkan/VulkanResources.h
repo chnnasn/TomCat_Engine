@@ -19,10 +19,14 @@ public:
     void SetLayout(const BufferLayout& layout) override { m_Layout = layout; }
     const BufferLayout& GetLayout() const override { return m_Layout; }
     std::span<const uint8_t> Data() const { return std::span(m_Data).first(m_Used); }
+    std::shared_ptr<VulkanBufferAllocation> ResidentBuffer(VulkanDevice& device) const;
 private:
     BufferLayout m_Layout;
     std::vector<uint8_t> m_Data;
     uint32_t m_Used = 0;
+    bool m_Dynamic = false;
+    mutable std::shared_ptr<VulkanDevice> m_Device;
+    mutable std::shared_ptr<VulkanBufferAllocation> m_GpuBuffer;
 };
 class VulkanIndexBuffer final : public IndexBuffer {
 public:
@@ -31,8 +35,11 @@ public:
     void Unbind() const override {}
     uint32_t GetCount() const override { return static_cast<uint32_t>(m_Data.size()); }
     std::span<const uint32_t> Data() const { return m_Data; }
+    std::shared_ptr<VulkanBufferAllocation> ResidentBuffer(VulkanDevice& device) const;
 private:
     std::vector<uint32_t> m_Data;
+    mutable std::shared_ptr<VulkanDevice> m_Device;
+    mutable std::shared_ptr<VulkanBufferAllocation> m_GpuBuffer;
 };
 class VulkanVertexArray final : public VertexArray {
 public:

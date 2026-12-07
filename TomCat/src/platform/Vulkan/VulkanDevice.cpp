@@ -277,6 +277,7 @@ bool VulkanDevice::CompleteSlot(SubmissionSlot& slot, bool wait) {
     });
     for (auto& page : slot.UploadPages) page.Used = 0;
     slot.Retained.clear();
+    slot.RetainedSet.clear();
     PublishProfiles();
     return true;
 }
@@ -358,8 +359,11 @@ void VulkanDevice::SubmitAndWait(VkSemaphore signal) {
     CollectCompleted();
 }
 void VulkanDevice::Keep(std::shared_ptr<void> object) {
+    if (!object) return;
     Commands();
-    m_Slots[m_CurrentSlot].Retained.push_back(std::move(object));
+    auto& slot = m_Slots[m_CurrentSlot];
+    if (slot.RetainedSet.insert(object.get()).second)
+        slot.Retained.push_back(std::move(object));
 }
 void VulkanDevice::DrainForDestruction() noexcept {
     if (m_Draining) return;
@@ -441,6 +445,37 @@ std::shared_ptr<VulkanBufferAllocation> VulkanDevice::Buffer(VkDeviceSize size, 
     if (data) std::memcpy(buffer->Mapped, data, static_cast<size_t>(size));
     buffer->Size = size;
     ProfileResourceTracker::Get().Buffer(1, static_cast<int64_t>(size));
+    return buffer;
+}
+std::shared_ptr<VulkanBufferAllocation> VulkanDevice::DeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, const void* data) {
+    if (!size) throw std::invalid_argument("Zero-sized GPU buffer");
+    auto buffer = std::make_shared<VulkanBufferAllocation>(); buffer->Device = Device;
+    VkBufferCreateInfo create{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    create.size = size; create.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT; create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VulkanCheck(vkCreateBuffer(Device, &create, nullptr, &buffer->Buffer), "Create device buffer");
+    VkMemoryRequirements requirements{}; vkGetBufferMemoryRequirements(Device, buffer->Buffer, &requirements);
+    VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    memory.allocationSize = requirements.size;
+    memory.memoryTypeIndex = MemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VulkanCheck(vkAllocateMemory(Device, &memory, nullptr, &buffer->Memory), "Allocate device buffer memory");
+    VulkanCheck(vkBindBufferMemory(Device, buffer->Buffer, buffer->Memory, 0), "Bind device buffer memory");
+    buffer->Size = size;
+    ProfileResourceTracker::Get().Buffer(1, static_cast<int64_t>(size));
+    if (data) {
+        auto stage = Buffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data);
+        EndGraphicsPass();
+        VkBufferCopy copy{0, 0, size};
+        vkCmdCopyBuffer(Commands(), stage->Buffer, buffer->Buffer, 1, &copy);
+        VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = buffer->Buffer; barrier.size = size;
+        vkCmdPipelineBarrier(Commands(), VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+        Keep(stage);
+        Keep(buffer);
+    }
     return buffer;
 }
 std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint32_t height, VkFormat format,

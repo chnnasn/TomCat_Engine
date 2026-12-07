@@ -8,18 +8,42 @@
 #include <limits>
 
 namespace TomCat {
-VulkanVertexBuffer::VulkanVertexBuffer(uint32_t size) : m_Data(size), m_Used(size) {
+VulkanVertexBuffer::VulkanVertexBuffer(uint32_t size) : m_Data(size), m_Used(size), m_Dynamic(true) {
     if (!size) throw std::invalid_argument("Empty vertex buffer");
 }
-VulkanVertexBuffer::VulkanVertexBuffer(float* data, uint32_t size) : VulkanVertexBuffer(size) { SetData(data, size); }
+VulkanVertexBuffer::VulkanVertexBuffer(float* data, uint32_t size) : m_Data(size), m_Used(size), m_Dynamic(false) {
+    if (!size) throw std::invalid_argument("Empty vertex buffer");
+    if (!data) throw std::out_of_range("Vertex buffer upload exceeds capacity");
+    std::memcpy(m_Data.data(), data, size);
+}
 void VulkanVertexBuffer::SetData(const void* data, uint32_t size) {
     if (!data || size > m_Data.size()) throw std::out_of_range("Vertex buffer upload exceeds capacity");
     std::memcpy(m_Data.data(), data, size);
     m_Used = size;
+    m_Dynamic = true;
+    m_GpuBuffer.reset();
+}
+std::shared_ptr<VulkanBufferAllocation> VulkanVertexBuffer::ResidentBuffer(VulkanDevice& device) const {
+    if (m_Dynamic || !m_Used) return {};
+    if (!m_GpuBuffer || m_Device.get() != &device) {
+        m_GpuBuffer.reset();
+        m_Device = device.shared_from_this();
+        m_GpuBuffer = device.DeviceBuffer(m_Used, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, m_Data.data());
+    }
+    return m_GpuBuffer;
 }
 VulkanIndexBuffer::VulkanIndexBuffer(uint32_t* data, uint32_t count) {
     if (!data || !count) throw std::invalid_argument("Empty index buffer");
     m_Data.assign(data, data + count);
+}
+std::shared_ptr<VulkanBufferAllocation> VulkanIndexBuffer::ResidentBuffer(VulkanDevice& device) const {
+    if (m_Data.empty()) return {};
+    if (!m_GpuBuffer || m_Device.get() != &device) {
+        m_GpuBuffer.reset();
+        m_Device = device.shared_from_this();
+        m_GpuBuffer = device.DeviceBuffer(VkDeviceSize(m_Data.size()) * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, m_Data.data());
+    }
+    return m_GpuBuffer;
 }
 void VulkanVertexArray::AddVertexBuffer(const Ref<VertexBuffer>& buffer) {
     if (!buffer || buffer->GetLayout().GetStride() == 0) throw std::invalid_argument("Vertex buffer needs a layout");
