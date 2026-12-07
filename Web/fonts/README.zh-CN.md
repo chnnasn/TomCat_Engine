@@ -1,6 +1,6 @@
 # Web 与 Linux UI 中文字体
 
-[English](README.md) | 简体中文 · 核对日期：2026-10-16 · [Web 中文指南](../README.zh-CN.md)
+[English](README.md) | 简体中文 · 核对日期：2026-12-07 · [Web 中文指南](../README.zh-CN.md)
 
 `NotoSansSC-Regular.otf` 是 Noto Sans CJK 的简体中文子集，按
 [SIL Open Font License 1.1](LICENSE) 分发。

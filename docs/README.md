@@ -1,6 +1,8 @@
 # TomCat 中文文档索引
 
-核对日期：2026-10-22。本文覆盖仓库自有文档及依赖集成说明；`vendor/`、`TomCat/vendor/` 内的上游原始资料及许可证按原项目维护。
+[English](README.en.md) | 简体中文 · 核对日期：2026-12-07
+
+本文覆盖仓库自有文档及依赖集成说明；`vendor/`、`TomCat/vendor/` 内的上游原始资料及许可证按原项目维护。
 
 先看[项目状态与验收](PROJECT_STATUS.zh-CN.md)了解当前交付和未完成事项，再用[项目演进与 Git 主线](PROJECT_HISTORY.zh-CN.md)追踪功能更新。专题指南说明当前用法；带日期的方案、演示和验收保留原始范围。
 
@@ -9,20 +11,24 @@
 | 项目介绍、构建与功能范围 | [项目总览](../README.zh-CN.md) | [Overview](../README.md) |
 | 当前交付、分支边界与验收汇总 | [项目状态](PROJECT_STATUS.zh-CN.md) | — |
 | 功能演进、提交映射与历史归档 | [Git 主线记录](PROJECT_HISTORY.zh-CN.md) | — |
-| 新建游戏、目录结构与 Git 规则 | [TomCat 游戏项目模板](../Templates/GameProject/README.md) | [可复制的工程](../Templates/GameProject/) |
+| 新建游戏、目录结构与 Git 规则 | [TomCat 游戏项目模板](../Templates/GameProject/README.md) | [GameProject Template](../Templates/GameProject/README.en.md) |
 | 项目配置、资产、场景、格式与发布 | [项目系统](../PROJECT_SYSTEM.md) | — |
 | 引擎使用全流程：资产/场景/C#/Tilemap/后处理/打包/排障/Godot 移植 | [引擎使用指南](ENGINE_USAGE_GUIDE.zh-CN.md) | — |
 | C# 脚本、原生 ABI 与生命周期 | [托管脚本](../Managed/README.zh-CN.md) | [Managed scripting](../Managed/README.md) |
 | NuGet 还原、项目引用与托管依赖加载 | [C# 项目依赖](CSHARP_DEPENDENCIES.md) | — |
-| 无界面 Cook 与 Player 构建 | [TomCatCLI](../Tools/TomCatCLI/README.zh-CN.md) | [TomCatCLI](../Tools/TomCatCLI/README.md) |
+| 无界面 Cook、修复场景与 Player 构建 | [TomCatCLI](../Tools/TomCatCLI/README.zh-CN.md) | [TomCatCLI](../Tools/TomCatCLI/README.md) |
 | Linux 构建、C#、音频、导出与 CI | [Linux 使用说明](LINUX.zh-CN.md) | — |
 | 浏览器构建、编辑接口与限制 | [Web 指南](../Web/README.zh-CN.md) | [Web guide](../Web/README.md) |
 | 浏览器中文字形与字体来源 | [字体说明](../Web/fonts/README.zh-CN.md) | [Font notes](../Web/fonts/README.md) |
-| 静态 3D、PBR、灯光、阴影与双后端回归 | [3D 指南](OPENGL_3D.zh-CN.md) | — |
-| 2D 物理示例 | [PhysicsPlayground](../Samples/PhysicsPlayground/README.md) | — |
-| 完整游戏、存档与独立 Player 示例 | — | [CoinRunner](../Samples/CoinRunner/README.md) |
+| 3D 渲染、PBR、灯光、阴影、骨骼与双后端回归 | [3D 指南](OPENGL_3D.zh-CN.md) | — |
+| 2D 物理示例 | [PhysicsPlayground](../Samples/PhysicsPlayground/README.md) | [PhysicsPlayground (EN)](../Samples/PhysicsPlayground/README.en.md) |
+| 2D 完整游戏、存档与独立 Player 示例 | [CoinRunner 中文说明](../Samples/CoinRunner/README.zh-CN.md) | [CoinRunner](../Samples/CoinRunner/README.md) |
+| 3D PBR 光照与金属度/粗糙度矩阵示例 | [PBRLighting](../Samples/PBRLighting/README.md) | [PBRLighting (EN)](../Samples/PBRLighting/README.en.md) |
+| 3D 六种内置图元示例 | [Primitives3D](../Samples/Primitives3D/README.md) | [Primitives3D (EN)](../Samples/Primitives3D/README.en.md) |
+| 3D 骨骼动画、粒子挂点与半透明材质示例 | [Production3D 中文说明](../Samples/Production3D/README.zh-CN.md) | [Production3D](../Samples/Production3D/README.md) |
+| 3D 模型导入、>128 骨骼蒙皮与 NPR/PBR 混合渲染示例 | [模型导入与渲染](../Samples/ModelImportAndRendering/README.zh-CN.md) | [ModelImportAndRendering](../Samples/ModelImportAndRendering/README.md) |
 | Editor 结构化操作、输入测试与截图 | [原生自动化](Automation.md) | [工具协议目录](AutomationTools.json) |
-| 桌面实机录制、历史问题与复现 | [录制说明](portfolio/README.md) | — |
+| 桌面实机录制、历史档案与复现 | [录制说明](portfolio/README.md) | [Recording Archive](portfolio/README.en.md) |
 | Prefab、场景、调试与 UI 原始目标（历史） | [开发方案归档](PRODUCT_CAPABILITIES_PLAN.zh-CN.md) | — |
 | 关联 Prefab、覆盖、嵌套和变体 | [Prefab 工作流](PREFAB_WORKFLOW.zh-CN.md) | — |
 | 异步加载、叠加、持久对象与显式卸载 | [场景流式加载](SCENE_STREAMING.zh-CN.md) | — |
@@ -46,26 +52,23 @@ Linux 初步支持于 `9a9a303a` 合入主线：Ubuntu 24.04 x86_64、X11/XWayla
 
 整理前主线 `b04d81d8` 的 2026-10-17 Windows Release 和 Managed Web CI 均已通过；Vulkan 实机记录为 2026-10-16，600 秒 soak 则保留其 P99 未达标结果。新旧源码基线、运行链接和待验证项见[项目状态](PROJECT_STATUS.zh-CN.md)。
 
-## 最新桌面演示（2026-09-20）
+## 最新桌面演示（2026-12-07）
 
-[录制说明](portfolio/README.md)收录 5 段新 GIF：Hub 模板、资源 Inspector、Console 搜索、
-Profiler 与物理播放控制，另有 3 张截图。[capture.json](portfolio/2026-09-20/capture.json)
-记录源码提交、运行程序与原片 SHA-256、裁剪和剪辑区间；重导脚本支持按日期清单导出。
-旧的 2026-09-15 素材仍保留作历史记录。后续文档整理没有重新录制或改变历史素材的验收范围。
+[录制归档](portfolio/README.md)收录了 Windows x64 Release 版 Hub 和 Editor 的 7 段 GIF，并提供[完整视频](portfolio/2026-12-07/TomCat-showcase.mp4)和[录制元数据](portfolio/2026-12-07/capture.json)。
 
 ## 版本依据
 
 产品和格式版本以 [Version.h](../TomCat/src/TomCat/Core/Version.h) 为准。
-当前产品版本为 `0.7.0`，项目写入 v4、场景写入 v11、Prefab 写入 v1、TCPAK 写入 v8；
+当前产品版本为 `0.7.0`，项目写入 v4、场景写入 v11、Prefab 写入 v1、TCPAK 写入 **v9**；
 只接受各自当前格式，不读取旧版或未来版本；Native API 为 v1、Managed API 为 v6、Module ABI 为 v2、脚本清单为 v1。
-TCPAK v6 引入 BootManifest，v7 在索引中增加逐条目 SHA-256 摘要，v8 增加原生模块发布载荷。
+TCPAK v6 引入 BootManifest，v7 在索引中增加逐条目 SHA-256 摘要，v8 增加原生模块发布载荷，**v9** 增加 2D/3D 物理项目配置（重力、固定步长与碰撞矩阵）及扩展 3D/音频运行参数。
 
 ## 验证入口
 
 以下命令从仓库根目录按顺序执行，先按对应构建指南安装工具和依赖。不要在原生/脚本回归运行时并行重建 Managed 或覆盖测试程序的 DLL。
 
 ```powershell
-# Windows：托管、15 个原生程序（含 OpenGL RHI）、应用/发布与自动化回归
+# Windows：托管、17 个原生程序（含 OpenGL RHI、3D 渲染、Editor3D 与 Jolt 3D 物理）、应用/发布与自动化回归
 powershell -ExecutionPolicy Bypass -File Scripts/Run-Regressions.ps1 -Configuration Release -Log
 
 # 桌面默认选择、不可用设备回退、显式覆盖与窗口初始化

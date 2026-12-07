@@ -1,6 +1,6 @@
 # CoinRunner
 
-Verified against main: 2026-10-16 · [Documentation index](../../docs/README.md)
+English | [简体中文](README.zh-CN.md) · Reviewed: 2026-12-07 (automated smoke baseline: 2026-10-16) · [Documentation index (Chinese)](../../docs/README.md)
 
 A small complete-game sample exercising C# scripts, Box2D triggers, score UI,
 engine save slots and independent cooked Player execution. Open `Project.tcproj`
@@ -81,3 +81,5 @@ and `readonly` fields are not serialized Inspector parameters. In Play mode,
 gameplay keyboard/mouse input belongs to the focused Game view. Clicking Scene,
 Hierarchy, Inspector or Console returns input ownership to the editor.
 Use **A/D** or **Left/Right** to move, and **Space**, **W** or **Up** to jump.
+
+![Move and collect coins](../../docs/portfolio/2026-12-07/03-2d-coinrunner.gif)

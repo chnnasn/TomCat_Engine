@@ -1,18 +1,18 @@
 # TomCat Engine
 
-A **C++20 game engine for 2D development**, with a visual editor, a project hub,
+A **C++20 game engine for 2D and 3D development**, with a visual editor, a project hub,
 and a standalone game runtime.
 
-TomCat brings scene composition, asset management, C# gameplay scripting, and
-Box2D physics into one development environment. Its engine library provides the
-rendering, ECS scene model, and runtime systems; the Editor exposes those systems
-through visual authoring tools, while the Player runs packaged games independently.
+TomCat brings 2D/3D scene composition, asset management, C# gameplay scripting, Box2D 2D physics,
+Jolt 3D physics, and GPU skeletal animation into one development environment. Its engine library
+provides the OpenGL/Vulkan RHI renderer, ECS scene model, and runtime systems; the Editor exposes
+those systems through visual authoring tools, while the Player runs packaged games independently.
 
-**C++20 · OpenGL / Vulkan · ImGui · Box2D · .NET 10 · Windows / Linux x64 · MIT**
+**C++20 · OpenGL / Vulkan · ImGui · Box2D · Jolt Physics · .NET 10 · Windows / Linux x64 · MIT**
 
 **Languages**: English | [简体中文](README.zh-CN.md)
 
-Start a game with the [TomCat game project template](Templates/GameProject/README.md). It includes a playable starter scene, shared project settings, and Git rules.
+Start a game with the [TomCat game project template](Templates/GameProject/README.en.md) ([简体中文](Templates/GameProject/README.md)). It includes a playable starter scene, shared project settings, and Git rules.
 
 ## Linux support
 
@@ -36,8 +36,8 @@ Branch roles reviewed on **2026-11-13**. Build/toolchain, managed Web, Vulkan, L
 
 **Branch maintenance.** Review specialist branches against `main` regularly and integrate independently verifiable changes. Create a recoverable archive reference before removing an inactive development branch. Next branch review: **2026-12-21**.
 
-Records reconciled with source, Git history and remote CI on **2026-10-22**, and published as **0.7.0** on **2026-11-28**. Product version: **0.7.0**.
-See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md) for delivery and validation boundaries, [project evolution](docs/PROJECT_HISTORY.zh-CN.md) for feature updates and Git history, and the [documentation index](docs/README.md) for all guides.
+Records reconciled with source, Git history and remote CI on **2026-12-07** (last published release tag: **v0.7.0** on 2026-11-28).
+See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md) for delivery and validation boundaries, [project evolution](docs/PROJECT_HISTORY.zh-CN.md) for feature updates and Git history, and the [documentation index](docs/README.en.md) ([中文索引](docs/README.md)) for all guides.
 
 ---
 
@@ -54,96 +54,84 @@ See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md) for delivery and valid
 
 ## Showcase
 
-Recorded on **2026-09-20** with the Windows Release Hub and Editor at source
-commit `8393eeb`. These are actual application recordings; the
-[capture notes, hashes and cuts](docs/portfolio/README.md) distinguish this
-session from the archived 2026-09-15 authoring demonstration.
+[Watch the full recording (MP4)](docs/portfolio/2026-12-07/TomCat-showcase.mp4)
 
-### Hub and scene templates
+### Choose a project template
 
-The Hub keeps its own layout, with the cat-cube application icon and distinct
-2D/3D scene template artwork. This session demonstrates template selection.
-No Editor installation was recognized in the recording environment, so it does
-not demonstrate successful project creation or launching from the Hub.
+From the projects page, open New Project and select the 2D and 3D templates.
 
-![Hub 2D and 3D template selection](docs/portfolio/2026-09-20/01-hub-templates.gif)
+![Choose a project template](docs/portfolio/2026-12-07/01-hub-templates.gif)
 
-### Project assets and Inspector
+### A block lands
 
-Selecting a Project resource opens its type-specific information in the main
-Inspector. The recording shows entity properties, a Scene asset, then a package
-image's import settings and preview. Images have real thumbnails even in the
-single-column list; package resources are read-only. The Inspector lock sits at
-the far right of the tab row, and the original Packages icon set remains in use.
+The original white block falls at an angle and settles on the platform.
 
-![Entity, Scene and texture inspection](docs/portfolio/2026-09-20/02-asset-inspector.gif)
+![A block lands](docs/portfolio/2026-12-07/02-2d-physics-play.gif)
 
-### Console search and details
+### Move and collect coins
 
-Console combines severity counts, duplicate collapsing and text search with
-two-line message rows and a separate details area. Here, searching `TCSP1000`
-filters the actual script compilation messages to the success diagnostic.
+Move the original red character to the right. Coins disappear on contact and the score increases.
 
-![Console filtering and selected diagnostic details](docs/portfolio/2026-09-20/03-console-search.gif)
+![Move and collect coins](docs/portfolio/2026-12-07/03-2d-coinrunner.gif)
 
-### Visual profiling
+### Ten PBR material spheres
 
-The dockable Profiler offers CPU Usage, GPU Usage, Rendering and Memory modules,
-frame selection, and Hierarchy/Timeline details. This recording captures Edit-mode
-samples, stops recording, selects a frame and opens the module selector. OBS was
-running throughout; the displayed timings are not performance benchmarks.
+The camera arcs around two rows of spheres. Roughness increases from left to right, spreading the highlights across the blue dielectric and gold metallic surfaces.
 
-![Profiler recording, frame selection and Timeline](docs/portfolio/2026-09-20/04-profiler.gif)
+![Ten PBR material spheres](docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)
 
-### Live simulation
+### A skeletal walk cycle
 
-Play runs a copy of the authored scene with fixed-step Box2D physics. The sample
-rectangle falls onto the floor; Pause and Step inspect runtime state, and Stop
-restores its initial position and rotation. Physics footage stays at real-time speed.
+The camera orbits a single skinned character from Ghost Survivor, showing the same walk cycle from the front, side and three-quarter views.
 
-![Box2D Play, Pause, Step and Stop](docs/portfolio/2026-09-20/05-play-controls.gif)
+![A skeletal walk cycle](docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
 
-Open [PhysicsPlayground](Samples/PhysicsPlayground/README.md) to reproduce it.
-Still images: [Hub](docs/portfolio/2026-09-20/hub-templates.png),
-[asset Inspector](docs/portfolio/2026-09-20/editor-assets.png),
-[Profiler Timeline](docs/portfolio/2026-09-20/profiler-timeline.png).
+### A scripted FBX showcase
+
+The sample’s StudioShowcase script turns the imported character and moves the camera under studio lights.
+
+![A scripted FBX showcase](docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
+
+### A particle emitter
+
+During Play, a script ramps one emitter from 5 to 180 particles per second and back. The readout shows the current emission rate.
+
+![A particle emitter](docs/portfolio/2026-12-07/07-3d-particles.gif)
+
+[Recording notes](docs/portfolio/README.en.md)
 
 ## Features
 
-- **2D rendering**: shared RHI with OpenGL/Vulkan backends for batched sprites, lines, circles, cameras, framebuffer-based Scene/Game views, entity picking, color grading and GPU timing; stable Sprite Atlas subassets with Rect/Pivot/PPU/Border semantics, deterministic sprite sorting, animation clips, and a parameter-driven Animator state machine
-- **Scene system**: ECS entities, hierarchy, stable UUIDs, strict YAML serialization, ordered Build Settings, asynchronous reads with activation control, additive ownership in a shared runtime world, persistent roots, and explicit unloading
-- **Asset identity workflow**: stable `AssetHandle` references, `.tcmeta` schema-v2 sidecars, ImporterRegistry, SHA-256 artifact keys, a derived-data cache, dependency tracking, and a background ImportCoordinator with debounced content monitoring, reverse-dependent reimport, and main-thread publication
-- **2D physics**: fixed 60 Hz Box2D runtime, explicit and implicit-static bodies, Box/Circle colliders, triggers, filtering, ray/AABB queries, forces, impulses, and `DistanceJoint2D`
-- **Physics authoring**: Scene-view collider overlays, collider handles, project Tags/Layers and a Physics 2D collision matrix, combined Play/Stop plus Pause/Step controls, and deferred C# Collision/Trigger callbacks
-- **C# scripting**: .NET 10 project compilation, serialized Inspector fields, collectible Play domains, `MonoBehaviour` lifecycle callbacks, scoped tasks/coroutines, Entity/Transform/Input/Physics/Scene APIs, structured diagnostics, portable PDBs, last-good assemblies, cooked managed payloads, and bundled pure-managed NuGet, project, transitive, and local DLL dependencies. See [Managed scripting](Managed/README.md) and the [dependency guide](docs/CSHARP_DEPENDENCIES.md).
+- **2D rendering**: shared OpenGL/Vulkan RHI for batched sprites (`FlipX`/`FlipY`), custom sprite material shaders, lines, circles, `PixelPerfectCamera2D`, framebuffer Scene/Game views, entity picking, color grading, palette-swap & mask/iris post-process transitions, Sprite Atlas subassets, animation clips, Animator state machines, `Tilemap2D`, `ParticleSystem2D`, and 2D lighting
+- **3D rendering & model import**: shared OpenGL/Vulkan RHI with six built-in primitives, OBJ/FBX/glTF/GLB import (`modelScale`, `flipUVs`, `importAnimations`, tangent frames, embedded textures, LOD chains, shared model vertex buffers), GPU-driven indirect culling/instancing, PBR metallic/roughness `.tcmat` materials & `MaterialInstance3D`, baked IBL, HDR skies, directional/point/spot lights, cascaded shadow maps, HDR post-processing (SSAO, bloom, tone mapping, FXAA), Toon/Unlit shading, stylized outline & fog, and custom 3D `.glsl` shaders
+- **3D skeletal animation & VFX**: GPU skinning via dynamic `RGBA32F` bone palette texture (up to 65,535 bones), `SkinnedMesh`, `Animator3D` (Play, CrossFade, `OnFrame`, `AlwaysUpdate`, `BoundsPadding`), `AnimationStateMachine`, AvatarMask-style overlay layers (`SetLayerClip`), procedural bone overrides (`SetBoneRotationOverride`, `AimBoneAt`), `BoneAttachment` sockets, plus `ParticleSystem3D`, `TrailRenderer3D`, and `LineRenderer`
+- **2D & 3D physics**:
+  - **2D (Box2D)**: project-configurable gravity & fixed timestep, explicit/implicit static bodies, Box/Circle/`TilemapCollider2D`, triggers, collision matrix, ray/AABB queries, `DistanceJoint2D`, `RevoluteJoint2D`, and `WeldJoint2D`
+  - **3D (Jolt Physics)**: `Rigidbody3D`, Box/Sphere/Capsule/Mesh colliders, `CharacterController3D`, triggers, collision/trigger callbacks, `Physics3D` raycast/shape-cast/overlap queries, Physics 3D Project Settings & layer matrix, and Scene collider gizmos
+- **Scene system**: ECS entities, hierarchy, stable UUIDs, strict YAML serialization (schema v11), ordered Build Settings, asynchronous reads with activation control, additive ownership in a shared runtime world, persistent roots, and explicit unloading
+- **Asset identity workflow**: stable `AssetHandle` references, `.tcmeta` schema-v2 sidecars, ImporterRegistry, SHA-256 artifact keys, derived-data cache, dependency tracking, and background ImportCoordinator with debounced content monitoring, reverse-dependent reimport, and main-thread publication
+- **C# scripting**: .NET 10 project compilation, serialized Inspector fields (`[SceneReference]`, `AnimationCurve`, `LayerMask`, `ScriptableObject`, `SerializableEvent`), collectible Play domains, fast Play re-entry, `MonoBehaviour` lifecycle, `GetComponent<T>()` for C# script classes, full `Quaternion` & `Math3D`, `Physics3D`, `Animator3D`, `MaterialInstance3D`, `Tween`/`Sequence`, `StateMachine`, `EntityPool`, `SpriteBar`, scoped tasks/coroutines, portable PDBs, last-good assemblies, and bundled pure-managed NuGet/project/local DLL dependencies. See [Managed scripting](Managed/README.md) and the [dependency guide](docs/CSHARP_DEPENDENCIES.md).
 - **Prefabs**: LocalID subtrees and reference remapping, linked editor updates, overrides, Apply/Revert, nested Prefabs and variants; runtime C# `Instantiate` retains snapshot semantics. See the [Prefab workflow](docs/PREFAB_WORKFLOW.zh-CN.md).
 - **Input**: action maps, keyboard/mouse/gamepad bindings, contexts, and runtime rebinding
-- **Runtime text and UI**: TTF/OTF/TTC fonts, deterministic on-demand glyph atlases, strict UTF-8 with explicit primary/CJK/emoji fallback chains and a final replacement glyph, world text, and Canvas/RectTransform/Image/Text/Button/EventSystem/LayoutGroup components with DPI-aware layout, clipping, raycast targeting, navigation, and per-interaction gameplay-input capture
-- **Audio**: WAV, OGG/Vorbis and MP3 import, in-memory clips, bounded PCM WAV streaming, 2D spatial audio, AudioSource/AudioListener, Null, Windows XAudio2 and Linux OpenAL Soft backends, device-loss fallback, and Master/Music/SFX buses
-- **Editor**: dockable Scene/Game/Hierarchy/Inspector/Project/Console/Profiler panels, saved layouts, tab context menus (Maximize / Close Tab / Add Tab), non-collapsible window headers, Hierarchy Scene visibility, resource Inspector with import Apply/Revert, real image thumbnails, original package icons, searchable diagnostics, Undo/Redo, autosave/recovery, project locking, and user settings
-- **Standalone Player**: path-free `.tcpak` v8 packages with per-entry SHA-256 and v8-only Player loading, an independent non-Editor executable, versioned PlayerSettings/BootManifest data, hashed win-x64 and linux-x64 Player Templates, and a bundled private .NET runtime
+- **Runtime text and UI**: TTF/OTF/TTC fonts, deterministic on-demand glyph atlases, strict UTF-8 with explicit primary/CJK/emoji fallback chains, `<color>` rich-text markup, world text, and Canvas/RectTransform/Image/Text/Button/Slider/ScrollView/InputField/EventSystem/LayoutGroup/Theme/Localization components with DPI-aware layout and OS IME commits
+- **Audio**: WAV, OGG/Vorbis and MP3 import, in-memory clips, automatic streaming for large clips with resident fallback, `AudioSource.PlayOneShot` voice pooling, 2D/3D spatial audio, Null/XAudio2/OpenAL Soft backends, device-loss fallback, and Master/Music/SFX buses
+- **Editor**: dockable Scene/Game/Hierarchy/Inspector/Project/Console/Profiler panels, saved layouts, positional `.tcproj` launch argument, resource Inspector with import Apply/Revert, real image thumbnails, searchable diagnostics, Undo/Redo, autosave/recovery, project locking, and user settings
+- **Standalone Player & CLI**: path-free `.tcpak` **v9** packages with per-entry SHA-256, independent non-Editor executable, startup video & `--render-diag`/`--screenshot`/`--test-arg`, versioned PlayerSettings/BootManifest, hashed win-x64 and linux-x64 Player Templates, bundled private .NET runtime, plus `TomCatCLI` `cook`, `build`, `pak --inspect`, `fix-scene`, and `--asset-report`
 - **Hub**: project creation and discovery, identity-based Editor installation scanning and version selection, exact executable-path launching, and per-user recent-project state
-- **Product UI and localization**: sliders, scroll views, single-line Unicode input, inherited themes, and game-language tables with fallback; OS IME commits are supported, with composition limits described in [Runtime UI](docs/RUNTIME_UI_PRODUCT.zh-CN.md)
 - **Performance tools**: visual CPU timeline, asynchronous GPU frame timing, draw statistics, process memory and tracked resource estimates; see [profiling and C# debugger setup](docs/DEBUGGING_AND_PROFILING.md)
-- **Regression coverage**: one Release entry point for managed ABI/lifecycle, 15 native regression executables including OpenGL RHI, application builds, Player templates, C# Player startup, CoinRunner, module publishing and Editor automation; separate Vulkan validation/multi-viewport and Web browser suites
+- **Regression coverage**: one Release entry point for managed ABI/lifecycle, **17 native regression executables** (including OpenGL/Vulkan RHI, Renderer3D, `Editor3DRegression`, `Physics3DRegression`), application builds, Player templates, C# Player startup, CoinRunner, module publishing and 72-tool Editor automation; separate Vulkan validation/multi-viewport and Web browser suites
 
 ## Current Scope
 
 - Development platforms: **Windows x64** and initial **Linux x86_64** support targeting Ubuntu 24.04; Linux desktop interaction and physical devices still require acceptance testing.
-- Windows rendering: **Vulkan 1.2** by default when supported, with automatic **OpenGL 4.6** fallback (or OpenGL 4.5 if 4.6 is unavailable); see [RHI and Vulkan setup and limitations](docs/RHI_VULKAN.zh-CN.md). Linux supports **Vulkan 1.2** and **OpenGL 4.5+** on X11/XWayland. Native Wayland remains future work.
-- Experimental browser target: **WebGL2 + SharedArrayBuffer/Workers**; see [Web setup and limitations](Web/README.md). Managed C# runs through the .NET browser-wasm host, and resident audio uses WebAudio. Streaming audio, custom cooked SPIR-V shaders and multisample framebuffers remain unsupported. Browser autoplay policy may require a click or key press; audio signal regressions do not verify physical speaker output.
-- Engine scope includes **2D and static 3D**. Physics uses Box2D, and skeletal animation remains future work.
-- Static 3D rendering supports six primitives, OBJ/FBX/glTF/GLB models, editable lights, directional shadows, HDR skies and metallic/roughness PBR through OpenGL and Vulkan. See the [3D guide](docs/OPENGL_3D.zh-CN.md).
+- Windows rendering: **Vulkan 1.2** by default when supported (with `DEVICE_LOCAL` resident static vertex/index buffer caching and deduplicated submission retention), with automatic **OpenGL 4.6** fallback (or OpenGL 4.5 if 4.6 is unavailable); see [RHI and Vulkan setup and limitations](docs/RHI_VULKAN.zh-CN.md). Linux supports **Vulkan 1.2** and **OpenGL 4.5+** on X11/XWayland. Native Wayland remains future work.
+- Experimental browser target: **WebGL2 + SharedArrayBuffer/Workers**; see [Web setup and limitations](Web/README.md). Managed C# runs through the .NET browser-wasm host, and resident audio uses WebAudio. Streaming audio, custom cooked SPIR-V shaders and multisample framebuffers remain unsupported.
+- Engine scope covers **both 2D and 3D**: Box2D 2D physics, Jolt Physics 3D, GPU skeletal animation (up to 65,535 bones), PBR & stylized Toon/custom-shader 3D rendering, 3D VFX (`ParticleSystem3D`/`TrailRenderer3D`/`LineRenderer`), and full C# scripting across OpenGL and Vulkan. See the [3D guide](docs/OPENGL_3D.zh-CN.md).
 - Source development requires the **.NET 10 SDK** to build TomCat itself. Packaged Windows Editors carry a pinned private SDK for game-script compilation. Linux source builds discover the SDK through `DOTNET_ROOT_X64`, `DOTNET_ROOT` or PATH; a complete Linux Editor distribution remains separate work.
 - Exported Players carry a private .NET runtime and do not require a global .NET SDK. Windows exports include the required C++ runtime DLLs; Linux exports are ELF executables that require compatible system graphics, audio and runtime libraries.
-- Native managed dependencies and NuGet content assets remain unsupported; not every NuGet package is compatible. C# debugging uses an external IDE attached to the Editor; scripts are recompiled and updated after stopping Play. Play Mode hot replacement is unsupported. Scene restoration/activation and uploads have cooperative frame budgets; Windows input fields support IME preedit and candidate positioning. See [production capabilities and limits](docs/P1_PRODUCTION.md).
+- Native managed dependencies and NuGet content assets remain unsupported; not every NuGet package is compatible. C# debugging uses an external IDE attached to the Editor; scripts are recompiled and updated after stopping Play. Play Mode hot replacement is unsupported. See [production capabilities and limits](docs/P1_PRODUCTION.md).
 
-The pre-cleanup mainline `b04d81d8` passed Windows Release and Managed Web CI on
-**2026-10-17**; see the [acceptance ledger and run links](docs/PROJECT_STATUS.zh-CN.md#验收记录).
-Vulkan hardware validation remains recorded in the **2026-10-16**
-[integration report](docs/RHI_VULKAN.zh-CN.md#主线集成2026-10-16).
-The [recording archive](docs/portfolio/README.md) retains the original 2026-09-20
-footage. This records cleanup did not rerun hardware acceptance or produce new recordings.
+Historical acceptance records (`b04d81d8` 2026-10-17 Windows Release & Managed Web CI and 2026-10-16 Vulkan hardware integration report) remain documented verbatim in [PROJECT_STATUS.zh-CN.md](docs/PROJECT_STATUS.zh-CN.md#验收记录). On **2026-12-07**, `Renderer3DRegression --gpu` (Vulkan & OpenGL) and `RHIRegression` (Vulkan) were re-verified locally on Windows x64 after the dynamic bone palette and Vulkan `DEVICE_LOCAL` buffer cache updates.
 
 ## Building
 
@@ -231,9 +219,10 @@ Managed/           .NET 10 runtime API, source generator, host, and regressions
 Builder/Manager/   Hub (project center)
 Tests/             Engine regression test projects
 Scripts/           Build & packaging scripts
-Tools/TomCatCLI/    Headless cook and native Player build commands
+Tools/TomCatCLI/   Headless cook, fix-scene, pak inspect and native Player build commands
 Web/               Experimental browser targets, fonts, and WASM protocol regression
-Samples/           Reproducible sample projects
+Templates/         Reusable starter project template (`GameProject`)
+Samples/           Reproducible 2D & 3D sample projects
 docs/              Documentation index and recorded demonstrations
 vendor/            premake and third-party dependencies
 ```
@@ -302,19 +291,21 @@ Authoring audio playback uses validated imported DDC artifacts; cooked Players r
 
 - [x] RHI integration with Vulkan preferred and OpenGL fallback, DPI font rebuilding, color grading, compressed texture fallback, GPU timing and backend-independent automation capture
 - [x] Experimental WebGL2 Editor/Player with managed C# lifecycle, Project authoring, scene persistence and saved workspace layouts; see [Web scope](Web/README.md)
-- [x] Vulkan frames in flight and reusable mapped upload pages for draw snapshots and texture staging
+- [x] Vulkan frames in flight, `DEVICE_LOCAL` resident static vertex/index buffers, deduplicated retention, and reusable mapped upload pages for dynamic draw snapshots and texture staging
 - [x] Initial Linux x86_64 port: CMake, C# hosting, OpenAL Soft, native export and Debug/Release CI; see the [Linux guide](docs/LINUX.zh-CN.md) for tested scope
 - [ ] Additional platforms, desktop backends and further Vulkan synchronization/transfer optimization
 
 ### 3D Scope
 
-- [x] Static model import, six built-in primitives, lights, PBR, directional shadows and HDR environment rendering through OpenGL/Vulkan
-- [x] Scene/Game authoring, picking, component scripting, Prefabs and Player integration
-- [ ] Skeletal animation, 3D physics and advanced material authoring
+- [x] Model import (OBJ/FBX/glTF/GLB with tangent frames, embedded textures, LOD chains, and shared model vertex buffers), six built-in primitives, lights, PBR `.tcmat` & `MaterialInstance3D`, Toon/Unlit shading, outline/fog, custom 3D `.glsl` shaders, cascaded shadows and HDR environment/IBL rendering through OpenGL/Vulkan
+- [x] GPU skeletal animation (`SkinnedMesh`, `Animator3D`, `AnimationStateMachine`, overlay layers, procedural bone overrides, `BoneAttachment`, and dynamic `RGBA32F` bone palette texture up to 65,535 bones)
+- [x] Jolt Physics 3D (`Rigidbody3D`, Box/Sphere/Capsule/Mesh colliders, `CharacterController3D`, triggers, layer collision matrix, and `Physics3D` queries)
+- [x] 3D VFX (`ParticleSystem3D`, `TrailRenderer3D`, `LineRenderer`) and Scene/Game authoring, picking, component scripting, Prefabs and Player integration
+- [ ] Advanced visual node-graph shader authoring and baked lightmaps
 
 ## Format policy
 
-Formats: current versions only; old/future versions are rejected. No project/scene/component migrations or CLI `--migrate`. Native module SDK and corruption recovery remain supported. [Version.h](TomCat/src/TomCat/Core/Version.h) defines product 0.7.0, Project v4, Scene v11, Prefab v1, TCPAK v8, Native API v1, Managed API v6 and Module ABI v2; see [the project system](PROJECT_SYSTEM.md).
+Formats: current versions only; old/future versions are rejected. No project/scene/component migrations or CLI `--migrate`. Native module SDK and corruption recovery remain supported. [Version.h](TomCat/src/TomCat/Core/Version.h) defines product 0.7.0, Project v4, Scene v11, Prefab v1, TCPAK **v9**, Player Template v2, Save v1, Native API v1, Managed API v6 and Module ABI v2; see [the project system](PROJECT_SYSTEM.md).
 
 ## AI automation
 

@@ -1,6 +1,6 @@
 # PhysicsPlayground
 
-中文文档 · 核对日期：2026-10-16 · [文档索引](../../docs/README.md)
+[English](README.en.md) | 简体中文 · 核对日期：2026-12-07 · [文档索引](../../docs/README.md)
 
 一个用于体验 TomCat 2D 物理系统的最小示例：倾斜矩形在重力作用下落到静态地板上，
 展示 Sprite、Transform、动态刚体与碰撞体之间的配合。
@@ -38,11 +38,9 @@ Vulkan 需要 Vulkan 1.2 驱动，后端在进程初始化时确定。设置
 
 ## 桌面录屏与检查点
 
-![2026-09-20 实际物理播放控制](../../docs/portfolio/2026-09-20/05-play-controls.gif)
 
-2026-09-20 从 File → Open Project 打开本项目，观察到矩形下落、接地、停稳，
-再执行 Pause / Step / Stop；停止后位置恢复为 Y=1.5、Z 轴旋转恢复为 25°。
-Step 点击时物体已经停稳，这段画面不用于证明单步位移量。
+
+点击 **Play** 后，倾斜矩形在重力作用下落、接地并停稳，**Pause / Step** 可检查实时刚体状态，点击 **Stop** 后位置恢复为 `Y=1.5`、Z 轴旋转恢复为 `25°`。
 
 - 选择 Project 中的 `sample`，在主 Inspector 查看 Scene 类型与实体摘要。
 - 选择 Packages 中的图片，在单列列表查看真实缩略图，Inspector 显示只读导入信息与预览。
@@ -77,4 +75,5 @@ node Web/tests/editor-rpc.cjs build/web-managed-native
 
 2026-10-16 主线合并后的完整 Web 构建与 Edge 浏览器生命周期、预览控制、
 多纹理打包 Player 冒烟均通过；验证范围与未重跑项见 [主线集成记录](../../docs/RHI_VULKAN.zh-CN.md#主线集成2026-10-16)。
-上方 2026-09-20 录屏保留其原始日期与范围。
+
+![白色方块落地](../../docs/portfolio/2026-12-07/02-2d-physics-play.gif)

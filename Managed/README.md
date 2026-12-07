@@ -1,6 +1,6 @@
 # TomCat managed scripting V1
 
-English | [简体中文](README.zh-CN.md) · Reviewed 2026-10-22 · [All documentation](../docs/README.md)
+English | [简体中文](README.zh-CN.md) · Reviewed 2026-12-07 · [All documentation](../docs/README.en.md)
 
 V1 names the scripting feature scope, not every wire-format version: Native ABI
 is v1, Managed ABI is v6, and ScriptManifest is v1. Desktop hosting uses .NET 10.
@@ -54,8 +54,6 @@ message details; `TCSP1000` identifies a successful compilation. See the
 [debugging guide](../docs/DEBUGGING_AND_PROFILING.md) for external IDE attachment,
 Release portable PDBs and symbol troubleshooting. Profiler's **C# Debugger** view
 provides process information and instructions, not a built-in managed debugger.
-The [2026-09-20 recording](../docs/portfolio/README.md) demonstrates diagnostic
-search; debugger attachment was not acceptance-tested in that session.
 
 Runtime UI uses [RuntimeUI.cs](TomCat.Managed/RuntimeUI.cs) and the
 [generated component proxies](TomCat.Managed/ComponentProxy.Generated.cs), including
@@ -344,13 +342,14 @@ Recompile old script DLLs; replace TomCatBehaviour with MonoBehaviour, OnCreate
 with Awake, and parameterized OnUpdate/OnFixedUpdate/OnLateUpdate with parameterless
 Update/FixedUpdate/LateUpdate. See the Chinese guide for an example and scope.
 This is not UnityEngine binary compatibility: inactive objects still receive Awake
-on instantiation; the full Quaternion API is not implemented. See the time-scale
+on instantiation. Full `Quaternion` and `Math3D` math helpers are available (see the
+3D gameplay APIs section below), and `GetComponent<T>()` / `TryGetComponent<T>()` /
+`HasComponent<T>()` support both registered engine components and attached C# script
+classes (`GetComponent<T>()` still throws when missing). See the time-scale
 limitations below.
 Iterator coroutines are available through StartCoroutine/StopCoroutine and the shared
 Tasks scope, with immutable Yield.Frames/Seconds/Until/While/FixedStep instructions.
 See the [coroutine guide](COROUTINES.zh-CN.md) for timing, cancellation and ownership rules.
-Component queries target registered engine components, not arbitrary scripts;
-GetComponent still throws for missing components.
 
 Instance-owned `Tasks` provide `MainThread`, `NextFrame` and `NextFixedStep` waits,
 cancellation and fault handling. Lifecycle messages must remain synchronous; launch
@@ -459,3 +458,11 @@ void FixedUpdate() => _fsm.FixedUpdate(Time.fixedDeltaTime);
 - Debug surface: `CurrentName`, `PreviousName`, `TimeInState`, `TicksInState`,
   bounded `History`, `ToString()` and `LogTransitions`; `Reset()` restarts from
   the initial state and `Stop()` freezes the machine.
+
+### 3D gameplay, physics, animation, VFX and material APIs
+
+- **3D math & transforms**: `Quaternion` (`Euler`, `FromEulerRadians`, `ToEulerRadians`, `AngleAxis`, `LookRotation`, `FromToRotation`, `Slerp`, `Inverse`), `Math3D`, and `Transform` helpers (`Forward`/`Right`/`Up`, `LookAt`, `Rotate`, `Translate`, `TransformPoint`, `InverseTransformPoint`, `TransformDirection`, `InverseTransformDirection`).
+- **Jolt Physics 3D**: `Physics3D` (`Raycast`, `SphereCast`, `BoxCast`, `CapsuleCast`, `OverlapSphere`, `OverlapBox`, `CheckSphere`, `CheckBox`, layer masks), `Rigidbody3D`, Box/Sphere/Capsule/Mesh colliders, `CharacterController3D`, and deferred 3D collision/trigger callbacks.
+- **3D skeletal animation**: `SkinnedMesh`, `Animator3D` (`Play`, `CrossFade`, `OnFrame`, `SetLayerClip`, `ClearLayer`, `SetBoneRotationOverride`, `AimBoneAt`, `ClearBoneOverrides`), `AnimationStateMachine`, and `BoneAttachment` sockets.
+- **Runtime 3D materials & VFX**: `MeshRenderer.MaterialInstance(slot)` / `SkinnedMesh.MaterialInstance(slot)` (`MaterialInstance3D`: `BaseColor`, `Metallic`, `Roughness`, `AO`, `Emission`, `NormalScale`, `AlphaCutoff`, `RenderMode`, `ShadingModel`, `ToonSteps`, `RimColor`, `RimPower`, `DoubleSided`, `Additive`, `SetTexture`), plus `ParticleSystem3D`, `TrailRenderer3D`, and `LineRenderer`.
+- **Authoring & validation helpers**: `[SceneReference]` for compile/cook-checked entity/script references, `AnimationCurve`, `LayerMask`, and `ScriptableObject`.

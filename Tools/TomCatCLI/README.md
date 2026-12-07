@@ -1,6 +1,6 @@
 # TomCatCLI
 
-English | [简体中文](README.zh-CN.md) · Reviewed 2026-10-22 · [All documentation](../../docs/README.md)
+English | [简体中文](README.zh-CN.md) · Reviewed 2026-12-07 · [All documentation](../../docs/README.en.md)
 
 `TomCatCLI` is the window-free entry point for CI cooks and native Windows/Linux Player builds. Each host exports its own platform's Player; cross-platform export is not provided. The commands below build the Windows CLI.
 
@@ -68,10 +68,12 @@ pass the resulting directory with `build --template <directory>`.
 
 | Option | Scope | Behavior |
 | --- | --- | --- |
-| `--project <path>` | Both | Required `.tcproj` path; quote paths containing spaces. |
-| `--output <path>` | `cook` only | Defaults to `<project>/Build/Game.tcpak`. |
+| `--project <path>` | `cook`, `build` | Required `.tcproj` path; quote paths containing spaces. |
+| `--output <path>` | `cook`, `fix-scene` | For `cook`, defaults to `<project>/Build/Game.tcpak`. For `fix-scene`, writes repaired scene YAML (may overwrite `--scene`). |
 | `--template <directory>` | `build` only | Overrides Player template discovery; build output remains in the project's Build directory. |
 | `--development` | `cook`, `build` | Selects unoptimized Development C# instead of optimized Production C#. |
+| `--asset-report` | `cook`, `build` | Prints a per-asset size and dependency breakdown during cooking/building. |
+| `--scene <path>` | `fix-scene` only | Decodes and re-encodes a `.tomcat` scene file to canonical schema-v11 float32/registry format. |
 | `--inspect <Game.tcpak>` | `pak` only | Required. Package to validate and list. |
 | `--dump-textures <directory>` | `pak` only | Writes every texture entry as PNG. |
 | `--dump-scenes <directory>` | `pak` only | Writes every cooked Scene/Prefab YAML entry. |
@@ -85,7 +87,7 @@ that project first.
 assembly and manifest to PlayerBuilder and publishes the standalone Player.
 Both commands run the same pipeline as the Editor's Build Settings window
 (`TomCatBuild/src/Build/BuildPipeline.h`), so they apply the same checks.
-TCPAK output and input use v8 with mandatory per-entry SHA-256 digests.
+TCPAK output and input use **v9** with mandatory per-entry SHA-256 digests.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -126,7 +128,7 @@ original backend or a recook. Vulkan execution requires a Vulkan 1.2 driver and
 loader; automatic selection safely falls back when they are unavailable.
 Rebuild Player Templates using `Scripts/Build-PlayerTemplate.ps1 -Build` before
 publishing. The builder requires template format 2 and rejects older templates,
-whose Player cannot read the new shader bundles; TCPAK remains version 8.
+whose Player cannot read the new shader bundles; TCPAK uses version **9**.
 See [RHI/Vulkan integration](../../docs/RHI_VULKAN.zh-CN.md) for validation-layer
 and device-selection options. The browser target continues to use WebGL 2;
 its build entry point is in the [Web guide](../../Web/README.md).

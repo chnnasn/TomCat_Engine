@@ -1,6 +1,6 @@
 # Experimental Web Player and ImGui editor
 
-English | [简体中文](README.zh-CN.md) · Status records reviewed 2026-10-22 · [All documentation](../docs/README.md)
+English | [简体中文](README.zh-CN.md) · Status records reviewed 2026-12-07 · [All documentation](../docs/README.en.md)
 
 This target runs the existing `PlayerRuntimeLayer`, cooked TCPAK reader, scene
 runtime, Renderer2D, Box2D and TomCat's C# scripting ABI in a browser. The final
@@ -12,7 +12,7 @@ Web Editor users do not install a local .NET SDK.
 The desktop RHI and Vulkan backend are now on `main`; this browser target still
 uses WebGL2/GLES3. Desktop Vulkan validation does not establish browser support.
 
-The [2026-09-20 showcase](../docs/portfolio/README.md) records the Windows desktop
+The [2026-12-07 showcase](../docs/portfolio/README.en.md) records the Windows desktop
 applications. Shared source does not make those clips browser acceptance evidence;
 the historical browser observations below retain their original dates. The full
 managed publish and local Edge smoke passed again after the Vulkan integration
@@ -277,8 +277,8 @@ Chinese IME composition or all desktop panel widgets.
 - Desktop rendering supports OpenGL and Vulkan through RHI; desktop C# still
   uses hostfxr. Windows regression and Web validation are separate checks.
 
-The shared TCPAK writer and reader require v8 (per-entry SHA-256 and module
-payloads); v5/v6/v7 packages must be recooked. Current-format packages remain
+The shared TCPAK writer and reader require **v9** (per-entry SHA-256, module
+payloads, and project physics/runtime settings); v5–v8 packages must be recooked. Current-format packages remain
 subject to the Web feature restrictions above.
 The repository's Windows regression workflow does not replace an actual
 browser-wasm publish and browser lifecycle test.

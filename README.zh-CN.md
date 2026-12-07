@@ -1,16 +1,16 @@
 # TomCat Engine
 
-一款面向 **2D 游戏开发的 C++20 开源引擎**，包含可视化编辑器、项目中心与独立游戏运行时。
+一款面向 **2D 与 3D 游戏开发的 C++20 开源引擎**，包含可视化编辑器、项目中心与独立游戏运行时。
 
-TomCat 将场景搭建、资源管理、C# 游戏逻辑和 Box2D 物理集成在同一个开发环境中。
-引擎库提供渲染、ECS 场景模型与运行时系统，Editor 提供对应的可视化编辑工具，
+TomCat 将 2D/3D 场景搭建、资源管理、C# 游戏逻辑、Box2D 2D 物理、Jolt 3D 物理与 GPU 骨骼动画集成在同一个开发环境中。
+引擎库提供 OpenGL/Vulkan 共用 RHI 渲染、ECS 场景模型与运行时系统，Editor 提供对应的可视化编辑工具，
 Player 则负责脱离编辑器运行打包后的游戏。
 
-**C++20 · OpenGL / Vulkan · ImGui · Box2D · .NET 10 · Windows / Linux x64 · MIT**
+**C++20 · OpenGL / Vulkan · ImGui · Box2D · Jolt Physics · .NET 10 · Windows / Linux x64 · MIT**
 
 **语言**：[English](README.md) | 简体中文
 
-制作新游戏可复制 [TomCat 游戏项目模板](Templates/GameProject/README.md)，其中包含起始场景、共享设置和 Git 规则。
+制作新游戏可复制 [TomCat 游戏项目模板](Templates/GameProject/README.md)（[English](Templates/GameProject/README.en.md)），其中包含起始场景、共享设置和 Git 规则。
 
 ## Linux 支持
 
@@ -34,8 +34,8 @@ Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.
 
 **分支维护。** 专项分支定期核对与 `main` 的差异，将可独立验证的功能合入主线。停止维护的分支先建立可恢复的归档引用，再移除开发分支。下次分支核对：**2026-12-21**。
 
-记录于 **2026-10-22** 对照源码、Git 历史和远端 CI 整理，并于 **2026-11-28** 发布 **0.7.0**。当前产品版本为 **0.7.0**。
-[项目状态与验收](docs/PROJECT_STATUS.zh-CN.md)汇总当前交付和待验证项；[项目演进](docs/PROJECT_HISTORY.zh-CN.md)说明功能更新、Git 主线与发布标签的关系。全部指南见[文档索引](docs/README.md)。
+记录于 **2026-12-07** 对照最新源码与实机验证整理（最近正式发布标签为 2026-11-28 的 **v0.7.0**）。
+[项目状态与验收](docs/PROJECT_STATUS.zh-CN.md)汇总当前交付和待验证项；[项目演进](docs/PROJECT_HISTORY.zh-CN.md)说明功能更新、Git 主线与发布标签的关系。全部指南见[文档索引](docs/README.md)（[English Index](docs/README.en.md)）。
 
 ---
 
@@ -52,84 +52,85 @@ Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.
 
 ## 功能展示
 
-以下为 **2026-09-20** 在源码提交 `8393eeb` 对应 Windows Release Hub / Editor 中的实机录屏。
-[录制说明、Hash 与剪辑清单](docs/portfolio/README.md)保留完整来源，并将本次画面与
-2026-09-15 的历史创作演示分开记录。
+[观看完整演示（MP4）](docs/portfolio/2026-12-07/TomCat-showcase.mp4)
 
-### Hub 与场景模板
+### Hub 选择项目模板
 
-Hub 保留独立的原有布局，使用猫耳立方体应用图标和区分 2D / 3D 的场景模板图标。
-本段展示模板选择；录制环境未识别到 Editor 安装，因此没有演示成功创建项目或从 Hub 启动 Editor。
+从项目列表进入新建项目页，指针依次选择 2D 和 3D 模板。
 
-![Hub 选择 2D 与 3D 场景模板](docs/portfolio/2026-09-20/01-hub-templates.gif)
+![Hub 选择项目模板](docs/portfolio/2026-12-07/01-hub-templates.gif)
 
-### Project 资源与 Inspector
+### 白色方块落地
 
-选择 Project 资源后，主 Inspector 显示对应类型的信息。录屏依次查看实体组件、Scene 资源、
-包内图片的导入设置与预览。图片在单列列表中也显示真实缩略图，Packages 资源只读；
-Inspector 锁定位于标签栏最右侧，编辑器继续使用 Packages 内原有的整套图标。
+原始白色方块倾斜落下，碰到平台后停稳。
 
-![实体、场景资源与图片导入检查器](docs/portfolio/2026-09-20/02-asset-inspector.gif)
+![白色方块落地](docs/portfolio/2026-12-07/02-2d-physics-play.gif)
 
-### Console 搜索与详情
+### 移动角色拾取金币
 
-Console 将严重级别计数、重复折叠和文本搜索放在工具栏中，日志使用双行列表与独立详情区。
-录屏搜索 `TCSP1000`，从真实脚本编译日志中筛出编译成功消息并查看详情。
+向右移动原始红色角色，金币消失时上方的分数随之增加。
 
-![Console 搜索与选中日志详情](docs/portfolio/2026-09-20/03-console-search.gif)
+![移动角色拾取金币](docs/portfolio/2026-12-07/03-2d-coinrunner.gif)
 
-### 可视化性能分析
+### 十颗 PBR 材质球
 
-Profiler 提供 CPU Usage、GPU Usage、Rendering、Memory 模块，以及选帧和 Hierarchy / Timeline 详情。
-录屏展示编辑模式采样、停止采样、选帧、时间线和模块菜单。录制时 OBS 同时运行，画面数值不作为性能基准。
+镜头绕两排材质球移动。前排蓝球是非金属，后排金球是金属。每排从左到右粗糙度递增，可以对照高光的宽窄。
 
-![Profiler 采集、选帧与时间线](docs/portfolio/2026-09-20/04-profiler.gif)
+![十颗 PBR 材质球](docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)
 
-### 实时物理与播放控制
+### 骨骼动画行走循环
 
-Play 在编辑场景的副本中运行固定步 Box2D 物理。矩形下落并停在地板上，Pause / Step 用于检查运行状态，
-Stop 恢复原有位置和旋转。物理片段保持原速。
+镜头绕《Ghost Survivor》的角色移动，从正面、侧面和斜侧面观察同一段行走循环。
 
-![Box2D 下落与 Play、Pause、Step、Stop](docs/portfolio/2026-09-20/05-play-controls.gif)
+![骨骼动画行走循环](docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
 
-可打开 [PhysicsPlayground](Samples/PhysicsPlayground/README.md) 复现。
-静态截图：[Hub](docs/portfolio/2026-09-20/hub-templates.png)、
-[资源 Inspector](docs/portfolio/2026-09-20/editor-assets.png)、
-[Profiler 时间线](docs/portfolio/2026-09-20/profiler-timeline.png)。
+### 脚本驱动的 FBX 角色展示
+
+模型加载完成后，项目自带的 StudioShowcase 脚本将镜头从全身推向近景，角色转动时可以看清衣料和头发上的光照变化。
+
+![脚本驱动的 FBX 角色展示](docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
+
+### 独立粒子发射器
+
+脚本在 Play 中将同一个发射器从每秒 5 个粒子调到 180 个，再降回 5 个。左上角显示当前发射率。
+
+![独立粒子发射器](docs/portfolio/2026-12-07/07-3d-particles.gif)
+
+[录制说明](docs/portfolio/README.md)
 
 ## 特性
 
-- **2D 渲染**：共用 RHI 的 OpenGL/Vulkan 后端批渲染 Sprite、线条和圆形，支持相机、基于 Framebuffer 的 Scene/Game 视图、实体拾取、颜色后处理与 GPU 计时，以及带 Rect/Pivot/PPU/Border 语义的稳定 Sprite Atlas 子资源、确定性 Sprite 排序、动画 Clip 与参数驱动的 Animator 状态机
-- **场景系统**：ECS 实体、父子层级、稳定 UUID、严格 YAML 场景序列化、有序 Build Settings、异步读取/激活控制、共享运行世界的叠加场景、持久根对象与显式卸载
+- **2D 渲染**：共用 RHI 的 OpenGL/Vulkan 后端批渲染 Sprite（支持 `FlipX`/`FlipY`）、自定义精灵材质 Shader、线条和圆形，支持 `PixelPerfectCamera2D`、Framebuffer Scene/Game 视图、实体拾取、颜色后处理、调色板替换与遮罩/虹膜转场、Sprite Atlas 子资源、动画 Clip、Animator 状态机、`Tilemap2D`、`ParticleSystem2D` 与 2D 光照
+- **3D 渲染与模型导入**：OpenGL/Vulkan 共用 RHI，支持六种内置图元、OBJ/FBX/glTF/GLB 导入（`modelScale`/`flipUVs`/`importAnimations`、切线空间、内嵌贴图、LOD 链与子网格共享顶点缓冲）、GPU 驱动间接裁剪/实例化、PBR `.tcmat` 材质与 `MaterialInstance3D`、烘焙 IBL、HDR 天空、方向光/点光/聚光灯、级联阴影、HDR 后处理（SSAO/Bloom/ToneMap/FXAA）、Toon/Unlit 着色、风格化描边/雾效及自定义 3D `.glsl` 着色器
+- **3D 骨骼动画与特效**：动态 `RGBA32F` 骨骼调色板纹理 GPU 蒙皮（最高支持 65,535 骨骼）、`SkinnedMesh`、`Animator3D`（Play、CrossFade、`OnFrame`、`AlwaysUpdate`、`BoundsPadding`）、`AnimationStateMachine`、分层叠加动画（`SetLayerClip`）、程序化骨骼覆盖（`SetBoneRotationOverride`、`AimBoneAt`）、`BoneAttachment` 挂点，以及 `ParticleSystem3D`、`TrailRenderer3D`、`LineRenderer`
+- **2D 与 3D 物理**：
+  - **2D（Box2D）**：项目可配置重力与固定时间步、显式/隐式静态刚体、Box/Circle/`TilemapCollider2D`、Trigger、碰撞矩阵、Raycast/AABB 查询、`DistanceJoint2D`、`RevoluteJoint2D` 与 `WeldJoint2D`
+  - **3D（Jolt Physics）**：`Rigidbody3D`、Box/Sphere/Capsule/Mesh 碰撞体、`CharacterController3D`、Trigger、碰撞/触发回调、`Physics3D` 射线/形状投射与重叠查询、Physics 3D 项目设置与层碰撞矩阵、Scene 碰撞体辅助线
+- **场景系统**：ECS 实体、父子层级、稳定 UUID、严格 YAML 场景序列化（schema v11）、有序 Build Settings、异步读取/激活控制、共享运行世界的叠加场景、持久根对象与显式卸载
 - **资产身份工作流**：稳定 `AssetHandle` 引用、`.tcmeta` schema-v2 Sidecar、ImporterRegistry、SHA-256 ArtifactKey、派生数据缓存、依赖跟踪，以及支持去抖内容监控、反向依赖重导和主线程发布的后台 ImportCoordinator
-- **2D 物理**：固定 60 Hz Box2D 运行时、显式/隐式静态刚体、Box/Circle 碰撞体、Trigger、过滤、Raycast/AABB 查询、力、冲量和 `DistanceJoint2D`
-- **物理编辑体验**：Scene 视图碰撞轮廓、碰撞体句柄、项目 Tag/Layer 与 Physics 2D 碰撞矩阵、合并的 Play/Stop 按钮与 Pause/Step 控制，以及延迟派发的 C# Collision/Trigger 回调
-- **C# 脚本**：.NET 10 项目编译、Inspector 序列化字段、可回收 Play Domain、`MonoBehaviour` 生命周期、作用域任务/协程、Entity/Transform/Input/Physics/Scene API、结构化诊断、portable PDB、last-good 程序集、Cooked 托管负载，以及纯托管 NuGet 包、项目引用、传递依赖和本地 DLL 的封装；详见[托管脚本](Managed/README.zh-CN.md)和 [C# 依赖指南](docs/CSHARP_DEPENDENCIES.md)
+- **C# 脚本**：.NET 10 项目编译、Inspector 序列化字段（`[SceneReference]`、`AnimationCurve`、`LayerMask`、`ScriptableObject`、`SerializableEvent`）、可回收 Play Domain、快速重进 Play、`MonoBehaviour` 生命周期、支持 C# 脚本类的 `GetComponent<T>()`、完整 `Quaternion` 与 `Math3D`、`Physics3D`、`Animator3D`、`MaterialInstance3D`、`Tween`/`Sequence`、`StateMachine`、`EntityPool`、`SpriteBar`、作用域任务/协程、portable PDB、last-good 程序集与纯托管 NuGet/项目/本地 DLL 依赖；详见[托管脚本](Managed/README.zh-CN.md)和 [C# 依赖指南](docs/CSHARP_DEPENDENCIES.md)
 - **Prefab**：LocalID 实体子树和引用重映射、编辑器关联更新、Override、Apply/Revert、嵌套和变体；运行时 C# `Instantiate` 保持快照语义，详见 [Prefab 工作流](docs/PREFAB_WORKFLOW.zh-CN.md)
 - **输入**：Action Map、键盘/鼠标/手柄绑定、输入上下文与运行时重绑定
-- **运行时文字与 UI**：TTF/OTF/TTC 字体、确定性按需字形图集、严格 UTF-8、显式主字体/CJK/Emoji 回退链与最终替代字形、世界空间文字，以及具备 DPI 感知布局、裁剪、射线目标、导航和逐次交互 Gameplay 输入消费的 Canvas/RectTransform/Image/Text/Button/EventSystem/LayoutGroup 组件
-- **音频**：WAV、OGG/Vorbis 和 MP3 导入、内存 Clip、有界 PCM WAV 流式播放、2D 空间音频、AudioSource/AudioListener、Null、Windows XAudio2 与 Linux OpenAL Soft 后端、设备丢失降级，以及 Master/Music/SFX Bus
-- **编辑器**：可停靠的 Scene / Game / Hierarchy / Inspector / Project / Console / Profiler 面板、布局持久化、标签栏右键 Maximize / Close Tab / Add Tab、不可折叠的窗口标题、Hierarchy 场景可见性、带导入 Apply/Revert 的资源 Inspector、真实图片缩略图、原有 Packages 图标、可搜索诊断、Undo/Redo、自动保存/恢复、项目锁与用户设置
-- **独立 Player**：按 Handle 寻址且无作者路径的 `.tcpak` v8，包含逐条目 SHA-256（Player 只读取 v8）、与 Editor 分离的运行程序、版本化 PlayerSettings/BootManifest、固定 Hash 白名单 win-x64 / linux-x64 Player Template 与私有 .NET Runtime
+- **运行时文字与 UI**：TTF/OTF/TTC 字体、确定性按需字形图集、严格 UTF-8 与主字体/CJK/Emoji 回退链、`<color>` 富文本标记、世界空间文字，以及 Canvas/RectTransform/Image/Text/Button/Slider/ScrollView/InputField/EventSystem/LayoutGroup/Theme/Localization 组件（含 DPI 布局与 OS IME 提交）
+- **音频**：WAV、OGG/Vorbis 和 MP3 导入、内存 Clip、大音频自动流式播放（带常驻回退）、`AudioSource.PlayOneShot` 声道池、2D/3D 空间音频、Null/XAudio2/OpenAL Soft 后端、设备丢失降级以及 Master/Music/SFX Bus
+- **编辑器**：可停靠 Scene/Game/Hierarchy/Inspector/Project/Console/Profiler 面板、布局持久化、命令行直接打开 `.tcproj`、带导入 Apply/Revert 的资源 Inspector、真实图片缩略图、可搜索诊断、Undo/Redo、自动保存/恢复、项目锁与用户设置
+- **独立 Player 与 CLI**：按 Handle 寻址且无作者路径的 `.tcpak` **v9**（逐条目 SHA-256）、独立运行程序、启动视频与 `--render-diag`/`--screenshot`/`--test-arg`、版本化 PlayerSettings/BootManifest、win-x64 / linux-x64 Player Template、私有 .NET Runtime，以及 `TomCatCLI` 的 `cook`、`build`、`pak --inspect`、`fix-scene` 与 `--asset-report`
 - **Hub 项目管理器**：项目创建与发现、基于产品身份扫描 Editor 安装、版本选择、按准确可执行文件路径启动和用户级最近项目状态
-- **UI 控件与本地化**：新增滑条、滚动视图、单行 Unicode 输入框、层级主题和游戏语言表回退；支持 OS 输入法提交文字，完整组合态仍有边界，详见 [UI 控件](docs/RUNTIME_UI_PRODUCT.zh-CN.md)
-- **性能分析**：可视化 CPU 时间线、异步 GPU 帧计时、绘制统计、进程内存和资源分配估算；提供 [Profiler 与 C# 断点流程](docs/DEBUGGING_AND_PROFILING.md)
-- **回归测试**：统一 Release 入口覆盖托管 ABI/生命周期、含 OpenGL RHI 的 15 个原生回归程序、应用构建、Player 模板、C# Player 启动、CoinRunner、模块发布与 Editor 自动化；Vulkan 验证层/多窗口和 Web 浏览器测试有独立入口
+- **性能分析**：可视化 CPU 时间线、异步 GPU 帧计时、绘制统计、进程内存和资源分配估算；详见 [Profiler 与 C# 断点流程](docs/DEBUGGING_AND_PROFILING.md)
+- **回归测试**：统一 Release 入口覆盖托管 ABI/生命周期、**17 个原生回归程序**（含 OpenGL/Vulkan RHI、Renderer3D、`Editor3DRegression`、`Physics3DRegression`）、应用构建、Player 模板、C# Player 启动、CoinRunner、模块发布与 72 项 Editor 自动化；Vulkan 验证层/多窗口和 Web 浏览器测试有独立入口
 
 ## 当前范围
 
 - 开发平台：**Windows x64**，以及以 Ubuntu 24.04 为目标的 **Linux x86_64 初步支持**；Linux 桌面交互与真实设备仍需验收。
-- Windows 渲染后端：默认优先 **Vulkan 1.2**，不支持时自动回退 **OpenGL 4.6**（不可用时再尝试 OpenGL 4.5）；配置和限制见 [RHI 与 Vulkan](docs/RHI_VULKAN.zh-CN.md)。
-- 实验性浏览器目标需要 **WebGL2 + SharedArrayBuffer/Workers**，详见 [Web 构建与限制](Web/README.zh-CN.md)。托管 C# 通过 .NET browser-wasm 宿主运行；常驻音频通过 WebAudio 输出，流式音频、自定义 Cooked SPIR-V Shader 和多重采样 Framebuffer 尚不支持。浏览器自动播放策略仍可能要求用户先点击或按键；音频信号回归不等于物理扬声器验收。
-- 当前引擎主范围：**2D**
-- 静态 3D 渲染支持六种图元、OBJ/FBX/glTF/GLB 模型、灯光、方向光阴影、HDR 天空和金属度/粗糙度 PBR，使用 OpenGL/Vulkan 共用 RHI，见 [3D 使用说明](docs/OPENGL_3D.zh-CN.md)。
+- Windows 渲染后端：默认优先 **Vulkan 1.2**（支持 `DEVICE_LOCAL` 静态顶点/索引常驻显存缓存与提交保活去重），不支持时自动回退 **OpenGL 4.6**（不可用时尝试 OpenGL 4.5）；配置和限制见 [RHI 与 Vulkan](docs/RHI_VULKAN.zh-CN.md)。
+- 实验性浏览器目标需要 **WebGL2 + SharedArrayBuffer/Workers**，详见 [Web 构建与限制](Web/README.zh-CN.md)。托管 C# 通过 .NET browser-wasm 宿主运行；常驻音频通过 WebAudio 输出，流式音频、自定义 Cooked SPIR-V Shader 和多重采样 Framebuffer 尚不支持。
+- 引擎功能范围已覆盖 **2D 与 3D**：包含 Box2D 2D 物理、Jolt 3D 物理、最高 65,535 骨骼的 GPU 骨骼动画、PBR 与风格化 Toon/自定义着色器 3D 渲染、3D 特效（`ParticleSystem3D`/`TrailRenderer3D`/`LineRenderer`）以及完整的 2D/3D C# 脚本，使用 OpenGL/Vulkan 共用 RHI，见 [3D 使用说明](docs/OPENGL_3D.zh-CN.md)。
 - 从源码构建 TomCat 本身需要 **.NET 10 SDK**；Windows 打包 Editor 自带固定私有 SDK。Linux 源码构建通过 `DOTNET_ROOT_X64`、`DOTNET_ROOT` 或 PATH 查找 SDK。
 - 导出的 Player 携带私有 .NET Runtime，无需全局 .NET SDK。Windows 导出包含所需 C++ 运行库；Linux 导出为 ELF 程序，仍依赖兼容的系统图形、音频和运行库。
 - Linux 在 X11/XWayland 下支持 **Vulkan 1.2** 和 **OpenGL 4.5+**。Wayland 原生后端和完整 Editor 发行包仍待完成，见 [Linux 范围](docs/LINUX.zh-CN.md#边界)。
-- 仍不支持原生托管依赖和 NuGet 内容资产，不能视为兼容所有 NuGet 包；C# 采用外部 IDE 附加调试，停止 Play 后重新编译并更新脚本，不提供 Play Mode 热替换。场景恢复、激活和上传已有协作式分帧预算；Windows 输入框已有 IME 预编辑和候选窗定位，详见 [P1 能力与边界](docs/P1_PRODUCTION.md)
+- 仍不支持原生托管依赖和 NuGet 内容资产，不能视为兼容所有 NuGet 包；C# 采用外部 IDE 附加调试，停止 Play 后重新编译并更新脚本，不提供 Play Mode 热替换。详见 [P1 能力与边界](docs/P1_PRODUCTION.md)。
 
-[录制档案](docs/portfolio/README.md)分别记录各次桌面演示的实际覆盖与限制。
-整理前主线 `b04d81d8` 的 **2026-10-17** Windows Release 与 Managed Web CI 均通过，见[验收记录及运行链接](docs/PROJECT_STATUS.zh-CN.md#验收记录)。Vulkan 实机验证保留在 **2026-10-16** 的[集成记录](docs/RHI_VULKAN.zh-CN.md#主线集成2026-10-16)中。上面展示的仍是 2026-09-20 原始录屏；记录整理没有重跑实机验收或重新录制。
+历史验收记录（整理前主线 `b04d81d8` 2026-10-17 Windows Release 与 Managed Web CI、2026-10-16 Vulkan 实机集成记录）均原样保留于[项目状态](docs/PROJECT_STATUS.zh-CN.md#验收记录)。**2026-12-07** 完成动态骨骼调色板纹理与 Vulkan `DEVICE_LOCAL` 常驻缓冲优化后，已在 Windows x64 本机复验通过 `Renderer3DRegression --gpu`（Vulkan 与 OpenGL 双后端）及 `RHIRegression`（Vulkan）。
 
 ## 构建
 
@@ -205,9 +206,10 @@ Managed/           .NET 10 运行时 API、源码生成器、Host 与回归
 Builder/Manager/   Hub（项目中心）
 Tests/             引擎回归测试工程
 Scripts/           构建与打包脚本
-Tools/TomCatCLI/    无界面 Cook 与原生 Player 构建命令
+Tools/TomCatCLI/   无界面 Cook、场景修复、包检查与原生 Player 构建命令
 Web/               实验性浏览器目标、字体与 WASM 协议回归
-Samples/           可复现示例项目
+Templates/         可复用游戏项目模板（`GameProject`）
+Samples/           可复现 2D / 3D 示例项目
 docs/              文档索引与实机演示素材
 vendor/            premake 与第三方依赖
 ```
@@ -277,19 +279,21 @@ Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的
 
 - [x] RHI 默认优先 Vulkan，不支持时回退 OpenGL，覆盖 DPI 字体重建、颜色后处理、压缩纹理回退、GPU 计时与跨后端自动化截图
 - [x] 实验性 WebGL2 Editor/Player，支持托管 C# 生命周期、Project 编辑、场景持久化与工作区布局保存，详见 [Web 范围](Web/README.zh-CN.md)
-- [x] Vulkan 多帧在途呈现与可复用映射上传页，覆盖绘制快照和纹理 staging
+- [x] Vulkan 多帧在途呈现、`DEVICE_LOCAL` 静态顶点/索引常驻显存缓冲、提交保活去重与可复用映射上传页（覆盖动态绘制快照和纹理 staging）
 - [x] Linux x86_64 初步移植：CMake、C# 宿主、OpenAL Soft、原生导出与 Debug/Release CI；已验证范围见 [Linux 指南](docs/LINUX.zh-CN.md)
 - [ ] 更多平台、桌面后端与进一步的 Vulkan 同步/传输优化
 
 ### 3D 范围
 
-- [x] 静态模型导入、六种内置图元、灯光、PBR、方向光阴影和 HDR 环境渲染，使用 OpenGL/Vulkan 共用 RHI
-- [x] Scene/Game 编辑与拾取、组件脚本、Prefab 和 Player 集成
-- [ ] 骨骼动画、3D 物理和高级材质编辑
+- [x] 模型导入（OBJ/FBX/glTF/GLB，含切线帧、内嵌贴图、LOD 链与子网格共享顶点缓冲）、六种内置图元、灯光、PBR `.tcmat` 与 `MaterialInstance3D`、Toon/Unlit 着色、描边/雾效、自定义 3D `.glsl` 着色器、级联阴影和 HDR 环境/IBL 渲染，使用 OpenGL/Vulkan 共用 RHI
+- [x] GPU 骨骼动画（`SkinnedMesh`、`Animator3D`、`AnimationStateMachine`、分层叠加动画、程序化骨骼覆盖、`BoneAttachment` 挂点及最高 65,535 骨骼的动态 `RGBA32F` 骨骼纹理）
+- [x] Jolt 3D 物理（`Rigidbody3D`、Box/Sphere/Capsule/Mesh 碰撞体、`CharacterController3D`、Trigger、层碰撞矩阵与 `Physics3D` 查询）
+- [x] 3D 特效（`ParticleSystem3D`、`TrailRenderer3D`、`LineRenderer`）以及 Scene/Game 编辑、拾取、组件脚本、Prefab 和 Player 集成
+- [ ] 可视化节点材质图编辑与烘焙光照贴图
 
 ## 格式策略
 
-格式策略：只支持当前格式，拒绝旧版和未来版本；已移除项目、场景、组件迁移及 CLI `--migrate`。原生模块 SDK 与损坏恢复继续保留。[Version.h](TomCat/src/TomCat/Core/Version.h) 定义产品 0.7.0、Project v4、Scene v11、Prefab v1、TCPAK v8、Native API v1、Managed API v6 与 Module ABI v2，详见[项目系统](PROJECT_SYSTEM.md)。
+格式策略：只支持当前格式，拒绝旧版和未来版本；已移除项目、场景、组件迁移及 CLI `--migrate`。原生模块 SDK 与损坏恢复继续保留。[Version.h](TomCat/src/TomCat/Core/Version.h) 定义产品 0.7.0、Project v4、Scene v11、Prefab v1、TCPAK **v9**、Player Template v2、Save v1、Native API v1、Managed API v6 与 Module ABI v2，详见[项目系统](PROJECT_SYSTEM.md)。
 
 ## AI 自动化
 

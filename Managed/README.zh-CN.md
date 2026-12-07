@@ -1,6 +1,6 @@
 # TomCat 托管脚本 V1
 
-[English](README.md) | 简体中文 · 核对日期：2026-10-22 · [文档索引](../docs/README.md)
+[English](README.md) | 简体中文 · 核对日期：2026-12-07 · [文档索引](../docs/README.md)
 
 V1 表示脚本功能范围，不代表所有协议版本相同：当前 Native ABI 为 v1、Managed ABI 为 v6，
 ScriptManifest 为 v1。桌面托管使用 .NET 10；Windows 打包 Editor 自带固定私有 SDK，生成的工程文件只用于 IDE/依赖交换，脚本源码集合和输出布局仍由引擎控制。
@@ -42,7 +42,6 @@ Vulkan Player 的真实脚本以预期测试退出码 73 完成；Web 构建和�
 Console 支持消息搜索、严重级别过滤、重复折叠和选中详情；编译成功诊断码为 `TCSP1000`。
 外部 IDE 断点附加、Release portable PDB 与符号排查见[调试指南](../docs/DEBUGGING_AND_PROFILING.md)。
 Profiler 的 **C# Debugger** 视图给出进程信息与流程，编辑器没有内置托管单步调试器。
-[2026-09-20 录屏](../docs/portfolio/README.md)展示了编译日志搜索，没有进行断点附加验收。
 
 运行时 UI API 包括 [RuntimeUI.cs](TomCat.Managed/RuntimeUI.cs) 和
 [生成的组件代理](TomCat.Managed/ComponentProxy.Generated.cs)中的 `UISlider`、`UIScrollView`、
@@ -330,10 +329,10 @@ public sealed class Player : MonoBehaviour
 旧脚本 DLL 必须重编译。错误的生命周期签名会产生 TCG011 编译诊断。
 
 这是常用脚本写法对齐，不是 UnityEngine 二进制兼容层。现有 PascalCase 数据 API 仍可使用。
-当前仍在实例创建时对未激活对象执行 Awake，尚不支持完整 Quaternion API。时间缩放的范围与限制见下文。
+当前仍在实例创建时对未激活对象执行 Awake；完整 `Quaternion` / `Math3D` 数学 API 以及面向 C# 脚本类的
+`GetComponent<T>()` / `TryGetComponent<T>()` / `HasComponent<T>()` 均已支持（缺失组件时 `GetComponent` 仍抛出异常）。时间缩放的范围与限制见下文。
 迭代器协程使用 `StartCoroutine` / `StopCoroutine` 和共享的 `Tasks` 作用域，支持不可变的
 `Yield.Frames` / `Seconds` / `Until` / `While` / `FixedStep` 等待指令，见[TomCat 协程](COROUTINES.zh-CN.md)。
-GetComponent/AddComponent 当前面向引擎注册组件，不支持任意脚本类型；GetComponent 缺失组件时仍抛出异常。
 
 实例级 `Tasks` 提供 `MainThread`、`NextFrame`、`NextFixedStep` 等待及取消、异常处理。
 生命周期消息必须保持同步，通过 `Tasks.Run` 启动受跟踪异步工作；后台工作结束后，
@@ -446,3 +445,11 @@ void FixedUpdate() => _fsm.FixedUpdate(Time.fixedDeltaTime);
 - 调试面：`CurrentName/PreviousName/TimeInState/TicksInState`、有界
   `History`、`ToString()` 与 `LogTransitions`；`Reset()` 回初始状态，
   `Stop()` 冻结。
+
+### 3D 玩法、物理、骨骼动画、特效与材质 API
+
+- **3D 数学与变换**：完整 `Quaternion`（`Euler`、`FromEulerRadians`、`ToEulerRadians`、`AngleAxis`、`LookRotation`、`FromToRotation`、`Slerp`、`Inverse`）、`Math3D` 以及 `Transform` 方向与空间变换辅助（`Forward`/`Right`/`Up`、`LookAt`、`Rotate`、`Translate`、`TransformPoint`/`InverseTransformPoint`）。
+- **Jolt 3D 物理**：`Physics3D`（`Raycast`、`SphereCast`、`BoxCast`、`CapsuleCast`、`OverlapSphere`、`OverlapBox`、`CheckSphere`、`CheckBox` 与层掩码）、`Rigidbody3D`、Box/Sphere/Capsule/Mesh 碰撞体、`CharacterController3D` 与延迟 3D 碰撞/触发回调。
+- **3D 骨骼动画**：`SkinnedMesh`、`Animator3D`（`Play`、`CrossFade`、`OnFrame`、`SetLayerClip`、`ClearLayer`、`SetBoneRotationOverride`、`AimBoneAt`、`ClearBoneOverrides`）、`AnimationStateMachine` 与 `BoneAttachment` 挂点。
+- **运行时 3D 材质与特效**：`MeshRenderer.MaterialInstance(slot)` / `SkinnedMesh.MaterialInstance(slot)`（`MaterialInstance3D` 支持 `BaseColor`、`Metallic`、`Roughness`、`AO`、`Emission`、`NormalScale`、`AlphaCutoff`、`RenderMode`、`ShadingModel`、`ToonSteps`、`RimColor`、`RimPower`、`DoubleSided`、`Additive`、`SetTexture`），以及 `ParticleSystem3D`、`TrailRenderer3D` 与 `LineRenderer`。
+- **数据与配置类型**：`AnimationCurve`、`LayerMask` 与 `ScriptableObject`。

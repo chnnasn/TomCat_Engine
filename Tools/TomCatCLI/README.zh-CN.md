@@ -1,6 +1,6 @@
 # TomCatCLI 无界面构建工具
 
-[English](README.md) | 简体中文 · 核对日期：2026-10-22 · [文档索引](../../docs/README.md)
+[English](README.md) | 简体中文 · 核对日期：2026-12-07 · [文档索引](../../docs/README.md)
 
 `TomCatCLI` 是 CI 资源 Cook 和 Windows/Linux 原生 Player 构建的无窗口入口。
 各平台构建本机平台的 Player，尚不提供跨平台交叉导出。
@@ -48,10 +48,12 @@ TomCat.exe --cli build --project C:/Game/Game.tcproj
 
 | 参数 | 适用命令 | 行为 |
 | --- | --- | --- |
-| `--project <路径>` | 两者 | 必填，指定 `.tcproj`；含空格的路径需加引号。 |
-| `--output <路径>` | 仅 `cook` | 默认写入 `<项目>/Build/Game.tcpak`。 |
+| `--project <路径>` | `cook`、`build` | 必填，指定 `.tcproj`；含空格的路径需加引号。 |
+| `--output <路径>` | `cook`、`fix-scene` | `cook` 默认写入 `<项目>/Build/Game.tcpak`；`fix-scene` 指定规范化重写后的输出路径（可与 `--scene` 相同）。 |
 | `--template <目录>` | 仅 `build` | 指定 Player 模板；发布位置仍为项目的 Build 目录。 |
 | `--development` | `cook`、`build` | 使用未优化的 Development C#，代替默认优化的 Production C#。 |
+| `--asset-report` | `cook`、`build` | 在 Cook/Build 时输出各资产体积与依赖明细报告。 |
+| `--scene <路径>` | 仅 `fix-scene` | 解析并重新写出规范化的 schema v11 `.tomcat` 场景文件（同步传统块与注册表浮点精度）。 |
 | `--inspect <Game.tcpak>` | 仅 `pak` | 必填，要校验并列出内容的包。 |
 | `--dump-textures <目录>` | 仅 `pak` | 把每个纹理条目写成 PNG。 |
 | `--dump-scenes <目录>` | 仅 `pak` | 把每个 cook 后的 Scene/Prefab YAML 落盘。 |
@@ -64,7 +66,7 @@ TomCat.exe --cli build --project C:/Game/Game.tcproj
 旧项目请使用之前的引擎版本处理后再打开。
 两个命令均获取项目写锁，运行前应关闭占用同一项目的 Editor 或其他 CLI。
 两个命令与编辑器 Build Settings 窗口走同一条流水线（`TomCatBuild/src/Build/BuildPipeline.h`），校验项完全一致。
-TCPAK 只读写 v8，逐条目 SHA-256 摘要为必需字段。
+TCPAK 只读写 **v9**，逐条目 SHA-256 摘要为必需字段。
 
 ## 退出码
 
@@ -82,6 +84,7 @@ TCPAK 只读写 v8，逐条目 SHA-256 摘要为必需字段。
 | 11 | 无法读取程序集或 PDB 文件 |
 | 12 | Player 构建失败 |
 | 13 | 项目写锁不可用 |
+| 14 | `fix-scene`：场景无法解码、重编码或写出 |
 
 进一步阅读：[项目配置](../../PROJECT_SYSTEM.md)、[托管脚本](../../Managed/README.zh-CN.md)。
 
@@ -101,7 +104,7 @@ Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe build --project C:/Game
 独立选择后端；包中不附带 Shader 源码。旧单后端包仍需使用原后端，或重新烘焙。
 Vulkan 运行需要支持 Vulkan 1.2 的驱动和 loader，自动选择会在缺少这些支持时安全回退。
 发布前需执行 `Scripts/Build-PlayerTemplate.ps1 -Build` 重建模板。构建器要求 Player Template
-格式 2，拒绝无法读取新 Shader bundle 的旧模板；TCPAK 仍为版本 8。
+格式 2，拒绝无法读取新 Shader bundle 的旧模板；TCPAK 当前为版本 **9**。
 验证层和设备选择见[RHI/Vulkan 集成指南](../../docs/RHI_VULKAN.zh-CN.md)。
 浏览器目标继续使用 WebGL 2，独立构建入口见[Web 指南](../../Web/README.zh-CN.md)。
 

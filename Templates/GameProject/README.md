@@ -1,5 +1,7 @@
 # TomCat 游戏项目模板
 
+[English](README.en.md) | 简体中文 · 核对日期：2026-12-07 · [文档索引](../../docs/README.md)
+
 将整个模板目录复制到新的游戏目录，连同隐藏的 `.gitignore` 和 `.gitattributes` 一起复制。在 TomCat Hub 中添加并打开副本的 `Project.tcproj`。默认项目使用 TomCat 0.7.0 和 2D 模式，入口场景是 `Assets/Scene/Main.tomcat`。按 Play 可看到主相机的蓝色背景。
 
 ## 创建游戏

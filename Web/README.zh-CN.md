@@ -1,6 +1,6 @@
 # 实验性 Web Player 与 ImGui 编辑器
 
-[English](README.md) | 简体中文 · 状态记录核对：2026-10-22 · [文档索引](../docs/README.md)
+[English](README.md) | 简体中文 · 状态记录核对：2026-12-07 · [文档索引](../docs/README.md)
 
 此目标在浏览器中运行已有的 `PlayerRuntimeLayer`、Cooked TCPAK 读取器、
 场景运行时、Renderer2D、Box2D 和 TomCat C# 脚本 ABI。最终模块由 .NET
@@ -10,7 +10,7 @@
 桌面 RHI 与 Vulkan 后端现已合入 `main`；浏览器目标仍使用 WebGL2/GLES3。
 桌面 Vulkan 验证不能作为浏览器支持证据。
 
-[2026-09-20 功能录屏](../docs/portfolio/README.md)来自 Windows 桌面程序。
+[2026-12-07 功能录屏](../docs/portfolio/README.md)均来自 Windows 桌面程序。
 共享源码不代表这些片段验证了浏览器端。2026-10-16 在 Vulkan 集成后再次通过完整托管发布及本机 Edge 冒烟；
 历史记录保留原始日期，范围与待验收项见[主线集成记录](../docs/RHI_VULKAN.zh-CN.md#主线集成2026-10-16)
 与[生产验收](../docs/PRODUCTION_ACCEPTANCE.md)。2026-10-17 主线的 Managed Web CI 已通过，包含浏览器音频回归；提交、运行链接与覆盖边界统一见[项目状态](../docs/PROJECT_STATUS.zh-CN.md#验收记录)。
@@ -196,7 +196,7 @@ Sprite 选择赋值、场景像素拾取、ImGuizmo 拖拽、撤销/重做、停
 - 必须支持 SharedArrayBuffer/Workers 和 WebGL2，没有单线程回退。
 - 桌面渲染通过 RHI 支持 OpenGL 与 Vulkan，桌面 C# 保留 hostfxr 实现；Windows 回归与 Web 验证分别执行。
 
-共享 TCPAK 读写均严格要求 v8（逐条目 SHA-256 与模块载荷），v5/v6/v7 旧包须重新 Cook。
+共享 TCPAK 读写均严格要求 **v9**（含逐条目 SHA-256、模块载荷及项目物理/运行设置），v5–v8 旧包须重新 Cook。
 当前格式的包仍受上述 Web 功能限制约束。
 
 ## 2026-09-16 的 Player 验收记录

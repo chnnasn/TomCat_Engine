@@ -1,6 +1,6 @@
 # Web and Linux UI CJK font
 
-English | [简体中文](README.zh-CN.md) · Reviewed 2026-10-16 · [Web guide](../README.md)
+English | [简体中文](README.zh-CN.md) · Reviewed 2026-12-07 · [Web guide](../README.md)
 
 `NotoSansSC-Regular.otf` is Noto Sans CJK's Simplified Chinese subset, distributed
 under the SIL Open Font License 1.1 in `LICENSE`.
