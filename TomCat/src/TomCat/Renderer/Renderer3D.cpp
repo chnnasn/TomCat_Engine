@@ -1307,7 +1307,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         const bool hasGeometry = !s.Queue.empty() || s.PersistentGpuSubmitted;
         if (!hasGeometry && !s.Environment.ShowSky) {
             if (s.ShadowScopeActive && s.GpuCache && (s.ShadowGlobalDirty || !s.ShadowDirtyBounds.empty()))
-                s.GpuCache->ShadowCache = {};
+                s.GpuCache->ShadowCache = ShadowCacheState{};
             return;
         }
         auto state = RenderCommand::CaptureState();

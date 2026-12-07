@@ -66,7 +66,12 @@ namespace TomCat {
 		// parameters early-out without touching GPU resources.
         void Apply3D(RenderState& target, const glm::mat4& vp, const glm::mat4& inverseVP,
             float exposure, float saturation, float bloomStrength, float aoStrength,
-            const Stylized3DSettings& stylized = {});
+            const Stylized3DSettings& stylized);
+        void Apply3D(RenderState& target, const glm::mat4& vp, const glm::mat4& inverseVP,
+            float exposure, float saturation, float bloomStrength, float aoStrength)
+        {
+            Apply3D(target, vp, inverseVP, exposure, saturation, bloomStrength, aoStrength, Stylized3DSettings{});
+        }
 		void ApplyColorGrade(float exposure, float saturation, float vignette);
 
 		// Exact four-pair palette swap; samples the captured target with

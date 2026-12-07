@@ -183,7 +183,14 @@ void ContentBrowserPanel::OnAssetInspectorRender(bool* open)
 void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& requestedPath)
 {
     if (requestedPath.empty()) { ImGui::TextWrapped("Select an asset in Project."); return; }
-    const auto path = LexicalPath(requestedPath);
+    auto path = LexicalPath(requestedPath);
+    // Callers may use the original project path (e.g. a Windows short name).
+    // Rebase only the root so entries below it retain their lexical link identity.
+    if (m_Project && !IsWithinLexicalRoot(GetAssetRoot(), path)) {
+        const auto projectRoot = LexicalPath(m_Project->GetAssetPath());
+        if (IsWithinLexicalRoot(projectRoot, path))
+            path = path == projectRoot ? GetAssetRoot() : GetAssetRoot() / path.lexically_relative(projectRoot);
+    }
     if (!IsWithinLexicalRoot(GetAssetRoot(), path) && !IsWithinLexicalRoot(GetPackagesRoot(), path)) { ImGui::TextWrapped("This asset is outside the current project."); return; }
     auto& assets = AssetManager::Get();
     const auto* liveMetadata = BrowserMetadata(path);
