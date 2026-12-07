@@ -73,7 +73,7 @@ public:
     }
     Scope<RendererAPI> CreateCommands() override { return CreateScope<VulkanRendererAPI>(); }
     Ref<VertexBuffer> CreateVertexBuffer(uint32_t size, const void* data) override {
-        auto buffer = CreateRef<VulkanVertexBuffer>(size); if (data) buffer->SetData(data, size); return buffer;
+        return data ? CreateRef<VulkanVertexBuffer>(data, size) : CreateRef<VulkanVertexBuffer>(size);
     }
     Ref<IndexBuffer> CreateIndexBuffer(uint32_t* data, uint32_t count) override { return CreateRef<VulkanIndexBuffer>(data, count); }
     Ref<VertexArray> CreateVertexArray() override { return CreateRef<VulkanVertexArray>(); }
