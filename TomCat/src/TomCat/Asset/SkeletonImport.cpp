@@ -26,7 +26,7 @@ namespace TomCat {
             for(unsigned i=0;i<n->mNumChildren;++i)self(self,n->mChildren[i]);
         };
         collect(collect,source.mRootNode);
-        if(needed.size()>MaxSkinBones){error="rig exceeds the 128-bone palette";return false;}
+        if(needed.size()>MaxSkinBones){error="rig exceeds the 65535-bone index limit";return false;}
         auto visit=[&](auto&& self,const aiNode* n,int parent,const glm::mat4& parentWorld)->bool {
             if(!needed.contains(n))return true;
             const auto world=parentWorld*ToMatrix(n->mTransformation);

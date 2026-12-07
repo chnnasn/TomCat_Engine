@@ -761,16 +761,20 @@ namespace TomCat {
                     for(size_t j=0;j<p.Maps.size();++j) if(!cookMap(p.Maps[j],j==3)) return false;
 				}
 				if (offset + mesh->mNumVertices > kMaximumVertices) { error = "Model exceeds vertex limit"; return false; }
+				obj.precision(9);
+				std::vector<Vec3> meshPositions(mesh->mNumVertices);
 				for (uint32_t v = 0; v < mesh->mNumVertices; ++v)
 				{
                     auto p=mesh->mVertices[v];
                     auto n=mesh->HasNormals()?mesh->mNormals[v]:aiVector3D(0,1,0);
                     if(rigged){
                         const auto w=meshWorld[m]*glm::vec4(p.x,p.y,p.z,1);
-                        const auto norm=glm::normalize(glm::inverseTranspose(glm::mat3(meshWorld[m]))*glm::vec3(n.x,n.y,n.z));
+                        const auto rawN=glm::inverseTranspose(glm::mat3(meshWorld[m]))*glm::vec3(n.x,n.y,n.z);
+                        const auto norm=glm::dot(rawN,rawN)>1e-12f?glm::normalize(rawN):glm::vec3(0,1,0);
                         p={w.x,w.y,w.z};n={norm.x,norm.y,norm.z};
                     }
                     p *= modelScale;
+                    meshPositions[v] = { p.x, p.y, p.z };
                     const auto uv = mesh->HasTextureCoords(0) ? mesh->mTextureCoords[0][v] : aiVector3D();
 					obj << "v " << p.x << ' ' << p.y << ' ' << p.z << '\n';
 					obj << "vn " << n.x << ' ' << n.y << ' ' << n.z << '\n';
@@ -780,6 +784,17 @@ namespace TomCat {
 				{
 					const auto& face = mesh->mFaces[f];
 					if (face.mNumIndices != 3) continue;
+					const uint32_t i0 = face.mIndices[0], i1 = face.mIndices[1], i2 = face.mIndices[2];
+					if (i0 == i1 || i1 == i2 || i0 == i2
+						|| i0 >= meshPositions.size() || i1 >= meshPositions.size() || i2 >= meshPositions.size())
+						continue;
+					const auto& a = meshPositions[i0];
+					const auto& b = meshPositions[i1];
+					const auto& c = meshPositions[i2];
+					const Vec3 ab{ b.X - a.X, b.Y - a.Y, b.Z - a.Z };
+					const Vec3 ac{ c.X - a.X, c.Y - a.Y, c.Z - a.Z };
+					if (LengthSquared(Cross(ab, ac)) <= 1.0e-18f)
+						continue;
 					part.IndexCount += 3;
 					obj << "f";
 					for (uint32_t j = 0; j < 3; ++j) { const auto i = offset + face.mIndices[j]; obj << ' ' << i << '/' << i << '/' << i; }

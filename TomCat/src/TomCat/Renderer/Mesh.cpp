@@ -16,10 +16,16 @@ namespace TomCat {
 		return CreateRef<Mesh>(vertices, indices);
 	}
 
+	Ref<Mesh> Mesh::Create(const Ref<VertexBuffer>& vertexBuffer, const Ref<std::vector<glm::vec3>>& positions, const std::vector<uint32_t>& indices)
+	{
+		return CreateRef<Mesh>(vertexBuffer, positions, indices);
+	}
+
 	Mesh::Mesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices)
 	{
-        m_Positions.reserve(vertices.size());
-        for (const auto& vertex : vertices) m_Positions.push_back(vertex.Position);
+        m_Positions = CreateRef<std::vector<glm::vec3>>();
+        m_Positions->reserve(vertices.size());
+        for (const auto& vertex : vertices) m_Positions->push_back(vertex.Position);
         m_TriangleIndices = indices;
 		m_IndexCount = (uint32_t)indices.size();
         m_VertexCount = static_cast<uint32_t>(vertices.size());
@@ -49,13 +55,35 @@ namespace TomCat {
 		m_VertexArray->SetIndexBuffer(indexBuffer);
 	}
 
+	Mesh::Mesh(const Ref<VertexBuffer>& vertexBuffer, const Ref<std::vector<glm::vec3>>& positions, const std::vector<uint32_t>& indices)
+		: m_Positions(positions), m_TriangleIndices(indices), m_VertexCount(positions ? static_cast<uint32_t>(positions->size()) : 0), m_IndexCount(static_cast<uint32_t>(indices.size()))
+	{
+        if (m_Positions && !indices.empty())
+        {
+            m_BoundsMinimum = m_BoundsMaximum = m_Positions->at(indices.front());
+            for (uint32_t index : indices)
+            {
+                const glm::vec3& position = m_Positions->at(index);
+                m_BoundsMinimum = glm::min(m_BoundsMinimum, position);
+                m_BoundsMaximum = glm::max(m_BoundsMaximum, position);
+            }
+        }
+
+		m_VertexArray = VertexArray::Create();
+		m_VertexArray->AddVertexBuffer(vertexBuffer);
+		Ref<IndexBuffer> indexBuffer = IndexBuffer::Create(const_cast<uint32_t*>(indices.data()), m_IndexCount);
+		m_VertexArray->SetIndexBuffer(indexBuffer);
+	}
+
     bool Mesh::IntersectRay(glm::dvec3 origin, glm::dvec3 direction, double& distance, glm::dvec3& normal,
         std::span<const SkinWeights> skin, std::span<const glm::mat4> palette) const {
+        if (!m_Positions) return false;
+        const auto& positions = *m_Positions;
         auto position=[&](uint32_t i)->glm::dvec3 {
-            if(palette.empty() || skin.size()!=m_Positions.size()) return m_Positions[i];
+            if(palette.empty() || skin.size()!=positions.size()) return positions[i];
             glm::vec4 point(0);
             for(int j=0;j<4;++j) if(skin[i].Weights[j]>0 && skin[i].Bones[j]<palette.size())
-                point+=skin[i].Weights[j]*(palette[skin[i].Bones[j]]*glm::vec4(m_Positions[i],1));
+                point+=skin[i].Weights[j]*(palette[skin[i].Bones[j]]*glm::vec4(positions[i],1));
             return glm::vec3(point);
         };
         bool hit = false;
@@ -335,6 +363,7 @@ namespace TomCat {
         if (levels.size() > 3) throw std::invalid_argument("Too many mesh LODs");
         ++m_GeometryRevision;
         m_InstancedArrays = {};
+        m_SkinnedInstancedArrays = {};
         m_LodBuffers.clear();
         m_VertexArray->Bind();
         for (const auto& level : levels)
@@ -343,15 +372,16 @@ namespace TomCat {
         m_VertexArray->SetIndexBuffer(original);
     }
 
-    Ref<VertexArray> Mesh::GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod)
+    Ref<VertexArray> Mesh::GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod, bool skinned)
     {
-        auto& array = m_InstancedArrays.at(lod);
+        const bool attachSkin = skinned && bool(m_Skin);
+        auto& array = (attachSkin ? m_SkinnedInstancedArrays : m_InstancedArrays).at(lod);
         if (!array || array->GetVertexBuffers().at(m_VertexArray->GetVertexBuffers().size()) != instances) {
             array = VertexArray::Create();
             for (const auto& buffer : m_VertexArray->GetVertexBuffers())
                 array->AddVertexBuffer(buffer);
             array->AddVertexBuffer(instances);
-            if(m_Skin) array->AddVertexBuffer(m_Skin);
+            if (attachSkin) array->AddVertexBuffer(m_Skin);
             array->SetIndexBuffer(lod ? m_LodBuffers.at(lod - 1) : m_VertexArray->GetIndexBuffer());
         }
         return array;

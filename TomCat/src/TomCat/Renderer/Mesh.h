@@ -32,6 +32,7 @@ namespace TomCat {
 	{
 	public:
 		static Ref<Mesh> Create(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices);
+		static Ref<Mesh> Create(const Ref<VertexBuffer>& vertexBuffer, const Ref<std::vector<glm::vec3>>& positions, const std::vector<uint32_t>& indices);
 		static Ref<Mesh> LoadOBJ(const std::string& filepath);
         static bool GeneratePrimitive(MeshPrimitive type, std::vector<Vertex>& vertices, std::vector<uint32_t>& indices);
         static Ref<Mesh> CreatePrimitive(MeshPrimitive type);
@@ -42,8 +43,8 @@ namespace TomCat {
         uint32_t GetVertexCount() const { return m_VertexCount; }
         Ref<IndexBuffer> GetLodBuffer(unsigned lod) const { return lod ? m_LodBuffers.at(lod-1) : m_VertexArray->GetIndexBuffer(); }
         bool IsClosedPrimitive() const { return m_ClosedPrimitive; }
-        Ref<VertexArray> GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod = 0);
-        void SetSkin(const Ref<VertexBuffer>& weights) { m_Skin=weights; m_InstancedArrays={}; }
+        Ref<VertexArray> GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod = 0, bool skinned = false);
+        void SetSkin(const Ref<VertexBuffer>& weights) { m_Skin=weights; m_InstancedArrays={}; m_SkinnedInstancedArrays={}; }
         bool HasSkin() const {return bool(m_Skin);}
         void SetLods(const std::vector<std::vector<uint32_t>>& levels);
         unsigned GetLodCount() const { return 1 + static_cast<unsigned>(m_LodBuffers.size()); }
@@ -74,13 +75,15 @@ namespace TomCat {
         }
 
 		Mesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices);
+		Mesh(const Ref<VertexBuffer>& vertexBuffer, const Ref<std::vector<glm::vec3>>& positions, const std::vector<uint32_t>& indices);
 
 	private:
         Ref<VertexBuffer> m_Skin;
-        std::vector<glm::vec3> m_Positions;
+        Ref<std::vector<glm::vec3>> m_Positions;
         std::vector<uint32_t> m_TriangleIndices;
 		Ref<VertexArray> m_VertexArray;
         std::array<Ref<VertexArray>, 4> m_InstancedArrays;
+        std::array<Ref<VertexArray>, 4> m_SkinnedInstancedArrays;
         std::vector<Ref<IndexBuffer>> m_LodBuffers;
         bool m_ClosedPrimitive = false, m_SolidCube = false;
         uint64_t m_GeometryRevision = 0;

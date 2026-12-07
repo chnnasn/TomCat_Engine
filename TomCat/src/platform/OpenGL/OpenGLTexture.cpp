@@ -163,8 +163,12 @@ namespace TomCat {
         const GLenum mobileFormat = artifact.Format==TextureArtifactFormat::ASTC4x4 ? (artifact.SRGB ? 0x93D0 : 0x93B0) : (artifact.SRGB ? 0x9279 : 0x9278);
         const bool mobile = artifact.Format==TextureArtifactFormat::ASTC4x4 || artifact.Format==TextureArtifactFormat::ETC2RGBA8;
         if(mobile) m_Compressed=supports(mobileFormat);
-        m_InternalFormat = artifact.Format == TextureArtifactFormat::RGBA32F
-            ? GL_RGBA16F : (artifact.SRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8);
+        const bool exactFloat = artifact.Format == TextureArtifactFormat::RGBA32F
+            && artifact.Sampling.Filter == TextureFilterMode::Nearest;
+        m_InternalFormat = exactFloat
+            ? GL_RGBA32F
+            : (artifact.Format == TextureArtifactFormat::RGBA32F
+                ? GL_RGBA16F : (artifact.SRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8));
         if (m_Compressed) {
             if (mobile) m_InternalFormat=mobileFormat;
             else if (artifact.Format == TextureArtifactFormat::BC5) m_InternalFormat = 0x8DBD; // GL_COMPRESSED_RG_RGTC2
@@ -224,8 +228,9 @@ namespace TomCat {
 		glTextureParameteri(m_RendererID, GL_TEXTURE_MAX_LEVEL,
 			static_cast<GLint>(artifact.Mips.size() - 1));
 		m_IsLoaded = true;
+		const uint64_t floatBytesPerTexel = exactFloat ? 16 : 8;
 		for (const auto& mip : artifact.Mips)
-			m_ProfileBytes += m_Compressed ? mip.Bytes.size() : static_cast<uint64_t>(mip.Width) * mip.Height * (artifact.Format == TextureArtifactFormat::RGBA32F ? 8 : 4);
+			m_ProfileBytes += m_Compressed ? mip.Bytes.size() : static_cast<uint64_t>(mip.Width) * mip.Height * (artifact.Format == TextureArtifactFormat::RGBA32F ? floatBytesPerTexel : 4);
 		ProfileResourceTracker::Get().Texture(1, static_cast<int64_t>(m_ProfileBytes));
 		return true;
 	}
@@ -271,7 +276,7 @@ namespace TomCat {
         MarkContentChanged();
 		TC_PROFILE_FUNCTION();
 
-		const bool floatingPoint = m_InternalFormat == GL_RGBA16F;
+		const bool floatingPoint = m_InternalFormat == GL_RGBA16F || m_InternalFormat == GL_RGBA32F;
 		const uint64_t bpp = floatingPoint ? 16ULL : (m_DataFormat == GL_RGBA ? 4ULL : 3ULL);
 		const uint64_t expectedSize = static_cast<uint64_t>(m_Width) * m_Height * bpp;
 		if (m_Compressed)

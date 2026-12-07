@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace TomCat {
-    constexpr uint32_t MaxSkinBones = 128;
+    constexpr uint32_t MaxSkinBones = 65535;
     struct BonePose {
         glm::vec3 Translation{0}, Scale{1};
         glm::quat Rotation{1,0,0,0};

@@ -63,7 +63,11 @@ namespace TomCat
         struct Data
         {
             Ref<Shader> Lit, Depth, Sky;
-            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO, BonesUBO;
+            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO;
+            Ref<Texture2D> BoneTexture;
+            uint32_t BoneTexSlot = 0;
+            uint32_t BoneTexRows = 0;
+            std::vector<glm::mat4> BoneUploadBuffer;
             Ref<Shader> SkinnedLit,SkinnedDepth;
             bool HasMaterial=false, HasTransparent=false;
             Ref<VertexBuffer> InstanceBuffer;
@@ -196,17 +200,48 @@ void main() {
 struct MaterialEntry { vec4 UVScaleOffset, MaterialParams, Stylized; ivec4 Maps; };
 layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
 )GLSL";
-        const std::string SkinFunctions=R"GLSL(
-#ifdef TC_SKINNED
-layout(location=12) in ivec4 a_Bones;
-layout(location=13) in vec4 a_Weights;
-layout(std140,binding=4) uniform BonePalette {mat4 u_Bones[128];};
-mat4 deformation(){return u_Bones[a_Bones.x]*a_Weights.x+u_Bones[a_Bones.y]*a_Weights.y+
- u_Bones[a_Bones.z]*a_Weights.z+u_Bones[a_Bones.w]*a_Weights.w;}
-#else
-mat4 deformation(){return mat4(1);}
-#endif
-)GLSL";
+        std::string SkinFunctions(uint32_t boneTexSlot) {
+            return "#ifdef TC_SKINNED\n"
+                   "layout(location=12) in ivec4 a_Bones;\n"
+                   "layout(location=13) in vec4 a_Weights;\n"
+                   "layout(binding=" + std::to_string(boneTexSlot) + ") uniform sampler2D u_BoneTex;\n"
+                   "mat4 fetchBone(int idx){\n"
+                   " int row=idx>>6; int col=(idx&63)<<2;\n"
+                   " return mat4(\n"
+                   "  texelFetch(u_BoneTex,ivec2(col+0,row),0),\n"
+                   "  texelFetch(u_BoneTex,ivec2(col+1,row),0),\n"
+                   "  texelFetch(u_BoneTex,ivec2(col+2,row),0),\n"
+                   "  texelFetch(u_BoneTex,ivec2(col+3,row),0));\n"
+                   "}\n"
+                   "mat4 deformation(){return fetchBone(a_Bones.x)*a_Weights.x+fetchBone(a_Bones.y)*a_Weights.y+\n"
+                   " fetchBone(a_Bones.z)*a_Weights.z+fetchBone(a_Bones.w)*a_Weights.w;}\n"
+                   "#else\n"
+                   "mat4 deformation(){return mat4(1);}\n"
+                   "#endif\n";
+        }
+        Ref<Texture2D> CreateBonePaletteTexture(uint32_t rows) {
+            rows = std::max(1u, rows);
+            constexpr uint32_t width = 256; // 64 mat4 per row * 4 vec4 texels
+            const uint64_t payloadBytes = static_cast<uint64_t>(width) * rows * 16ULL;
+            constexpr uint32_t headerSize = 32;
+            constexpr uint32_t mipEntrySize = 24;
+            std::vector<uint8_t> artifact;
+            artifact.reserve(headerSize + mipEntrySize + static_cast<size_t>(payloadBytes));
+            auto push16 = [&](uint16_t v) { artifact.push_back(uint8_t(v)); artifact.push_back(uint8_t(v >> 8)); };
+            auto push32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) artifact.push_back(uint8_t(v >> (8 * i))); };
+            auto push64 = [&](uint64_t v) { for (int i = 0; i < 8; ++i) artifact.push_back(uint8_t(v >> (8 * i))); };
+            artifact.insert(artifact.end(), { 'T', 'C', 'T', 'X' });
+            push16(2); push16(headerSize);
+            push32(width); push32(rows); push32(1);
+            push32(7); // TextureArtifactFormat::RGBA32F
+            push32(2u | 4u | 8u); // Nearest | ClampU | ClampV (linear float)
+            push32(headerSize);
+            push32(width); push32(rows); push64(headerSize + mipEntrySize); push64(payloadBytes);
+            std::vector<glm::mat4> identity(static_cast<size_t>(rows) * 64u, glm::mat4(1.0f));
+            const auto* raw = reinterpret_cast<const uint8_t*>(identity.data());
+            artifact.insert(artifact.end(), raw, raw + payloadBytes);
+            return Texture2D::Create(artifact.data(), artifact.size(), "TomCat.Renderer3D.BonePalette");
+        }
         const std::string MeshVertex = R"GLSL(
 layout(location=0) in vec3 a_Position;
 layout(location=1) in vec3 a_Normal;
@@ -988,9 +1023,18 @@ void main() {
                 const bool useCustomShader = !shadow && first->Material && first->Material->CustomShader;
                 const Ref<Shader>& fallbackShader = first->Skin ? (shadow ? s.SkinnedDepth : s.SkinnedLit) : (shadow ? s.Depth : s.Lit);
                 if(first->Skin) {
-                    std::array<glm::mat4,MaxSkinBones> palette{};
-                    std::copy_n(first->Skin->begin(),std::min(first->Skin->size(),palette.size()),palette.begin());
-                    s.BonesUBO->SetData(palette.data(),sizeof(palette));
+                    const uint32_t boneCount = std::max<uint32_t>(1u, static_cast<uint32_t>(first->Skin->size()));
+                    const uint32_t neededRows = (boneCount + 63u) / 64u;
+                    if (!s.BoneTexture || s.BoneTexRows < neededRows) {
+                        s.BoneTexture = CreateBonePaletteTexture(neededRows);
+                        s.BoneTexRows = neededRows;
+                    }
+                    s.BoneUploadBuffer.assign(static_cast<size_t>(s.BoneTexRows) * 64u, glm::mat4(1.0f));
+                    if (!first->Skin->empty())
+                        std::copy(first->Skin->begin(), first->Skin->end(), s.BoneUploadBuffer.begin());
+                    s.BoneTexture->SetData(s.BoneUploadBuffer.data(),
+                        static_cast<uint32_t>(s.BoneUploadBuffer.size() * sizeof(glm::mat4)));
+                    s.BoneTexture->Bind(s.BoneTexSlot);
                 }
                 if (useCustomShader) {
                     const Ref<Shader>& cs = first->Material->CustomShader;
@@ -1059,21 +1103,22 @@ void main() {
                 RenderCommand::SetCullFaces(cull);
                 RenderCommand::SetFrontClockwise(clockwise != (cull && first->Mirrored));
                 const auto indices = first->Geometry->GetIndexCount(first->Lod);
+                const bool skinned = first->Skin != nullptr;
                 (shadow ? s.Stats.ShadowTriangles : s.Stats.MainTriangles) += uint64_t(indices / 3) * (end - begin);
                 if (useCustomShader) {
                     try {
-                        RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod),
+                        RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod, skinned),
                                                             indices, static_cast<uint32_t>(end - begin));
                     } catch (const std::exception& ex) {
                         static std::unordered_set<const Shader*> s_WarnedCustomShaders;
                         if (s_WarnedCustomShaders.insert(first->Material->CustomShader.get()).second)
                             TC_Core_Warn("Custom 3D shader draw failed ('{}'); falling back to built-in 3D shader", ex.what());
                         fallbackShader->Bind();
-                        RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod),
+                        RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod, skinned),
                                                             indices, static_cast<uint32_t>(end - begin));
                     }
                 } else {
-                    RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod),
+                    RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod, skinned),
                                                         indices, static_cast<uint32_t>(end - begin));
                 }
                 ++s.Stats.DrawCalls;
@@ -1093,16 +1138,17 @@ void main() {
     {
         if (s.Lit)
             return;
-        constexpr uint32_t reservedTextureSlots = 2; // Shadow map and environment panorama.
+        constexpr uint32_t reservedTextureSlots = 3; // Shadow map, environment panorama, and bone palette texture.
         const auto capabilities=RHI::RenderDevice::Get().Capabilities();
         const uint32_t maxTextureSlots=capabilities.MaxTextureSlots;
         if (maxTextureSlots <= reservedTextureSlots)
-            throw std::runtime_error("Renderer3D requires at least 3 texture slots for shadow, environment and albedo");
-        bool bakedIBL = capabilities.FloatRenderTargets && maxTextureSlots >= 10;
+            throw std::runtime_error("Renderer3D requires at least 4 texture slots for shadow, environment, skinning and albedo");
+        bool bakedIBL = capabilities.FloatRenderTargets && maxTextureSlots >= 11;
 #ifdef __EMSCRIPTEN__
         bakedIBL = false;
 #endif
-        s.AlbedoSlots = std::min(16u, maxTextureSlots - (bakedIBL ? 6u : reservedTextureSlots));
+        s.AlbedoSlots = std::min(16u, maxTextureSlots - (bakedIBL ? 7u : reservedTextureSlots));
+        s.BoneTexSlot = s.AlbedoSlots + (bakedIBL ? 6u : 2u);
         auto state = RenderCommand::CaptureState();
         const std::string header = "#version 450 core\n";
         std::string iblBindings;
@@ -1118,12 +1164,13 @@ layout(location=0) out vec2 uv;
 void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_Position=vec4(uv*2.0-1.0,0,1); }
 )GLSL", header + Blocks + EnvironmentFunctions + BakeIBL);
         }
+        const std::string skinFunctions = SkinFunctions(s.BoneTexSlot);
         const std::string meshFragment=header+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
-        const auto meshVertex=Blocks+MaterialBlock+SkinFunctions+MeshVertex;
+        const auto meshVertex=Blocks+MaterialBlock+skinFunctions+MeshVertex;
         const auto skinned=header+"#define TC_SKINNED\n";
         s.Lit=Shader::Create("TomCat.Renderer3D.PBR",header+meshVertex,meshFragment);
         s.SkinnedLit=Shader::Create("TomCat.Renderer3D.SkinnedLit",skinned+meshVertex,meshFragment);
-        const auto depthVertex=Blocks+MaterialBlock+SkinFunctions+R"GLSL(
+        const auto depthVertex=Blocks+MaterialBlock+skinFunctions+R"GLSL(
  layout(location=0) in vec3 a_Position;
  layout(location=4) in mat4 a_Model;
  layout(location=2) in vec2 a_UV; layout(location=8) in vec4 a_Color; layout(location=9) in vec4 a_Params;
@@ -1162,7 +1209,13 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
  void main(){vec4 a=u_InverseVP*vec4(v_NDC,-1,1), b=u_InverseVP*vec4(v_NDC,1,1);
  vec3 d=normalize(b.xyz/b.w-a.xyz/a.w);color=vec4(displayColor(environment(d)),1);entity=-1;}
  )GLSL");
-        s.BonesUBO=UniformBuffer::Create(MaxSkinBones*sizeof(glm::mat4),4);
+        s.BoneTexture = CreateBonePaletteTexture(1);
+        s.BoneTexRows = 1;
+        s.BoneTexture->Bind(s.BoneTexSlot);
+        s.SkinnedLit->Bind();
+        s.SkinnedLit->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
+        s.SkinnedDepth->Bind();
+        s.SkinnedDepth->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
         s.MaterialUBO=UniformBuffer::Create(sizeof(MaterialTable),3);
         s.CameraUBO = UniformBuffer::Create(sizeof(CameraData), 0);
         s.LightingUBO = UniformBuffer::Create(sizeof(LightingData), 2);

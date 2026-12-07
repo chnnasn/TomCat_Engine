@@ -137,6 +137,17 @@ namespace TomCat {
         std::vector<Vertex> vertices;
         if(!DecodeVertices(artifact,vertices)) return {};
 		auto model = CreateRef<Model>();
+        auto sharedPositions = CreateRef<std::vector<glm::vec3>>();
+        sharedPositions->reserve(vertices.size());
+        for (const auto& v : vertices) sharedPositions->push_back(v.Position);
+        Ref<VertexBuffer> sharedVertices = VertexBuffer::Create(
+            reinterpret_cast<float*>(vertices.data()), static_cast<uint32_t>(vertices.size() * sizeof(Vertex)));
+        sharedVertices->SetLayout({
+            { ShaderDataType::Float3, "a_Position" },
+            { ShaderDataType::Float3, "a_Normal"   },
+            { ShaderDataType::Float2, "a_TexCoord" },
+            { ShaderDataType::Float4, "a_Tangent"  }
+        });
         Ref<VertexBuffer> weights;
         if(!artifact.GetSkeleton().Bones.empty()) {
             const auto& rig=artifact.GetSkeleton();
@@ -152,7 +163,7 @@ namespace TomCat {
 			for (uint32_t i = 0; i < part.IndexCount; ++i)
 				if (!artifact.DecodeIndex(part.FirstIndex + i, indices[i])) return nullptr;
 			ModelSubmesh sub;
-			sub.Mesh = Mesh::Create(vertices, indices);
+			sub.Mesh = Mesh::Create(sharedVertices, sharedPositions, indices);
             sub.Mesh->SetSkin(weights);
 			sub.Mesh->SetLods(artifact.GetLods(model->m_Submeshes.size()));
 			sub.DiffuseColor = {part.Color[0],part.Color[1],part.Color[2],part.Color[3]};
