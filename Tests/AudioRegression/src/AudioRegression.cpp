@@ -1067,6 +1067,20 @@ Buses:
 			TomCat::AudioMixerGroup::Music, settings, error);
 		Require(fallback != 0 && !engine.IsVoiceStreaming(fallback),
 			"backend without streaming must fall back to a decoded clip");
+
+		engine.ReleaseAllClips();
+		TomCat::Scene fallbackScene;
+		TomCat::Entity bgm = fallbackScene.CreateEntity("Resident BGM");
+		auto& bgmSource = bgm.AddComponent<TomCat::AudioSource>();
+		bgmSource.Clip = big;
+		Require(TomCat::AudioSceneRuntime::Play(bgm, &error),
+			"scene playback must fall back when automatic streaming is unavailable");
+		const auto residentVoice = bgmSource.RuntimeVoice;
+		Require(residentVoice != 0 && !bgmSource.RuntimeStreaming,
+			"scene must record the resident playback mode");
+		TomCat::AudioSceneRuntime::Update(fallbackScene, 1.0 / 60.0);
+		Require(bgmSource.RuntimeVoice == residentVoice,
+			"reconciliation must preserve the resident fallback voice");
 	}
 
 }
