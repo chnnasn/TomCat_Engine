@@ -13,6 +13,7 @@
 #include <ImGui/imgui_internal.h>
 
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <array>
@@ -161,8 +162,11 @@ namespace HierarchyDetail {
 		switch (static_cast<uint64_t>(descriptor.TypeId))
 		{
 		case ComponentIds::MeshRenderer:
+		case ComponentIds::SkinnedMesh:
 		case ComponentIds::Light3D:
 		case ComponentIds::Environment3D:
+		case ComponentIds::ParticleSystem3D:
+		case ComponentIds::TrailRenderer3D:
 		case ComponentIds::Camera:
 		case ComponentIds::SpriteRenderer:
 		case ComponentIds::LineRenderer:
@@ -171,6 +175,8 @@ namespace HierarchyDetail {
 		case ComponentIds::TextRenderer:
 			return "Rendering";
 		case ComponentIds::SpriteAnimator:
+		case ComponentIds::Animator3D:
+		case ComponentIds::BoneAttachment:
 			return "Animation";
 		case ComponentIds::Grid2D:
 		case ComponentIds::Tilemap2D:
@@ -210,6 +216,7 @@ namespace HierarchyDetail {
 		case ComponentIds::UITheme:
 		case ComponentIds::UILocalization:
 		case ComponentIds::UILocalizedText:
+		case ComponentIds::CanvasGroup:
 			return "UI";
 		case ComponentIds::CSharpScripts:
 			return "Scripting";
@@ -491,7 +498,60 @@ namespace HierarchyDetail {
 			case ScriptFieldType::Int32:
 			{
 				auto& value = std::get<int32_t>(field.Value);
-				if (hasRange)
+				if (metadata && metadata->TypeName == "TomCat.LayerMask")
+				{
+					const ProjectSettings* settings = shared && shared->Project ? &shared->Project->GetSettings() : nullptr;
+					const uint32_t mask = static_cast<uint32_t>(value) & 0xFFFFu;
+					std::string preview;
+					if (mask == 0) preview = "Nothing";
+					else if (mask == 0xFFFFu) preview = "Everything";
+					else
+					{
+						int count = 0;
+						for (int layer = 0; layer < 16; ++layer)
+						{
+							if ((mask & (1u << layer)) == 0) continue;
+							if (count == 0)
+							{
+								const std::string& name = (settings && layer < static_cast<int>(Physics2DLayerCount))
+									? settings->TagsAndLayers.LayerNames[layer] : std::string{};
+								preview = name.empty() ? ("Layer " + std::to_string(layer)) : name;
+							}
+							++count;
+						}
+						if (count > 1) preview = "Mixed (" + std::to_string(count) + " layers)";
+					}
+					if (ImGui::BeginCombo("##LayerMask", preview.c_str()))
+					{
+						if (ImGui::Selectable("Nothing", mask == 0)) { value = 0; changed = true; }
+						if (ImGui::Selectable("Everything", mask == 0xFFFFu)) { value = 0xFFFF; changed = true; }
+						ImGui::Separator();
+						for (int layer = 0; layer < 16; ++layer)
+						{
+							const std::string& rawName = (settings && layer < static_cast<int>(Physics2DLayerCount))
+								? settings->TagsAndLayers.LayerNames[layer] : std::string{};
+							const std::string itemLabel = std::to_string(layer) + ": "
+								+ (rawName.empty() ? ("Layer " + std::to_string(layer)) : rawName);
+							std::string safeLabel = itemLabel;
+							for (size_t pos = safeLabel.find("##"); pos != std::string::npos; pos = safeLabel.find("##", pos + 3))
+								safeLabel.replace(pos, 2, "# #");
+							safeLabel += "##Bit";
+							bool bitSet = (mask & (1u << layer)) != 0;
+							ImGui::PushID(layer);
+							if (ImGui::Checkbox(safeLabel.c_str(), &bitSet))
+							{
+								uint32_t next = mask;
+								if (bitSet) next |= (1u << layer);
+								else next &= ~(1u << layer);
+								value = static_cast<int32_t>(next);
+								changed = true;
+							}
+							ImGui::PopID();
+						}
+						ImGui::EndCombo();
+					}
+				}
+				else if (hasRange)
 				{
 					const int32_t minimum = ScriptRangeEndpoint<int32_t>(*metadata->RangeMinimum);
 					const int32_t maximum = ScriptRangeEndpoint<int32_t>(*metadata->RangeMaximum);
@@ -548,12 +608,138 @@ namespace HierarchyDetail {
 			case ScriptFieldType::String:
 			{
 				auto& value = std::get<std::string>(field.Value);
-				std::vector<char> buffer(std::max<size_t>(1024, value.size() + 256), '\0');
-				std::copy(value.begin(), value.end(), buffer.begin());
-				if (ImGui::InputText("##Value", buffer.data(), buffer.size()))
+				const bool isJson = metadata && metadata->TypeName.rfind("json:", 0) == 0;
+				if (isJson)
 				{
-					value = buffer.data();
-					changed = true;
+					auto isStrictJson = [](std::string_view s) -> bool
+					{
+						size_t i = 0;
+						auto skipWs = [&]() {
+							while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) ++i;
+						};
+						auto parseString = [&]() -> bool {
+							if (i >= s.size() || s[i] != '"') return false;
+							++i;
+							while (i < s.size()) {
+								unsigned char c = static_cast<unsigned char>(s[i++]);
+								if (c == '"') return true;
+								if (c < 0x20) return false;
+								if (c == '\\') {
+									if (i >= s.size()) return false;
+									char e = s[i++];
+									if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') continue;
+									if (e == 'u') {
+										if (i + 4 > s.size()) return false;
+										for (int k = 0; k < 4; ++k) {
+											char h = s[i++];
+											if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'))) return false;
+										}
+										continue;
+									}
+									return false;
+								}
+							}
+							return false;
+						};
+						auto parseValue = [&](auto&& self, int depth) -> bool {
+							if (depth > 64) return false;
+							skipWs();
+							if (i >= s.size()) return false;
+							char c = s[i];
+							if (c == '"') return parseString();
+							if (c == '{') {
+								++i; skipWs();
+								if (i < s.size() && s[i] == '}') { ++i; return true; }
+								while (true) {
+									skipWs();
+									if (!parseString()) return false;
+									skipWs();
+									if (i >= s.size() || s[i] != ':') return false;
+									++i;
+									if (!self(self, depth + 1)) return false;
+									skipWs();
+									if (i < s.size() && s[i] == ',') { ++i; continue; }
+									if (i < s.size() && s[i] == '}') { ++i; return true; }
+									return false;
+								}
+							}
+							if (c == '[') {
+								++i; skipWs();
+								if (i < s.size() && s[i] == ']') { ++i; return true; }
+								while (true) {
+									if (!self(self, depth + 1)) return false;
+									skipWs();
+									if (i < s.size() && s[i] == ',') { ++i; continue; }
+									if (i < s.size() && s[i] == ']') { ++i; return true; }
+									return false;
+								}
+							}
+							if (s.compare(i, 4, "true") == 0) { i += 4; return true; }
+							if (s.compare(i, 5, "false") == 0) { i += 5; return true; }
+							if (s.compare(i, 4, "null") == 0) { i += 4; return true; }
+							if (c == '-' || (c >= '0' && c <= '9')) {
+								if (s[i] == '-') ++i;
+								if (i >= s.size()) return false;
+								if (s[i] == '0') ++i;
+								else if (s[i] >= '1' && s[i] <= '9') { while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i; }
+								else return false;
+								if (i < s.size() && s[i] == '.') {
+									++i;
+									if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+									while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+								}
+								if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+									++i;
+									if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+									if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+									while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+								}
+								return true;
+							}
+							return false;
+						};
+						if (!parseValue(parseValue, 0)) return false;
+						skipWs();
+						return i == s.size();
+					};
+					if (value.size() > MaximumInspectorTextBytes)
+					{
+						ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
+							"JSON exceeds inline editor limit (%zu bytes)", value.size());
+					}
+					else
+					{
+						const size_t cap = std::min<size_t>(MaximumInspectorTextBytes,
+							std::max<size_t>(1024, value.size() + 256));
+						std::vector<char> buffer(cap + 1, '\0');
+						std::copy_n(value.data(), value.size(), buffer.data());
+						if (ImGui::InputTextMultiline("##JsonValue", buffer.data(), buffer.size(),
+							ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.2f)))
+						{
+							std::string edited(buffer.data());
+							bool validUTF8 = false;
+							(void)FontAtlasBuilder::DecodeUTF8(edited, &validUTF8);
+							if (validUTF8)
+							{
+								value = std::move(edited);
+								changed = true;
+							}
+						}
+						if (ImGui::IsItemHovered())
+							ImGui::SetTooltip("Structured JSON field (%s)", metadata->TypeName.c_str() + 5);
+						if (!value.empty() && !isStrictJson(value))
+							ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "Invalid JSON syntax");
+					}
+				}
+				else
+				{
+					std::vector<char> buffer(std::max<size_t>(1024, value.size() + 256), '\0');
+					std::copy(value.begin(), value.end(), buffer.begin());
+					if (ImGui::InputText("##Value", buffer.data(), buffer.size()))
+					{
+						value = buffer.data();
+						changed = true;
+					}
 				}
 				break;
 			}
@@ -580,11 +766,47 @@ namespace HierarchyDetail {
 			case ScriptFieldType::Vector4:
 			{
 				auto& value = std::get<glm::vec4>(field.Value);
-				changed = hasRange
-					? ImGui::SliderFloat4("##Value", glm::value_ptr(value),
-						static_cast<float>(*metadata->RangeMinimum),
-						static_cast<float>(*metadata->RangeMaximum))
-					: ImGui::DragFloat4("##Value", glm::value_ptr(value), 0.01f);
+				if (metadata && metadata->TypeName == "TomCat.Quaternion")
+				{
+					glm::quat q(value.w, value.x, value.y, value.z);
+					const float lenSq = glm::dot(q, q);
+					if (!std::isfinite(lenSq) || lenSq < 1e-8f) q = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+					else q = glm::normalize(q);
+					static std::unordered_map<ImGuiID, glm::vec3> s_QuatEulerCache;
+					if (s_QuatEulerCache.size() > 256)
+						s_QuatEulerCache.clear();
+					const ImGuiID widgetId = ImGui::GetID("##QuatEuler");
+					glm::vec3 eulerDeg = glm::degrees(glm::eulerAngles(q));
+					if (auto it = s_QuatEulerCache.find(widgetId); it != s_QuatEulerCache.end())
+					{
+						const glm::quat cachedQ = glm::normalize(glm::quat(glm::radians(it->second)));
+						if (std::abs(glm::dot(cachedQ, q)) > 0.999999f)
+							eulerDeg = it->second;
+						else
+							s_QuatEulerCache.erase(it);
+					}
+					if (ImGui::DragFloat3("##QuatEuler", glm::value_ptr(eulerDeg), 0.5f, -360.0f, 360.0f, "%.1f"))
+					{
+						if (std::isfinite(eulerDeg.x) && std::isfinite(eulerDeg.y) && std::isfinite(eulerDeg.z))
+						{
+							s_QuatEulerCache[widgetId] = eulerDeg;
+							const glm::quat updated = glm::normalize(glm::quat(glm::radians(eulerDeg)));
+							value = glm::vec4(updated.x, updated.y, updated.z, updated.w);
+							changed = true;
+						}
+					}
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("Quaternion (edited as Euler degrees): (%.3f, %.3f, %.3f, %.3f)",
+							value.x, value.y, value.z, value.w);
+				}
+				else
+				{
+					changed = hasRange
+						? ImGui::SliderFloat4("##Value", glm::value_ptr(value),
+							static_cast<float>(*metadata->RangeMinimum),
+							static_cast<float>(*metadata->RangeMaximum))
+						: ImGui::DragFloat4("##Value", glm::value_ptr(value), 0.01f);
+				}
 				break;
 			}
 			case ScriptFieldType::Color:
@@ -1798,7 +2020,9 @@ inline void DrawComponent(const std::string& name, Entity entity,
 						static const char* canvasScaleLabels[] = {
 							"Constant Pixel Size", "Scale With Screen Size" };
 						static const char* layoutDirectionLabels[] = {
-							"Horizontal", "Vertical" };
+							"Horizontal", "Vertical", "Grid" };
+						static const char* imageFillMethodLabels[] = {
+							"None", "Horizontal", "Vertical", "Radial 360" };
 						if ((componentType == ComponentIds::TextRenderer
 							|| componentType == ComponentIds::UIText)
 							&& property.StableName == "Alignment")
@@ -1817,6 +2041,12 @@ inline void DrawComponent(const std::string& name, Entity entity,
 						{
 							labels = layoutDirectionLabels;
 							labelCount = static_cast<int>(std::size(layoutDirectionLabels));
+						}
+						else if (componentType == ComponentIds::UIImage
+							&& property.StableName == "FillMethod")
+						{
+							labels = imageFillMethodLabels;
+							labelCount = static_cast<int>(std::size(imageFillMethodLabels));
 						}
                         if (componentType == ComponentIds::Light3D && property.StableName == "Type")
                         {

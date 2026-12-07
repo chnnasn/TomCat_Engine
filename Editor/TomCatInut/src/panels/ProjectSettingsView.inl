@@ -22,7 +22,7 @@
 		const bool editable = hasProject && !m_Layer.IsSceneRunning();
 		if (!hasProject)
 			ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.25f, 1.0f),
-				"Open a project to edit Player, Tags, Layers, and Physics 2D settings.");
+				"Open a project to edit Player, Tags, Layers, Physics 2D, and Physics 3D settings.");
 		else if (m_Layer.IsSceneRunning())
 			ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.25f, 1.0f),
 				"Project settings are read-only while the scene is running. Stop Play Mode to edit them.");
@@ -37,9 +37,9 @@
             return text.find(query) != std::string::npos;
         };
         ImGui::BeginChild("##ProjectSettingsNavigation", ImVec2(std::max(180.0f,ImGui::GetFontSize()*7.8f), 0), true);
-        const char* pages[] = { "Tags and Layers", "Physics 2D", "Player" };
-        const char* terms[] = { "tags layers names", "physics 2d collision matrix gravity fixed timestep", "player product company version icon startup splash video display width height window vsync directories" };
-        for (int page = 0; page < 3; ++page)
+        const char* pages[] = { "Tags and Layers", "Physics 2D", "Physics 3D", "Player" };
+        const char* terms[] = { "tags layers names", "physics 2d collision matrix gravity fixed timestep", "physics 3d jolt collision matrix gravity fixed timestep steps", "player product company version icon startup splash video display width height window vsync directories" };
+        for (int page = 0; page < 4; ++page)
             if (matchesSettings(terms[page]) && ImGui::Selectable(pages[page], m_ProjectSettingsPage == page)) m_ProjectSettingsPage = page;
 		ImGui::EndChild();
 		ImGui::SameLine();
@@ -259,6 +259,101 @@
 				}
 			}
 		}
+		else if (m_ProjectSettingsPage == 2)
+		{
+			ImGui::TextUnformatted("3D Dynamics (Jolt)");
+			ImGui::Separator();
+			float gravity3D[3] = {
+				m_ProjectSettingsDraft.Physics3D.GravityX,
+				m_ProjectSettingsDraft.Physics3D.GravityY,
+				m_ProjectSettingsDraft.Physics3D.GravityZ
+			};
+			if (ImGui::InputFloat3(settingRow("Gravity (X, Y, Z)").c_str(), gravity3D, "%.3f"))
+			{
+				m_ProjectSettingsDraft.Physics3D.GravityX = gravity3D[0];
+				m_ProjectSettingsDraft.Physics3D.GravityY = gravity3D[1];
+				m_ProjectSettingsDraft.Physics3D.GravityZ = gravity3D[2];
+			}
+			if (ImGui::IsItemDeactivatedAfterEdit())
+				PersistProjectSettingsDraft();
+			float fixedTimestep3D = m_ProjectSettingsDraft.Physics3D.FixedTimestep;
+			if (ImGui::InputFloat(settingRow("Fixed Timestep (s)").c_str(), &fixedTimestep3D, 0.0f, 0.0f, "%.4f"))
+				m_ProjectSettingsDraft.Physics3D.FixedTimestep = fixedTimestep3D;
+			if (ImGui::IsItemDeactivatedAfterEdit())
+				PersistProjectSettingsDraft();
+			int steps3D = m_ProjectSettingsDraft.Physics3D.CollisionSteps;
+			if (ImGui::SliderInt(settingRow("Collision Steps").c_str(), &steps3D, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp))
+				m_ProjectSettingsDraft.Physics3D.CollisionSteps = steps3D;
+			if (ImGui::IsItemDeactivatedAfterEdit())
+				PersistProjectSettingsDraft();
+
+			ImGui::Spacing();
+			ImGui::TextUnformatted("Physics 3D Layer Collision Matrix");
+			ImGui::Separator();
+			std::vector<uint8_t> namedLayers3D;
+			for (uint8_t layer = 0; layer < Physics2DLayerCount; ++layer)
+				if (!m_ProjectSettingsDraft.TagsAndLayers.LayerNames[layer].empty())
+					namedLayers3D.push_back(layer);
+			if (ImGui::Button("Enable All##3D"))
+			{
+				for (std::size_t r = 0; r < namedLayers3D.size(); ++r)
+					for (std::size_t c = 0; c <= r; ++c)
+						m_ProjectSettingsDraft.Physics3D.SetLayersCollide(namedLayers3D[r], namedLayers3D[c], true);
+				PersistProjectSettingsDraft();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Disable All##3D"))
+			{
+				for (std::size_t r = 0; r < namedLayers3D.size(); ++r)
+					for (std::size_t c = 0; c <= r; ++c)
+						m_ProjectSettingsDraft.Physics3D.SetLayersCollide(namedLayers3D[r], namedLayers3D[c], false);
+				PersistProjectSettingsDraft();
+			}
+			if (namedLayers3D.empty())
+			{
+				ImGui::TextDisabled("Define at least one named layer in Tags and Layers to edit the 3D collision matrix.");
+			}
+			else
+			{
+				const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
+				const float matrixHeight = std::min(430.0f, (static_cast<float>(namedLayers3D.size()) + 2.0f) * ImGui::GetFrameHeightWithSpacing());
+				if (ImGui::BeginTable("##Physics3DLayerMatrix", static_cast<int>(namedLayers3D.size()) + 1, flags, ImVec2(0.0f, matrixHeight)))
+				{
+					ImGui::TableSetupScrollFreeze(1, 1);
+					ImGui::TableSetupColumn("Layer", ImGuiTableColumnFlags_WidthFixed, 170.0f);
+					for (uint8_t layer : namedLayers3D)
+						ImGui::TableSetupColumn(m_ProjectSettingsDraft.TagsAndLayers.LayerNames[layer].c_str(), ImGuiTableColumnFlags_WidthFixed, 88.0f);
+					ImGui::TableHeadersRow();
+					for (std::size_t r = 0; r < namedLayers3D.size(); ++r)
+					{
+						const uint8_t layerA = namedLayers3D[r];
+						ImGui::TableNextRow();
+						ImGui::TableSetColumnIndex(0);
+						ImGui::Text("%u  %s", static_cast<unsigned>(layerA), m_ProjectSettingsDraft.TagsAndLayers.LayerNames[layerA].c_str());
+						for (std::size_t c = 0; c < namedLayers3D.size(); ++c)
+						{
+							ImGui::TableSetColumnIndex(static_cast<int>(c) + 1);
+							if (c > r) { ImGui::TextDisabled("-"); continue; }
+							const uint8_t layerB = namedLayers3D[c];
+							bool collide = m_ProjectSettingsDraft.Physics3D.CanLayersCollide(layerA, layerB);
+							ImGui::PushID(1000 + static_cast<int>(layerA) * 32 + layerB);
+							if (ImGui::Checkbox("##Collide3D", &collide))
+							{
+								m_ProjectSettingsDraft.Physics3D.SetLayersCollide(layerA, layerB, collide);
+								PersistProjectSettingsDraft();
+							}
+							if (ImGui::IsItemHovered())
+								ImGui::SetTooltip("%s <-> %s: %s",
+									m_ProjectSettingsDraft.TagsAndLayers.LayerNames[layerA].c_str(),
+									m_ProjectSettingsDraft.TagsAndLayers.LayerNames[layerB].c_str(),
+									collide ? "Collide" : "Ignore");
+							ImGui::PopID();
+						}
+					}
+					ImGui::EndTable();
+				}
+			}
+		}
 		else
 		{
 			ImGui::TextUnformatted("Player Identity");
@@ -411,7 +506,7 @@
 #ifdef __EMSCRIPTEN__
 		ImGui::TextWrapped("Changes apply immediately. Use File > Save to retain them in this browser, or Export project for a backup.");
 #else
-		ImGui::TextWrapped(m_ProjectSettingsPage == 2
+		ImGui::TextWrapped(m_ProjectSettingsPage == 3
 			? "Valid changes are saved automatically to ProjectSettings/PlayerSettings.json."
 			: "Valid changes are saved automatically to ProjectSettings/ProjectSettings.json.");
 #endif

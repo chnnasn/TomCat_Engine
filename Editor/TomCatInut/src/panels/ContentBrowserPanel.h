@@ -99,6 +99,9 @@ namespace TomCat {
         Ref<PBRMaterial3D> m_InspectorSurface;
         std::array<uint64_t,5> m_InspectorMaps{};
         uint64_t m_Inspector3DHandle=0, m_Inspector3DRevision=0;
+        float m_ModelImportScale = 1.0f;
+        bool m_ModelImportFlipUVs = true;
+        bool m_ModelImportAnimations = true;
         std::string m_MaterialSource;
         bool m_PreviewPlaying=false, m_MaterialDirty=false, m_PreviewDirty=true;
         int m_PreviewClip=0;

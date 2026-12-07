@@ -21,6 +21,18 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
                     for (int i=0;i<5;++i) if(t.Name==maps[i]) m_InspectorMaps[i]=uint64_t(t.Texture);
             }
         } else {
+            m_ModelImportScale = 1.0f;
+            m_ModelImportFlipUVs = true;
+            m_ModelImportAnimations = true;
+            if (auto it = metadata.ImportSettings.find("modelScale"); it != metadata.ImportSettings.end())
+                try {
+                    const float parsed = std::stof(it->second);
+                    if (std::isfinite(parsed)) m_ModelImportScale = std::clamp(parsed, 0.001f, 10000.0f);
+                } catch (...) {}
+            if (auto it = metadata.ImportSettings.find("flipUVs"); it != metadata.ImportSettings.end())
+                m_ModelImportFlipUVs = (it->second != "false" && it->second != "0");
+            if (auto it = metadata.ImportSettings.find("importAnimations"); it != metadata.ImportSettings.end())
+                m_ModelImportAnimations = (it->second != "false" && it->second != "0");
             auto loaded=assets.LoadMesh(metadata.Handle);
             if (loaded.Succeeded()) m_InspectorModel=Model::FromArtifact(loaded.Asset);
         }
@@ -31,18 +43,28 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
         bool edit=false;
         ImGui::BeginDisabled(!writable);
         edit|=ImGui::ColorEdit4("Base color",&m.BaseColor.x);
-        edit|=ImGui::SliderFloat("Metallic",&m.Metallic,0,1);
-        edit|=ImGui::SliderFloat("Roughness",&m.Roughness,0,1);
-        edit|=ImGui::SliderFloat("Ambient occlusion",&m.AO,0,1);
+        edit|=ImGui::SliderFloat("Metallic",&m.Metallic,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        edit|=ImGui::SliderFloat("Roughness",&m.Roughness,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        edit|=ImGui::SliderFloat("Ambient occlusion",&m.AO,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
         edit|=ImGui::ColorEdit3("Emission",&m.Emission.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
-        edit|=ImGui::DragFloat("Normal scale",&m.NormalScale,.01f,0,16);
+        edit|=ImGui::DragFloat("Normal scale",&m.NormalScale,.01f,0,16,"%.3f",ImGuiSliderFlags_AlwaysClamp);
         edit|=ImGui::DragFloat4("UV scale / offset",&m.UVScaleOffset.x,.01f);
+        if (!m.CustomShader) {
+            int shading=int(m.Shading);
+            if (ImGui::Combo("Shading model",&shading,"PBR\0Toon (Cel)\0Unlit\0")) {
+                m.Shading=ShadingModel3D(shading); edit=true;
+            }
+            if (shading==1) edit|=ImGui::SliderInt("Toon steps",&m.ToonSteps,2,8,"%d",ImGuiSliderFlags_AlwaysClamp);
+            edit|=ImGui::ColorEdit3("Rim color",&m.RimColor.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
+            edit|=ImGui::SliderFloat("Rim power",&m.RimPower,0.25f,12.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+        }
         int mode=int(m.Mode);
         if (ImGui::Combo("Render mode",&mode,"Opaque\0Alpha Cutout\0Transparent\0")) {
             m.Mode=RenderMode3D(mode); edit=true;
         }
-        if(mode==1) edit|=ImGui::SliderFloat("Alpha cutoff",&m.AlphaCutoff,0,1);
+        if(mode==1) edit|=ImGui::SliderFloat("Alpha cutoff",&m.AlphaCutoff,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
         edit|=ImGui::Checkbox("Double sided",&m.DoubleSided);
+        edit|=ImGui::Checkbox("Additive blend",&m.Additive);
         Ref<Texture2D>* textures[]={&m.Albedo,&m.Normal,&m.MetallicRoughness,&m.Occlusion,&m.Emissive};
         for(int i=0;i<5;++i) {
             ImGui::PushID(maps[i]);
@@ -83,11 +105,31 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
                         auto p=root["Parameters"][key];p["Type"]=type;p["Value"]=value;
                     };
                     auto vector=[](glm::vec4 v){return std::vector<float>{v.x,v.y,v.z,v.w};};
+                    m.Metallic = std::clamp(m.Metallic, 0.0f, 1.0f);
+                    m.Roughness = std::clamp(m.Roughness, 0.0f, 1.0f);
+                    m.AO = std::clamp(m.AO, 0.0f, 1.0f);
+                    m.AlphaCutoff = std::clamp(m.AlphaCutoff, 0.0f, 1.0f);
+                    m.NormalScale = std::max(0.0f, m.NormalScale);
+                    m.ToonSteps = std::clamp(m.ToonSteps, 2, 8);
+                    m.RimPower = std::max(0.1f, m.RimPower);
+                    if (!m.CustomShader && root["Shader"] && root["Shader"].IsScalar()) {
+                        const std::string curShader = root["Shader"].Scalar();
+                        if (curShader == "BuiltinPBR3D" || curShader == "BuiltinToon3D" || curShader == "BuiltinUnlit3D") {
+                            root["Shader"] = m.Shading == ShadingModel3D::Toon ? "BuiltinToon3D"
+                                : m.Shading == ShadingModel3D::Unlit ? "BuiltinUnlit3D" : "BuiltinPBR3D";
+                        }
+                    }
                     set("BaseColor","Float4",vector(m.BaseColor)); set("Emission","Float4",vector(glm::vec4(m.Emission,1)));
                     set("UVScaleOffset","Float4",vector(m.UVScaleOffset)); set("Metallic","Float",m.Metallic);
                     set("Roughness","Float",m.Roughness); set("AO","Float",m.AO);
                     set("DoubleSided","Bool",m.DoubleSided);set("RenderMode","Int",int(m.Mode));
                     set("AlphaCutoff","Float",m.AlphaCutoff);set("NormalScale","Float",m.NormalScale);
+                    set("Additive","Bool",m.Additive);
+                    if (!m.CustomShader) {
+                        set("ShadingModel","Int",int(m.Shading));set("ToonSteps","Int",m.ToonSteps);
+                        set("RimColor","Float3",std::vector<float>{m.RimColor.x,m.RimColor.y,m.RimColor.z});
+                        set("RimPower","Float",m.RimPower);
+                    }
                     for(int i=0;i<5;++i) root["Textures"][maps[i]]=m_InspectorMaps[i];
                     auto source=YAML::Dump(root);
                     std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(source.data()),source.size());
@@ -103,6 +145,78 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
         if(ImGui::Button("Reload source")) {m_MaterialDirty=false;m_Inspector3DHandle=0;RefreshInspectorDetails(path,metadata.Type,false);}
         ImGui::EndDisabled();ImGui::EndDisabled();
     } else {
+        if (ImGui::CollapsingHeader("Model Import Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::BeginDisabled(!writable);
+            ImGui::DragFloat("Scale Factor", &m_ModelImportScale, 0.01f, 0.001f, 10000.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Flip UVs", &m_ModelImportFlipUVs);
+            ImGui::Checkbox("Import Animations", &m_ModelImportAnimations);
+            if (ImGui::Button("Apply & Reimport")) {
+                const float clampedScale = std::isfinite(m_ModelImportScale) ? std::clamp(m_ModelImportScale, 0.001f, 10000.0f) : 1.0f;
+                m_ModelImportScale = clampedScale;
+                AssetImportSettings next = metadata.ImportSettings;
+                if (std::abs(clampedScale - 1.0f) > 1e-5f) {
+                    std::ostringstream ss; ss.imbue(std::locale::classic()); ss << clampedScale;
+                    next["modelScale"] = ss.str();
+                } else next.erase("modelScale");
+                if (!m_ModelImportFlipUVs) next["flipUVs"] = "false";
+                else next.erase("flipUVs");
+                if (!m_ModelImportAnimations) next["importAnimations"] = "false";
+                else next.erase("importAnimations");
+                if (!assets.SetImportSettings(metadata.Handle, next))
+                    m_InspectorReadError = "Could not apply model import settings.";
+                else
+                    m_InspectorReadError.clear();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Extract Materials (.tcmat)")) {
+                const auto& submeshes = m_InspectorModel->GetSubmeshes();
+                const std::string stemUtf8 = PathToUTF8(path.stem());
+                auto finiteOr = [](float v, float fallback) { return std::isfinite(v) ? v : fallback; };
+                std::string extractError;
+                for (size_t i = 0; i < submeshes.size(); ++i) {
+                    const auto& sub = submeshes[i];
+                    const glm::vec4 c = sub.Material ? sub.Material->BaseColor : sub.DiffuseColor;
+                    const float metallic = std::clamp(finiteOr(sub.Material ? sub.Material->Metallic : 0.0f, 0.0f), 0.0f, 1.0f);
+                    const float roughness = std::clamp(finiteOr(sub.Material ? sub.Material->Roughness : 0.5f, 0.5f), 0.0f, 1.0f);
+                    const float ao = std::clamp(finiteOr(sub.Material ? sub.Material->AO : 1.0f, 1.0f), 0.0f, 1.0f);
+                    const glm::vec3 em = sub.Material ? sub.Material->Emission : glm::vec3(0.0f);
+                    const int mode = sub.Material ? std::clamp(int(sub.Material->Mode), 0, 2) : 0;
+                    const bool dbl = sub.Material ? sub.Material->DoubleSided : false;
+                    std::ostringstream matYaml;
+                    matYaml.imbue(std::locale::classic());
+                    matYaml << "SchemaVersion: 1\nShader: BuiltinPBR3D\nParameters:\n"
+                        << "  BaseColor: {Type: Float4, Value: [" << finiteOr(c.r, 1.f) << ", " << finiteOr(c.g, 1.f) << ", " << finiteOr(c.b, 1.f) << ", " << finiteOr(c.a, 1.f) << "]}\n"
+                        << "  Metallic: {Type: Float, Value: " << metallic << "}\n"
+                        << "  Roughness: {Type: Float, Value: " << roughness << "}\n"
+                        << "  AO: {Type: Float, Value: " << ao << "}\n"
+                        << "  Emission: {Type: Float4, Value: [" << finiteOr(em.r, 0.f) << ", " << finiteOr(em.g, 0.f) << ", " << finiteOr(em.b, 0.f) << ", 1]}\n"
+                        << "  RenderMode: {Type: Int, Value: " << mode << "}\n"
+                        << "  DoubleSided: {Type: Bool, Value: " << (dbl ? "true" : "false") << "}\n";
+                    std::filesystem::path matPath = path.parent_path() / UTF8ToPath(stemUtf8 + "_Mat_" + std::to_string(i) + ".tcmat");
+                    std::error_code ec;
+                    bool pathAvailable = !std::filesystem::exists(matPath, ec) && !ec;
+                    for (int suffix = 1; !pathAvailable && !ec && suffix < 1000; ++suffix) {
+                        matPath = path.parent_path() / UTF8ToPath(stemUtf8 + "_Mat_" + std::to_string(i) + "_" + std::to_string(suffix) + ".tcmat");
+                        pathAvailable = !std::filesystem::exists(matPath, ec) && !ec;
+                    }
+                    if (!pathAvailable) {
+                        if (extractError.empty())
+                            extractError = ec ? ("Could not inspect destination path: " + ec.message())
+                                : "Could not find a unique material filename (limit reached).";
+                        continue;
+                    }
+                    std::string err;
+                    if (FileSystem::WriteFileAtomically(matPath, matYaml.str(), err)) {
+                        if (!uint64_t(assets.ImportAsset(matPath)) && extractError.empty())
+                            extractError = "Material written, but asset import failed for " + PathToUTF8(matPath.filename());
+                    } else if (extractError.empty()) {
+                        extractError = err;
+                    }
+                }
+                m_InspectorReadError = extractError;
+            }
+            ImGui::EndDisabled();
+        }
         const auto& parts=m_InspectorModel->GetSubmeshes();
         if(ImGui::TreeNode("Submeshes and LODs")) {
             for(size_t i=0;i<parts.size();++i) if(parts[i].Mesh) {

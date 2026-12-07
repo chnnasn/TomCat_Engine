@@ -167,6 +167,19 @@ namespace TomCat {
                 }
             }
 
+            if (entity.HasComponent<SkinnedMeshComponent>())
+            {
+                const SkinnedMeshComponent& mesh = entity.GetComponent<SkinnedMeshComponent>();
+                if (mesh.Enabled)
+                {
+                    glm::vec3 localMinimum, localMaximum;
+                    if (mesh.MeshAsset && mesh.MeshAsset->GetBounds(localMinimum, localMaximum))
+                        bounds.AddBox(localMinimum, localMaximum, world);
+                    if (mesh.Model && mesh.Model->GetBounds(localMinimum, localMaximum))
+                        bounds.AddBox(localMinimum, localMaximum, world);
+                }
+            }
+
 			if (entity.HasComponent<SpriteRenderer>()
 				&& entity.GetComponent<SpriteRenderer>().Enabled)
 				bounds.AddUnitQuad(world);
@@ -401,14 +414,22 @@ namespace TomCat {
 		if (selected && m_Context.Scene->IsVisibleInEditorScene(selected) && selected.HasComponent<Transform>()
 			&& (selected.HasComponent<BoxCollider3D>() || selected.HasComponent<SphereCollider3D>()
 				|| selected.HasComponent<CapsuleCollider3D>() || selected.HasComponent<CharacterController3D>()
+				|| selected.HasComponent<ParticleSystem3D>()
 				|| selected.HasComponent<HingeJoint3D>() || selected.HasComponent<DistanceJoint3D>()
 				|| selected.HasComponent<FixedJoint3D>() || selected.HasComponent<BallSocketJoint3D>()))
 		{
-			const auto& transform = selected.GetComponent<Transform>();
 			const glm::mat4 world = m_Context.Scene->GetRuntimeRenderTransform(selected.GetUUID());
 			const glm::vec3 worldPos(world[3]);
-			const glm::quat worldRot = glm::normalize(glm::quat(transform._Rotation));
-			const glm::vec3 worldScale = glm::max(glm::abs(transform._Scale), glm::vec3(1.0e-4f));
+			glm::vec3 worldScale(
+				std::max(1.0e-4f, glm::length(glm::vec3(world[0]))),
+				std::max(1.0e-4f, glm::length(glm::vec3(world[1]))),
+				std::max(1.0e-4f, glm::length(glm::vec3(world[2]))));
+			glm::mat3 rotBasis(
+				glm::vec3(world[0]) / worldScale.x,
+				glm::vec3(world[1]) / worldScale.y,
+				glm::vec3(world[2]) / worldScale.z);
+			if (glm::determinant(rotBasis) < 0.0f) rotBasis[0] = -rotBasis[0];
+			const glm::quat worldRot = glm::normalize(glm::quat_cast(rotBasis));
 
 			auto state = RenderCommand::CaptureState();
 			state->SelectOutputs(true, false);
@@ -507,6 +528,68 @@ namespace TomCat {
 				drawCapsule(worldPos + cc.Offset, worldRot, cc.Radius, cc.Height, 1, color);
 			}
 
+			if (selected.HasComponent<ParticleSystem3D>() && selected.GetComponent<ParticleSystem3D>().Enabled)
+			{
+				const auto& ps = selected.GetComponent<ParticleSystem3D>();
+				const glm::vec4 color(0.35f, 0.85f, 1.0f, 0.9f);
+				const float safeRadius = std::isfinite(ps.Radius) ? std::max(0.05f, ps.Radius) : 0.25f;
+				const float safeSpeed = std::isfinite(ps.Speed) ? std::max(0.0f, ps.Speed) : 1.0f;
+				const float safeLife = std::isfinite(ps.Lifetime) ? std::clamp(ps.Lifetime, 0.05f, 2.0f) : 1.0f;
+				const float safeAngle = std::isfinite(ps.ConeAngle) ? std::clamp(ps.ConeAngle, 1.0f, 85.0f) : 25.0f;
+				const float r = safeRadius;
+				const glm::vec3 rx = worldRot * glm::vec3(r * worldScale.x, 0, 0);
+				const glm::vec3 ry = worldRot * glm::vec3(0, r * worldScale.y, 0);
+				const glm::vec3 rz = worldRot * glm::vec3(0, 0, r * worldScale.z);
+				if (ps.Shape == 0)
+				{
+					const float cross = 0.2f * std::max({ worldScale.x, worldScale.y, worldScale.z });
+					const glm::vec3 cx = worldRot * glm::vec3(cross, 0, 0);
+					const glm::vec3 cy = worldRot * glm::vec3(0, cross, 0);
+					const glm::vec3 cz = worldRot * glm::vec3(0, 0, cross);
+					Renderer2D::DrawLine(worldPos - cx, worldPos + cx, color);
+					Renderer2D::DrawLine(worldPos - cy, worldPos + cy, color);
+					Renderer2D::DrawLine(worldPos - cz, worldPos + cz, color);
+				}
+				else if (ps.Shape == 2)
+				{
+					drawRing(worldPos, rx, ry, color);
+					drawArc(worldPos, rx, rz, 0.0f, glm::pi<float>(), color);
+					drawArc(worldPos, ry, rz, 0.0f, glm::pi<float>(), color);
+				}
+				else if (ps.Shape == 3)
+				{
+					const float localLen = std::max(0.5f, safeSpeed * safeLife);
+					const float localFarR = r + localLen * std::tan(glm::radians(safeAngle));
+					const glm::vec3 fwd = worldRot * glm::vec3(0, 0, localLen * worldScale.z);
+					const glm::vec3 fx = worldRot * glm::vec3(localFarR * worldScale.x, 0, 0);
+					const glm::vec3 fy = worldRot * glm::vec3(0, localFarR * worldScale.y, 0);
+					drawRing(worldPos, rx, ry, color);
+					drawRing(worldPos + fwd, fx, fy, color);
+					Renderer2D::DrawLine(worldPos + rx, worldPos + fwd + fx, color);
+					Renderer2D::DrawLine(worldPos - rx, worldPos + fwd - fx, color);
+					Renderer2D::DrawLine(worldPos + ry, worldPos + fwd + fy, color);
+					Renderer2D::DrawLine(worldPos - ry, worldPos + fwd - fy, color);
+				}
+				else if (ps.Shape == 4)
+				{
+					glm::vec3 corners[8];
+					for (int i = 0; i < 8; ++i)
+						corners[i] = worldPos + worldRot * glm::vec3(
+							((i & 1) ? r : -r) * worldScale.x,
+							((i & 2) ? r : -r) * worldScale.y,
+							((i & 4) ? r : -r) * worldScale.z);
+					constexpr int edges[12][2] = { {0,1},{1,3},{3,2},{2,0}, {4,5},{5,7},{7,6},{6,4}, {0,4},{1,5},{2,6},{3,7} };
+					for (const auto& e : edges)
+						Renderer2D::DrawLine(corners[e[0]], corners[e[1]], color);
+				}
+				else
+				{
+					drawRing(worldPos, rx, ry, color);
+					drawRing(worldPos, rx, rz, color);
+					drawRing(worldPos, ry, rz, color);
+				}
+			}
+
 			auto drawJointLink = [&](UUID targetUUID, const glm::vec3& anchor, const glm::vec3& connectedAnchor, const glm::vec4& color) {
 				const glm::vec3 a = worldPos + worldRot * anchor;
 				glm::vec3 b = a;
@@ -514,8 +597,17 @@ namespace TomCat {
 				{
 					if (Entity other = m_Context.Scene->FindEntityByUUID(targetUUID); other && other.HasComponent<Transform>())
 					{
-						const auto& ot = other.GetComponent<Transform>();
-						b = ot._Translation + glm::normalize(glm::quat(ot._Rotation)) * connectedAnchor;
+						const glm::mat4 otherWorld = m_Context.Scene->GetRuntimeRenderTransform(targetUUID);
+						const glm::vec3 otherPos = glm::vec3(otherWorld[3]);
+						glm::mat3 otherRotMat(1.0f);
+						for (int col = 0; col < 3; ++col)
+						{
+							const glm::vec3 axis = glm::vec3(otherWorld[col]);
+							const float len = glm::length(axis);
+							otherRotMat[col] = len > 1.0e-5f ? (axis / len) : glm::vec3(col == 0, col == 1, col == 2);
+						}
+						const glm::quat otherRot = glm::normalize(glm::quat_cast(otherRotMat));
+						b = otherPos + otherRot * connectedAnchor;
 					}
 				}
 				Renderer2D::DrawLine(a, b, color);

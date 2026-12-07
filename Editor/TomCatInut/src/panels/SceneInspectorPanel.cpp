@@ -1894,6 +1894,83 @@ namespace TomCat {
         if(entities.empty()) return;
         ImGui::Text("%zu objects selected",entities.size());
         ImGui::TextWrapped("Ctrl-click to change selection. Editing a common property replaces that value on every selected object. Mixed values are marked with a dash.");
+        // Bulk ActiveSelf, Tag, and Layer header controls (Unity-style multi-object editing).
+        bool allHaveTag = true;
+        bool allHaveMeta = true;
+        for (Entity e : entities)
+        {
+            if (!e.HasComponent<Tag>()) allHaveTag = false;
+            if (!e.HasComponent<EntityMetadata>()) allHaveMeta = false;
+        }
+        if (allHaveTag)
+        {
+            bool activeValue = entities.front().GetComponent<Tag>().ActiveSelf;
+            bool activeMixed = false;
+            for (Entity e : entities)
+                if (e.GetComponent<Tag>().ActiveSelf != activeValue) { activeMixed = true; break; }
+            ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, activeMixed);
+            if (ImGui::Checkbox("Active Self##Multi", &activeValue))
+            {
+                for (Entity e : entities) e.GetComponent<Tag>().ActiveSelf = activeValue;
+                m_Shared.MarkModified();
+            }
+            ImGui::PopItemFlag();
+        }
+        if (allHaveMeta && m_Shared.Project)
+        {
+            const ProjectSettings& settings = m_Shared.Project->GetSettings();
+            ImGui::BeginDisabled(!m_Shared.ColliderEditingAllowed);
+            std::string firstTag = entities.front().GetComponent<EntityMetadata>().GameplayTag;
+            bool tagMixed = false;
+            uint8_t firstLayer = entities.front().GetComponent<EntityMetadata>().Layer;
+            bool layerMixed = false;
+            for (Entity e : entities)
+            {
+                const auto& meta = e.GetComponent<EntityMetadata>();
+                if (meta.GameplayTag != firstTag) tagMixed = true;
+                if (meta.Layer != firstLayer) layerMixed = true;
+            }
+            const std::string tagPreview = tagMixed ? "-" : (firstTag.empty() ? "<Empty>" : firstTag);
+            if (ImGui::BeginCombo("Tag##Multi", tagPreview.c_str()))
+            {
+                for (size_t idx = 0; idx < settings.TagsAndLayers.Tags.size(); ++idx)
+                {
+                    const std::string& projectTag = settings.TagsAndLayers.Tags[idx];
+                    ImGui::PushID(static_cast<int>(idx));
+                    const bool isSelected = !tagMixed && firstTag == projectTag;
+                    if (ImGui::Selectable(projectTag.c_str(), isSelected) && !isSelected)
+                    {
+                        for (Entity e : entities) e.GetComponent<EntityMetadata>().GameplayTag = projectTag;
+                        m_Shared.MarkModified();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            std::string layerPreview = layerMixed ? "-"
+                : (firstLayer < Physics2DLayerCount && !settings.TagsAndLayers.LayerNames[firstLayer].empty()
+                    ? settings.TagsAndLayers.LayerNames[firstLayer]
+                    : ("Layer " + std::to_string(static_cast<unsigned>(firstLayer))));
+            if (ImGui::BeginCombo("Layer##Multi", layerPreview.c_str()))
+            {
+                for (uint8_t layer = 0; layer < Physics2DLayerCount; ++layer)
+                {
+                    const std::string& name = settings.TagsAndLayers.LayerNames[layer];
+                    if (name.empty()) continue;
+                    ImGui::PushID(static_cast<int>(layer));
+                    const bool isSelected = !layerMixed && firstLayer == layer;
+                    if (ImGui::Selectable(name.c_str(), isSelected) && !isSelected)
+                    {
+                        for (Entity e : entities) e.GetComponent<EntityMetadata>().Layer = layer;
+                        m_Shared.MarkModified();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::Separator();
         for(const auto& descriptor:ComponentRegistry::Get().GetDescriptors())
         {
             if(!descriptor.InspectorVisible || descriptor.Properties.empty()) continue;
@@ -2974,6 +3051,18 @@ namespace TomCat {
 						m_Shared.MarkModified();
 					if (ImGui::Checkbox("Preserve Aspect", &component.PreserveAspect))
 						m_Shared.MarkModified();
+					const char* fillMethods[] = { "None", "Horizontal", "Vertical", "Radial 360" };
+					int fillMethod = static_cast<int>(component.FillMethod);
+					if (ImGui::Combo("Fill Method", &fillMethod, fillMethods, static_cast<int>(std::size(fillMethods))))
+					{
+						component.FillMethod = static_cast<UIImageFillMethod>(fillMethod);
+						m_Shared.MarkModified();
+					}
+					if (component.FillMethod != UIImageFillMethod::None)
+					{
+						if (ImGui::SliderFloat("Fill Amount", &component.FillAmount, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+							m_Shared.MarkModified();
+					}
 				}, onModified, m_Shared.ColliderEditingAllowed);
 		});
 
@@ -3049,6 +3138,10 @@ namespace TomCat {
 					if (ImGui::Checkbox("Wrap", &component.Wrap))
 						m_Shared.MarkModified();
 					if (DrawColorField("Color", glm::value_ptr(component.Color)))
+						m_Shared.MarkModified();
+					if (DrawColorField("Outline Color", glm::value_ptr(component.OutlineColor)))
+						m_Shared.MarkModified();
+					if (ImGui::DragFloat("Outline Width", &component.OutlineWidth, 0.1f, 0.0f, 64.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp))
 						m_Shared.MarkModified();
 					if (ImGui::Checkbox("Raycast Target", &component.RaycastTarget))
 						m_Shared.MarkModified();
@@ -3695,8 +3788,8 @@ namespace TomCat {
 			ImGui::Separator();
 
 			const std::string query = LowerASCII(m_AddComponentSearch.data());
-			constexpr std::array<const char*, 8> categoryOrder = {
-				"Rendering", "Animation", "Tilemap", "Physics 2D",
+			constexpr std::array<const char*, 9> categoryOrder = {
+				"Rendering", "Animation", "Tilemap", "Physics 2D", "Physics 3D",
 				"Audio", "UI", "Scripting", "Gameplay"
 			};
 			bool drewResult = false;

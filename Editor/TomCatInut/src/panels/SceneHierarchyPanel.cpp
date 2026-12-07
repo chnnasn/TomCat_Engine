@@ -32,7 +32,16 @@ namespace TomCat {
 	{
 		m_Shared.Project = project;
 		if (m_Shared.Context && m_Shared.Project)
+		{
 			m_Shared.Context->SetPhysics2DSettings(m_Shared.Project->GetSettings().Physics2D);
+			const auto& p3 = m_Shared.Project->GetSettings().Physics3D;
+			Physics3DSettings s3{};
+			s3.Gravity = { p3.GravityX, p3.GravityY, p3.GravityZ };
+			s3.FixedTimestep = p3.FixedTimestep;
+			s3.CollisionSteps = std::clamp(p3.CollisionSteps, 1, 8);
+			s3.LayerCollisionMasks = p3.CollisionMasks;
+			m_Shared.Context->SetPhysics3DSettings(s3);
+		}
 	}
 
 	bool SceneHierarchyPanel::FlushPendingCommands()
@@ -70,7 +79,16 @@ namespace TomCat {
 			m_Authors.OnSceneContextChanging();
 		m_Shared.Context = context;
 		if (m_Shared.Context && m_Shared.Project)
+		{
 			m_Shared.Context->SetPhysics2DSettings(m_Shared.Project->GetSettings().Physics2D);
+			const auto& p3 = m_Shared.Project->GetSettings().Physics3D;
+			Physics3DSettings s3{};
+			s3.Gravity = { p3.GravityX, p3.GravityY, p3.GravityZ };
+			s3.FixedTimestep = p3.FixedTimestep;
+			s3.CollisionSteps = std::clamp(p3.CollisionSteps, 1, 8);
+			s3.LayerCollisionMasks = p3.CollisionMasks;
+			m_Shared.Context->SetPhysics3DSettings(s3);
+		}
 		m_Tree.ResetExpansionState();
 		m_Tree.CancelPendingDeletion();
 		m_Tree.CancelRename();
