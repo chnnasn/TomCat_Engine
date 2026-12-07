@@ -31,4 +31,6 @@ A 3D character import and stylized rendering sample demonstrating production FBX
 Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe cook --project Samples/ModelImportAndRendering/Project.tcproj
 ```
 
-![A scripted FBX showcase](../../docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
+![FBX model import and rendering](../../docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
+
+![3D asset inspection, import settings and preview](../../docs/portfolio/2026-12-07/09-3d-asset-inspector.gif)

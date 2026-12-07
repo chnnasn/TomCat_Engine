@@ -31,4 +31,6 @@
 Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe cook --project Samples/ModelImportAndRendering/Project.tcproj
 ```
 
-![脚本驱动的 FBX 角色展示](../../docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
+![FBX 模型导入与渲染](../../docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
+
+![3D 资源检查、导入设置与预览](../../docs/portfolio/2026-12-07/09-3d-asset-inspector.gif)

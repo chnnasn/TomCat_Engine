@@ -466,3 +466,5 @@ void FixedUpdate() => _fsm.FixedUpdate(Time.fixedDeltaTime);
 - **3D skeletal animation**: `SkinnedMesh`, `Animator3D` (`Play`, `CrossFade`, `OnFrame`, `SetLayerClip`, `ClearLayer`, `SetBoneRotationOverride`, `AimBoneAt`, `ClearBoneOverrides`), `AnimationStateMachine`, and `BoneAttachment` sockets.
 - **Runtime 3D materials & VFX**: `MeshRenderer.MaterialInstance(slot)` / `SkinnedMesh.MaterialInstance(slot)` (`MaterialInstance3D`: `BaseColor`, `Metallic`, `Roughness`, `AO`, `Emission`, `NormalScale`, `AlphaCutoff`, `RenderMode`, `ShadingModel`, `ToonSteps`, `RimColor`, `RimPower`, `DoubleSided`, `Additive`, `SetTexture`), plus `ParticleSystem3D`, `TrailRenderer3D`, and `LineRenderer`.
 - **Authoring & validation helpers**: `[SceneReference]` for compile/cook-checked entity/script references, `AnimationCurve`, `LayerMask`, and `ScriptableObject`.
+
+[Console recording (2026-09-20)](../docs/portfolio/2026-09-20/03-console-search.gif) shows compilation-log search and message details.

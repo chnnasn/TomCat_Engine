@@ -30,4 +30,12 @@ Scene format is schema v11, project format is schema v4, and no C# scripts are r
 
 `Web/CMakeLists.txt` preloads this directory at `/Samples/PhysicsPlayground`. See the [Web guide](../../Web/README.md) for building and running `tc_web_player_cook_sample()` and `node Web/tests/editor-rpc.cjs build/web-managed-native`.
 
-![A block lands](../../docs/portfolio/2026-12-07/02-2d-physics-play.gif)
+![2D physics simulation](../../docs/portfolio/2026-12-07/02-2d-physics-play.gif)
+
+[Play, pause and step recording (2026-09-20)](../../docs/portfolio/2026-09-20/05-play-controls.gif)
+
+## 3D physics simulation
+
+Open [Physics3D.tomcat](Assets/Scene/Physics3D.tomcat) in the Editor and enter Play. The script spawns 12 dynamic rigid bodies to demonstrate gravity, collisions and stacking.
+
+![3D physics simulation](../../docs/portfolio/2026-12-07/08-3d-physics.gif)

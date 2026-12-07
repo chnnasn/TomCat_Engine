@@ -37,7 +37,7 @@ Defined in [Version.h](../TomCat/src/TomCat/Core/Version.h): Product `0.7.0`, Pr
 
 ## Latest Desktop Showcase (2026-12-07)
 
-The [recording archive](portfolio/README.en.md) includes seven GIFs from the Windows x64 Release Hub and Editor, plus the [full video](portfolio/2026-12-07/TomCat-showcase.mp4) and [capture metadata](portfolio/2026-12-07/capture.json).
+The [recording archive](portfolio/README.en.md) includes nine new GIFs and four earlier Editor workflow GIFs from the Windows x64 Release Hub and Editor, with [capture metadata](portfolio/2026-12-07/capture.json).
 
 ## Verification Entry Points
 

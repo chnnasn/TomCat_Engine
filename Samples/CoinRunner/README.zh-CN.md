@@ -28,4 +28,4 @@ powershell -ExecutionPolicy Bypass -File Scripts/Run-CoinRunnerSmoke.ps1 -Config
 
 三阶段冒烟依次验证：干净副本烘焙与首通存档、重启读档保持记录、主存档损坏后的自动备份恢复。详细技术说明与桌面交互验收项见 [英文版说明](README.md)。
 
-![移动角色拾取金币](../../docs/portfolio/2026-12-07/03-2d-coinrunner.gif)
+![2D 游戏玩法与 C# 脚本](../../docs/portfolio/2026-12-07/03-2d-coinrunner.gif)

@@ -22,6 +22,6 @@
 
 [独立粒子场景](Assets/Scene/ParticlesOnly.tomcat)
 
-![骨骼动画行走循环](../../docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
+![3D 骨骼动画](../../docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
 
-![独立粒子发射器](../../docs/portfolio/2026-12-07/07-3d-particles.gif)
+![3D 粒子与运行时参数控制](../../docs/portfolio/2026-12-07/07-3d-particles.gif)

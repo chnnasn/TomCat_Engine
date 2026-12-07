@@ -52,49 +52,87 @@ Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.
 
 ## 功能展示
 
-[观看完整演示（MP4）](docs/portfolio/2026-12-07/TomCat-showcase.mp4)
-
-### Hub 选择项目模板
+### Hub 项目模板
 
 从项目列表进入新建项目页，指针依次选择 2D 和 3D 模板。
 
-![Hub 选择项目模板](docs/portfolio/2026-12-07/01-hub-templates.gif)
+![Hub 项目模板](docs/portfolio/2026-12-07/01-hub-templates.gif)
 
-### 白色方块落地
+### 2D 物理模拟
 
-原始白色方块倾斜落下，碰到平台后停稳。
+演示 2D 刚体在重力作用下运动、与平台碰撞并静止。
 
-![白色方块落地](docs/portfolio/2026-12-07/02-2d-physics-play.gif)
+![2D 物理模拟](docs/portfolio/2026-12-07/02-2d-physics-play.gif)
 
-### 移动角色拾取金币
+### 2D 游戏玩法与 C# 脚本
 
-向右移动原始红色角色，金币消失时上方的分数随之增加。
+C# 脚本控制角色移动、金币拾取与分数更新。
 
-![移动角色拾取金币](docs/portfolio/2026-12-07/03-2d-coinrunner.gif)
+![2D 游戏玩法与 C# 脚本](docs/portfolio/2026-12-07/03-2d-coinrunner.gif)
 
-### 十颗 PBR 材质球
+### PBR 材质与光照
 
 镜头绕两排材质球移动。前排蓝球是非金属，后排金球是金属。每排从左到右粗糙度递增，可以对照高光的宽窄。
 
-![十颗 PBR 材质球](docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)
+![PBR 材质与光照](docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)
 
-### 骨骼动画行走循环
+### 3D 骨骼动画
 
 镜头绕《Ghost Survivor》的角色移动，从正面、侧面和斜侧面观察同一段行走循环。
 
-![骨骼动画行走循环](docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
+![3D 骨骼动画](docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
 
-### 脚本驱动的 FBX 角色展示
+### FBX 模型导入与渲染
 
 模型加载完成后，项目自带的 StudioShowcase 脚本将镜头从全身推向近景，角色转动时可以看清衣料和头发上的光照变化。
 
-![脚本驱动的 FBX 角色展示](docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
+![FBX 模型导入与渲染](docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
 
-### 独立粒子发射器
+### 3D 粒子与运行时参数控制
 
 脚本在 Play 中将同一个发射器从每秒 5 个粒子调到 180 个，再降回 5 个。左上角显示当前发射率。
 
-![独立粒子发射器](docs/portfolio/2026-12-07/07-3d-particles.gif)
+![3D 粒子与运行时参数控制](docs/portfolio/2026-12-07/07-3d-particles.gif)
+
+### 3D 物理模拟
+
+Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
+
+![3D 物理模拟](docs/portfolio/2026-12-07/08-3d-physics.gif)
+
+### 3D 资源检查、导入设置与预览
+
+查看 FBX 的子网格、LOD、骨架和三维预览，将模型导入比例从 0.0100 调为 0.0080，再执行重新导入。
+
+![3D 资源检查、导入设置与预览](docs/portfolio/2026-12-07/09-3d-asset-inspector.gif)
+
+### 编辑器操作
+
+以下编辑器操作录于 2026-09-20，源码版本为 8393eeb。
+
+#### 资源检查器与导入设置
+
+查看实体组件、资源摘要和图片导入设置。
+
+![资源检查器与导入设置](docs/portfolio/2026-09-20/02-asset-inspector.gif)
+
+#### 控制台日志搜索
+
+搜索编译日志并查看选中消息的详情。
+
+![控制台日志搜索](docs/portfolio/2026-09-20/03-console-search.gif)
+
+#### 性能分析与时间线
+
+启动和停止采样，选择帧并切换层级视图、时间线和分析模块。
+
+![性能分析与时间线](docs/portfolio/2026-09-20/04-profiler.gif)
+
+#### 播放、暂停与单步控制
+
+观察方块落地，再操作暂停、单步和停止。
+
+![播放、暂停与单步控制](docs/portfolio/2026-09-20/05-play-controls.gif)
 
 [录制说明](docs/portfolio/README.md)
 

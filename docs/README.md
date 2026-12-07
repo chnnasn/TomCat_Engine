@@ -54,7 +54,7 @@ Linux 初步支持于 `9a9a303a` 合入主线：Ubuntu 24.04 x86_64、X11/XWayla
 
 ## 最新桌面演示（2026-12-07）
 
-[录制归档](portfolio/README.md)收录了 Windows x64 Release 版 Hub 和 Editor 的 7 段 GIF，并提供[完整视频](portfolio/2026-12-07/TomCat-showcase.mp4)和[录制元数据](portfolio/2026-12-07/capture.json)。
+[录制归档](portfolio/README.md)收录了 Windows x64 Release 版 Hub 和 Editor 的 9 段新版 GIF 和 4 段编辑器操作 GIF，并提供[录制元数据](portfolio/2026-12-07/capture.json)。
 
 ## 版本依据
 

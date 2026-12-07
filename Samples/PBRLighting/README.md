@@ -16,4 +16,4 @@ Tests/bin/Release-windows-x86_64/Renderer3DRegression/Renderer3DRegression.exe -
 
 [十球材质对比场景](Assets/Scene/MaterialSpheres.tomcat)
 
-![十颗 PBR 材质球](../../docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)
+![PBR 材质与光照](../../docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)

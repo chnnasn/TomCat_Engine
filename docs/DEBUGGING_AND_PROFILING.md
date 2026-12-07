@@ -2,6 +2,8 @@
 
 界面入口核对：2026-09-20 · [文档索引](README.md)
 
+[Profiler 操作演示（2026-09-20）](portfolio/2026-09-20/04-profiler.gif)展示采样、选帧与时间线。
+
 ## 编辑器 Profiler
 
 通过 **Window → Panels → Profiler** 打开，或切换 **Window → Layouts → Debugging**。

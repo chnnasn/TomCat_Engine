@@ -76,4 +76,12 @@ node Web/tests/editor-rpc.cjs build/web-managed-native
 2026-10-16 主线合并后的完整 Web 构建与 Edge 浏览器生命周期、预览控制、
 多纹理打包 Player 冒烟均通过；验证范围与未重跑项见 [主线集成记录](../../docs/RHI_VULKAN.zh-CN.md#主线集成2026-10-16)。
 
-![白色方块落地](../../docs/portfolio/2026-12-07/02-2d-physics-play.gif)
+![2D 物理模拟](../../docs/portfolio/2026-12-07/02-2d-physics-play.gif)
+
+[播放、暂停与单步操作演示（2026-09-20）](../../docs/portfolio/2026-09-20/05-play-controls.gif)
+
+## 3D 物理模拟
+
+在 Editor 中打开 [Physics3D.tomcat](Assets/Scene/Physics3D.tomcat)，进入 Play 后，脚本会依次生成 12 个动态刚体，展示重力、碰撞与堆叠。
+
+![3D 物理模拟](../../docs/portfolio/2026-12-07/08-3d-physics.gif)

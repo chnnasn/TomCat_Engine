@@ -54,49 +54,87 @@ See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md) for delivery and valid
 
 ## Showcase
 
-[Watch the full recording (MP4)](docs/portfolio/2026-12-07/TomCat-showcase.mp4)
-
-### Choose a project template
+### Hub project templates
 
 From the projects page, open New Project and select the 2D and 3D templates.
 
-![Choose a project template](docs/portfolio/2026-12-07/01-hub-templates.gif)
+![Hub project templates](docs/portfolio/2026-12-07/01-hub-templates.gif)
 
-### A block lands
+### 2D physics simulation
 
-The original white block falls at an angle and settles on the platform.
+A 2D rigid body falls under gravity, collides with the platform and comes to rest.
 
-![A block lands](docs/portfolio/2026-12-07/02-2d-physics-play.gif)
+![2D physics simulation](docs/portfolio/2026-12-07/02-2d-physics-play.gif)
 
-### Move and collect coins
+### 2D gameplay and C# scripting
 
-Move the original red character to the right. Coins disappear on contact and the score increases.
+C# scripts handle character movement, coin collection and score updates.
 
-![Move and collect coins](docs/portfolio/2026-12-07/03-2d-coinrunner.gif)
+![2D gameplay and C# scripting](docs/portfolio/2026-12-07/03-2d-coinrunner.gif)
 
-### Ten PBR material spheres
+### PBR materials and lighting
 
 The camera arcs around two rows of spheres. Roughness increases from left to right, spreading the highlights across the blue dielectric and gold metallic surfaces.
 
-![Ten PBR material spheres](docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)
+![PBR materials and lighting](docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)
 
-### A skeletal walk cycle
+### 3D skeletal animation
 
 The camera orbits a single skinned character from Ghost Survivor, showing the same walk cycle from the front, side and three-quarter views.
 
-![A skeletal walk cycle](docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
+![3D skeletal animation](docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
 
-### A scripted FBX showcase
+### FBX model import and rendering
 
 The sample’s StudioShowcase script turns the imported character and moves the camera under studio lights.
 
-![A scripted FBX showcase](docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
+![FBX model import and rendering](docs/portfolio/2026-12-07/06-3d-model-import-render.gif)
 
-### A particle emitter
+### 3D particles and runtime controls
 
 During Play, a script ramps one emitter from 5 to 180 particles per second and back. The readout shows the current emission rate.
 
-![A particle emitter](docs/portfolio/2026-12-07/07-3d-particles.gif)
+![3D particles and runtime controls](docs/portfolio/2026-12-07/07-3d-particles.gif)
+
+### 3D physics simulation
+
+Jolt rigid bodies fall under gravity, collide, tumble and form a pile.
+
+![3D physics simulation](docs/portfolio/2026-12-07/08-3d-physics.gif)
+
+### 3D asset inspection, import settings and preview
+
+Inspect FBX submeshes, LODs, skeleton and 3D preview, then change the import scale from 0.0100 to 0.0080 and reimport the model.
+
+![3D asset inspection, import settings and preview](docs/portfolio/2026-12-07/09-3d-asset-inspector.gif)
+
+### Editor workflows
+
+The following Editor workflows were recorded on 2026-09-20 at source revision 8393eeb.
+
+#### Asset Inspector and import settings
+
+Inspect entity components, asset summaries and image import settings.
+
+![Asset Inspector and import settings](docs/portfolio/2026-09-20/02-asset-inspector.gif)
+
+#### Console log search
+
+Search compilation logs and inspect the selected message.
+
+![Console log search](docs/portfolio/2026-09-20/03-console-search.gif)
+
+#### Profiling and Timeline
+
+Start and stop sampling, select a frame and switch between Hierarchy, Timeline and profiling modules.
+
+![Profiling and Timeline](docs/portfolio/2026-09-20/04-profiler.gif)
+
+#### Play, pause and step controls
+
+Watch the block land, then operate Pause, Step and Stop.
+
+![Play, pause and step controls](docs/portfolio/2026-09-20/05-play-controls.gif)
 
 [Recording notes](docs/portfolio/README.en.md)
 

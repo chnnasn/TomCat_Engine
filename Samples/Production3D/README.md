@@ -22,6 +22,6 @@ A 3D skeletal animation and VFX sample combining an animated glTF rig (`SkinnedM
 
 [Standalone particle scene](Assets/Scene/ParticlesOnly.tomcat)
 
-![A skeletal walk cycle](../../docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
+![3D skeletal animation](../../docs/portfolio/2026-12-07/05-3d-skeletal-animation.gif)
 
-![A particle emitter](../../docs/portfolio/2026-12-07/07-3d-particles.gif)
+![3D particles and runtime controls](../../docs/portfolio/2026-12-07/07-3d-particles.gif)

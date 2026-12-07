@@ -16,4 +16,4 @@ Tests/bin/Release-windows-x86_64/Renderer3DRegression/Renderer3DRegression.exe -
 
 [Ten-sphere material comparison](Assets/Scene/MaterialSpheres.tomcat)
 
-![Ten PBR material spheres](../../docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)
+![PBR materials and lighting](../../docs/portfolio/2026-12-07/04-3d-pbr-lighting.gif)

@@ -82,4 +82,4 @@ gameplay keyboard/mouse input belongs to the focused Game view. Clicking Scene,
 Hierarchy, Inspector or Console returns input ownership to the editor.
 Use **A/D** or **Left/Right** to move, and **Space**, **W** or **Up** to jump.
 
-![Move and collect coins](../../docs/portfolio/2026-12-07/03-2d-coinrunner.gif)
+![2D gameplay and C# scripting](../../docs/portfolio/2026-12-07/03-2d-coinrunner.gif)

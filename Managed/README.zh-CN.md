@@ -453,3 +453,5 @@ void FixedUpdate() => _fsm.FixedUpdate(Time.fixedDeltaTime);
 - **3D 骨骼动画**：`SkinnedMesh`、`Animator3D`（`Play`、`CrossFade`、`OnFrame`、`SetLayerClip`、`ClearLayer`、`SetBoneRotationOverride`、`AimBoneAt`、`ClearBoneOverrides`）、`AnimationStateMachine` 与 `BoneAttachment` 挂点。
 - **运行时 3D 材质与特效**：`MeshRenderer.MaterialInstance(slot)` / `SkinnedMesh.MaterialInstance(slot)`（`MaterialInstance3D` 支持 `BaseColor`、`Metallic`、`Roughness`、`AO`、`Emission`、`NormalScale`、`AlphaCutoff`、`RenderMode`、`ShadingModel`、`ToonSteps`、`RimColor`、`RimPower`、`DoubleSided`、`Additive`、`SetTexture`），以及 `ParticleSystem3D`、`TrailRenderer3D` 与 `LineRenderer`。
 - **数据与配置类型**：`AnimationCurve`、`LayerMask` 与 `ScriptableObject`。
+
+[控制台操作演示（2026-09-20）](../docs/portfolio/2026-09-20/03-console-search.gif)展示编译日志搜索与消息详情。
