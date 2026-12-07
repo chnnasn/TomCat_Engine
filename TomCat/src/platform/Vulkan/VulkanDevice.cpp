@@ -2,6 +2,7 @@
 #include "VulkanDevice.h"
 #include "VulkanSupport.h"
 #include "VulkanResources.h"
+#include "TomCat/Asset/AssetManager.h"
 #include <GLFW/glfw3.h>
 #include <stdexcept>
 #include <cstring>
@@ -278,6 +279,8 @@ bool VulkanDevice::CompleteSlot(SubmissionSlot& slot, bool wait) {
     for (auto& page : slot.UploadPages) page.Used = 0;
     slot.Retained.clear();
     slot.RetainedSet.clear();
+    slot.UniformSlices = {};
+    slot.DescriptorCache.clear();
     PublishProfiles();
     return true;
 }
@@ -316,6 +319,44 @@ void VulkanDevice::Barrier() {
     barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     vkCmdPipelineBarrier(Commands(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
         0, 1, &barrier, 0, nullptr, 0, nullptr);
+}
+void VulkanDevice::ScopedBarrier(VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage,
+    VkAccessFlags srcAccess, VkAccessFlags dstAccess) {
+    EndGraphicsPass();
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstAccessMask = dstAccess;
+    vkCmdPipelineBarrier(Commands(), srcStage, dstStage,
+        0, 1, &barrier, 0, nullptr, 0, nullptr);
+}
+VulkanBufferSlice VulkanDevice::UploadUniform(uint32_t bindingSlot, VkDeviceSize size, const void* data, uint64_t revision) {
+    Commands();
+    auto& slot = m_Slots[m_CurrentSlot];
+    if (bindingSlot < slot.UniformSlices.size() && revision != 0) {
+        const auto& cached = slot.UniformSlices[bindingSlot];
+        if (cached.Revision == revision && cached.Size == size && cached.Slice.Buffer != VK_NULL_HANDLE) {
+            ++m_Stats.UniformUploadHits;
+            return cached.Slice;
+        }
+    }
+    VulkanBufferSlice slice = Upload(size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, data);
+    if (bindingSlot < slot.UniformSlices.size() && revision != 0)
+        slot.UniformSlices[bindingSlot] = { revision, size, slice };
+    return slice;
+}
+VkDescriptorSet VulkanDevice::FindCachedDescriptor(const VulkanDescriptorCacheKey& key) {
+    Commands();
+    auto& cache = m_Slots[m_CurrentSlot].DescriptorCache;
+    if (auto it = cache.find(key); it != cache.end()) {
+        ++m_Stats.DescriptorCacheHits;
+        return it->second;
+    }
+    return VK_NULL_HANDLE;
+}
+void VulkanDevice::CacheDescriptor(const VulkanDescriptorCacheKey& key, VkDescriptorSet set) {
+    auto& cache = m_Slots[m_CurrentSlot].DescriptorCache;
+    if (cache.size() < 2048)
+        cache.emplace(key, set);
 }
 uint64_t VulkanDevice::Submit(VkSemaphore signal, VkSemaphore wait, VkPipelineStageFlags waitStage) {
     if (signal || wait) Commands();
@@ -461,6 +502,7 @@ std::shared_ptr<VulkanBufferAllocation> VulkanDevice::DeviceBuffer(VkDeviceSize 
     VulkanCheck(vkBindBufferMemory(Device, buffer->Buffer, buffer->Memory, 0), "Bind device buffer memory");
     buffer->Size = size;
     ProfileResourceTracker::Get().Buffer(1, static_cast<int64_t>(size));
+    AssetManager::Get().RecordStaticGpuBufferCreate();
     if (data) {
         auto stage = Buffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data);
         EndGraphicsPass();

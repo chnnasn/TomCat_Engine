@@ -159,19 +159,45 @@ VkFormat VertexFormat(ShaderDataType type) {
 }
 }
 VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& target, bool indexed, bool colorOnly) const {
+    const auto& vbs = array.GetVertexBuffers();
+    const auto& colors = target.Colors();
+    if (vbs.size() > 4 || colors.size() > 4)
+        throw std::invalid_argument("Vulkan pipeline key exceeds supported attachment/binding count");
+    PipelineKey key{};
+    key.OutputMask = m_Device->OutputMask;
+    key.StateBits =
+        (indexed ? 1u << 0 : 0u) |
+        (m_Device->DepthTest ? 1u << 1 : 0u) |
+        (colorOnly ? 1u << 2 : 0u) |
+        (m_Device->DepthWrite ? 1u << 3 : 0u) |
+        (m_Device->DepthLessEqual ? 1u << 4 : 0u) |
+        (m_Device->Additive ? 1u << 5 : 0u) |
+        (m_Device->Blending ? 1u << 6 : 0u) |
+        (m_Device->CullFaces ? 1u << 7 : 0u) |
+        (m_Device->FrontClockwise ? 1u << 8 : 0u);
+    key.RenderPass = target.RenderPass();
+    key.DepthFormat = target.Depth() ? target.Depth()->Format : VK_FORMAT_UNDEFINED;
+    key.ColorCount = static_cast<uint8_t>(colors.size());
+    for (uint8_t i = 0; i < key.ColorCount; ++i) key.ColorFormats[i] = colors[i]->Format;
+    key.VertexBufferCount = static_cast<uint8_t>(vbs.size());
+    for (uint8_t i = 0; i < key.VertexBufferCount; ++i) {
+        const auto& layout = vbs[i]->GetLayout();
+        key.VertexLayoutHashes[i] = layout.GetLayoutHash();
+        key.VertexLayouts[i] = layout;
+    }
+    if (auto found = m_Pipelines.find(key); found != m_Pipelines.end()) {
+        m_Device->RecordPipelineHit();
+        return found->second;
+    }
+
     std::vector<VkVertexInputBindingDescription> bindings;
     std::vector<VkVertexInputAttributeDescription> attributes;
-    std::ostringstream key;
-    key << m_Device->OutputMask << ':' << indexed << ':' << m_Device->DepthTest << ':' << colorOnly << ':'
-        << m_Device->DepthWrite << ':' << m_Device->DepthLessEqual << ':'
-        << m_Device->Additive << ':' << m_Device->Blending << ':' << m_Device->CullFaces << ':' << m_Device->FrontClockwise << ':';
+    bindings.reserve(vbs.size());
     uint32_t location = 0;
-    for (uint32_t i = 0; i < array.GetVertexBuffers().size(); ++i) {
-        const auto& layout = array.GetVertexBuffers()[i]->GetLayout();
+    for (uint32_t i = 0; i < vbs.size(); ++i) {
+        const auto& layout = vbs[i]->GetLayout();
         const bool instanced = layout.GetElements().front().Instanced;
         bindings.push_back({i, layout.GetStride(), instanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
-        key << instanced << ':';
-        key << layout.GetStride() << '/';
         for (auto& element : layout) {
             if (element.Instanced != instanced) throw std::invalid_argument("A Vulkan binding must have one input rate");
             const bool matrix = element.Type == ShaderDataType::Mat3 || element.Type == ShaderDataType::Mat4;
@@ -182,13 +208,8 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
                 if (std::find(m_VertexLocations.begin(), m_VertexLocations.end(), location) != m_VertexLocations.end())
                     attributes.push_back({location, i, format, element.Offset + col * columns * 4u});
             }
-            key << columns << ':';
-            key << format << ',' << element.Offset << ';';
         }
     }
-    for (auto& color : target.Colors()) key << ':' << color->Format;
-    key << ':' << (target.Depth() ? target.Depth()->Format : VK_FORMAT_UNDEFINED);
-    if (auto found = m_Pipelines.find(key.str()); found != m_Pipelines.end()) return found->second;
     VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vertex.vertexBindingDescriptionCount = static_cast<uint32_t>(bindings.size()); vertex.pVertexBindingDescriptions = bindings.data();
     vertex.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size()); vertex.pVertexAttributeDescriptions = attributes.data();
@@ -208,7 +229,7 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     depth.depthWriteEnable = depth.depthTestEnable && m_Device->DepthWrite;
     depth.depthCompareOp = m_Device->DepthLessEqual ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_LESS;
     std::vector<VkPipelineColorBlendAttachmentState> blends;
-    for (auto& color : target.Colors()) {
+    for (auto& color : colors) {
         VkPipelineColorBlendAttachmentState blend{};
         blend.colorWriteMask = (colorOnly && !blends.empty()) || !(m_Device->OutputMask & (1u<<blends.size())) ? 0 : 0xf;
         blend.blendEnable = !colorOnly && m_Device->Blending && color->Format != VK_FORMAT_R32_SINT;
@@ -231,7 +252,8 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     create.pColorBlendState = &blend; create.pDynamicState = &dynamic; create.layout = m_Layout; create.renderPass = target.RenderPass();
     VkPipeline pipeline{};
     VulkanCheck(vkCreateGraphicsPipelines(m_Device->Device, VK_NULL_HANDLE, 1, &create, nullptr, &pipeline), "Create graphics pipeline");
-    m_Pipelines.emplace(key.str(), pipeline); return pipeline;
+    m_Device->RecordPipelineCreate();
+    m_Pipelines.emplace(std::move(key), pipeline); return pipeline;
 }
 void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool indexed, bool colorOnly, uint32_t instances, uint32_t first, const VulkanIndirectBatch* indirect) const {
     auto* target = m_Device->Target ? m_Device->Target : m_Device->DefaultTarget;
@@ -264,20 +286,49 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
         m_Device->Keep(resident);
         indices = {resident->Buffer, 0, VkDeviceSize(count) * sizeof(uint32_t), nullptr};
     }
-    std::vector<VkDescriptorSet> sets;
-    for (auto layout : m_Layouts) sets.push_back(m_Device->AllocateDescriptor(layout));
-    for (auto& binding : m_Bindings) {
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet = sets.at(binding.Set); write.dstBinding = binding.Slot;
-        write.descriptorCount = binding.Count; write.descriptorType = binding.Type;
-        VkDescriptorBufferInfo bufferInfo{};
-        std::vector<VkDescriptorImageInfo> images;
+    std::vector<VkDescriptorSet> sets(m_Layouts.size(), VK_NULL_HANDLE);
+    std::array<VulkanDescriptorCacheKey, 3> setKeys{};
+    std::array<bool, 3> setCacheable{};
+    struct ResolvedBinding {
+        const Binding* Spec = nullptr;
+        VkDescriptorBufferInfo BufferInfo{};
+        uint32_t ImageStart = 0;
+    };
+    std::array<ResolvedBinding, 16> resolvedBindings{};
+    std::vector<VkDescriptorImageInfo> allImages;
+    allImages.reserve(32);
+    const size_t bindingCount = m_Bindings.size();
+    std::vector<ResolvedBinding> overflowBindings;
+    if (bindingCount > resolvedBindings.size()) overflowBindings.resize(bindingCount);
+    ResolvedBinding* resolved = bindingCount <= resolvedBindings.size() ? resolvedBindings.data() : overflowBindings.data();
+
+    for (uint32_t sIdx = 0; sIdx < m_Layouts.size() && sIdx < setKeys.size(); ++sIdx) {
+        setKeys[sIdx].Layout = m_Layouts[sIdx];
+        setCacheable[sIdx] = true;
+    }
+
+    for (size_t bi = 0; bi < bindingCount; ++bi) {
+        const auto& binding = m_Bindings[bi];
+        auto& rb = resolved[bi];
+        rb.Spec = &binding;
+        const bool canTrackKey = binding.Set < setKeys.size() && setCacheable[binding.Set];
         if (binding.Type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
-            const auto& bytes = binding.NamedData.empty() ? m_Device->Uniforms.at(binding.Slot) : binding.NamedData;
+            const bool isNamed = !binding.NamedData.empty();
+            const auto& bytes = isNamed ? binding.NamedData : m_Device->Uniforms.at(binding.Slot);
             if (bytes.size() < binding.Size || binding.Count != 1) throw std::runtime_error("Uniform buffer missing or too small");
-            auto buffer = m_Device->Upload(binding.Size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, bytes.data());
-            bufferInfo = {buffer.Buffer, buffer.Offset, binding.Size}; write.pBufferInfo = &bufferInfo;
+            VulkanBufferSlice buffer = isNamed
+                ? m_Device->Upload(binding.Size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, bytes.data())
+                : m_Device->UploadUniform(binding.Slot, binding.Size, bytes.data(), m_Device->UniformRevisions.at(binding.Slot));
+            rb.BufferInfo = {buffer.Buffer, buffer.Offset, binding.Size};
+            if (canTrackKey) {
+                auto& k = setKeys[binding.Set];
+                if (k.Count < k.Entries.size())
+                    k.Entries[k.Count++] = { reinterpret_cast<uint64_t>(buffer.Buffer), static_cast<uint64_t>(buffer.Offset), binding.Size, binding.Slot };
+                else
+                    setCacheable[binding.Set] = false;
+            }
         } else {
+            rb.ImageStart = static_cast<uint32_t>(allImages.size());
             for (uint32_t i = 0; i < binding.Count; ++i) {
                 const uint32_t slot = binding.Slot + i;
                 if (slot >= m_Device->Textures.size()) throw std::runtime_error("Shader texture array exceeds RHI capacity");
@@ -287,11 +338,63 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
                     if (!texture || !texture->IsLoaded()) throw std::runtime_error(m_Name + " requires a texture at slot " + std::to_string(slot));
                     image = texture->NativeImage();
                 }
-                images.push_back({image->Sampler, image->SampleView?image->SampleView:image->View, VK_IMAGE_LAYOUT_GENERAL}); m_Device->Keep(image);
+                const VkImageView view = image->SampleView ? image->SampleView : image->View;
+                allImages.push_back({image->Sampler, view, VK_IMAGE_LAYOUT_GENERAL});
+                m_Device->Keep(image);
+                if (canTrackKey) {
+                    auto& k = setKeys[binding.Set];
+                    if (k.Count < k.Entries.size())
+                        k.Entries[k.Count++] = { reinterpret_cast<uint64_t>(view), reinterpret_cast<uint64_t>(image->Sampler), i, binding.Slot };
+                    else
+                        setCacheable[binding.Set] = false;
+                }
             }
-            write.pImageInfo = images.data();
         }
-        vkUpdateDescriptorSets(m_Device->Device, 1, &write, 0, nullptr);
+    }
+
+    std::array<bool, 3> setNeedUpdate{};
+    for (uint32_t sIdx = 0; sIdx < m_Layouts.size(); ++sIdx) {
+        if (sIdx < setKeys.size() && setCacheable[sIdx]) {
+            if (VkDescriptorSet cached = m_Device->FindCachedDescriptor(setKeys[sIdx]); cached != VK_NULL_HANDLE) {
+                sets[sIdx] = cached;
+                continue;
+            }
+        }
+        sets[sIdx] = m_Device->AllocateDescriptor(m_Layouts[sIdx]);
+        if (sIdx < setNeedUpdate.size()) setNeedUpdate[sIdx] = true;
+        if (sIdx < setKeys.size() && setCacheable[sIdx])
+            m_Device->CacheDescriptor(setKeys[sIdx], sets[sIdx]);
+    }
+
+    std::array<VkWriteDescriptorSet, 16> stackWrites{};
+    std::vector<VkWriteDescriptorSet> overflowWrites;
+    uint32_t writeCount = 0;
+    for (size_t bi = 0; bi < bindingCount; ++bi) {
+        const auto& rb = resolved[bi];
+        const auto& binding = *rb.Spec;
+        if (binding.Set < setNeedUpdate.size() && !setNeedUpdate[binding.Set])
+            continue;
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = sets.at(binding.Set);
+        write.dstBinding = binding.Slot;
+        write.descriptorCount = binding.Count;
+        write.descriptorType = binding.Type;
+        if (binding.Type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+            write.pBufferInfo = &rb.BufferInfo;
+        else
+            write.pImageInfo = allImages.data() + rb.ImageStart;
+        if (writeCount < stackWrites.size() && overflowWrites.empty())
+            stackWrites[writeCount++] = write;
+        else {
+            if (overflowWrites.empty()) overflowWrites.assign(stackWrites.begin(), stackWrites.begin() + writeCount);
+            overflowWrites.push_back(write);
+            ++writeCount;
+        }
+    }
+    if (writeCount > 0) {
+        const VkWriteDescriptorSet* writesPtr = overflowWrites.empty() ? stackWrites.data() : overflowWrites.data();
+        vkUpdateDescriptorSets(m_Device->Device, writeCount, writesPtr, 0, nullptr);
+        m_Device->RecordDescriptorUpdate();
     }
     m_Device->BeginGraphicsPass(*target);
     auto commands = m_Device->Commands();

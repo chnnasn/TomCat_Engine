@@ -97,6 +97,22 @@ namespace TomCat {
 
 		inline const std::vector<BufferElement>& GetElements() const { return m_Elements; };
 		inline uint32_t GetStride() const { return m_Stride; };
+		inline uint64_t GetLayoutHash() const { return m_LayoutHash; };
+
+		bool operator==(const BufferLayout& other) const
+		{
+			if (m_Stride != other.m_Stride || m_LayoutHash != other.m_LayoutHash
+				|| m_Elements.size() != other.m_Elements.size())
+				return false;
+			for (size_t i = 0; i < m_Elements.size(); ++i)
+			{
+				const auto& a = m_Elements[i];
+				const auto& b = other.m_Elements[i];
+				if (a.Type != b.Type || a.Offset != b.Offset || a.Instanced != b.Instanced)
+					return false;
+			}
+			return true;
+		}
 
 		std::vector<BufferElement>::iterator begin() { return m_Elements.begin(); }
 		std::vector<BufferElement>::iterator end() { return m_Elements.end(); }
@@ -109,19 +125,30 @@ namespace TomCat {
 		{
 			uint32_t offset = 0;
 			m_Stride = 0;
+			uint64_t h = 14695981039346656037ULL;
+			auto mix = [&](uint64_t v)
+			{
+				h ^= v;
+				h *= 1099511628211ULL;
+			};
 			for (auto& element : m_Elements) 
 			{
 				element.Offset = offset;
 				offset += element.Size;
 				m_Stride += element.Size;
+				mix(static_cast<uint64_t>(element.Type));
+				mix(static_cast<uint64_t>(element.Offset));
+				mix(element.Instanced ? 1ULL : 0ULL);
 			}
-
+			mix(static_cast<uint64_t>(m_Stride));
+			m_LayoutHash = h;
 		}
 
 
 	private:
 		std::vector<BufferElement> m_Elements;
 		std::uint32_t m_Stride = 0;
+		uint64_t m_LayoutHash = 0;
 	};
 
 

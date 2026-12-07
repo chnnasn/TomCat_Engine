@@ -344,10 +344,16 @@ void RunVulkanSubmissionRegression(Application& app, UILayer& ui, const Camera& 
     Require(steady.UploadPageAllocations == warmed.UploadPageAllocations,
         "Steady-state small uploads did not reuse the warmed upload arenas");
     Require(steady.UploadBytes > warmed.UploadBytes, "Submission stress did not exercise upload arenas");
+    Require(steady.PipelineHits > before.PipelineHits, "Structured Vulkan pipeline cache recorded no hits");
+    Require(steady.UniformUploadHits > before.UniformUploadHits, "Per-slot Vulkan UBO upload dedup recorded no hits");
+    Require(steady.DescriptorCacheHits > before.DescriptorCacheHits, "Per-slot Vulkan descriptor cache recorded no hits");
     std::cout << "Vulkan asynchronous stress: " << steady.SubmissionCount - before.SubmissionCount
         << " submissions, " << steady.ExplicitWaitCount - before.ExplicitWaitCount
         << " explicit waits, " << steady.UploadPageAllocations - warmed.UploadPageAllocations
-        << " steady-state upload allocations, peak " << steady.PeakInFlight << " submission slots\n";
+        << " steady-state upload allocations, peak " << steady.PeakInFlight << " submission slots"
+        << ", pipelineHits=" << (steady.PipelineHits - before.PipelineHits)
+        << ", uboHits=" << (steady.UniformUploadHits - before.UniformUploadHits)
+        << ", descHits=" << (steady.DescriptorCacheHits - before.DescriptorCacheHits) << "\n";
 
     for (uint32_t frame = 0; frame < frames; ++frame) {
         auto& target = targets[frame]; target->Bind();
@@ -359,6 +365,39 @@ void RunVulkanSubmissionRegression(Application& app, UILayer& ui, const Camera& 
         RequireColor(ReadColor(target, 80, 48), {180, uint8_t(48 + frame * 5), 32, 255},
             "Texture upload did not snapshot its CPU source before returning");
         target->Unbind();
+    }
+
+    // Non-blocking async hover picking must complete across frames with 0 explicit queue waits
+    // and carry scene token / viewport / coordinate / request sequence metadata.
+    {
+        const auto pickBefore = device->SubmissionStats();
+        AsyncPixelPickResult lastPick{};
+        constexpr uint64_t kSceneToken = 4242;
+        for (uint64_t seq = 1; seq <= 8; ++seq) {
+            targets[0]->Bind();
+            RenderCommand::SetClearColor({0, 0, 0, 1});
+            RenderCommand::Clear();
+            targets[0]->ClearAttachment(1, -1);
+            Renderer2D::BeginScene(camera, glm::mat4(1));
+            Renderer2D::DrawQuad(Quad(0.0f, 0.0f, 1.5f, 1.5f), glm::vec4(1), 777);
+            Renderer2D::EndScene();
+            AsyncPixelPickResult ready{};
+            if (targets[0]->TryConsumePixelReadback(ready) && ready.Valid)
+                lastPick = ready;
+            Require(targets[0]->RequestPixelReadback(1, 48, 48, kSceneToken, seq),
+                "Vulkan async hover pixel readback request failed");
+            targets[0]->Unbind();
+            Require(app.Tick(1.0f / 60), "Application stopped during async hover picking test");
+        }
+        const auto pickAfter = device->SubmissionStats();
+        Require(pickAfter.ExplicitWaitCount == pickBefore.ExplicitWaitCount,
+            "Steady async hover picking performed an explicit queue wait");
+        Require(pickAfter.AsyncPickRequests >= pickBefore.AsyncPickRequests + 8,
+            "Async hover picking did not record requests");
+        Require(lastPick.Valid && lastPick.SceneToken == kSceneToken
+            && lastPick.ViewportWidth == 96 && lastPick.ViewportHeight == 96
+            && lastPick.X == 48 && lastPick.Y == 48 && lastPick.Value == 777,
+            "Async hover picking returned missing or incorrect entity metadata/value");
     }
 
     // A full Renderer2D batch uploads more than 5 MiB of vertices. Its pages

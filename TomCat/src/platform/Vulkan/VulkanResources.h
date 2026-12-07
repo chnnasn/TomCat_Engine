@@ -12,7 +12,7 @@ namespace TomCat {
 class VulkanVertexBuffer final : public VertexBuffer {
 public:
     explicit VulkanVertexBuffer(uint32_t size);
-    VulkanVertexBuffer(float* data, uint32_t size);
+    VulkanVertexBuffer(const void* data, uint32_t size);
     void Bind() const override {}
     void Unbind() const override {}
     void SetData(const void* data, uint32_t size) override;
@@ -106,6 +106,9 @@ public:
     void ClearDepthRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
     bool Resize(uint32_t width, uint32_t height) override;
     int ReadPixel(uint32_t attachment, int x, int y) override;
+    bool RequestPixelReadback(uint32_t attachment, int x, int y,
+        uint64_t sceneToken, uint64_t requestSeq) override;
+    bool TryConsumePixelReadback(AsyncPixelPickResult& outResult) override;
     bool ReadColorAttachment(uint32_t attachment, std::vector<uint8_t>& pixels) override;
     void ClearAttachment(uint32_t attachment, int value) override;
     uint32_t GetColorAttachmentRendererID(uint32_t index) const override;
@@ -123,6 +126,19 @@ private:
     std::shared_ptr<VulkanDevice> m_Device;
     FramebufferSpecification m_Spec;
     std::vector<std::shared_ptr<VulkanImageAllocation>> m_Colors;
+    struct ReadbackSlot {
+        std::shared_ptr<VulkanBufferAllocation> Buffer;
+        uint64_t Serial = 0;
+        uint64_t RequestSeq = 0;
+        uint64_t SceneToken = 0;
+        uint32_t Width = 0, Height = 0;
+        int X = 0, Y = 0;
+        bool Pending = false;
+    };
+    static constexpr size_t ReadbackRingSize = 4;
+    std::array<ReadbackSlot, ReadbackRingSize> m_ReadbackRing{};
+    size_t m_ReadbackCursor = 0;
+    std::shared_ptr<VulkanBufferAllocation> m_SyncReadbackBuffer;
     std::shared_ptr<VulkanImageAllocation> m_Depth, m_ColorMipChain;
     mutable std::vector<VkDescriptorSet> m_UI;
     VkRenderPass m_RenderPass = VK_NULL_HANDLE;

@@ -51,6 +51,18 @@ namespace TomCat {
 		uint32_t Samples = 1;
 	};
 
+	struct AsyncPixelPickResult
+	{
+		bool Valid = false;
+		uint64_t RequestSeq = 0;
+		uint64_t SceneToken = 0;
+		uint32_t ViewportWidth = 0;
+		uint32_t ViewportHeight = 0;
+		int X = 0;
+		int Y = 0;
+		int Value = -1;
+	};
+
 	class  Framebuffer
 	{
 	public:
@@ -72,6 +84,19 @@ namespace TomCat {
 
 		virtual bool Resize(uint32_t width, uint32_t height) = 0;
 		virtual int ReadPixel(uint32_t attachmentIndex, int x, int y) = 0;
+		// Non-blocking pixel readback for steady hover picking (implemented by Vulkan).
+		// Returns false on backends that do not provide async readback.
+		virtual bool RequestPixelReadback(uint32_t attachmentIndex, int x, int y,
+			uint64_t sceneToken, uint64_t requestSeq)
+		{
+			(void)attachmentIndex; (void)x; (void)y; (void)sceneToken; (void)requestSeq;
+			return false;
+		}
+		virtual bool TryConsumePixelReadback(AsyncPixelPickResult& outResult)
+		{
+			(void)outResult;
+			return false;
+		}
 		// Synchronous, tightly packed RGBA8 readback. The first row is framebuffer
 		// y=0, matching ReadPixel; bindings are preserved. Unsupported attachments
 		// (including integer or multisampled targets) return false and clear pixels.

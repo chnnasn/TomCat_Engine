@@ -45,6 +45,43 @@ struct VulkanBufferSlice {
 struct VulkanSubmissionStats {
     uint64_t SubmissionCount = 0, ExplicitWaitCount = 0, SlotWaitCount = 0;
     uint64_t UploadPageAllocations = 0, UploadBytes = 0, PeakInFlight = 0;
+    uint64_t PipelineHits = 0, PipelineCreates = 0;
+    uint64_t UniformUploadHits = 0, DescriptorCacheHits = 0, DescriptorUpdates = 0;
+    uint64_t AsyncPickRequests = 0, AsyncPickHits = 0, SyncPickWaits = 0;
+};
+
+struct VulkanDescriptorCacheKey {
+    VkDescriptorSetLayout Layout = VK_NULL_HANDLE;
+    struct ResourceEntry {
+        uint64_t HandleA = 0; // VkBuffer or VkImageView
+        uint64_t HandleB = 0; // Offset or VkSampler
+        uint32_t SizeOrSlot = 0;
+        uint32_t BindingSlot = 0;
+        bool operator==(const ResourceEntry&) const = default;
+    };
+    uint32_t Count = 0;
+    std::array<ResourceEntry, 28> Entries{};
+    bool operator==(const VulkanDescriptorCacheKey& o) const {
+        if (Layout != o.Layout || Count != o.Count) return false;
+        for (uint32_t i = 0; i < Count; ++i)
+            if (!(Entries[i] == o.Entries[i])) return false;
+        return true;
+    }
+};
+
+struct VulkanDescriptorCacheKeyHash {
+    size_t operator()(const VulkanDescriptorCacheKey& k) const noexcept {
+        uint64_t h = 14695981039346656037ULL;
+        auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ULL; };
+        mix(reinterpret_cast<uint64_t>(k.Layout));
+        mix(k.Count);
+        for (uint32_t i = 0; i < k.Count; ++i) {
+            mix(k.Entries[i].HandleA);
+            mix(k.Entries[i].HandleB);
+            mix((uint64_t(k.Entries[i].BindingSlot) << 32) | k.Entries[i].SizeOrSlot);
+        }
+        return static_cast<size_t>(h);
+    }
 };
 
 struct VulkanImageAllocation {
@@ -83,6 +120,7 @@ public:
     std::array<const VulkanTexture2D*, 32> Textures{};
     std::array<std::shared_ptr<VulkanImageAllocation>, 32> SampledAttachments{};
     std::array<std::vector<uint8_t>, 16> Uniforms;
+    std::array<uint64_t, 16> UniformRevisions{ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 };
     bool DepthTest = true;
     bool DepthWrite = true, DepthLessEqual = false, Blending = true, Additive = false, CullFaces = false, FrontClockwise = true;
     unsigned OutputMask = ~0u;
@@ -97,6 +135,8 @@ public:
     void FinishDraw();
     void EndGraphicsPass();
     void Barrier();
+    void ScopedBarrier(VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage,
+        VkAccessFlags srcAccess, VkAccessFlags dstAccess);
     uint64_t Submit(VkSemaphore signal = VK_NULL_HANDLE, VkSemaphore wait = VK_NULL_HANDLE,
         VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     uint64_t CurrentSubmissionSerial() const { return m_NextSerial + 1; }
@@ -107,6 +147,15 @@ public:
     void DrainForDestruction() noexcept;
     void Keep(std::shared_ptr<void> object);
     VulkanBufferSlice Upload(VkDeviceSize size, VkBufferUsageFlags usage, const void* data, VkDeviceSize alignment = 1);
+    VulkanBufferSlice UploadUniform(uint32_t bindingSlot, VkDeviceSize size, const void* data, uint64_t revision);
+    VkDescriptorSet FindCachedDescriptor(const VulkanDescriptorCacheKey& key);
+    void CacheDescriptor(const VulkanDescriptorCacheKey& key, VkDescriptorSet set);
+    void RecordPipelineHit() { ++m_Stats.PipelineHits; }
+    void RecordPipelineCreate() { ++m_Stats.PipelineCreates; }
+    void RecordDescriptorUpdate() { ++m_Stats.DescriptorUpdates; }
+    void RecordAsyncPickRequest() { ++m_Stats.AsyncPickRequests; }
+    void RecordAsyncPickHit() { ++m_Stats.AsyncPickHits; }
+    void RecordSyncPickWait() { ++m_Stats.SyncPickWaits; }
     std::shared_ptr<VulkanBufferAllocation> Buffer(VkDeviceSize size, VkBufferUsageFlags usage, const void* data = nullptr);
     std::shared_ptr<VulkanBufferAllocation> DeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, const void* data);
     std::shared_ptr<VulkanImageAllocation> Image(uint32_t width, uint32_t height, VkFormat format,
@@ -141,6 +190,13 @@ private:
         uint32_t DescriptorSets = 0;
         std::vector<std::shared_ptr<void>> Retained;
         std::unordered_set<const void*> RetainedSet;
+        struct CachedUniformSlice {
+            uint64_t Revision = 0;
+            VkDeviceSize Size = 0;
+            VulkanBufferSlice Slice{};
+        };
+        std::array<CachedUniformSlice, 16> UniformSlices{};
+        std::unordered_map<VulkanDescriptorCacheKey, VkDescriptorSet, VulkanDescriptorCacheKeyHash> DescriptorCache;
         std::vector<UploadPage> UploadPages;
         VkDeviceSize UploadUsed = 0;
     };
