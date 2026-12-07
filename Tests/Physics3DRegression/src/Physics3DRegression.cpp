@@ -1257,6 +1257,7 @@ static void TestLargeSceneRepeatedQueryPerformance(bool meshColliders)
 	auto warm = scene->Raycast3D({ 0.0f, 0.0f, -5.0f }, { 0.0f, 0.0f, 1.0f }, 50.0f);
 	Check(warm.has_value(), "Warmup raycast missed");
 
+	const auto beforeQueries = scene->GetPhysics3DWorld()->GetStats();
 	const auto t0 = std::chrono::steady_clock::now();
 	int hits = 0;
 	for (int i = 0; i < 100; ++i)
@@ -1266,7 +1267,12 @@ static void TestLargeSceneRepeatedQueryPerformance(bool meshColliders)
 	}
 	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	Check(hits == 100, "Repeated raycasts missed expected target");
+	const auto afterQueries = scene->GetPhysics3DWorld()->GetStats();
+	Check(afterQueries.FullSyncs == beforeQueries.FullSyncs && afterQueries.IncrementalSyncs == beforeQueries.IncrementalSyncs,
+		"Repeated raycasts resynchronized an unchanged physics scene");
+#ifndef TC_DEBUG
 	Check(ms < 5.0, "100 repeated raycasts on 1000 static colliders too slow (redundant resync?): " + std::to_string(ms) + " ms");
+#endif
 
 	const double syncMs = scene->GetPhysics3DWorld() ? scene->GetPhysics3DWorld()->GetStats().LastSyncMs : 0.0;
 	scene->OnRuntimeStop();

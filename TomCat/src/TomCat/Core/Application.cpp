@@ -68,6 +68,7 @@ namespace TomCat {
 			m_ImGuiLayer = nullptr;
 			if (m_RendererInitialized)
 			{
+				AssetManager::Get().Shutdown();
 				Renderer::Shutdown();
 				m_RendererInitialized = false;
 			}
@@ -87,6 +88,8 @@ namespace TomCat {
 		m_ImGuiLayer = nullptr;
 		if (m_RendererInitialized)
 		{
+			// Cached textures must release their backend handles while the device and window are alive.
+			AssetManager::Get().Shutdown();
 			Renderer::Shutdown();
 			m_RendererInitialized = false;
 		}
