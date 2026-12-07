@@ -1,11 +1,18 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using TomCat.Interop;
 
 namespace TomCat.ScriptHost;
 
-public readonly record struct ScriptPhysicsEvent(NativePhysicsEventKindV1 Kind, Entity EntityA,
-    Entity EntityB);
+public readonly record struct ScriptPhysicsEvent(
+    NativePhysicsEventKindV1 Kind,
+    Entity EntityA,
+    Entity EntityB,
+    Vector3 ContactPoint = default,
+    Vector3 ContactNormal = default,
+    Vector3 RelativeVelocity = default,
+    float Impulse = 0.0f);
 
 public sealed class ScriptSceneRuntime : IScriptMutationSink
 {
@@ -51,6 +58,8 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 		{
 			MonoBehaviour? behaviour = instance.Behaviour;
 			if (behaviour is null || instance.State == ScriptInstanceState.Destroyed)
+				continue;
+			if (ScriptExecutionContext.IsActive && !IsProjectedInstanceAvailable(instance))
 				continue;
 			result.Add(new ScriptBehaviour(instance.Attachment.Entity, behaviour));
 		}
@@ -462,7 +471,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 		{
 			using var tweenScope = ScriptExecutionContext.Enter(
 				_instances[0].Attachment.Entity, _domainCancellation);
-			TweenRunner.Tick(SceneSessionId, Time.deltaTime);
+			TweenRunner.Tick(SceneSessionId, Time.deltaTime, Time.unscaledDeltaTime);
 		}
 		PumpTasks(false);
 		if (_instances.Count != 0)
@@ -476,6 +485,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 			behaviour => behaviour.__Update(deltaTime));
 		DispatchActiveCallbacks("LateUpdate",
 			behaviour => behaviour.__LateUpdate(deltaTime));
+		DispatchGizmosCallbacks();
         FlushDeferredChanges();
     }
 
@@ -557,6 +567,10 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
                     else
                         continue;
 
+                    bool isEntityB = self == physicsEvent.EntityB;
+                    Vector3 normal = isEntityB ? -physicsEvent.ContactNormal : physicsEvent.ContactNormal;
+                    Vector3 relVel = isEntityB ? -physicsEvent.RelativeVelocity : physicsEvent.RelativeVelocity;
+
                     switch (physicsEvent.Kind)
                     {
                         case NativePhysicsEventKindV1.CollisionEnter:
@@ -577,15 +591,15 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
                             break;
                         case NativePhysicsEventKindV1.CollisionEnter3D:
                             Invoke(instance, "OnCollisionEnter",
-                                behaviour => behaviour.__CollisionEnter3D(new Collision3D(self, other)));
+                                behaviour => behaviour.__CollisionEnter3D(new Collision3D(self, other, physicsEvent.ContactPoint, normal, relVel, physicsEvent.Impulse)));
                             break;
                         case NativePhysicsEventKindV1.CollisionStay3D:
                             Invoke(instance, "OnCollisionStay",
-                                behaviour => behaviour.__CollisionStay3D(new Collision3D(self, other)));
+                                behaviour => behaviour.__CollisionStay3D(new Collision3D(self, other, physicsEvent.ContactPoint, normal, relVel, physicsEvent.Impulse)));
                             break;
                         case NativePhysicsEventKindV1.CollisionExit3D:
                             Invoke(instance, "OnCollisionExit",
-                                behaviour => behaviour.__CollisionExit3D(new Collision3D(self, other)));
+                                behaviour => behaviour.__CollisionExit3D(new Collision3D(self, other, physicsEvent.ContactPoint, normal, relVel, physicsEvent.Impulse)));
                             break;
                         case NativePhysicsEventKindV1.TriggerEnter3D:
                             Invoke(instance, "OnTriggerEnter",
@@ -654,6 +668,8 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         _instancesByAttachment.Clear();
 		InputActionRuntime.DisableDomain(_domainCancellation);
 		TweenRunner.Clear(SceneSessionId);
+		_structuredFieldJsonOptions = null;
+		Gizmos.color = Color.White;
 		_onDestroyed();
 	}
 
@@ -752,7 +768,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         JsonElement value = fieldElement.GetProperty("value");
         object? converted = descriptor.Manifest.Type == ScriptFieldType.Event
             ? BindEventField(instance, descriptor, value)
-            : ConvertFieldValue(descriptor, value);
+            : ConvertFieldValue(instance, descriptor, value);
         descriptor.Field.SetValue(instance.Behaviour, converted);
     }
 
@@ -818,28 +834,84 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
     private sealed record PersistentListener(
         bool Enabled, ulong Attachment, ulong ScriptAsset, string Method);
 
-    private object? ConvertFieldValue(FieldDescriptor descriptor, JsonElement value)
+    private JsonSerializerOptions? _structuredFieldJsonOptions;
+
+    private JsonSerializerOptions GetStructuredFieldJsonOptions() =>
+        _structuredFieldJsonOptions ??= new JsonSerializerOptions
+        {
+            IncludeFields = true,
+            PropertyNameCaseInsensitive = true,
+            Converters = { new JsonStringEnumConverter() }
+        };
+
+    private object? ConvertFieldValue(ScriptInstance instance, FieldDescriptor descriptor, JsonElement value)
     {
+        Type fieldType = descriptor.Field.FieldType;
         return descriptor.Manifest.Type switch
         {
             ScriptFieldType.Bool => value.GetBoolean(),
-            ScriptFieldType.Int32 => value.GetInt32(),
+            ScriptFieldType.Int32 => fieldType == typeof(LayerMask)
+                ? new LayerMask(value.GetInt32())
+                : value.GetInt32(),
             ScriptFieldType.Int64 => value.GetInt64(),
             ScriptFieldType.Float => value.GetSingle(),
             ScriptFieldType.Double => value.GetDouble(),
-            ScriptFieldType.String => value.GetString() ?? string.Empty,
+            ScriptFieldType.String => fieldType == typeof(string)
+                ? (value.GetString() ?? string.Empty)
+                : ReadStructuredJsonField(fieldType, value.GetString(),
+                    instance.Behaviour is not null ? descriptor.Field.GetValue(instance.Behaviour) : null,
+                    descriptor.Manifest.Name),
             ScriptFieldType.Vector2 => ReadVector2(value),
             ScriptFieldType.Vector3 => ReadVector3(value),
-            ScriptFieldType.Vector4 => ReadVector4(value),
+            ScriptFieldType.Vector4 => fieldType == typeof(Quaternion)
+                ? ReadQuaternion(value)
+                : ReadVector4(value),
             ScriptFieldType.Color => ReadColor(value),
-			ScriptFieldType.Enum => ReadEnum(descriptor.Field.FieldType, value.GetInt64()),
-            ScriptFieldType.Entity => descriptor.Field.FieldType == typeof(GameObject)
-                ? (value.GetUInt64() == 0 ? null : new GameObject(new Entity(SceneSessionId, value.GetUInt64(), RuntimeGeneration)))
-                : new Entity(SceneSessionId, value.GetUInt64(), RuntimeGeneration),
-            ScriptFieldType.AssetRef => Activator.CreateInstance(descriptor.Field.FieldType, value.GetUInt64()),
+            ScriptFieldType.Enum => ReadEnum(fieldType, value.GetInt64()),
+            ScriptFieldType.Entity => ResolveEntityReferenceField(fieldType, value.GetUInt64()),
+            ScriptFieldType.AssetRef => Activator.CreateInstance(fieldType, value.GetUInt64()),
             _ => throw new InvalidDataException($"Unsupported field type {descriptor.Manifest.Type}.")
-		};
-	}
+        };
+    }
+
+    private static Quaternion ReadQuaternion(JsonElement value)
+    {
+        Vector4 v = ReadVector4(value);
+        return new Quaternion(v.X, v.Y, v.Z, v.W);
+    }
+
+    private object? ReadStructuredJsonField(Type fieldType, string? jsonText, object? currentDefault, string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(jsonText))
+            return currentDefault ?? (fieldType.IsValueType ? Activator.CreateInstance(fieldType) : null);
+        try
+        {
+            return JsonSerializer.Deserialize(jsonText, fieldType, GetStructuredFieldJsonOptions());
+        }
+        catch (JsonException exception)
+        {
+            NativeBridge.ReportManagedException(
+                $"Failed to deserialize JSON field '{fieldName}' as '{fieldType.FullName}': {exception.Message}");
+            return currentDefault ?? (fieldType.IsValueType ? Activator.CreateInstance(fieldType) : null);
+        }
+    }
+
+    private object? ResolveEntityReferenceField(Type fieldType, ulong entityId)
+    {
+        if (fieldType == typeof(Entity))
+            return new Entity(SceneSessionId, entityId, RuntimeGeneration);
+        if (entityId == 0)
+            return null;
+        Entity entity = new(SceneSessionId, entityId, RuntimeGeneration);
+        if (fieldType == typeof(GameObject))
+            return new GameObject(entity);
+        if (fieldType.IsAssignableTo(typeof(MonoBehaviour)))
+            return ScriptComponents.FindOnEntity(entity, fieldType);
+        if (ComponentProxyRuntime.TryGetRegisteredTypeId(fieldType, out ulong typeId)
+            && NativeBridge.HasRegisteredComponentForScriptHost(entity, typeId))
+            return ComponentProxyRuntime.Create(fieldType, entity);
+        return null;
+    }
 
 	private static object ReadEnum(Type enumType, long storageBits)
 	{
@@ -927,6 +999,21 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         }
         foreach (ScriptInstance instance in batch)
             if (instance.Started && CanDispatch(instance)) Invoke(instance, callback, dispatch);
+	}
+
+	private void DispatchGizmosCallbacks()
+	{
+		ScriptInstance[] batch = _instances.ToArray();
+		foreach (ScriptInstance instance in batch)
+		{
+			if ((instance.Descriptor.Manifest.Lifecycle & ScriptLifecycle.DrawGizmos) == 0)
+				continue;
+			if (!instance.Started || !CanDispatch(instance))
+				continue;
+			Gizmos.color = Color.White;
+			Invoke(instance, "OnDrawGizmos", static behaviour => behaviour.__DrawGizmos());
+		}
+		Gizmos.color = Color.White;
 	}
 
 	private void ConvergeLifecycleActivation()

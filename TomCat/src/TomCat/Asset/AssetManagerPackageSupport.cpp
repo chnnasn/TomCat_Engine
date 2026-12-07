@@ -525,7 +525,7 @@ namespace TomCat {
 					(void)script["executionOrder"].as<int32_t>();
 					(void)script["disallowMultiple"].as<bool>();
 					const uint32_t lifecycle = script["lifecycle"].as<uint32_t>();
-					if ((lifecycle & ~0xfffU) != 0)
+					if ((lifecycle & ~0x7ffffU) != 0)
 					{
 						errorMessage = context + " contains unknown lifecycle bits";
 						return false;
@@ -613,11 +613,15 @@ namespace TomCat {
                         }
 						const bool needsManagedType = fieldType == ScriptFieldType::Enum
 							|| fieldType == ScriptFieldType::AssetRef;
+						const bool allowsOptionalManagedType = fieldType == ScriptFieldType::Int32
+							|| fieldType == ScriptFieldType::Vector4
+							|| fieldType == ScriptFieldType::String
+							|| fieldType == ScriptFieldType::Entity;
 						const YAML::Node managedType = field["typeName"];
 						const bool hasManagedType = managedType && !managedType.IsNull();
-						if (hasManagedType != needsManagedType
-							|| (needsManagedType
-								&& !IsNonemptyMetadataString(managedType)))
+						if ((needsManagedType && !hasManagedType)
+							|| (!needsManagedType && !allowsOptionalManagedType && hasManagedType)
+							|| (hasManagedType && !IsNonemptyMetadataString(managedType)))
 						{
 							errorMessage = fieldContext
 								+ " has invalid managed type metadata";

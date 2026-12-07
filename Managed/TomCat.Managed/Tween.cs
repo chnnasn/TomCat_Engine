@@ -14,6 +14,26 @@ public enum Ease
 	InOutQuart,
 	OutQuint,
 	OutBack,
+	InSine,
+	OutSine,
+	InOutSine,
+	InQuart,
+	InQuint,
+	InOutQuint,
+	InExpo,
+	OutExpo,
+	InOutExpo,
+	InCirc,
+	OutCirc,
+	InOutCirc,
+	InBack,
+	InOutBack,
+	InElastic,
+	OutElastic,
+	InOutElastic,
+	InBounce,
+	OutBounce,
+	InOutBounce,
 }
 
 /// <summary>
@@ -37,6 +57,7 @@ public sealed class Tween
 	private float _elapsed;
 	private float _delay;
 	private int _loopsRemaining = 1;
+	private bool _unscaledTime;
 	private bool _alive = true;
 	private bool _completed;
 	// Sequences take ownership of appended tweens (Queued = true) and drive
@@ -126,6 +147,15 @@ public sealed class Tween
 		_loopsRemaining = loops;
 		return this;
 	}
+
+	/// <summary>When true, advances with <see cref="Time.unscaledDeltaTime"/> so UI animations run while paused.</summary>
+	public Tween SetUpdate(bool unscaled)
+	{
+		_unscaledTime = unscaled;
+		return this;
+	}
+
+	internal bool UsesUnscaledTime => _unscaledTime;
 
 	public Tween OnComplete(Action callback)
 	{
@@ -324,12 +354,47 @@ public sealed class Tween
 			Ease.InCubic => t * t * t,
 			Ease.OutCubic => 1.0f - MathF.Pow(1.0f - t, 3.0f),
 			Ease.InOutCubic => t < 0.5f ? 4.0f * t * t * t : 1.0f - MathF.Pow(-2.0f * t + 2.0f, 3.0f) * 0.5f,
+			Ease.InQuart => t * t * t * t,
 			Ease.OutQuart => 1.0f - MathF.Pow(1.0f - t, 4.0f),
 			Ease.InOutQuart => t < 0.5f ? 8.0f * t * t * t * t : 1.0f - MathF.Pow(-2.0f * t + 2.0f, 4.0f) * 0.5f,
+			Ease.InQuint => t * t * t * t * t,
 			Ease.OutQuint => 1.0f - MathF.Pow(1.0f - t, 5.0f),
+			Ease.InOutQuint => t < 0.5f ? 16.0f * t * t * t * t * t : 1.0f - MathF.Pow(-2.0f * t + 2.0f, 5.0f) * 0.5f,
+			Ease.InSine => 1.0f - MathF.Cos(t * MathF.PI * 0.5f),
+			Ease.OutSine => MathF.Sin(t * MathF.PI * 0.5f),
+			Ease.InOutSine => -(MathF.Cos(MathF.PI * t) - 1.0f) * 0.5f,
+			Ease.InExpo => MathF.Pow(2.0f, 10.0f * t - 10.0f),
+			Ease.OutExpo => 1.0f - MathF.Pow(2.0f, -10.0f * t),
+			Ease.InOutExpo => t < 0.5f ? MathF.Pow(2.0f, 20.0f * t - 10.0f) * 0.5f : (2.0f - MathF.Pow(2.0f, -20.0f * t + 10.0f)) * 0.5f,
+			Ease.InCirc => 1.0f - MathF.Sqrt(1.0f - t * t),
+			Ease.OutCirc => MathF.Sqrt(1.0f - (t - 1.0f) * (t - 1.0f)),
+			Ease.InOutCirc => t < 0.5f ? (1.0f - MathF.Sqrt(1.0f - 4.0f * t * t)) * 0.5f : (MathF.Sqrt(1.0f - MathF.Pow(-2.0f * t + 2.0f, 2.0f)) + 1.0f) * 0.5f,
+			Ease.InBack => 2.70158f * t * t * t - 1.70158f * t * t,
 			Ease.OutBack => 1.0f + 2.70158f * MathF.Pow(t - 1.0f, 3.0f) + 1.70158f * MathF.Pow(t - 1.0f, 2.0f),
+			Ease.InOutBack => t < 0.5f
+				? (MathF.Pow(2.0f * t, 2.0f) * ((2.5949095f + 1.0f) * 2.0f * t - 2.5949095f)) * 0.5f
+				: (MathF.Pow(2.0f * t - 2.0f, 2.0f) * ((2.5949095f + 1.0f) * (t * 2.0f - 2.0f) + 2.5949095f) + 2.0f) * 0.5f,
+			Ease.InElastic => -MathF.Pow(2.0f, 10.0f * t - 10.0f) * MathF.Sin((t * 10.0f - 10.75f) * (2.0f * MathF.PI / 3.0f)),
+			Ease.OutElastic => MathF.Pow(2.0f, -10.0f * t) * MathF.Sin((t * 10.0f - 0.75f) * (2.0f * MathF.PI / 3.0f)) + 1.0f,
+			Ease.InOutElastic => t < 0.5f
+				? -(MathF.Pow(2.0f, 20.0f * t - 10.0f) * MathF.Sin((20.0f * t - 11.125f) * (2.0f * MathF.PI / 4.5f))) * 0.5f
+				: (MathF.Pow(2.0f, -20.0f * t + 10.0f) * MathF.Sin((20.0f * t - 11.125f) * (2.0f * MathF.PI / 4.5f))) * 0.5f + 1.0f,
+			Ease.InBounce => 1.0f - EvaluateOutBounce(1.0f - t),
+			Ease.OutBounce => EvaluateOutBounce(t),
+			Ease.InOutBounce => t < 0.5f ? (1.0f - EvaluateOutBounce(1.0f - 2.0f * t)) * 0.5f : (1.0f + EvaluateOutBounce(2.0f * t - 1.0f)) * 0.5f,
 			_ => t,
 		};
+	}
+
+	private static float EvaluateOutBounce(float t)
+	{
+		const float n1 = 7.5625f;
+		const float d1 = 2.75f;
+		if (t < 1.0f / d1) return n1 * t * t;
+		if (t < 2.0f / d1) { t -= 1.5f / d1; return n1 * t * t + 0.75f; }
+		if (t < 2.5f / d1) { t -= 2.25f / d1; return n1 * t * t + 0.9375f; }
+		t -= 2.625f / d1;
+		return n1 * t * t + 0.984375f;
 	}
 }
 
@@ -341,17 +406,33 @@ public sealed class Tween
 /// </summary>
 public sealed class Sequence
 {
-	private sealed record Step(Tween? Tween, Action? Callback, float Seconds);
+	private sealed class Track
+	{
+		public Tween? Tween;
+		public Action? Callback;
+		public float StartTime;
+		public float Duration;
+		public bool Done;
+		public int Order;
+	}
 
-	private readonly List<Step> _steps = [];
+	private readonly List<Track> _tracks = [];
 	private float _totalSeconds;
-	private int _index;
-	private float _elapsedInStep;
+	private float _lastAppendStart;
+	private float _elapsed;
+	private bool _unscaledTime;
 	private bool _playing;
 
 	public static Sequence Create() => new();
 
-	/// <summary>Appends a tween; it only starts when the sequence reaches it.</summary>
+	/// <summary>When true, advances with <see cref="Time.unscaledDeltaTime"/> so UI sequences run while paused.</summary>
+	public Sequence SetUpdate(bool unscaled)
+	{
+		_unscaledTime = unscaled;
+		return this;
+	}
+
+	/// <summary>Appends a tween at the current end of the sequence.</summary>
 	public Sequence Append(Tween tween)
 	{
 		ArgumentNullException.ThrowIfNull(tween);
@@ -359,11 +440,33 @@ public sealed class Sequence
 			throw new InvalidOperationException("Cannot modify a sequence after Play.");
 		if (tween.Queued)
 			throw new InvalidOperationException("Tween is already queued in a sequence.");
+		float start = _totalSeconds;
 		float seconds = tween.TotalSeconds;
 		tween.Queued = true;
 		TweenRunner.Unregister(tween);
-		_steps.Add(new Step(tween, null, seconds));
-		_totalSeconds += seconds;
+		_tracks.Add(new Track { Tween = tween, StartTime = start, Duration = seconds, Order = _tracks.Count });
+		_lastAppendStart = start;
+		_totalSeconds = MathF.Max(_totalSeconds, start + seconds);
+		return this;
+	}
+
+	/// <summary>Inserts a tween starting at the same time as the previous <see cref="Append"/>.</summary>
+	public Sequence Join(Tween tween) => Insert(_lastAppendStart, tween);
+
+	/// <summary>Inserts a tween at an explicit timeline offset (seconds).</summary>
+	public Sequence Insert(float atPosition, Tween tween)
+	{
+		ArgumentNullException.ThrowIfNull(tween);
+		if (_playing)
+			throw new InvalidOperationException("Cannot modify a sequence after Play.");
+		if (tween.Queued)
+			throw new InvalidOperationException("Tween is already queued in a sequence.");
+		float start = float.IsFinite(atPosition) && atPosition > 0.0f ? atPosition : 0.0f;
+		float seconds = tween.TotalSeconds;
+		tween.Queued = true;
+		TweenRunner.Unregister(tween);
+		_tracks.Add(new Track { Tween = tween, StartTime = start, Duration = seconds, Order = _tracks.Count });
+		_totalSeconds = MathF.Max(_totalSeconds, start + seconds);
 		return this;
 	}
 
@@ -373,18 +476,22 @@ public sealed class Sequence
 			throw new InvalidOperationException("Cannot modify a sequence after Play.");
 		if (seconds > 0.0f && float.IsFinite(seconds))
 		{
-			_steps.Add(new Step(null, null, seconds));
+			_lastAppendStart = _totalSeconds;
 			_totalSeconds += seconds;
 		}
 		return this;
 	}
 
-	public Sequence AppendCallback(Action callback)
+	public Sequence AppendCallback(Action callback) => InsertCallback(_totalSeconds, callback);
+
+	public Sequence InsertCallback(float atPosition, Action callback)
 	{
 		ArgumentNullException.ThrowIfNull(callback);
 		if (_playing)
 			throw new InvalidOperationException("Cannot modify a sequence after Play.");
-		_steps.Add(new Step(null, callback, 0.0f));
+		float start = float.IsFinite(atPosition) && atPosition > 0.0f ? atPosition : 0.0f;
+		_tracks.Add(new Track { Callback = callback, StartTime = start, Duration = 0.0f, Order = _tracks.Count });
+		_totalSeconds = MathF.Max(_totalSeconds, start);
 		return this;
 	}
 
@@ -393,76 +500,89 @@ public sealed class Sequence
 		if (_playing)
 			throw new InvalidOperationException("This sequence is already playing.");
 		_playing = true;
+		_tracks.Sort((a, b) =>
+		{
+			int cmp = a.StartTime.CompareTo(b.StartTime);
+			return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+		});
 		Entity context = ScriptExecutionContext.CurrentEntity;
-		List<Step> steps = _steps;
+		List<Track> tracks = _tracks;
 		Sequence sequence = this;
 		Tween? driver = null;
 		driver = Tween.Hook(_totalSeconds, deltaTime =>
 		{
-			while (sequence._index < steps.Count)
+			float prevTime = sequence._elapsed;
+			float nextTime = prevTime + deltaTime;
+			sequence._elapsed = nextTime;
+			for (int index = 0; index < tracks.Count; ++index)
 			{
 				if (driver is { IsAlive: false })
 					return;
-				Step step = steps[sequence._index];
-				if (step.Callback is { } callback)
+				Track track = tracks[index];
+				if (track.Done || track.StartTime > nextTime)
+					continue;
+				if (track.Callback is { } callback)
 				{
-					steps[sequence._index] = step with { Callback = null };
-					++sequence._index;
-					sequence._elapsedInStep = 0.0f;
+					track.Done = true;
+					track.Callback = null;
 					callback();
 					continue;
 				}
-				if (step.Seconds <= 0.0f)
+				if (track.Duration <= 0.0f)
 				{
-					++sequence._index;
-					sequence._elapsedInStep = 0.0f;
-					step.Tween?.Complete();
+					track.Done = true;
+					track.Tween?.Complete();
 					continue;
 				}
-				if (deltaTime <= 0.0f)
-					return;
-				float remaining = step.Seconds - sequence._elapsedInStep;
-				sequence._elapsedInStep += deltaTime;
-				if (sequence._elapsedInStep < step.Seconds)
+				float end = track.StartTime + track.Duration;
+				float stepStart = MathF.Max(prevTime, track.StartTime);
+				float stepEnd = MathF.Min(nextTime, end);
+				float stepDelta = MathF.Max(0.0f, stepEnd - stepStart);
+				if (nextTime >= end)
 				{
-					step.Tween?.TickOwned(deltaTime);
-					return;
+					track.Done = true;
+					track.Tween?.Complete();
 				}
-				else
+				else if (stepDelta > 0.0f)
 				{
-					deltaTime = MathF.Max(0.0f, deltaTime - remaining);
-					++sequence._index;
-					sequence._elapsedInStep = 0.0f;
-					step.Tween?.Complete();
+					track.Tween?.TickOwned(stepDelta);
 				}
 			}
-			if (sequence._index >= steps.Count)
+			if (nextTime >= sequence._totalSeconds && tracks.All(t => t.Done))
 			{
-				steps.Clear();
+				tracks.Clear();
 				driver?.FinishFromHook();
 			}
 		}, context);
+		if (_unscaledTime)
+			driver.SetUpdate(true);
 		driver.KillHook = () =>
 		{
-			for (int index = 0; index < steps.Count; ++index)
-				steps[index].Tween?.Kill();
-			steps.Clear();
+			for (int index = 0; index < tracks.Count; ++index)
+				tracks[index].Tween?.Kill();
+			tracks.Clear();
 		};
 		driver.CompleteHook = () =>
 		{
-			while (sequence._index < steps.Count)
+			for (int index = 0; index < tracks.Count; ++index)
 			{
 				if (driver is { IsAlive: false })
 					return;
-				Step step = steps[sequence._index];
-				++sequence._index;
-				sequence._elapsedInStep = 0.0f;
-				if (step.Callback is { } callback)
+				Track track = tracks[index];
+				if (track.Done)
+					continue;
+				track.Done = true;
+				if (track.Callback is { } callback)
+				{
+					track.Callback = null;
 					callback();
+				}
 				else
-					step.Tween?.Complete();
+				{
+					track.Tween?.Complete();
+				}
 			}
-			steps.Clear();
+			tracks.Clear();
 		};
 		return driver;
 	}
@@ -502,9 +622,14 @@ internal static class TweenRunner
 		}
 	}
 
-	internal static void Tick(ulong session, float deltaTime)
+	internal static void Tick(ulong session, float deltaTime) =>
+		Tick(session, deltaTime, deltaTime);
+
+	internal static void Tick(ulong session, float scaledDeltaTime, float unscaledDeltaTime)
 	{
-		if (deltaTime <= 0.0f || !float.IsFinite(deltaTime))
+		bool hasScaled = scaledDeltaTime > 0.0f && float.IsFinite(scaledDeltaTime);
+		bool hasUnscaled = unscaledDeltaTime > 0.0f && float.IsFinite(unscaledDeltaTime);
+		if (!hasScaled && !hasUnscaled)
 			return;
 		Tween[] snapshot;
 		lock (Gate)
@@ -515,9 +640,12 @@ internal static class TweenRunner
 		}
 		foreach (Tween tween in snapshot)
 		{
+			float dt = tween.UsesUnscaledTime ? unscaledDeltaTime : scaledDeltaTime;
+			if (dt <= 0.0f || !float.IsFinite(dt))
+				continue;
 			try
 			{
-				tween.Tick(deltaTime);
+				tween.Tick(dt);
 			}
 			catch (Exception exception)
 			{
@@ -608,5 +736,140 @@ public static class TweenExtensions
 				sprite.Color = new Color(values[0], values[1], values[2], values[3]),
 			[start.R, start.G, start.B, start.A],
 			[target.R, target.G, target.B, target.A], duration, sprite.Entity);
+	}
+
+	public static Tween DOLocalScale(this Transform transform, Vector3 target, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(transform);
+		Vector3 start = transform.LocalScale;
+		return Tween.FromTo(values =>
+				transform.LocalScale = new Vector3(values[0], values[1], values[2]),
+			[start.X, start.Y, start.Z], [target.X, target.Y, target.Z],
+			duration, transform.Entity);
+	}
+
+	public static Tween DORotate(this Transform transform, Vector3 targetEulerDegrees, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(transform);
+		Vector3 start = transform.eulerAngles;
+		return Tween.FromTo(values =>
+				transform.eulerAngles = new Vector3(values[0], values[1], values[2]),
+			[start.X, start.Y, start.Z],
+			[targetEulerDegrees.X, targetEulerDegrees.Y, targetEulerDegrees.Z],
+			duration, transform.Entity);
+	}
+
+	public static Tween DORotateQuaternion(this Transform transform, Quaternion target, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(transform);
+		Quaternion start = Quaternion.FromEulerRadians(transform.RotationEuler);
+		return Tween.Pulse(t =>
+			transform.RotationEuler = Quaternion.SlerpUnclamped(start, target, t).ToEulerRadians(),
+			duration, transform.Entity);
+	}
+
+	public static Tween DOPunchScale(this Transform transform, Vector3 punch, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(transform);
+		Vector3 baseScale = transform.LocalScale;
+		return Tween.Pulse(t =>
+		{
+			float wave = MathF.Sin(t * MathF.PI * 4.0f) * (1.0f - t);
+			transform.LocalScale = baseScale + punch * wave;
+		}, duration, transform.Entity);
+	}
+
+	public static Tween DOAnchorPos(this RectTransform rect, Vector2 target, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(rect);
+		Vector2 start = rect.AnchoredPosition;
+		return Tween.FromTo(values =>
+				rect.AnchoredPosition = new Vector2(values[0], values[1]),
+			[start.X, start.Y], [target.X, target.Y], duration, rect.Entity);
+	}
+
+	public static Tween DOAnchorPosX(this RectTransform rect, float targetX, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(rect);
+		float startX = rect.AnchoredPosition.X;
+		return Tween.FromTo(values =>
+				rect.AnchoredPosition = new Vector2(values[0], rect.AnchoredPosition.Y),
+			[startX], [targetX], duration, rect.Entity);
+	}
+
+	public static Tween DOAnchorPosY(this RectTransform rect, float targetY, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(rect);
+		float startY = rect.AnchoredPosition.Y;
+		return Tween.FromTo(values =>
+				rect.AnchoredPosition = new Vector2(rect.AnchoredPosition.X, values[0]),
+			[startY], [targetY], duration, rect.Entity);
+	}
+
+	public static Tween DOSizeDelta(this RectTransform rect, Vector2 target, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(rect);
+		Vector2 start = rect.SizeDelta;
+		return Tween.FromTo(values =>
+				rect.SizeDelta = new Vector2(values[0], values[1]),
+			[start.X, start.Y], [target.X, target.Y], duration, rect.Entity);
+	}
+
+	public static Tween DOColor(this UIImage image, Color target, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(image);
+		Color start = image.Color;
+		return Tween.FromTo(values =>
+				image.Color = new Color(values[0], values[1], values[2], values[3]),
+			[start.R, start.G, start.B, start.A],
+			[target.R, target.G, target.B, target.A], duration, image.Entity);
+	}
+
+	public static Tween DOFade(this UIImage image, float targetAlpha, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(image);
+		float startA = image.Color.A;
+		return Tween.FromTo(values =>
+			{
+				Color c = image.Color;
+				image.Color = new Color(c.R, c.G, c.B, values[0]);
+			}, [startA], [targetAlpha], duration, image.Entity);
+	}
+
+	public static Tween DOColor(this UIText text, Color target, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(text);
+		Color start = text.Color;
+		return Tween.FromTo(values =>
+				text.Color = new Color(values[0], values[1], values[2], values[3]),
+			[start.R, start.G, start.B, start.A],
+			[target.R, target.G, target.B, target.A], duration, text.Entity);
+	}
+
+	public static Tween DOFade(this UIText text, float targetAlpha, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(text);
+		float startA = text.Color.A;
+		return Tween.FromTo(values =>
+			{
+				Color c = text.Color;
+				text.Color = new Color(c.R, c.G, c.B, values[0]);
+			}, [startA], [targetAlpha], duration, text.Entity);
+	}
+
+	public static Tween DOFade(this CanvasGroup group, float targetAlpha, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(group);
+		float startA = group.Alpha;
+		return Tween.FromTo(values => group.Alpha = values[0],
+			[startA], [Math.Clamp(targetAlpha, 0.0f, 1.0f)], duration, group.Entity);
+	}
+
+	public static Tween DOFillAmount(this UIImage image, float targetFill, float duration)
+	{
+		ArgumentNullException.ThrowIfNull(image);
+		float startFill = image.FillAmount;
+		return Tween.FromTo(values => image.FillAmount = values[0],
+			[startFill], [Math.Clamp(targetFill, 0.0f, 1.0f)], duration, image.Entity);
 	}
 }

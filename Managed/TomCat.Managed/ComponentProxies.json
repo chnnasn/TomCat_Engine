@@ -265,6 +265,99 @@
       "kind": "UInt64",
       "conversion": "AssetRef",
       "managedType": "AssetRef<MeshAsset>"
+    },
+    {
+      "name": "WorldSpace",
+      "propertyId": "2025",
+      "kind": "Bool"
+    },
+    {
+      "name": "Loop",
+      "propertyId": "2026",
+      "kind": "Bool"
+    },
+    {
+      "name": "Duration",
+      "propertyId": "2027",
+      "kind": "Float"
+    },
+    {
+      "name": "SpeedVariance",
+      "propertyId": "2028",
+      "kind": "Float"
+    },
+    {
+      "name": "LifetimeVariance",
+      "propertyId": "2029",
+      "kind": "Float"
+    },
+    {
+      "name": "SizeVariance",
+      "propertyId": "2030",
+      "kind": "Float"
+    },
+    {
+      "name": "AngularVelocity",
+      "propertyId": "2031",
+      "kind": "Float"
+    }
+  ]
+},
+    {
+  "managedType": "TrailRenderer3D",
+  "stableName": "TomCat.TrailRenderer3D",
+  "typeId": "0x9f0000000000002c",
+  "generateProxy": true,
+  "properties": [
+    {
+      "name": "Enabled",
+      "propertyId": "2400",
+      "kind": "Bool"
+    },
+    {
+      "name": "Emitting",
+      "propertyId": "2401",
+      "kind": "Bool"
+    },
+    {
+      "name": "Additive",
+      "propertyId": "2402",
+      "kind": "Bool"
+    },
+    {
+      "name": "Time",
+      "propertyId": "2403",
+      "kind": "Float"
+    },
+    {
+      "name": "MinVertexDistance",
+      "propertyId": "2404",
+      "kind": "Float"
+    },
+    {
+      "name": "StartWidth",
+      "propertyId": "2405",
+      "kind": "Float"
+    },
+    {
+      "name": "EndWidth",
+      "propertyId": "2406",
+      "kind": "Float"
+    },
+    {
+      "name": "EmissionIntensity",
+      "propertyId": "2407",
+      "kind": "Float"
+    },
+    {
+      "name": "StartColor",
+      "propertyId": "2408",
+      "kind": "Color"
+    },
+    {
+      "name": "EndColor",
+      "propertyId": "2409",
+      "kind": "Color"
     }
   ]
 },
@@ -377,6 +470,61 @@
     {
       "name": "Exposure",
       "propertyId": "1808",
+      "kind": "Float"
+    },
+    {
+      "name": "BloomStrength",
+      "propertyId": "1809",
+      "kind": "Float"
+    },
+    {
+      "name": "AOStrength",
+      "propertyId": "1810",
+      "kind": "Float"
+    },
+    {
+      "name": "FogEnabled",
+      "propertyId": "1811",
+      "kind": "Bool"
+    },
+    {
+      "name": "FogColor",
+      "propertyId": "1812",
+      "kind": "Color"
+    },
+    {
+      "name": "FogStart",
+      "propertyId": "1813",
+      "kind": "Float"
+    },
+    {
+      "name": "FogEnd",
+      "propertyId": "1814",
+      "kind": "Float"
+    },
+    {
+      "name": "OutlineEnabled",
+      "propertyId": "1815",
+      "kind": "Bool"
+    },
+    {
+      "name": "OutlineColor",
+      "propertyId": "1816",
+      "kind": "Color"
+    },
+    {
+      "name": "OutlineThickness",
+      "propertyId": "1817",
+      "kind": "Float"
+    },
+    {
+      "name": "OutlineDepthSensitivity",
+      "propertyId": "1818",
+      "kind": "Float"
+    },
+    {
+      "name": "OutlineNormalSensitivity",
+      "propertyId": "1819",
       "kind": "Float"
     }
   ]
@@ -639,6 +787,11 @@
       "managedType": "UILayoutGroup",
       "stableName": "TomCat.UILayoutGroup",
       "typeId": "0x9f01000000000008"
+    },
+    {
+      "managedType": "CanvasGroup",
+      "stableName": "TomCat.CanvasGroup",
+      "typeId": "0x9f0100000000000f"
     },
     {
       "managedType": "UISlider",

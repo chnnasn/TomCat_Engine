@@ -20,7 +20,14 @@ public enum ScriptLifecycle : uint
     Disable = 1 << 8,
     Destroy = 1 << 9,
     LateUpdate = 1 << 10,
-    Start = 1 << 11
+    Start = 1 << 11,
+    CollisionEnter3D = 1 << 12,
+    CollisionStay3D = 1 << 13,
+    CollisionExit3D = 1 << 14,
+    TriggerEnter3D = 1 << 15,
+    TriggerStay3D = 1 << 16,
+    TriggerExit3D = 1 << 17,
+    DrawGizmos = 1 << 18
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<ScriptFieldType>))]

@@ -19,7 +19,13 @@ public enum CharacterCollisionFlags3D : uint
     Below = 1 << 2
 }
 
-public readonly record struct Collision3D(Entity Self, Entity Other);
+public readonly record struct Collision3D(
+    Entity Self,
+    Entity Other,
+    Vector3 ContactPoint = default,
+    Vector3 ContactNormal = default,
+    Vector3 RelativeVelocity = default,
+    float Impulse = 0.0f);
 public readonly record struct Trigger3D(Entity Self, Entity Other);
 public readonly record struct RaycastHit3D(Entity Entity, Vector3 Point, Vector3 Normal, float Distance, bool IsTrigger, uint CollisionLayer);
 public readonly record struct PhysicsQueryHit3D(Entity Entity, bool IsTrigger, uint CollisionLayer);

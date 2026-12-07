@@ -111,6 +111,10 @@ public readonly struct NativePhysicsEventV1
     public readonly uint Reserved;
     public readonly NativeEntityHandleV1 EntityA;
     public readonly NativeEntityHandleV1 EntityB;
+    public readonly NativeVector3 ContactPoint;
+    public readonly NativeVector3 ContactNormal;
+    public readonly NativeVector3 RelativeVelocity;
+    public readonly float Impulse;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -232,6 +236,13 @@ public unsafe struct NativeSceneQueriesApiV1
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int*, ulong*, NativeVector3*, int> ClipClock;
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, uint, ulong, int> SetMaterialSlot;
     public delegate* unmanaged[Cdecl]<NativeEntityHandleV1,uint,int,NativeVector4,ulong,int> SetInstanceValue;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, NativeVector3, NativeVector3, int, NativeEntityHandleV1, NativeEntityHandleV1*, int> InstantiatePrefabEx;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3, NativeVector3, NativeVector4, float, int> DebugDrawLine;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, NativeUtf8View, NativeUtf8View, float, float, int, int> SetAnimationLayer;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, NativeVector4, float, int, int, int> SetBoneOverride;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int, int*, int> ControlParticle3D;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> ControlTrail3D;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeVector3*, uint, int, int> SetLinePoints;
 }
 
 [StructLayout(LayoutKind.Sequential)]

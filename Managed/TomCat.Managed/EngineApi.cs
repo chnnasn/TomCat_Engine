@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace TomCat;
 
 public enum AssetType
@@ -27,6 +29,7 @@ public sealed class MaterialAsset;
 
 public readonly struct AssetRef<T> : IEquatable<AssetRef<T>>
 {
+    [JsonConstructor]
     public AssetRef(ulong handle) => Handle = handle;
     public ulong Handle { get; }
     private static AssetType ExpectedType => typeof(T) == typeof(Texture2DAsset)
@@ -41,8 +44,10 @@ public readonly struct AssetRef<T> : IEquatable<AssetRef<T>>
         : typeof(T) == typeof(SceneAsset) ? AssetType.Scene
         : typeof(T) == typeof(PrefabAsset) ? AssetType.Prefab
         : AssetType.None;
+    [JsonIgnore]
     public bool IsValid => Handle != 0 && ExpectedType != AssetType.None &&
         NativeBridge.AssetIsValid(Handle) && NativeBridge.GetAssetType(Handle) == ExpectedType;
+    [JsonIgnore]
     public AssetType Type => Handle == 0 ? AssetType.None : NativeBridge.GetAssetType(Handle);
     public bool Equals(AssetRef<T> other) => Handle == other.Handle;
     public override bool Equals(object? obj) => obj is AssetRef<T> other && Equals(other);
@@ -54,8 +59,10 @@ public readonly struct AssetRef<T> : IEquatable<AssetRef<T>>
 
 public readonly struct SceneAsset : IEquatable<SceneAsset>
 {
+    [JsonConstructor]
     public SceneAsset(ulong handle) => Handle = handle;
     public ulong Handle { get; }
+    [JsonIgnore]
     public bool IsValid => Handle != 0 && NativeBridge.AssetIsValid(Handle) &&
         NativeBridge.GetAssetType(Handle) == AssetType.Scene;
     public bool Equals(SceneAsset other) => Handle == other.Handle;
@@ -68,8 +75,10 @@ public readonly struct SceneAsset : IEquatable<SceneAsset>
 
 public readonly struct PrefabAsset : IEquatable<PrefabAsset>
 {
+    [JsonConstructor]
     public PrefabAsset(ulong handle) => Handle = handle;
     public ulong Handle { get; }
+    [JsonIgnore]
     public bool IsValid => Handle != 0 && NativeBridge.AssetIsValid(Handle) &&
         NativeBridge.GetAssetType(Handle) == AssetType.Prefab;
     public bool Equals(PrefabAsset other) => Handle == other.Handle;

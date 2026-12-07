@@ -1313,10 +1313,16 @@ namespace TomCat::Scripting {
 		return std::any_of(m_DeferredCommands.begin(), m_DeferredCommands.end(),
 			[&](const DeferredCommand& command)
 			{
-				return command.Kind == DeferredCommandKind::CreateEntity
+				const bool isCreated = command.Kind == DeferredCommandKind::CreateEntity
 					&& command.Entity.SceneSessionId == entity.SceneSessionId
 					&& command.Entity.EntityId == entity.EntityId
 					&& command.Entity.RuntimeGeneration == entity.RuntimeGeneration;
+				const bool isPrefabRoot = command.Kind == DeferredCommandKind::InstantiatePrefab
+					&& command.ReservedRoot.EntityId != 0
+					&& command.ReservedRoot.SceneSessionId == entity.SceneSessionId
+					&& command.ReservedRoot.EntityId == entity.EntityId
+					&& command.ReservedRoot.RuntimeGeneration == entity.RuntimeGeneration;
+				return isCreated || isPrefabRoot;
 			});
 	}
 
@@ -1738,6 +1744,47 @@ namespace TomCat::Scripting {
 					snapshot->Children[parentId].push_back(id);
 				if (!updateLocalFromWorld(snapshot->Entities.at(id))
 					|| !updateWorldSubtree(id, true))
+					break;
+				continue;
+			}
+			if (command.Kind == DeferredCommandKind::InstantiatePrefab)
+			{
+				const uint64_t rootId = command.ReservedRoot.EntityId;
+				if (rootId == 0)
+					continue;
+				const bool hasParent = command.Parent.SceneSessionId != 0
+					|| command.Parent.EntityId != 0
+					|| command.Parent.RuntimeGeneration != 0;
+				if (snapshot->Entities.find(rootId) != snapshot->Entities.end()
+					|| (hasParent && (command.Parent.SceneSessionId != context.SceneSessionId
+						|| command.Parent.RuntimeGeneration != context.RuntimeGeneration
+						|| command.Parent.EntityId == 0)))
+				{
+					failProjection("Projected prefab instantiation has an invalid reserved root");
+					break;
+				}
+				const uint64_t parentId = hasParent ? command.Parent.EntityId : 0;
+				if (!validateParentAssignment(rootId, parentId))
+					break;
+				ProjectedEntityState state;
+				state.Handle = command.ReservedRoot;
+				state.ParentId = parentId;
+				state.Name = command.Name.empty() ? "PrefabInstance" : makeUniqueName(command.Name);
+				if (!command.Name.empty())
+					snapshot->Names.Add(state.Name);
+				state.Translation = command.WorldPosition;
+				state.LocalTranslation = command.WorldPosition;
+				if (command.HasWorldRotation)
+				{
+					state.Rotation = command.WorldRotation;
+					state.LocalRotation = command.WorldRotation;
+				}
+				snapshot->Order.push_back(rootId);
+				snapshot->Entities[rootId] = std::move(state);
+				if (parentId != 0)
+					snapshot->Children[parentId].push_back(rootId);
+				if (!updateLocalFromWorld(snapshot->Entities.at(rootId))
+					|| !updateWorldSubtree(rootId, true))
 					break;
 				continue;
 			}
@@ -2756,6 +2803,53 @@ namespace TomCat::Scripting {
 		return QueueCommand(command);
 	}
 
+	bool ScriptEngine::QueueInstantiatePrefabEx(const EntityHandleV1& context,
+		uint64_t prefabHandle, NativeVector3 worldPosition,
+		NativeVector3 worldRotation, bool hasRotation,
+		const EntityHandleV1& parent, EntityHandleV1& reservedRoot)
+	{
+		reservedRoot = {};
+		if (prefabHandle == 0 || !std::isfinite(worldPosition.X)
+			|| !std::isfinite(worldPosition.Y) || !std::isfinite(worldPosition.Z)
+			|| (hasRotation && (!std::isfinite(worldRotation.X)
+				|| !std::isfinite(worldRotation.Y) || !std::isfinite(worldRotation.Z))))
+			return false;
+		bool contextAlive = false;
+		if (!GetProjectedEntityLiveness(context, contextAlive) || !contextAlive)
+			return false;
+		const bool hasParent = parent.SceneSessionId != 0 || parent.EntityId != 0
+			|| parent.RuntimeGeneration != 0;
+		if (hasParent && (parent.SceneSessionId != context.SceneSessionId
+			|| parent.RuntimeGeneration != context.RuntimeGeneration
+			|| parent.EntityId == 0
+			|| ([&]() { bool parentAlive = false;
+				return !GetProjectedEntityLiveness(parent, parentAlive) || !parentAlive; })()))
+			return false;
+
+		for (uint32_t attempt = 0; attempt < 64; ++attempt)
+		{
+			const EntityHandleV1 candidate{ context.SceneSessionId,
+				static_cast<uint64_t>(UUID()), context.RuntimeGeneration };
+			if (candidate.EntityId == 0 || ResolveEntity(candidate)
+				|| IsPendingCreate(candidate))
+				continue;
+			DeferredCommand command;
+			command.Kind = DeferredCommandKind::InstantiatePrefab;
+			command.Entity = context;
+			command.ReservedRoot = candidate;
+			command.AssetHandle = prefabHandle;
+			command.WorldPosition = worldPosition;
+			command.WorldRotation = worldRotation;
+			command.HasWorldRotation = hasRotation;
+			command.Parent = parent;
+			if (!QueueCommand(std::move(command)))
+				return false;
+			reservedRoot = candidate;
+			return true;
+		}
+		return false;
+	}
+
 	bool ScriptEngine::ApplyDeferredCommands(Scene& targetScene,
 		uint64_t sceneSessionId, const std::vector<DeferredCommand>& commands,
 		bool publishRuntimeSideEffects, std::string& error,
@@ -3056,6 +3150,11 @@ namespace TomCat::Scripting {
 				PrefabInstantiateOptions options;
 				options.RootWorldPosition = glm::vec3(command.WorldPosition.X,
 					command.WorldPosition.Y, command.WorldPosition.Z);
+				if (command.HasWorldRotation)
+					options.RootWorldRotation = glm::vec3(command.WorldRotation.X,
+						command.WorldRotation.Y, command.WorldRotation.Z);
+				if (command.ReservedRoot.EntityId != 0)
+					options.EntityIdentities[archive.RootLocalID] = UUID(command.ReservedRoot.EntityId);
 				const bool hasParent = command.Parent.SceneSessionId != 0
 					|| command.Parent.EntityId != 0
 					|| command.Parent.RuntimeGeneration != 0;

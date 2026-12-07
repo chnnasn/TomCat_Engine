@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace TomCat.ScriptHost;
 
@@ -115,9 +116,14 @@ public sealed class ScriptDomain : IDisposable
 		foreach (ScriptSceneRuntime scene in _scenes.Values.ToArray())
 			scene.DestroyAll();
 		_scenes.Clear();
-		// Defensively drop every tween: no static may keep delegates into the
-		// collectible project assembly alive across domain unloads.
-		TweenRunner.ClearAll();
+		// Defensively drop Play-domain statics only when unloading a Play domain:
+		// a Metadata domain unload must not wipe live Play tweens or ScriptableObjects.
+		if (Kind == ScriptDomainKind.Play)
+		{
+			TweenRunner.ClearAll();
+			ScriptableObject.ClearCache();
+			Gizmos.color = Color.White;
+		}
 		CancellationTokenSource? cancellation = _domainCancellation;
 		_domainCancellation = null;
 		if (cancellation is not null)
@@ -272,6 +278,8 @@ public sealed class ScriptDomain : IDisposable
 	private static string BuildMetadataJson(ScriptManifest manifest,
 		Dictionary<ulong, ScriptDescriptor> descriptors)
 	{
+		// Local JsonSerializerOptions so its reflection cache never pins a collectible ALC.
+		JsonSerializerOptions? structuredOptions = null;
 		foreach (ScriptDescriptor descriptor in descriptors.Values)
 		{
 			MonoBehaviour behaviour;
@@ -289,14 +297,33 @@ public sealed class ScriptDomain : IDisposable
 			}
 
 			foreach (FieldDescriptor field in descriptor.FieldsById.Values)
-				field.Manifest.DefaultValue = ToMetadataValue(field, field.Field.GetValue(behaviour));
+				field.Manifest.DefaultValue = ToMetadataValue(field, field.Field.GetValue(behaviour), ref structuredOptions);
 		}
 		return JsonSerializer.Serialize(manifest,
 			ScriptManifestJsonContext.Default.ScriptManifest);
 	}
 
-	private static object? ToMetadataValue(FieldDescriptor descriptor, object? value)
+	private static object? ToMetadataValue(FieldDescriptor descriptor, object? value,
+		ref JsonSerializerOptions? structuredOptions)
 	{
+		if (descriptor.Manifest.Type == ScriptFieldType.Int32 && value is LayerMask mask)
+			return mask.Value;
+		if (descriptor.Manifest.Type == ScriptFieldType.Vector4 && value is Quaternion quat)
+			return new[] { quat.X, quat.Y, quat.Z, quat.W };
+		if (descriptor.Manifest.Type == ScriptFieldType.String
+			&& descriptor.Manifest.TypeName is not null
+			&& descriptor.Manifest.TypeName.StartsWith("json:", StringComparison.Ordinal))
+		{
+			if (value is null)
+				return string.Empty;
+			structuredOptions ??= new JsonSerializerOptions
+			{
+				IncludeFields = true,
+				PropertyNameCaseInsensitive = true,
+				Converters = { new JsonStringEnumConverter() }
+			};
+			return JsonSerializer.Serialize(value, descriptor.Field.FieldType, structuredOptions);
+		}
 		return descriptor.Manifest.Type switch
 		{
 			ScriptFieldType.Bool or ScriptFieldType.Int32 or ScriptFieldType.Int64 or

@@ -4218,7 +4218,10 @@ namespace {
 		const std::string startLifecycle = withEventMethods(embeddedManifest, "[]", 2048);
 		Require(assets.SetManagedCookPayload(MakeManagedAssemblyFixture(startLifecycle),
 			startLifecycle, "start-lifecycle-bit"), "managed payload rejected the Start lifecycle bit");
-		const std::string invalidLifecycle = withEventMethods(embeddedManifest, "[]", 4096);
+		const std::string drawGizmosLifecycle = withEventMethods(embeddedManifest, "[]", 262144);
+		Require(assets.SetManagedCookPayload(MakeManagedAssemblyFixture(drawGizmosLifecycle),
+			drawGizmosLifecycle, "draw-gizmos-lifecycle-bit"), "managed payload rejected the DrawGizmos lifecycle bit");
+		const std::string invalidLifecycle = withEventMethods(embeddedManifest, "[]", 524288);
 		Require(!assets.SetManagedCookPayload(MakeManagedAssemblyFixture(invalidLifecycle),
 			invalidLifecycle, "invalid-lifecycle-bit"), "managed payload accepted an undefined lifecycle bit");
 		Require(!assets.SetManagedCookPayload(MakeManagedAssemblyFixture(eventEmbeddedManifest),

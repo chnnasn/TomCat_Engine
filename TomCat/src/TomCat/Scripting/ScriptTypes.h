@@ -149,6 +149,10 @@ namespace TomCat::Scripting {
 		uint32_t Reserved = 0;
 		EntityHandleV1 EntityA;
 		EntityHandleV1 EntityB;
+		NativeVector3 ContactPoint{};
+		NativeVector3 ContactNormal{};
+		NativeVector3 RelativeVelocity{};
+		float Impulse = 0.0f;
 	};
 
 	using MetadataReceiverV1 = int32_t(TC_SCRIPT_CALL*)(
@@ -248,6 +252,20 @@ namespace TomCat::Scripting {
         int32_t(TC_SCRIPT_CALL* ClipClock)(EntityHandleV1,int32_t*,uint64_t*,NativeVector3*)=nullptr;
         int32_t(TC_SCRIPT_CALL* SetMaterialSlot)(EntityHandleV1,uint32_t,uint64_t)=nullptr;
         int32_t(TC_SCRIPT_CALL* SetInstanceValue)(EntityHandleV1,uint32_t,int32_t,NativeVector4,uint64_t)=nullptr;
+        int32_t(TC_SCRIPT_CALL* InstantiatePrefabEx)(EntityHandleV1 context, uint64_t prefabHandle,
+            NativeVector3 worldPosition, NativeVector3 worldRotationEuler, int32_t hasRotation,
+            EntityHandleV1 parent, EntityHandleV1* reservedRoot) = nullptr;
+        int32_t(TC_SCRIPT_CALL* DebugDrawLine)(EntityHandleV1 context, NativeVector3 start,
+            NativeVector3 end, NativeVector4 color, float duration) = nullptr;
+        int32_t(TC_SCRIPT_CALL* SetAnimationLayer)(EntityHandleV1 entity, uint64_t clipHandle,
+            NativeUtf8View clipName, NativeUtf8View maskRootBone, float weight, float speed, int32_t loop) = nullptr;
+        int32_t(TC_SCRIPT_CALL* SetBoneOverride)(EntityHandleV1 entity, NativeUtf8View boneName,
+            NativeVector4 rotationQuat, float weight, int32_t additive, int32_t clearAll) = nullptr;
+        int32_t(TC_SCRIPT_CALL* ControlParticle3D)(EntityHandleV1 entity, int32_t action,
+            int32_t count, int32_t* outLiveCount) = nullptr;
+        int32_t(TC_SCRIPT_CALL* ControlTrail3D)(EntityHandleV1 entity, int32_t clear) = nullptr;
+        int32_t(TC_SCRIPT_CALL* SetLinePoints)(EntityHandleV1 entity, const NativeVector3* points,
+            uint32_t count, int32_t worldSpace) = nullptr;
     };
 
 	inline constexpr std::string_view Physics3DCapabilityName = "TomCat.Physics3DApiV1";
@@ -1070,7 +1088,7 @@ namespace TomCat::Scripting {
 	static_assert(sizeof(NativeByteView) == 16);
 	static_assert(sizeof(EntityHandleV1) == 24);
 	static_assert(sizeof(NativeScriptAttachmentV1) == 48);
-	static_assert(sizeof(NativePhysicsEventV1) == 56);
+	static_assert(sizeof(NativePhysicsEventV1) == 96);
 	static_assert(sizeof(NativeInputEventV1) == 40);
 	static_assert(sizeof(NativeInputEventBatchInfoV1) == 48);
 	static_assert(offsetof(NativeComponentStringApiV1, Version) == 0);

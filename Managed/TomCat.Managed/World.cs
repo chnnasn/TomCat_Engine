@@ -56,7 +56,7 @@ public static class World
 	/// classes resolve through the live script registry in attachment order.
 	/// </summary>
 	public static T? Find<T>(string? name = null, string? tag = null, Entity? within = null)
-		where T : class, IEntityComponent
+		where T : class
 	{
 		foreach (Entity entity in Query<T>())
 			if (Matches(entity, name, tag) && (within is null || IsDescendant(entity, within))
@@ -67,14 +67,48 @@ public static class World
 
 	/// <summary>The <typeparamref name="T"/> components of every matching entity.</summary>
 	public static IReadOnlyList<T> FindAll<T>(string? name = null, string? tag = null,
-		Entity? within = null) where T : class, IEntityComponent
+		Entity? within = null) where T : class
 	{
 		var result = new List<T>();
 		foreach (Entity entity in Query<T>())
-			if (Matches(entity, name, tag) && (within is null || IsDescendant(entity, within))
-				&& entity.TryGetComponent(out T component))
-				result.Add(component);
+		{
+			if (!entity.IsValid)
+				continue;
+			if (Matches(entity, name, tag) && (within is null || IsDescendant(entity, within)))
+				result.AddRange(entity.GetComponents<T>());
+		}
 		return result;
+	}
+
+	/// <summary>Unity-style scene-wide lookup for any component, script, or interface.</summary>
+	public static T? FindFirstObjectByType<T>(bool includeInactive = false) where T : class
+	{
+		foreach (Entity entity in Query<T>())
+		{
+			if (!entity.IsValid)
+				continue;
+			if (!includeInactive && !entity.ActiveInHierarchy)
+				continue;
+			if (entity.TryGetComponent(out T component))
+				return component;
+		}
+		return null;
+	}
+
+	/// <summary>Unity-style scene-wide lookup returning every matching component, script, or interface.</summary>
+	public static T[] FindObjectsOfType<T>(bool includeInactive = false) where T : class
+	{
+		var result = new List<T>();
+		foreach (Entity entity in Query<T>())
+		{
+			if (!entity.IsValid)
+				continue;
+			if (!includeInactive && !entity.ActiveInHierarchy)
+				continue;
+			foreach (T component in entity.GetComponents<T>())
+				result.Add(component);
+		}
+		return result.ToArray();
 	}
 
 	private static IEnumerable<Entity> Candidates(Entity? within)
@@ -113,10 +147,10 @@ public static class World
 	public static IReadOnlyList<Entity> All => NativeBridge.QueryEntities(
 		ScriptExecutionContext.CurrentEntity, 0, 0);
 
-	public static IReadOnlyList<Entity> Query<T>() where T : class, IEntityComponent
+	public static IReadOnlyList<Entity> Query<T>() where T : class
 	{
 		Entity context = ScriptExecutionContext.CurrentEntity;
-		if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
+		if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)) || typeof(T).IsInterface)
 		{
 			var result = new List<Entity>();
 			var seen = new HashSet<Entity>();
@@ -126,7 +160,7 @@ public static class World
 					result.Add(behaviour.Entity);
 			return result;
 		}
-		if (ComponentProxy<T>.TryGetRegisteredTypeId(out ulong registeredTypeId))
+		if (ComponentProxyRuntime.TryGetRegisteredTypeId(typeof(T), out ulong registeredTypeId))
 			return NativeBridge.QueryEntities(context, 0, registeredTypeId);
 		throw new TomCatException($"{typeof(T).FullName} is not a queryable TomCat component.");
 	}
@@ -134,4 +168,17 @@ public static class World
 	public static bool Instantiate(PrefabAsset prefab, Vector3 worldPosition,
 		Entity? parent = null) => NativeBridge.InstantiatePrefab(
 			ScriptExecutionContext.CurrentEntity, prefab, worldPosition, parent);
+
+	/// <summary>
+	/// Instantiates a Prefab and returns its reserved root <see cref="Entity"/> handle immediately,
+	/// matching Unity's <c>Instantiate(prefab, position, rotation, parent)</c> workflow.
+	/// </summary>
+	public static Entity? Instantiate(PrefabAsset prefab, Vector3 worldPosition,
+		Quaternion rotation, Entity? parent = null) => NativeBridge.InstantiatePrefabEx(
+			ScriptExecutionContext.CurrentEntity, prefab, worldPosition, rotation, parent);
+
+	/// <summary>Instantiates a Prefab with optional rotation and returns its reserved root <see cref="Entity"/>.</summary>
+	public static Entity? InstantiateEntity(PrefabAsset prefab, Vector3 worldPosition,
+		Quaternion? rotation = null, Entity? parent = null) => NativeBridge.InstantiatePrefabEx(
+			ScriptExecutionContext.CurrentEntity, prefab, worldPosition, rotation, parent);
 }

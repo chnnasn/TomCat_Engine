@@ -1028,6 +1028,15 @@ internal static unsafe partial class NativeBridge
 			"Entity.HasComponent");
 	}
 
+	internal static bool HasRegisteredComponentForScriptHost(Entity entity, ulong typeId)
+	{
+		EnsureMainThread(requireLifecycleContext: false);
+		if (s_componentApi.Has == null)
+			return false;
+		int result = s_componentApi.Has(ToNative(entity), typeId);
+		return result > 0;
+	}
+
 	internal static void AddRegisteredComponent(Entity entity, ulong typeId)
 	{
 		EnsureMainThread();

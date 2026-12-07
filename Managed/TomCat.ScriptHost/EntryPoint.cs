@@ -246,10 +246,16 @@ internal static unsafe class Exports
             for (int index = 0; index < managedEvents.Length; ++index)
             {
                 NativePhysicsEventV1 value = events[index];
-                if (value.Reserved != 0 || value.Kind > NativePhysicsEventKindV1.TriggerExit)
+                if (value.Reserved != 0 || value.Kind > NativePhysicsEventKindV1.TriggerExit3D)
                     throw new InvalidDataException("NativePhysicsEventV1 contains an invalid value.");
-                managedEvents[index] = new ScriptPhysicsEvent(value.Kind,
-                    NativeBridge.FromNative(value.EntityA), NativeBridge.FromNative(value.EntityB));
+                managedEvents[index] = new ScriptPhysicsEvent(
+                    value.Kind,
+                    NativeBridge.FromNative(value.EntityA),
+                    NativeBridge.FromNative(value.EntityB),
+                    new Vector3(value.ContactPoint.X, value.ContactPoint.Y, value.ContactPoint.Z),
+                    new Vector3(value.ContactNormal.X, value.ContactNormal.Y, value.ContactNormal.Z),
+                    new Vector3(value.RelativeVelocity.X, value.RelativeVelocity.Y, value.RelativeVelocity.Z),
+                    value.Impulse);
             }
             HostRegistry.GetScene(sceneRuntimeId).DispatchPhysicsEvents(managedEvents);
         });

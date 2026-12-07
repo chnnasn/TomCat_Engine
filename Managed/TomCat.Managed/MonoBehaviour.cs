@@ -66,10 +66,19 @@ public abstract class MonoBehaviour : IEntityComponent
 		ScriptExecutionContext.NotifyBehaviourRemoved(_instance);
 	}
 
-    public T GetComponent<T>() where T : class, IEntityComponent => Entity.GetComponent<T>();
-    public bool TryGetComponent<T>(out T component) where T : class, IEntityComponent =>
+    public T GetComponent<T>() where T : class => Entity.GetComponent<T>();
+    public bool TryGetComponent<T>(out T component) where T : class =>
         Entity.TryGetComponent(out component);
-    protected bool HasComponent<T>() where T : class, IEntityComponent => Entity.HasComponent<T>();
+    public T[] GetComponents<T>() where T : class => Entity.GetComponents<T>();
+    public T? GetComponentInChildren<T>(bool includeInactive = false) where T : class =>
+        Entity.GetComponentInChildren<T>(includeInactive);
+    public T[] GetComponentsInChildren<T>(bool includeInactive = false) where T : class =>
+        Entity.GetComponentsInChildren<T>(includeInactive);
+    public T? GetComponentInParent<T>(bool includeInactive = false) where T : class =>
+        Entity.GetComponentInParent<T>(includeInactive);
+    public T[] GetComponentsInParent<T>(bool includeInactive = false) where T : class =>
+        Entity.GetComponentsInParent<T>(includeInactive);
+    protected bool HasComponent<T>() where T : class => Entity.HasComponent<T>();
 
 	/// <summary>
 	/// Queues a snapshot Prefab for instantiation after the current lifecycle callback.
@@ -81,11 +90,25 @@ public abstract class MonoBehaviour : IEntityComponent
 		return NativeBridge.InstantiatePrefab(_entity, prefab, worldPosition, parent);
 	}
 
+	protected Entity? Instantiate(PrefabAsset prefab, Vector3 worldPosition,
+		Quaternion rotation, Entity? parent = null)
+	{
+		EnsureBound();
+		return NativeBridge.InstantiatePrefabEx(_entity, prefab, worldPosition, rotation, parent);
+	}
+
+	protected Entity? InstantiateEntity(PrefabAsset prefab, Vector3 worldPosition,
+		Quaternion? rotation = null, Entity? parent = null)
+	{
+		EnsureBound();
+		return NativeBridge.InstantiatePrefabEx(_entity, prefab, worldPosition, rotation, parent);
+	}
+
     private readonly Dictionary<string, Delegate> _messages = [];
 
     private void BindMessages()
     {
-        foreach (string name in new[] { "Awake", "Start", "OnEnable", "Update", "LateUpdate", "FixedUpdate", "OnDisable", "OnDestroy",
+        foreach (string name in new[] { "Awake", "Start", "OnEnable", "Update", "LateUpdate", "FixedUpdate", "OnDrawGizmos", "OnDisable", "OnDestroy",
             "OnCollisionEnter2D", "OnCollisionExit2D", "OnTriggerEnter2D", "OnTriggerExit2D",
             "OnCollisionEnter", "OnCollisionStay", "OnCollisionExit", "OnTriggerEnter", "OnTriggerStay", "OnTriggerExit" })
         {
@@ -128,6 +151,7 @@ public abstract class MonoBehaviour : IEntityComponent
 	internal void __Enable() { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnEnable"); }
 	internal void __Update(float dt) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("Update"); }
 	internal void __LateUpdate(float dt) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("LateUpdate"); }
+	internal void __DrawGizmos() { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnDrawGizmos"); }
 	internal void __FixedUpdate(float dt) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("FixedUpdate"); }
 	internal void __CollisionEnter(Collision2D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnCollisionEnter2D", value); }
 	internal void __CollisionExit(Collision2D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnCollisionExit2D", value); }

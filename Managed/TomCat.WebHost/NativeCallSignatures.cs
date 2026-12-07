@@ -51,11 +51,15 @@ internal static class NativeCallSignatures
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IIIIFI(nint a, nint b, nint c, float d, nint e);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int IIIIFII(nint a, nint b, nint c, float d, nint e, nint f);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IIIIFIII(nint a, nint b, nint c, float d, nint e, nint f, nint g);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IIIIFIIIII(nint a, nint b, nint c, float d, nint e, nint f, nint g, nint h, nint i);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IIIII(nint a, nint b, nint c, nint d);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int IIIIIF(nint a, nint b, nint c, nint d, float e);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IIIIII(nint a, nint b, nint c, nint d, nint e);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -85,7 +89,11 @@ internal static class NativeCallSignatures
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IILII(nint a, long b, nint c, nint d);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int IILIIFFI(nint a, long b, nint c, nint d, float e, float f, nint g);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IILIII(nint a, long b, nint c, nint d, nint e);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int IILIIIII(nint a, long b, nint c, nint d, nint e, nint f, nint g);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IILLI(nint a, long b, long c, nint d);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

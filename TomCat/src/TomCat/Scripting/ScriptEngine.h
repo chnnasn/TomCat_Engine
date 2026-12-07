@@ -165,6 +165,10 @@ namespace TomCat {
 			bool QueueInstantiatePrefab(const EntityHandleV1& context,
 				uint64_t prefabHandle, NativeVector3 worldPosition,
 				const EntityHandleV1& parent);
+			bool QueueInstantiatePrefabEx(const EntityHandleV1& context,
+				uint64_t prefabHandle, NativeVector3 worldPosition,
+				NativeVector3 worldRotation, bool hasRotation,
+				const EntityHandleV1& parent, EntityHandleV1& reservedRoot);
 			bool FlushDeferredCommands(uint64_t sceneSessionId);
 			// Called by Scene while the entity and its pure-data script entries are
 			// still alive, so managed OnDisable/OnDestroy can safely inspect Entity.
@@ -243,6 +247,9 @@ namespace TomCat {
 				uint64_t AttachmentId = 0;
 				uint64_t AssetHandle = 0;
 				NativeVector3 WorldPosition;
+				NativeVector3 WorldRotation;
+				bool HasWorldRotation = false;
+				EntityHandleV1 ReservedRoot;
 				EntityHandleV1 Parent;
 				NativePropertyValueV1 PropertyValue;
 				uint32_t PropertyId = 0;

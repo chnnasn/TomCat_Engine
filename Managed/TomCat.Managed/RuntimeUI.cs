@@ -16,7 +16,16 @@ public enum CanvasScaleMode
 public enum UILayoutDirection
 {
 	Horizontal = 0,
-	Vertical = 1
+	Vertical = 1,
+	Grid = 2
+}
+
+public enum UIImageFillMethod
+{
+	None = 0,
+	Horizontal = 1,
+	Vertical = 2,
+	Radial360 = 3
 }
 
 public readonly struct UIRect : IEquatable<UIRect>
@@ -121,6 +130,8 @@ public sealed class UIImage : IEntityComponent
 	private const ulong ColorId = 0x9f01400000000003UL;
 	private const ulong RaycastTargetId = 0x9f01400000000004UL;
 	private const ulong PreserveAspectId = 0x9f01400000000005UL;
+	private const ulong FillMethodId = 0x9f01400000000006UL;
+	private const ulong FillAmountId = 0x9f01400000000007UL;
 
 	internal UIImage(Entity entity) => Entity = entity;
 	public Entity Entity { get; }
@@ -129,6 +140,8 @@ public sealed class UIImage : IEntityComponent
 	public Color Color { get => NativeBridge.GetRegisteredColor(Entity, TypeId, ColorId, "UIImage.Color"); set => NativeBridge.SetRegisteredColor(Entity, TypeId, ColorId, value, "UIImage.Color"); }
 	public bool RaycastTarget { get => Bool(RaycastTargetId, "RaycastTarget"); set => Bool(RaycastTargetId, value, "RaycastTarget"); }
 	public bool PreserveAspect { get => Bool(PreserveAspectId, "PreserveAspect"); set => Bool(PreserveAspectId, value, "PreserveAspect"); }
+	public UIImageFillMethod FillMethod { get => (UIImageFillMethod)NativeBridge.GetRegisteredInt32(Entity, TypeId, FillMethodId, "UIImage.FillMethod"); set => NativeBridge.SetRegisteredInt32(Entity, TypeId, FillMethodId, (int)value, "UIImage.FillMethod"); }
+	public float FillAmount { get => NativeBridge.GetRegisteredFloat(Entity, TypeId, FillAmountId, "UIImage.FillAmount"); set => NativeBridge.SetRegisteredFloat(Entity, TypeId, FillAmountId, Math.Clamp(value, 0.0f, 1.0f), "UIImage.FillAmount"); }
 	private bool Bool(ulong id, string name) => NativeBridge.GetRegisteredBool(Entity, TypeId, id, $"UIImage.{name}");
 	private void Bool(ulong id, bool value, string name) => NativeBridge.SetRegisteredBool(Entity, TypeId, id, value, $"UIImage.{name}");
 }
@@ -147,6 +160,8 @@ public sealed class UIText : IEntityComponent
 	private const ulong RaycastTargetId = 0x9f01500000000009UL;
 	private const ulong FallbackFontId = 0x9f0150000000000aUL;
 	private const ulong EmojiFontId = 0x9f0150000000000bUL;
+	private const ulong OutlineColorId = 0x9f0150000000000cUL;
+	private const ulong OutlineWidthId = 0x9f0150000000000dUL;
 
 	internal UIText(Entity entity) => Entity = entity;
 	public Entity Entity { get; }
@@ -161,6 +176,8 @@ public sealed class UIText : IEntityComponent
 	public bool Wrap { get => Bool(WrapId, "Wrap"); set => Bool(WrapId, value, "Wrap"); }
 	public float LineSpacing { get => Float(LineSpacingId, "LineSpacing"); set => Float(LineSpacingId, value, "LineSpacing"); }
 	public bool RaycastTarget { get => Bool(RaycastTargetId, "RaycastTarget"); set => Bool(RaycastTargetId, value, "RaycastTarget"); }
+	public Color OutlineColor { get => NativeBridge.GetRegisteredColor(Entity, TypeId, OutlineColorId, "UIText.OutlineColor"); set => NativeBridge.SetRegisteredColor(Entity, TypeId, OutlineColorId, value, "UIText.OutlineColor"); }
+	public float OutlineWidth { get => Float(OutlineWidthId, "OutlineWidth"); set => Float(OutlineWidthId, Math.Max(0.0f, value), "OutlineWidth"); }
 	private bool Bool(ulong id, string name) => NativeBridge.GetRegisteredBool(Entity, TypeId, id, $"UIText.{name}");
 	private void Bool(ulong id, bool value, string name) => NativeBridge.SetRegisteredBool(Entity, TypeId, id, value, $"UIText.{name}");
 	private float Float(ulong id, string name) => NativeBridge.GetRegisteredFloat(Entity, TypeId, id, $"UIText.{name}");
@@ -226,6 +243,7 @@ public sealed class UILayoutGroup : IEntityComponent
 	private const ulong PaddingId = 0x9f01800000000004UL;
 	private const ulong ControlChildSizeId = 0x9f01800000000005UL;
 	private const ulong ChildSizeId = 0x9f01800000000006UL;
+	private const ulong GridColumnsId = 0x9f01800000000007UL;
 
 	internal UILayoutGroup(Entity entity) => Entity = entity;
 	public Entity Entity { get; }
@@ -236,6 +254,25 @@ public sealed class UILayoutGroup : IEntityComponent
 	public Vector4 Padding { get => NativeBridge.GetRegisteredVector4(Entity, TypeId, PaddingId, "UILayoutGroup.Padding"); set => NativeBridge.SetRegisteredVector4(Entity, TypeId, PaddingId, value, "UILayoutGroup.Padding"); }
 	public bool ControlChildSize { get => Bool(ControlChildSizeId, "ControlChildSize"); set => Bool(ControlChildSizeId, value, "ControlChildSize"); }
 	public Vector2 ChildSize { get => NativeBridge.GetRegisteredVector2(Entity, TypeId, ChildSizeId, "UILayoutGroup.ChildSize"); set => NativeBridge.SetRegisteredVector2(Entity, TypeId, ChildSizeId, value, "UILayoutGroup.ChildSize"); }
+	public int GridColumns { get => NativeBridge.GetRegisteredInt32(Entity, TypeId, GridColumnsId, "UILayoutGroup.GridColumns"); set => NativeBridge.SetRegisteredInt32(Entity, TypeId, GridColumnsId, Math.Clamp(value, 1, 256), "UILayoutGroup.GridColumns"); }
 	private bool Bool(ulong id, string name) => NativeBridge.GetRegisteredBool(Entity, TypeId, id, $"UILayoutGroup.{name}");
 	private void Bool(ulong id, bool value, string name) => NativeBridge.SetRegisteredBool(Entity, TypeId, id, value, $"UILayoutGroup.{name}");
+}
+
+public sealed class CanvasGroup : IEntityComponent
+{
+	public const ulong TypeId = 0x9f0100000000000fUL;
+	private const ulong EnabledId = 0x9f01f00000000001UL;
+	private const ulong AlphaId = 0x9f01f00000000002UL;
+	private const ulong InteractableId = 0x9f01f00000000003UL;
+	private const ulong BlocksRaycastsId = 0x9f01f00000000004UL;
+
+	internal CanvasGroup(Entity entity) => Entity = entity;
+	public Entity Entity { get; }
+	public bool Enabled { get => Bool(EnabledId, "Enabled"); set => Bool(EnabledId, value, "Enabled"); }
+	public float Alpha { get => NativeBridge.GetRegisteredFloat(Entity, TypeId, AlphaId, "CanvasGroup.Alpha"); set => NativeBridge.SetRegisteredFloat(Entity, TypeId, AlphaId, Math.Clamp(value, 0.0f, 1.0f), "CanvasGroup.Alpha"); }
+	public bool Interactable { get => Bool(InteractableId, "Interactable"); set => Bool(InteractableId, value, "Interactable"); }
+	public bool BlocksRaycasts { get => Bool(BlocksRaycastsId, "BlocksRaycasts"); set => Bool(BlocksRaycastsId, value, "BlocksRaycasts"); }
+	private bool Bool(ulong id, string name) => NativeBridge.GetRegisteredBool(Entity, TypeId, id, $"CanvasGroup.{name}");
+	private void Bool(ulong id, bool value, string name) => NativeBridge.SetRegisteredBool(Entity, TypeId, id, value, $"CanvasGroup.{name}");
 }

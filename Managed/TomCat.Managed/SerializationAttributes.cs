@@ -47,3 +47,36 @@ public sealed class DefaultExecutionOrderAttribute(int order) : Attribute
 {
     public int Order { get; } = order;
 }
+
+[AttributeUsage(AttributeTargets.Field)]
+public sealed class MinAttribute(float min) : Attribute
+{
+    public float Min { get; } = min;
+}
+
+[AttributeUsage(AttributeTargets.Field)]
+public sealed class SpaceAttribute(float height = 8.0f) : Attribute
+{
+    public float Height { get; } = height;
+}
+
+[AttributeUsage(AttributeTargets.Field)]
+public sealed class TextAreaAttribute(int minLines = 3, int maxLines = 10) : Attribute
+{
+    public int MinLines { get; } = minLines;
+    public int MaxLines { get; } = maxLines;
+}
+
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = true)]
+public sealed class RequireComponentAttribute(params Type[] requiredComponents) : Attribute
+{
+    public Type[] RequiredComponents { get; } = requiredComponents;
+}
+
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class CreateAssetMenuAttribute : Attribute
+{
+    public string FileName { get; set; } = string.Empty;
+    public string MenuName { get; set; } = string.Empty;
+    public int Order { get; set; }
+}

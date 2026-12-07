@@ -8,28 +8,41 @@ namespace TomCat;
 /// gameplay code triggers them with <see cref="Invoke"/>.
 /// </summary>
 /// <remarks>
-/// Listeners are authoring data persisted with the scene, exactly like
-/// UIButton.OnClick. They bind at Play start from the scene payload; a
-/// listener whose target no longer exists is skipped with a warning instead
-/// of throwing. Runtime-added listeners are intentionally not part of this
-/// type: use a plain C# <c>event</c> for code-side subscriptions.
+/// Listeners can be authored in the Inspector (persisted with the scene, exactly
+/// like UIButton.OnClick) and/or added dynamically at runtime via
+/// <see cref="AddListener"/> / <see cref="RemoveListener"/>. Stale persistent
+/// targets are skipped with a warning instead of throwing.
 /// </remarks>
 public sealed class SerializableEvent
 {
     private System.Action? _invoke;
+    private System.Action? _runtimeListeners;
     private int _listenerCount;
 
-    /// <summary>Number of persistent listeners assigned in the editor.</summary>
-    public int ListenerCount => _listenerCount;
+    /// <summary>Number of persistent + runtime listeners currently registered.</summary>
+    public int ListenerCount => _listenerCount + (_runtimeListeners?.GetInvocationList().Length ?? 0);
+
+    public void AddListener(System.Action listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        _runtimeListeners += listener;
+    }
+
+    public void RemoveListener(System.Action listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        _runtimeListeners -= listener;
+    }
+
+    public void RemoveAllListeners() => _runtimeListeners = null;
 
     /// <summary>
-    /// Invokes every enabled persistent listener in authoring order. Safe to
-    /// call before Play: an unbound event is a no-op, mirroring an unassigned
-    /// UnityEvent slot.
+    /// Invokes every enabled persistent listener in authoring order, followed by runtime listeners.
     /// </summary>
     public void Invoke()
     {
         _invoke?.Invoke();
+        _runtimeListeners?.Invoke();
     }
 
     internal void Bind(System.Action invoke, int listenerCount)

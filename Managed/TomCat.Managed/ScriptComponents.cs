@@ -40,6 +40,16 @@ internal static class ScriptComponents
         return null;
     }
 
+    /// <summary>Every live behaviour of <paramref name="type"/> (class or interface) on <paramref name="entity"/>.</summary>
+    internal static List<MonoBehaviour> FindAllOnEntity(Entity entity, Type type)
+    {
+        var result = new List<MonoBehaviour>();
+        foreach (ScriptBehaviour candidate in EnumerateSession(entity.SceneSessionId))
+            if (candidate.Entity.Equals(entity) && type.IsInstanceOfType(candidate.Behaviour))
+                result.Add(candidate.Behaviour);
+        return result;
+    }
+
     /// <summary>Every live behaviour of <paramref name="type"/> in the scene
     /// session, in attachment order.</summary>
     internal static IEnumerable<MonoBehaviour> EnumerateOfType(ulong sceneSessionId,

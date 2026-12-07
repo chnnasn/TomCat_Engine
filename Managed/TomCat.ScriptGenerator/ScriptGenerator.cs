@@ -244,7 +244,7 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
                     field.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
                 continue;
             }
-            if (!TryGetFieldType(field.Type, out string token, out string? typeName))
+            if (!TryGetFieldType(field.Type, behaviour, out string token, out string? typeName))
             {
                 context.ReportDiagnostic(Diagnostic.Create(UnsupportedField,
                     field.Locations.FirstOrDefault(), script.ToDisplayString(), field.Name,
@@ -307,7 +307,7 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
 		.Distinct(StringComparer.Ordinal)
 		.ToList();
 
-    private static bool TryGetFieldType(ITypeSymbol type, out string token, out string? typeName)
+    private static bool TryGetFieldType(ITypeSymbol type, INamedTypeSymbol behaviour, out string token, out string? typeName)
     {
         typeName = null;
         token = type.SpecialType switch
@@ -329,32 +329,91 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
             return true;
         }
 
-        string metadataName = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+        ITypeSymbol nonNull = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        string metadataName = nonNull.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
         token = metadataName switch
         {
             "TomCat.Vector2" => "Vector2",
             "TomCat.Vector3" => "Vector3",
             "TomCat.Vector4" => "Vector4",
+            "TomCat.Quaternion" => "Vector4",
             "TomCat.Color" => "Color",
+            "TomCat.LayerMask" => "Int32",
             "TomCat.Entity" or "TomCat.GameObject" => "Entity",
-			"TomCat.SceneAsset" => "AssetRef",
-			"TomCat.PrefabAsset" => "AssetRef",
-			"TomCat.SerializableEvent" => "Event",
+            "TomCat.SceneAsset" => "AssetRef",
+            "TomCat.PrefabAsset" => "AssetRef",
+            "TomCat.SerializableEvent" => "Event",
+            "TomCat.AnimationCurve" or "TomCat.Gradient" => "String",
             _ => string.Empty
         };
-		if (!string.IsNullOrEmpty(token))
-		{
-			if (token == "AssetRef")
-				typeName = metadataName;
+        if (!string.IsNullOrEmpty(token))
+        {
+            if (token == "AssetRef" || metadataName is "TomCat.Quaternion" or "TomCat.LayerMask")
+                typeName = metadataName;
+            else if (metadataName is "TomCat.AnimationCurve" or "TomCat.Gradient")
+                typeName = "json:" + metadataName;
             return true;
-		}
-        if (TryGetAssetRefMarker(type, out string assetMarker) &&
+        }
+        if (TryGetAssetRefMarker(nonNull, out string assetMarker) &&
             IsSupportedAssetMarker(assetMarker))
         {
             token = "AssetRef";
             typeName = metadataName;
             return true;
         }
+        // Direct component or MonoBehaviour references serialize as Entity UUIDs and resolve on bind.
+        if (nonNull is INamedTypeSymbol namedSymbol)
+        {
+            if (DerivesFrom(namedSymbol, behaviour) ||
+                namedSymbol.AllInterfaces.Any(static i => i.ToDisplayString() == "TomCat.IEntityComponent"))
+            {
+                token = "Entity";
+                typeName = metadataName;
+                return true;
+            }
+        }
+        // Arrays (1D only), List<T>, and [Serializable] structs/classes serialize as structured JSON strings.
+        if (nonNull is IArrayTypeSymbol { Rank: 1 } arrayType && IsJsonSerializableElement(arrayType.ElementType, behaviour))
+        {
+            token = "String";
+            typeName = "json:" + metadataName;
+            return true;
+        }
+        if (nonNull is INamedTypeSymbol { Name: "List", Arity: 1 } listType &&
+            listType.ContainingNamespace.ToDisplayString() == "System.Collections.Generic" &&
+            IsJsonSerializableElement(listType.TypeArguments[0], behaviour))
+        {
+            token = "String";
+            typeName = "json:" + metadataName;
+            return true;
+        }
+        if (nonNull is INamedTypeSymbol serializableType &&
+            HasAttribute(serializableType, "System.SerializableAttribute") &&
+            !serializableType.IsAbstract && !serializableType.IsGenericType)
+        {
+            token = "String";
+            typeName = "json:" + metadataName;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsJsonSerializableElement(ITypeSymbol elementType, INamedTypeSymbol behaviour)
+    {
+        if (elementType.SpecialType is SpecialType.System_Boolean or SpecialType.System_Int32
+            or SpecialType.System_Int64 or SpecialType.System_Single or SpecialType.System_Double
+            or SpecialType.System_String || elementType.TypeKind == TypeKind.Enum)
+            return true;
+        ITypeSymbol nonNull = elementType.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        string name = nonNull.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+        if (name is "TomCat.Vector2" or "TomCat.Vector3" or "TomCat.Vector4" or "TomCat.Quaternion"
+            or "TomCat.Color" or "TomCat.LayerMask" or "TomCat.AnimationCurve" or "TomCat.Gradient"
+            or "TomCat.SceneAsset" or "TomCat.PrefabAsset")
+            return true;
+        if (TryGetAssetRefMarker(nonNull, out string marker) && IsSupportedAssetMarker(marker))
+            return true;
+        if (nonNull is INamedTypeSymbol named && HasAttribute(named, "System.SerializableAttribute") && !named.IsAbstract && !named.IsGenericType && named.TypeKind is TypeKind.Class or TypeKind.Struct)
+            return true;
         return false;
     }
 
@@ -377,25 +436,30 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
         "TomCat.MeshAsset" or
         "TomCat.MaterialAsset" or
         "TomCat.SceneAsset" or
-        "TomCat.PrefabAsset";
+        "TomCat.PrefabAsset" or
+        "TomCat.SkeletonAsset" or
+        "TomCat.SkeletalClipAsset";
 
     private static uint ReadLifecycle(INamedTypeSymbol script, SourceProductionContext context)
     {
         uint result = 0;
-        (string Name, uint Flag)[] callbacks =
+        (string Name, uint Flag, string? Arg)[] callbacks =
         [
-            ("Awake", 1u << 0), ("OnEnable", 1u << 1), ("Update", 1u << 2),
-            ("FixedUpdate", 1u << 3), ("OnCollisionEnter2D", 1u << 4),
-            ("OnCollisionExit2D", 1u << 5), ("OnTriggerEnter2D", 1u << 6),
-            ("OnTriggerExit2D", 1u << 7), ("OnDisable", 1u << 8), ("OnDestroy", 1u << 9),
-            ("LateUpdate", 1u << 10), ("Start", 1u << 11)
+            ("Awake", 1u << 0, null), ("OnEnable", 1u << 1, null), ("Update", 1u << 2, null),
+            ("FixedUpdate", 1u << 3, null), ("OnCollisionEnter2D", 1u << 4, "TomCat.Collision2D"),
+            ("OnCollisionExit2D", 1u << 5, "TomCat.Collision2D"), ("OnTriggerEnter2D", 1u << 6, "TomCat.Trigger2D"),
+            ("OnTriggerExit2D", 1u << 7, "TomCat.Trigger2D"), ("OnDisable", 1u << 8, null), ("OnDestroy", 1u << 9, null),
+            ("LateUpdate", 1u << 10, null), ("Start", 1u << 11, null),
+            ("OnCollisionEnter", 1u << 12, "TomCat.Collision3D"), ("OnCollisionStay", 1u << 13, "TomCat.Collision3D"),
+            ("OnCollisionExit", 1u << 14, "TomCat.Collision3D"), ("OnTriggerEnter", 1u << 15, "TomCat.Trigger3D"),
+            ("OnTriggerStay", 1u << 16, "TomCat.Trigger3D"), ("OnTriggerExit", 1u << 17, "TomCat.Trigger3D"),
+            ("OnDrawGizmos", 1u << 18, null)
         ];
-        foreach ((string name, uint flag) in callbacks)
+        foreach ((string name, uint flag, string? argument) in callbacks)
         {
             for (INamedTypeSymbol? type = script; type is not null && type.ToDisplayString() != BehaviourMetadataName; type = type.BaseType)
             {
-                int count = name.StartsWith("OnCollision", StringComparison.Ordinal) || name.StartsWith("OnTrigger", StringComparison.Ordinal) ? 1 : 0;
-                string? argument = name.StartsWith("OnCollision", StringComparison.Ordinal) ? "TomCat.Collision2D" : name.StartsWith("OnTrigger", StringComparison.Ordinal) ? "TomCat.Trigger2D" : null;
+                int count = argument is null ? 0 : 1;
                 var methods = type.GetMembers(name).OfType<IMethodSymbol>().ToArray();
                 bool Valid(IMethodSymbol method) => !method.IsStatic && !method.IsAsync && method.ReturnsVoid && !method.IsGenericMethod && method.Parameters.Length == count && (count == 0 || (method.Parameters[0].RefKind == RefKind.None && method.Parameters[0].Type.ToDisplayString() == argument));
                 foreach (var method in methods.Where(method => !Valid(method)))

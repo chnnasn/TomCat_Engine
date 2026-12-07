@@ -82,50 +82,143 @@ public sealed class Entity : IEquatable<Entity>
 		ScriptExecutionContext.NotifyEntityDestroyed(this);
 	}
 
-    public T GetComponent<T>() where T : class, IEntityComponent
+    public T GetComponent<T>() where T : class
     {
-        // Script classes resolve through the live script host registry rather
-        // than the native component registry, mirroring Unity's script
-        // components. Disabled and faulted attachments are still returned.
-        if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
-        {
-            MonoBehaviour? behaviour = ScriptComponents.FindOnEntity(this, typeof(T));
-            if (behaviour is null)
-                throw new TomCatException(
-                    $"Entity {Id} does not have script {typeof(T).Name} attached.");
-            return (T)(object)behaviour;
-        }
-        if (!HasComponent<T>())
-            throw new TomCatException($"Entity {Id} does not have component {typeof(T).Name}.");
-        return ComponentProxy<T>.Create(this);
+        if (TryGetComponent(out T component))
+            return component;
+        if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)) || typeof(T).IsInterface)
+            throw new TomCatException($"Entity {Id} does not have script {typeof(T).Name} attached.");
+        throw new TomCatException($"Entity {Id} does not have component {typeof(T).Name}.");
     }
 
-    public bool TryGetComponent<T>(out T component) where T : class, IEntityComponent
+    public bool TryGetComponent<T>(out T component) where T : class
     {
-        if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
+        Type targetType = typeof(T);
+        if (targetType.IsAssignableTo(typeof(MonoBehaviour)))
         {
-            MonoBehaviour? behaviour = ScriptComponents.FindOnEntity(this, typeof(T));
+            MonoBehaviour? behaviour = ScriptComponents.FindOnEntity(this, targetType);
             component = behaviour is null ? null! : (T)(object)behaviour;
             return behaviour is not null;
         }
-        if (HasComponent<T>())
+        if (targetType.IsInterface)
         {
-            component = ComponentProxy<T>.Create(this);
+            MonoBehaviour? behaviour = ScriptComponents.FindOnEntity(this, targetType);
+            if (behaviour is not null)
+            {
+                component = (T)(object)behaviour;
+                return true;
+            }
+            component = null!;
+            return false;
+        }
+        if (ComponentProxyRuntime.TryGetRegisteredTypeId(targetType, out ulong typeId)
+            && NativeBridge.HasRegisteredComponent(this, typeId))
+        {
+            component = (T)(object)ComponentProxyRuntime.Create(targetType, this);
             return true;
         }
-
         component = null!;
         return false;
     }
 
-    public bool HasComponent<T>() where T : class, IEntityComponent
-	{
-		if (typeof(T).IsAssignableTo(typeof(MonoBehaviour)))
-			return ScriptComponents.FindOnEntity(this, typeof(T)) is not null;
-		if (ComponentProxy<T>.TryGetRegisteredTypeId(out ulong typeId))
-			return NativeBridge.HasRegisteredComponent(this, typeId);
-		throw new TomCatException($"{typeof(T).FullName} is not a registered component proxy.");
-	}
+    public bool HasComponent<T>() where T : class
+    {
+        Type targetType = typeof(T);
+        if (targetType.IsAssignableTo(typeof(MonoBehaviour)) || targetType.IsInterface)
+            return ScriptComponents.FindOnEntity(this, targetType) is not null;
+        if (ComponentProxyRuntime.TryGetRegisteredTypeId(targetType, out ulong typeId))
+            return NativeBridge.HasRegisteredComponent(this, typeId);
+        throw new TomCatException($"{targetType.FullName} is not a registered component proxy.");
+    }
+
+    /// <summary>Every matching script, interface implementation, or built-in component on this entity.</summary>
+    public T[] GetComponents<T>() where T : class
+    {
+        var results = new List<T>();
+        AppendComponents(results);
+        return results.ToArray();
+    }
+
+    /// <summary>First matching component on this entity or any descendant in depth-first order.</summary>
+    public T? GetComponentInChildren<T>(bool includeInactive = false) where T : class
+    {
+        if (!includeInactive && !ActiveInHierarchy)
+            return null;
+        if (TryGetComponent(out T own))
+            return own;
+        foreach (Entity child in Children)
+        {
+            if (!includeInactive && !child.ActiveSelf)
+                continue;
+            T? found = child.GetComponentInChildren<T>(includeInactive);
+            if (found is not null)
+                return found;
+        }
+        return null;
+    }
+
+    /// <summary>Every matching component on this entity and all descendants in depth-first order.</summary>
+    public T[] GetComponentsInChildren<T>(bool includeInactive = false) where T : class
+    {
+        var results = new List<T>();
+        CollectComponentsInChildren(this, includeInactive, results);
+        return results.ToArray();
+    }
+
+    /// <summary>First matching component on this entity or any ancestor walking toward the root.</summary>
+    public T? GetComponentInParent<T>(bool includeInactive = false) where T : class
+    {
+        var visited = new HashSet<Entity>();
+        for (Entity? cursor = this; cursor is not null && visited.Add(cursor); cursor = cursor.Parent)
+        {
+            if (!includeInactive && !cursor.ActiveInHierarchy)
+                continue;
+            if (cursor.TryGetComponent(out T component))
+                return component;
+        }
+        return null;
+    }
+
+    /// <summary>Every matching component on this entity and its ancestors.</summary>
+    public T[] GetComponentsInParent<T>(bool includeInactive = false) where T : class
+    {
+        var results = new List<T>();
+        var visited = new HashSet<Entity>();
+        for (Entity? cursor = this; cursor is not null && visited.Add(cursor); cursor = cursor.Parent)
+        {
+            if (!includeInactive && !cursor.ActiveInHierarchy)
+                continue;
+            cursor.AppendComponents(results);
+        }
+        return results.ToArray();
+    }
+
+    private void AppendComponents<T>(List<T> results) where T : class
+    {
+        Type targetType = typeof(T);
+        if (targetType.IsAssignableTo(typeof(MonoBehaviour)) || targetType.IsInterface)
+        {
+            foreach (MonoBehaviour behaviour in ScriptComponents.FindAllOnEntity(this, targetType))
+                results.Add((T)(object)behaviour);
+            return;
+        }
+        if (TryGetComponent(out T component))
+            results.Add(component);
+    }
+
+    private static void CollectComponentsInChildren<T>(Entity current, bool includeInactive,
+        List<T> results) where T : class
+    {
+        if (!includeInactive && !current.ActiveInHierarchy)
+            return;
+        current.AppendComponents(results);
+        foreach (Entity child in current.Children)
+        {
+            if (!includeInactive && !child.ActiveSelf)
+                continue;
+            CollectComponentsInChildren(child, includeInactive, results);
+        }
+    }
 
     public T AddComponent<T>() where T : class, IEntityComponent
     {
@@ -196,6 +289,40 @@ public interface IEntityComponent
     Entity Entity { get; }
 }
 
+internal static class ComponentProxyRuntime
+{
+	internal static IEntityComponent Create(Type componentType, Entity entity)
+	{
+		if (GeneratedRegisteredComponentProxies.TryCreate(componentType, entity,
+			out IEntityComponent registeredComponent))
+			return registeredComponent;
+		RegisteredComponentAttribute? attribute = componentType
+			.GetCustomAttributes(typeof(RegisteredComponentAttribute), inherit: false)
+			.OfType<RegisteredComponentAttribute>().SingleOrDefault();
+		if (attribute is null)
+			throw new TomCatException($"Unsupported component proxy {componentType.FullName}.");
+		var constructor = componentType.GetConstructor(
+			System.Reflection.BindingFlags.Instance |
+			System.Reflection.BindingFlags.Public |
+			System.Reflection.BindingFlags.NonPublic,
+			binder: null, types: new[] { typeof(Entity) }, modifiers: null);
+		if (constructor is null)
+			throw new TomCatException($"Registered component proxy {componentType.FullName} must declare a constructor accepting Entity.");
+		return (IEntityComponent)constructor.Invoke(new object[] { entity });
+	}
+
+	internal static bool TryGetRegisteredTypeId(Type componentType, out ulong typeId)
+	{
+		if (GeneratedRegisteredComponentProxies.TryGetTypeId(componentType, out typeId))
+			return true;
+		RegisteredComponentAttribute? attribute = componentType
+			.GetCustomAttributes(typeof(RegisteredComponentAttribute), inherit: false)
+			.OfType<RegisteredComponentAttribute>().SingleOrDefault();
+		typeId = attribute?.ComponentTypeId ?? 0;
+		return typeId != 0;
+	}
+}
+
 internal static class ComponentProxy<T> where T : class, IEntityComponent
 {
 	internal static T Create(Entity entity)
@@ -252,8 +379,77 @@ public sealed unsafe class Transform : IEntityComponent
     public Vector3 lossyScale => Scale;
     public Vector3 eulerAngles { get => RotationEuler * (180f / MathF.PI); set => RotationEuler = value * (MathF.PI / 180f); }
     public Vector3 localEulerAngles { get => LocalRotationEuler * (180f / MathF.PI); set => LocalRotationEuler = value * (MathF.PI / 180f); }
+    public Quaternion Rotation { get => Quaternion.FromEulerRadians(RotationEuler); set => RotationEuler = value.ToEulerRadians(); }
+    public Quaternion rotation { get => Rotation; set => Rotation = value; }
+    public Quaternion LocalRotation { get => Quaternion.FromEulerRadians(LocalRotationEuler); set => LocalRotationEuler = value.ToEulerRadians(); }
+    public Quaternion localRotation { get => LocalRotation; set => LocalRotation = value; }
+    /// <summary>Unit local +Z axis in world space (TomCat camera/light forward convention).</summary>
+    public Vector3 Forward => (Rotation * Vector3.forward).Normalized;
+    public Vector3 forward { get => Forward; set => Rotation = Quaternion.LookRotation(value); }
+    public Vector3 Right => (Rotation * Vector3.right).Normalized;
+    public Vector3 right { get => Right; set => Rotation = Quaternion.FromToRotation(Vector3.right, value); }
+    public Vector3 Up => (Rotation * Vector3.up).Normalized;
+    public Vector3 up { get => Up; set => Rotation = Quaternion.FromToRotation(Vector3.up, value); }
+    public Transform? Parent
+    {
+        get => Entity.Parent?.GetComponent<Transform>();
+        set => Entity.Parent = value?.Entity;
+    }
+    public Transform? parent { get => Parent; set => Parent = value; }
     public int childCount => Entity.Children.Count;
     public Transform GetChild(int index) => Entity.Children[index].GetComponent<Transform>();
+
+    public void LookAt(Vector3 worldPosition, Vector3? worldUp = null)
+    {
+        Vector3 dir = worldPosition - Position;
+        if (dir.LengthSquared > 1e-12f)
+            Rotation = Quaternion.LookRotation(dir, worldUp);
+    }
+
+    public void LookAt(Transform target, Vector3? worldUp = null)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        LookAt(target.Position, worldUp);
+    }
+
+    public void Rotate(Vector3 eulerDegrees, bool worldSpace = false)
+    {
+        Quaternion delta = Quaternion.Euler(eulerDegrees);
+        if (worldSpace)
+            Rotation = delta * Rotation;
+        else
+            LocalRotation = LocalRotation * delta;
+    }
+
+    public void Rotate(Vector3 axis, float angleDegrees, bool worldSpace = false)
+    {
+        Quaternion delta = Quaternion.AngleAxis(angleDegrees, axis);
+        if (worldSpace)
+            Rotation = delta * Rotation;
+        else
+            LocalRotation = LocalRotation * delta;
+    }
+
+    public void Translate(Vector3 translation, bool worldSpace = false)
+    {
+        Position = worldSpace ? Position + translation : Position + (Rotation * translation);
+    }
+
+    public Vector3 TransformPoint(Vector3 localPoint) => WorldMatrix.MultiplyPoint(localPoint);
+    public Vector3 TransformDirection(Vector3 localDirection) => Rotation * localDirection;
+    public Vector3 InverseTransformDirection(Vector3 worldDirection) => Quaternion.Inverse(Rotation) * worldDirection;
+
+    public Vector3 InverseTransformPoint(Vector3 worldPoint)
+    {
+        Vector3 offset = worldPoint - Position;
+        Vector3 unrotated = Quaternion.Inverse(Rotation) * offset;
+        Vector3 s = Scale;
+        return new(
+            MathF.Abs(s.X) > 1e-6f ? unrotated.X / s.X : 0.0f,
+            MathF.Abs(s.Y) > 1e-6f ? unrotated.Y / s.Y : 0.0f,
+            MathF.Abs(s.Z) > 1e-6f ? unrotated.Z / s.Z : 0.0f);
+    }
+
     public Entity Entity { get; }
 
     public Vector3 Position

@@ -337,6 +337,159 @@ namespace TomCat::Scripting {
                             return Code(ScriptStatus::Success);
                         });
                     };
+                    api.InstantiatePrefabEx = +[](EntityHandleV1 context, uint64_t prefabHandle,
+                        NativeVector3 worldPosition, NativeVector3 worldRotationEuler, int32_t hasRotation,
+                        EntityHandleV1 parent, EntityHandleV1* reservedRoot) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!reservedRoot) return Code(ScriptStatus::InvalidArgument);
+                            *reservedRoot = {};
+                            return ScriptEngine::Get().QueueInstantiatePrefabEx(context, prefabHandle,
+                                worldPosition, worldRotationEuler, hasRotation != 0, parent, *reservedRoot)
+                                ? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+                        });
+                    };
+                    api.DebugDrawLine = +[](EntityHandleV1 context, NativeVector3 start,
+                        NativeVector3 end, NativeVector4 color, float duration) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            auto scene = ResolveScene(context);
+                            if (!scene || !Resolve(context)) return Code(ScriptStatus::NotFound);
+                            scene->AddDebugLine(ToGlm(start), ToGlm(end),
+                                { color.X, color.Y, color.Z, color.W }, duration);
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.SetAnimationLayer = +[](EntityHandleV1 h, uint64_t clipHandle,
+                        NativeUtf8View clipName, NativeUtf8View maskRootBone, float weight, float speed, int32_t loop) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            auto e = Resolve(h);
+                            if (!e || !e.HasComponent<Animator3DComponent>()) return Code(ScriptStatus::NotFound);
+                            std::string nameText, maskText;
+                            if (!ReadUtf8(clipName, nameText) || !ReadUtf8(maskRootBone, maskText)
+                                || !std::isfinite(weight) || !std::isfinite(speed))
+                                return Code(ScriptStatus::InvalidArgument);
+                            auto& ov = e.GetComponent<Animator3DComponent>().Runtime.Overlay;
+                            const bool clipChanged = uint64_t(ov.Clip) != clipHandle || ov.ClipName != nameText;
+                            ov.Clip = AssetHandle(clipHandle);
+                            ov.ClipName = std::move(nameText);
+                            ov.MaskRootBone = std::move(maskText);
+                            ov.Weight = std::clamp(weight, 0.0f, 1.0f);
+                            ov.Speed = std::clamp(speed, 0.0f, 100.0f);
+                            ov.Loop = loop != 0;
+                            if (clipChanged) ov.Time = 0.0f;
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.SetBoneOverride = +[](EntityHandleV1 h, NativeUtf8View boneName,
+                        NativeVector4 rotQuat, float weight, int32_t additive, int32_t clearAll) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            auto e = Resolve(h);
+                            if (!e || !e.HasComponent<Animator3DComponent>()) return Code(ScriptStatus::NotFound);
+                            auto& list = e.GetComponent<Animator3DComponent>().Runtime.BoneOverrides;
+                            if (clearAll != 0) { list.clear(); return Code(ScriptStatus::Success); }
+                            std::string nameText;
+                            if (!ReadUtf8(boneName, nameText) || nameText.empty() || !std::isfinite(weight)
+                                || !std::isfinite(rotQuat.X) || !std::isfinite(rotQuat.Y)
+                                || !std::isfinite(rotQuat.Z) || !std::isfinite(rotQuat.W))
+                                return Code(ScriptStatus::InvalidArgument);
+                            glm::quat q(rotQuat.W, rotQuat.X, rotQuat.Y, rotQuat.Z);
+                            const float qLenSq = glm::dot(q, q);
+                            if (!std::isfinite(qLenSq) || qLenSq < 1e-6f) q = glm::quat(1, 0, 0, 0);
+                            else q = glm::normalize(q);
+                            for (auto& item : list) {
+                                if (item.BoneName == nameText) {
+                                    item.Rotation = q; item.Weight = std::clamp(weight, 0.0f, 1.0f); item.Additive = additive != 0;
+                                    return Code(ScriptStatus::Success);
+                                }
+                            }
+                            list.push_back({ std::move(nameText), q, std::clamp(weight, 0.0f, 1.0f), additive != 0 });
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.ControlParticle3D = +[](EntityHandleV1 h, int32_t action, int32_t count, int32_t* outLiveCount) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            auto scene = ResolveScene(h); auto e = Resolve(h);
+                            if (!scene || !e || !e.HasComponent<ParticleSystem3D>()) return Code(ScriptStatus::NotFound);
+                            if (action < 0 || action > 4 || (action == 3 && count < 0))
+                                return Code(ScriptStatus::InvalidArgument);
+                            auto& ps = e.GetComponent<ParticleSystem3D>();
+                            if (action == 0) { ps.Emitting = true; ps.Runtime.Started = false; ps.Runtime.Elapsed = 0.0f; ScriptEngine::Get().NotifyImmediateMutation(); }
+                            else if (action == 1) { ps.Emitting = false; ScriptEngine::Get().NotifyImmediateMutation(); }
+                            else if (action == 2) { ps.Runtime.Live.clear(); ps.Runtime.Accumulator = 0.0; ps.Runtime.Elapsed = 0.0f; ps.Runtime.Started = false; }
+                            else if (action == 3 && count > 0) {
+                                const size_t limit = static_cast<size_t>(std::clamp(ps.MaxParticles, 0, 100000));
+                                const glm::mat4 world = ps.WorldSpace && e.HasComponent<Transform>()
+                                    ? scene->GetRuntimeRenderTransform(e.GetUUID()) : glm::mat4(1.0f);
+                                glm::mat3 worldRot(1.0f);
+                                if (ps.WorldSpace) {
+                                    for (int col = 0; col < 3; ++col) {
+                                        const glm::vec3 axis = glm::vec3(world[col]);
+                                        const float len = glm::length(axis);
+                                        worldRot[col] = len > 1e-6f ? (axis / len) : glm::vec3(col == 0, col == 1, col == 2);
+                                    }
+                                }
+                                uint32_t& seed = ps.Runtime.Random;
+                                auto rnd = [&]() { seed = 1664525u * seed + 1013904223u; return float(seed >> 8) * (1.f / 16777216.f); };
+                                for (int32_t i = 0; i < count && ps.Runtime.Live.size() < limit; ++i) {
+                                    const float az = rnd() * 6.2831853f;
+                                    const float z = ps.Shape == 2 ? rnd()
+                                        : (ps.Shape == 3
+                                            ? glm::mix(std::cos(glm::radians(std::clamp(ps.ConeAngle, 0.0f, 179.0f))), 1.0f, rnd())
+                                            : 2.0f * rnd() - 1.0f);
+                                    const float r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+                                    glm::vec3 dir{ std::cos(az) * r, std::sin(az) * r, z };
+                                    glm::vec3 off{ 0.0f };
+                                    if (ps.Shape == 1 || ps.Shape == 2 || ps.Shape == 3)
+                                        off = dir * std::cbrt(rnd()) * std::max(0.0f, ps.Radius);
+                                    else if (ps.Shape == 4)
+                                        off = (glm::vec3(rnd(), rnd(), rnd()) * 2.0f - 1.0f) * std::max(0.0f, ps.Radius);
+                                    const float spd = std::max(0.0f, ps.Speed + (rnd() * 2.0f - 1.0f) * ps.SpeedVariance);
+                                    const float life = std::max(0.01f, ps.Lifetime + (rnd() * 2.0f - 1.0f) * ps.LifetimeVariance);
+                                    const float sizeMul = std::max(0.05f, 1.0f + (rnd() * 2.0f - 1.0f) * ps.SizeVariance);
+                                    glm::vec3 vel = dir * spd;
+                                    if (ps.WorldSpace) { off = glm::vec3(world * glm::vec4(off, 1.0f)); vel = worldRot * vel; }
+                                    const float rot = (std::abs(ps.AngularVelocity) > 1e-4f) ? rnd() * 6.2831853f : 0.0f;
+                                    ps.Runtime.Live.push_back({ off, vel, 0.0f, life, sizeMul, rot });
+                                }
+                            }
+                            if (outLiveCount) *outLiveCount = static_cast<int32_t>(ps.Runtime.Live.size());
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.ControlTrail3D = +[](EntityHandleV1 h, int32_t clear) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            auto e = Resolve(h);
+                            if (!e || !e.HasComponent<TrailRenderer3D>()) return Code(ScriptStatus::NotFound);
+                            if (clear != 0) e.GetComponent<TrailRenderer3D>().Runtime.Points.clear();
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    api.SetLinePoints = +[](EntityHandleV1 h, const NativeVector3* points, uint32_t count, int32_t worldSpace) noexcept {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (count > 0 && !points) return Code(ScriptStatus::InvalidArgument);
+                            if (count > 16384) return Code(ScriptStatus::InvalidArgument);
+                            for (uint32_t i = 0; i < count; ++i) {
+                                if (!std::isfinite(points[i].X) || !std::isfinite(points[i].Y) || !std::isfinite(points[i].Z))
+                                    return Code(ScriptStatus::InvalidArgument);
+                            }
+                            auto e = Resolve(h);
+                            if (!e || !e.HasComponent<LineRenderer>()) return Code(ScriptStatus::NotFound);
+                            auto& lr = e.GetComponent<LineRenderer>();
+                            if (count > 0)
+                                lr.WorldSpace = worldSpace != 0;
+                            lr.Points.resize(count);
+                            for (uint32_t i = 0; i < count; ++i)
+                                lr.Points[i] = { points[i].X, points[i].Y, points[i].Z };
+                            ScriptEngine::Get().NotifyImmediateMutation();
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
                     *required=sizeof(api);
                     if (minimumVersion>api.Version) return Code(ScriptStatus::VersionMismatch);
                     if (!output || capacity<sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
