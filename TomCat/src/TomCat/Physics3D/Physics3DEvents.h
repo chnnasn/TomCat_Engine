@@ -2,6 +2,7 @@
 
 #include "TomCat/Core/UUID.h"
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 
 namespace TomCat {
@@ -15,6 +16,10 @@ namespace TomCat {
 		uint32_t MaxBodies = 0; // 0 = platform default (65536 desktop, 8192 web)
 		uint32_t MaxBodyPairs = 0; // 0 = platform default (65536 desktop, 8192 web)
 		uint32_t MaxContactConstraints = 0; // 0 = platform default (10240 desktop, 2048 web)
+		std::array<uint16_t, 16> LayerCollisionMasks = {
+			0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF,
+			0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF
+		};
 	};
 
 	struct Physics3DStats

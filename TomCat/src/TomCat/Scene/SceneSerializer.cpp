@@ -797,7 +797,10 @@ namespace TomCat {
 		}
 		const bool deserialized = DeserializeStream(input, filepath, true);
 		if (deserialized && AssetManager::Get().IsInitialized())
+		{
 			m_Scene->SetPhysics2DSettings(AssetManager::Get().GetPhysics2DSettings());
+			m_Scene->SetPhysics3DSettings(AssetManager::Get().GetPhysics3DSettings());
+		}
 		return deserialized;
 	}
 
@@ -869,7 +872,10 @@ namespace TomCat {
 				UTF8ToPath("CookedScene-" + std::to_string(
 					static_cast<uint64_t>(handle))), true);
 			if (deserialized)
+			{
 				m_Scene->SetPhysics2DSettings(assetManager.GetPhysics2DSettings());
+				m_Scene->SetPhysics3DSettings(assetManager.GetPhysics3DSettings());
+			}
 			return deserialized;
 		}
 		catch (const std::exception& error)

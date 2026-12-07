@@ -121,6 +121,7 @@ namespace TomCat {
 		m_EntrySceneHandle = entryScene;
 		m_BuildSceneHandles = std::move(buildScenes);
 		m_Physics2DSettings = AssetManager::Get().GetPhysics2DSettings();
+		m_Physics3DSettings = AssetManager::Get().GetPhysics3DSettings();
 		m_LastError.clear();
 		return true;
 	}
@@ -386,6 +387,7 @@ namespace TomCat {
 		if (!scene)
 			return;
 		scene->SetPhysics2DSettings(m_Physics2DSettings);
+		scene->SetPhysics3DSettings(m_Physics3DSettings);
 		scene->SetRuntimeUIViewportMetrics(m_RuntimeUIViewportOrigin,
 			m_RuntimeUIDPIScale, m_RuntimeUIScreenToFramebufferScale);
 		if (m_ViewportWidth > 0 && m_ViewportHeight > 0)

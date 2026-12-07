@@ -9,6 +9,7 @@
 #include "TomCat/Core/Base.h"
 #include "TomCat/Project/ProjectSettings.h"
 #include "TomCat/Project/PlayerSettings.h"
+#include "TomCat/Physics3D/Physics3DEvents.h"
 #include "TomCat/Renderer/Texture.h"
 
 #include <array>
@@ -318,6 +319,7 @@ namespace TomCat {
 		// Authoring reads the active Project; a cooked runtime reads the immutable
 		// matrix embedded in the v5 package header.
 		Physics2DSettings GetPhysics2DSettings() const;
+		Physics3DSettings GetPhysics3DSettings() const;
 		const ManagedPackagePayload* GetCookedManagedPayload() const
 		{
 			return IsCookedPackageMounted() && m_CookedManagedPayload
@@ -424,6 +426,7 @@ namespace TomCat {
 		AssetHandle m_CookedEntrySceneHandle = AssetHandle(0);
 		std::vector<AssetHandle> m_CookedBuildSceneHandles;
 		Physics2DSettings m_CookedPhysics2DSettings;
+		Physics3DSettings m_CookedPhysics3DSettings;
 		PlayerSettings m_CookedPlayerSettings;
 		std::optional<ManagedPackagePayload> m_CookedManagedPayload;
 		std::vector<uint8_t> m_CookedModulePayload;

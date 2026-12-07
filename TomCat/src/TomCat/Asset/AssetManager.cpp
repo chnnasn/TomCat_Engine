@@ -173,6 +173,22 @@ namespace TomCat {
 		return Physics2DSettings{};
 	}
 
+	Physics3DSettings AssetManager::GetPhysics3DSettings() const
+	{
+		if (IsCookedPackageMounted())
+			return m_CookedPhysics3DSettings;
+		Physics3DSettings result{};
+		if (const Ref<Project> project = m_AuthoringProject.lock())
+		{
+			const Physics3DProjectSettings& src = project->GetSettings().Physics3D;
+			result.Gravity = { src.GravityX, src.GravityY, src.GravityZ };
+			result.FixedTimestep = src.FixedTimestep;
+			result.CollisionSteps = std::clamp(src.CollisionSteps, 1, 8);
+			result.LayerCollisionMasks = src.CollisionMasks;
+		}
+		return result;
+	}
+
 	void AssetManager::Shutdown()
 	{
 		if (!StopAndWaitForAsyncLoads())
@@ -194,6 +210,7 @@ namespace TomCat {
 		m_CookedEntrySceneHandle = AssetHandle(0);
 		m_CookedBuildSceneHandles.clear();
 		m_CookedPhysics2DSettings = Physics2DSettings{};
+		m_CookedPhysics3DSettings = Physics3DSettings{};
 		m_CookedPlayerSettings = PlayerSettings{};
 		m_CookedManagedPayload.reset();
 		m_CookedModulePayload.clear();

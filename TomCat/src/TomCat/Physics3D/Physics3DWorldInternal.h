@@ -656,7 +656,7 @@ namespace TomCat {
 				else
 					ev.Point = ToGlm(manifold.mBaseOffset);
 				ev.RelativeVelocity = ToGlm(body1.GetLinearVelocity() - body2.GetLinearVelocity());
-				ev.Impulse = std::max(0.0f, -glm::dot(ev.RelativeVelocity, ev.Normal));
+				ev.Impulse = std::max(0.0f, glm::dot(ev.RelativeVelocity, ev.Normal));
 				std::lock_guard<std::mutex> lock(m_Owner.RawEventMutex);
 				m_Owner.RawEvents.push_back(ev);
 			}

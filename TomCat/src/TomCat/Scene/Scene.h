@@ -132,6 +132,13 @@ namespace TomCat {
 				: (step > Physics2DMaximumFixedTimestep
 					? Physics2DMaximumFixedTimestep : step);
 		}
+		float GetFixedTimestep3D() const
+		{
+			const float step = m_Physics3DSettings.FixedTimestep;
+			if (!(step >= Physics2DMinimumFixedTimestep && step <= Physics2DMaximumFixedTimestep))
+				return FixedRuntimeTimestep;
+			return step;
+		}
 		static constexpr float MaximumRuntimeFrameDelta = 0.25f;
 		static constexpr uint32_t MaximumRuntimeSubsteps = 8;
 
@@ -356,6 +363,11 @@ namespace TomCat {
 		CollisionListenerHandle AddTriggerExit3DListener(TriggerExit3DCallback callback);
 		bool RemoveCollision3DListener(CollisionListenerHandle handle);
 
+		void AddDebugLine(const glm::vec3& start, const glm::vec3& end,
+			const glm::vec4& color, float duration = 0.0f);
+		void AdvanceDebugLines(float dt);
+		void ClearDebugLines();
+
 		std::optional<RaycastHit3D> Raycast3D(const glm::vec3& origin, const glm::vec3& direction,
 			float maxDistance, uint16_t layerMask = 0xFFFF, bool includeTriggers = false);
 		std::vector<RaycastHit3D> RaycastAll3D(const glm::vec3& origin, const glm::vec3& direction,
@@ -507,6 +519,7 @@ namespace TomCat {
 		bool m_RuntimeRunning = false;
         bool m_RuntimeActivating = false;
 		double m_RuntimeAccumulator = 0.0;
+		double m_Physics3DAccumulator = 0.0;
 		float m_RuntimeInterpolationAlpha = 1.0f;
 		uint64_t m_RuntimeSessionGeneration = 0;
 		uint64_t m_ScriptSceneSessionID = 0;
@@ -563,6 +576,14 @@ namespace TomCat {
 		std::vector<UUID> m_PendingRuntimeEntityCreates;
 		bool m_FlushingRuntimeEntityCreates = false;
 		uint64_t m_RuntimeEntityBatchFailureSerial = 0;
+		struct DebugLine3D
+		{
+			glm::vec3 Start{ 0.0f };
+			glm::vec3 End{ 0.0f };
+			glm::vec4 Color{ 1.0f };
+			float RemainingSeconds = 0.0f;
+		};
+
 		Physics2DSettings m_Physics2DSettings;
 		Physics3DSettings m_Physics3DSettings;
 		Scope<Physics3DWorld> m_Physics3DWorld;
@@ -587,6 +608,7 @@ namespace TomCat {
 		std::unordered_map<CollisionListenerHandle, TriggerEnter3DCallback> m_TriggerEnter3DListeners;
 		std::unordered_map<CollisionListenerHandle, TriggerStay3DCallback> m_TriggerStay3DListeners;
 		std::unordered_map<CollisionListenerHandle, TriggerExit3DCallback> m_TriggerExit3DListeners;
+		std::vector<DebugLine3D> m_DebugLines;
 		std::unordered_map<UUID, entt::entity> m_EntityMap;
 		std::unordered_map<UUID, UUID> m_ParentMap;
 		std::unordered_map<UUID, std::vector<UUID>> m_ChildrenMap;

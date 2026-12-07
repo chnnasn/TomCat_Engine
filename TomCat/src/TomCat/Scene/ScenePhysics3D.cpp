@@ -384,8 +384,9 @@ namespace TomCat {
 	void Scene::StartRuntimePhysics3D()
 	{
 		StopRuntimePhysics3D();
+		m_Physics3DAccumulator = 0.0;
 		m_Physics3DWorld = CreateScope<Physics3DWorld>(m_Physics3DSettings);
-		m_Physics3DWorld->SetDefaultFixedTimestep(GetFixedTimestep());
+		m_Physics3DWorld->SetDefaultFixedTimestep(GetFixedTimestep3D());
 		ConnectPhysics3DSignals(true);
 		m_Physics3DSyncRequired = true;
 		m_Physics3DFullResyncRequired = true;
@@ -398,6 +399,7 @@ namespace TomCat {
 	void Scene::StopRuntimePhysics3D()
 	{
 		ConnectPhysics3DSignals(false);
+		m_Physics3DAccumulator = 0.0;
 		m_SuppressPhysics3DSyncInvalidation = false;
 		m_Physics3DSyncRequired = true;
 		m_Physics3DFullResyncRequired = true;
@@ -426,10 +428,29 @@ namespace TomCat {
 		if (!m_RuntimeRunning || !m_Physics3DWorld)
 			return;
 		TC_PROFILE_SCOPE("Physics Jolt 3D Step");
-		m_Physics3DWorld->SetDefaultFixedTimestep(dt);
+		const float step3D = GetFixedTimestep3D();
+		m_Physics3DWorld->SetDefaultFixedTimestep(step3D);
 		EnsurePhysics3DSynced();
 		m_SuppressPhysics3DSyncInvalidation = true;
-		m_Physics3DWorld->Step(*this, dt);
+		if (std::abs(dt - step3D) <= 1.0e-5f)
+		{
+			m_Physics3DWorld->Step(*this, step3D);
+		}
+		else
+		{
+			m_Physics3DAccumulator += static_cast<double>(std::max(0.0f, dt));
+			const double stepDouble = static_cast<double>(step3D);
+			constexpr double tol = 1.0e-6;
+			uint32_t substeps = 0;
+			while (m_Physics3DAccumulator + tol >= stepDouble && substeps < MaximumRuntimeSubsteps)
+			{
+				m_Physics3DAccumulator = std::max(0.0, m_Physics3DAccumulator - stepDouble);
+				m_Physics3DWorld->Step(*this, step3D);
+				++substeps;
+			}
+			if (substeps == MaximumRuntimeSubsteps && m_Physics3DAccumulator + tol >= stepDouble)
+				m_Physics3DAccumulator = std::fmod(m_Physics3DAccumulator, stepDouble);
+		}
 		m_SuppressPhysics3DSyncInvalidation = false;
 		m_Physics3DSyncRequired = false;
 	}
@@ -455,19 +476,30 @@ namespace TomCat {
 			managedEvents.reserve(pending.CollisionEnter.size() + pending.CollisionStay.size()
 				+ pending.CollisionExit.size() + pending.TriggerEnter.size()
 				+ pending.TriggerStay.size() + pending.TriggerExit.size());
-			auto pushEvent = [&](Scripting::NativePhysicsEventKind kind, UUID a, UUID b) {
+			auto pushCollision = [&](Scripting::NativePhysicsEventKind kind, const Collision3D& c) {
+				Scripting::NativePhysicsEventV1 ev{};
+				ev.Kind = static_cast<uint32_t>(kind);
+				ev.EntityA = { m_ScriptSceneSessionID, static_cast<uint64_t>(c.EntityA), m_RuntimeSessionGeneration };
+				ev.EntityB = { m_ScriptSceneSessionID, static_cast<uint64_t>(c.EntityB), m_RuntimeSessionGeneration };
+				ev.ContactPoint = { c.ContactPoint.x, c.ContactPoint.y, c.ContactPoint.z };
+				ev.ContactNormal = { c.ContactNormal.x, c.ContactNormal.y, c.ContactNormal.z };
+				ev.RelativeVelocity = { c.RelativeVelocity.x, c.RelativeVelocity.y, c.RelativeVelocity.z };
+				ev.Impulse = c.Impulse;
+				managedEvents.push_back(ev);
+			};
+			auto pushTrigger = [&](Scripting::NativePhysicsEventKind kind, UUID a, UUID b) {
 				Scripting::NativePhysicsEventV1 ev{};
 				ev.Kind = static_cast<uint32_t>(kind);
 				ev.EntityA = { m_ScriptSceneSessionID, static_cast<uint64_t>(a), m_RuntimeSessionGeneration };
 				ev.EntityB = { m_ScriptSceneSessionID, static_cast<uint64_t>(b), m_RuntimeSessionGeneration };
 				managedEvents.push_back(ev);
 			};
-			for (const auto& c : pending.CollisionEnter) pushEvent(Scripting::NativePhysicsEventKind::CollisionEnter3D, c.EntityA, c.EntityB);
-			for (const auto& c : pending.CollisionStay)  pushEvent(Scripting::NativePhysicsEventKind::CollisionStay3D, c.EntityA, c.EntityB);
-			for (const auto& c : pending.CollisionExit)  pushEvent(Scripting::NativePhysicsEventKind::CollisionExit3D, c.EntityA, c.EntityB);
-			for (const auto& t : pending.TriggerEnter)   pushEvent(Scripting::NativePhysicsEventKind::TriggerEnter3D, t.EntityA, t.EntityB);
-			for (const auto& t : pending.TriggerStay)    pushEvent(Scripting::NativePhysicsEventKind::TriggerStay3D, t.EntityA, t.EntityB);
-			for (const auto& t : pending.TriggerExit)    pushEvent(Scripting::NativePhysicsEventKind::TriggerExit3D, t.EntityA, t.EntityB);
+			for (const auto& c : pending.CollisionEnter) pushCollision(Scripting::NativePhysicsEventKind::CollisionEnter3D, c);
+			for (const auto& c : pending.CollisionStay)  pushCollision(Scripting::NativePhysicsEventKind::CollisionStay3D, c);
+			for (const auto& c : pending.CollisionExit)  pushCollision(Scripting::NativePhysicsEventKind::CollisionExit3D, c);
+			for (const auto& t : pending.TriggerEnter)   pushTrigger(Scripting::NativePhysicsEventKind::TriggerEnter3D, t.EntityA, t.EntityB);
+			for (const auto& t : pending.TriggerStay)    pushTrigger(Scripting::NativePhysicsEventKind::TriggerStay3D, t.EntityA, t.EntityB);
+			for (const auto& t : pending.TriggerExit)    pushTrigger(Scripting::NativePhysicsEventKind::TriggerExit3D, t.EntityA, t.EntityB);
 			if (!managedEvents.empty())
 				Scripting::ScriptEngine::Get().DispatchPhysicsEvents(m_ScriptSceneSessionID, managedEvents);
 		}
@@ -650,7 +682,7 @@ namespace TomCat {
 		const bool suppress = !e || GetChildrenUUIDsRef(e).empty();
 		const bool prevSuppress = m_SuppressPhysics3DSyncInvalidation;
 		if (suppress) m_SuppressPhysics3DSyncInvalidation = true;
-		const bool ok = m_Physics3DWorld->MovePosition(*this, entityID, position, GetFixedTimestep());
+		const bool ok = m_Physics3DWorld->MovePosition(*this, entityID, position, GetFixedTimestep3D());
 		m_SuppressPhysics3DSyncInvalidation = prevSuppress;
 		return ok;
 	}
@@ -663,7 +695,7 @@ namespace TomCat {
 		const bool suppress = !e || GetChildrenUUIDsRef(e).empty();
 		const bool prevSuppress = m_SuppressPhysics3DSyncInvalidation;
 		if (suppress) m_SuppressPhysics3DSyncInvalidation = true;
-		const bool ok = m_Physics3DWorld->MoveRotation(*this, entityID, eulerRadians, GetFixedTimestep());
+		const bool ok = m_Physics3DWorld->MoveRotation(*this, entityID, eulerRadians, GetFixedTimestep3D());
 		m_SuppressPhysics3DSyncInvalidation = prevSuppress;
 		return ok;
 	}
@@ -693,7 +725,7 @@ namespace TomCat {
 	{
 		if (!m_RuntimeRunning || !m_Physics3DWorld) return false;
 		EnsurePhysics3DSynced();
-		const float stepDt = (std::isfinite(dt) && dt > 1.0e-5f) ? dt : GetFixedTimestep();
+		const float stepDt = (std::isfinite(dt) && dt > 1.0e-5f) ? dt : GetFixedTimestep3D();
 		const Entity e = FindEntityByUUID(entityID);
 		const bool suppress = !e || GetChildrenUUIDsRef(e).empty();
 		const bool prevSuppress = m_SuppressPhysics3DSyncInvalidation;

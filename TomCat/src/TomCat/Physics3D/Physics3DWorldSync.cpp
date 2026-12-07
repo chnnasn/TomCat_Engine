@@ -206,6 +206,13 @@ namespace TomCat {
 		const float skin = std::clamp(cc->SkinWidth, 0.001f, 0.2f);
 		const float slope = std::clamp(cc->SlopeLimit, 0.0f, 89.0f);
 
+		const uint16_t charLayer = cc->CollisionLayer ? cc->CollisionLayer : uint16_t(0x0001);
+		uint16_t matrixMask = 0;
+		for (uint8_t bit = 0; bit < 16; ++bit)
+			if ((charLayer & (uint16_t(1) << bit)) != 0)
+				matrixMask |= Settings.LayerCollisionMasks[bit];
+		const uint16_t effectiveMask = static_cast<uint16_t>(cc->CollisionMask & matrixMask);
+
 		uint64_t defHash = 0x55aa55aaULL;
 		defHash = HashFloat(defHash, radius);
 		defHash = HashFloat(defHash, height);
@@ -213,7 +220,7 @@ namespace TomCat {
 		defHash = HashFloat(defHash, slope);
 		defHash = HashFloat(defHash, skin);
 		defHash = HashFloat(defHash, cc->PushForce);
-		defHash = HashCombine(defHash, (uint64_t(cc->CollisionLayer) << 16) | uint64_t(cc->CollisionMask));
+		defHash = HashCombine(defHash, (uint64_t(charLayer) << 16) | uint64_t(effectiveMask));
 
 		const uint64_t poseHash = HashVec3(HashVec3(0, worldPos), t._Rotation);
 		auto existing = Characters.find(uuid);
@@ -254,19 +261,18 @@ namespace TomCat {
 		JPH::Ref<JPH::CharacterVirtual> character = new JPH::CharacterVirtual(
 			&settings, ToJoltR(worldPos + cc->Offset), ToJoltQuat(worldRot), uuid, PhysicsSystem.get());
 		const JPH::BodyID innerID = character->GetInnerBodyID();
-		const uint16_t charLayer = cc->CollisionLayer ? cc->CollisionLayer : uint16_t(0x0001);
 		if (!innerID.IsInvalid())
 		{
 			const uint32_t innerRaw = innerID.GetIndexAndSequenceNumber();
 			BodyMetaMap.Insert(innerRaw, BodyMeta{
-				innerRaw, uuid, charLayer, cc->CollisionMask, false, true, true,
+				innerRaw, uuid, charLayer, effectiveMask, false, true, true,
 				0.5f, 0.0f, nullptr, 0
 			});
 		}
 
 		Characters[uuid] = {
 			character, innerID, defHash, poseHash,
-			charLayer, cc->CollisionMask,
+			charLayer, effectiveMask,
 			cc->Offset, slope, std::max(0.0f, cc->StepOffset),
 			std::max(0.0f, cc->StickToFloorDistance), std::max(0.0f, cc->PushForce),
 			glm::vec3(0.0f), false, false,

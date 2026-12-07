@@ -29,6 +29,11 @@ namespace TomCat {
 			(std::numeric_limits<uint64_t>::max)();
 		constexpr uint16_t kManagedPayloadEntryFlag = 1;
 		constexpr uint32_t kManagedPayloadEntryTag = 0x31444d54; // "TMD1"
+		constexpr uint64_t kPhysics3DSettingsHandle =
+			(std::numeric_limits<uint64_t>::max)() - 2ULL;
+		constexpr uint16_t kPhysics3DSettingsEntryFlag = 4;
+		constexpr uint32_t kPhysics3DSettingsEntryTag = 0x31335054; // "TP31"
+		constexpr size_t kPhysics3DSettingsPayloadBytes = 52;
 		constexpr std::array<char, 8> kManagedEnvelopeMagic = {
 			'T', 'C', 'M', 'A', 'N', '0', '0', '1' };
 		constexpr uint32_t kManagedEnvelopeVersion = 1;

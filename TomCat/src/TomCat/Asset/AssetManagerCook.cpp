@@ -510,7 +510,8 @@ namespace TomCat {
 					+ reference.PropertyPath + " requires a nonzero AssetHandle";
 				return false;
 			}
-			if (rawHandle == kManagedPayloadHandle || rawHandle == ModulePackage::Handle)
+			if (rawHandle == kManagedPayloadHandle || rawHandle == ModulePackage::Handle
+				|| rawHandle == kPhysics3DSettingsHandle)
 			{
 				errorMessage = "Scene '" + PathToUTF8(scenePath) + "' property "
 					+ reference.PropertyPath + " uses the reserved managed-payload handle";
@@ -853,6 +854,8 @@ namespace TomCat {
 		if (!Refresh())
 			return false;
 		Physics2DSettings packagePhysicsSettings;
+		Physics3DProjectSettings packagePhysics3DSettings;
+		bool hasProjectPhysics3DSettings = false;
 		std::vector<uint8_t> modulePayload;
 		if (const Ref<Project> project = m_AuthoringProject.lock())
 		{
@@ -909,6 +912,8 @@ namespace TomCat {
 				return false;
 			}
 			packagePhysicsSettings = project->GetSettings().Physics2D;
+			packagePhysics3DSettings = project->GetSettings().Physics3D;
+			hasProjectPhysics3DSettings = true;
 			packagePlayerSettings = project->GetPlayerSettings();
 			std::string playerSettingsError;
 			if (!NormalizeAndValidatePlayerSettings(packagePlayerSettings,
@@ -937,6 +942,22 @@ namespace TomCat {
 		{
 			TC_Core_Error("Cannot cook an asymmetric Physics2D collision matrix");
 			return false;
+		}
+		if (hasProjectPhysics3DSettings)
+		{
+			for (size_t a = 0; a < packagePhysics3DSettings.CollisionMasks.size(); ++a)
+			{
+				for (size_t b = a; b < packagePhysics3DSettings.CollisionMasks.size(); ++b)
+				{
+					const bool ab = (packagePhysics3DSettings.CollisionMasks[a] & (1u << b)) != 0;
+					const bool ba = (packagePhysics3DSettings.CollisionMasks[b] & (1u << a)) != 0;
+					if (ab != ba)
+					{
+						TC_Core_Error("Cannot cook an asymmetric Physics3D collision matrix");
+						return false;
+					}
+				}
+			}
 		}
 		if (static_cast<uint64_t>(startSceneHandle) != 0)
 		{
@@ -1080,7 +1101,8 @@ namespace TomCat {
 			const AssetHandle handle = pendingAssets.front();
 			pendingAssets.pop_front();
 			const uint64_t rawHandle = static_cast<uint64_t>(handle);
-			if (rawHandle == kManagedPayloadHandle || rawHandle == ModulePackage::Handle)
+			if (rawHandle == kManagedPayloadHandle || rawHandle == ModulePackage::Handle
+				|| rawHandle == kPhysics3DSettingsHandle)
 			{
 				TC_Core_Error("AssetHandle is reserved by tcpak special payloads");
 				return false;
@@ -1542,6 +1564,52 @@ namespace TomCat {
 			entry.HasCookedBytes = true;
 			entry.Size = entry.CookedBytes.size();
 			entries.push_back(std::move(entry));
+		}
+		if (hasProjectPhysics3DSettings)
+		{
+			const Physics3DProjectSettings defaults{};
+			const bool nonDefault =
+				packagePhysics3DSettings.GravityX != defaults.GravityX
+				|| packagePhysics3DSettings.GravityY != defaults.GravityY
+				|| packagePhysics3DSettings.GravityZ != defaults.GravityZ
+				|| packagePhysics3DSettings.FixedTimestep != defaults.FixedTimestep
+				|| packagePhysics3DSettings.CollisionSteps != defaults.CollisionSteps
+				|| packagePhysics3DSettings.CollisionMasks != defaults.CollisionMasks;
+			if (nonDefault)
+			{
+				std::vector<uint8_t> bytes;
+				bytes.reserve(kPhysics3DSettingsPayloadBytes);
+				auto appendU16 = [&](uint16_t v) {
+					bytes.push_back(static_cast<uint8_t>(v & 0xFFu));
+					bytes.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+				};
+				auto appendU32 = [&](uint32_t v) {
+					for (int shift = 0; shift < 32; shift += 8)
+						bytes.push_back(static_cast<uint8_t>((v >> shift) & 0xFFu));
+				};
+				auto appendF32 = [&](float f) {
+					uint32_t bits = 0;
+					std::memcpy(&bits, &f, sizeof(bits));
+					appendU32(bits);
+				};
+				for (uint16_t mask : packagePhysics3DSettings.CollisionMasks)
+					appendU16(mask);
+				appendF32(packagePhysics3DSettings.GravityX);
+				appendF32(packagePhysics3DSettings.GravityY);
+				appendF32(packagePhysics3DSettings.GravityZ);
+				appendF32(packagePhysics3DSettings.FixedTimestep);
+				appendU32(static_cast<uint32_t>(std::clamp(packagePhysics3DSettings.CollisionSteps, 1, 8)));
+
+				SourceEntry p3dEntry;
+				p3dEntry.RawHandle = kPhysics3DSettingsHandle;
+				p3dEntry.RawType = static_cast<uint16_t>(AssetType::None);
+				p3dEntry.Flags = kPhysics3DSettingsEntryFlag;
+				p3dEntry.Reserved = kPhysics3DSettingsEntryTag;
+				p3dEntry.CookedBytes = std::move(bytes);
+				p3dEntry.HasCookedBytes = true;
+				p3dEntry.Size = p3dEntry.CookedBytes.size();
+				entries.push_back(std::move(p3dEntry));
+			}
 		}
 		std::optional<ManagedPackagePayload> managedPayload;
 		if (m_ManagedCookPayloadOverride)

@@ -355,6 +355,7 @@ namespace TomCat {
 		std::unordered_map<AssetHandle, CookedEntry> entries;
 		std::optional<CookedEntry> managedEnvelopeEntry;
 		std::optional<CookedEntry> moduleEnvelopeEntry;
+		std::optional<CookedEntry> physics3DSettingsEntry;
 		std::vector<std::pair<uint64_t, uint64_t>> occupiedRanges;
 		try
 		{
@@ -398,6 +399,21 @@ namespace TomCat {
 				CookedEntry entry; entry.Offset = offset; entry.Size = size;
 				entry.SHA256Digest = digest; entry.HasSHA256Digest = hasEntryDigests;
 				moduleEnvelopeEntry = entry;
+			}
+			else if (rawHandle == kPhysics3DSettingsHandle)
+			{
+				if (physics3DSettingsEntry
+					|| rawType != static_cast<uint16_t>(AssetType::None)
+					|| flags != kPhysics3DSettingsEntryFlag
+					|| reserved != kPhysics3DSettingsEntryTag
+					|| size != kPhysics3DSettingsPayloadBytes)
+					return false;
+				CookedEntry entry;
+				entry.Offset = offset;
+				entry.Size = size;
+				entry.SHA256Digest = digest;
+				entry.HasSHA256Digest = hasEntryDigests;
+				physics3DSettingsEntry = entry;
 			}
 			else if (rawHandle == kManagedPayloadHandle)
 			{
@@ -468,6 +484,8 @@ namespace TomCat {
 					*managedEnvelopeEntry);
 			if (moduleEnvelopeEntry)
 				digestEntries.emplace_back(ModulePackage::Handle, *moduleEnvelopeEntry);
+			if (physics3DSettingsEntry)
+				digestEntries.emplace_back(kPhysics3DSettingsHandle, *physics3DSettingsEntry);
 		}
 		catch (const std::exception&)
 		{
@@ -504,6 +522,58 @@ namespace TomCat {
 			|| ComputeSHA256Digest(mountedModulePayload) != moduleEnvelopeEntry->SHA256Digest
 			|| !ModulePackage::Validate(mountedModulePayload, validationError)))
 		{ TC_Core_Error("Rejected native module payload: {0}", validationError); return false; }
+		Physics3DSettings mountedPhysics3DSettings{};
+		if (physics3DSettingsEntry)
+		{
+			std::vector<uint8_t> p3dBytes;
+			if (!ReadStreamRange(input, physics3DSettingsEntry->Offset,
+				physics3DSettingsEntry->Size, p3dBytes)
+				|| p3dBytes.size() != kPhysics3DSettingsPayloadBytes
+				|| (physics3DSettingsEntry->HasSHA256Digest
+					&& ComputeSHA256Digest(p3dBytes) != physics3DSettingsEntry->SHA256Digest))
+				return false;
+			auto readU16 = [&](size_t off) -> uint16_t {
+				return static_cast<uint16_t>(p3dBytes[off])
+					| (static_cast<uint16_t>(p3dBytes[off + 1]) << 8);
+			};
+			auto readU32 = [&](size_t off) -> uint32_t {
+				return static_cast<uint32_t>(p3dBytes[off])
+					| (static_cast<uint32_t>(p3dBytes[off + 1]) << 8)
+					| (static_cast<uint32_t>(p3dBytes[off + 2]) << 16)
+					| (static_cast<uint32_t>(p3dBytes[off + 3]) << 24);
+			};
+			auto readF32 = [&](size_t off) -> float {
+				uint32_t bits = readU32(off);
+				float f = 0.0f;
+				std::memcpy(&f, &bits, sizeof(f));
+				return f;
+			};
+			for (size_t i = 0; i < mountedPhysics3DSettings.LayerCollisionMasks.size(); ++i)
+				mountedPhysics3DSettings.LayerCollisionMasks[i] = readU16(i * 2);
+			for (size_t a = 0; a < mountedPhysics3DSettings.LayerCollisionMasks.size(); ++a)
+			{
+				for (size_t b = a; b < mountedPhysics3DSettings.LayerCollisionMasks.size(); ++b)
+				{
+					const bool ab = (mountedPhysics3DSettings.LayerCollisionMasks[a] & (1u << b)) != 0;
+					const bool ba = (mountedPhysics3DSettings.LayerCollisionMasks[b] & (1u << a)) != 0;
+					if (ab != ba) return false;
+				}
+			}
+			mountedPhysics3DSettings.Gravity.x = readF32(32);
+			mountedPhysics3DSettings.Gravity.y = readF32(36);
+			mountedPhysics3DSettings.Gravity.z = readF32(40);
+			mountedPhysics3DSettings.FixedTimestep = readF32(44);
+			const int32_t collisionSteps = static_cast<int32_t>(readU32(48));
+			if (!std::isfinite(mountedPhysics3DSettings.Gravity.x)
+				|| !std::isfinite(mountedPhysics3DSettings.Gravity.y)
+				|| !std::isfinite(mountedPhysics3DSettings.Gravity.z)
+				|| !std::isfinite(mountedPhysics3DSettings.FixedTimestep)
+				|| mountedPhysics3DSettings.FixedTimestep < Physics2DMinimumFixedTimestep
+				|| mountedPhysics3DSettings.FixedTimestep > Physics2DMaximumFixedTimestep
+				|| collisionSteps < 1 || collisionSteps > 8)
+				return false;
+			mountedPhysics3DSettings.CollisionSteps = collisionSteps;
+		}
 		if (managedEnvelopeEntry)
 		{
 			std::vector<uint8_t> envelope;
@@ -635,6 +705,7 @@ namespace TomCat {
 		m_CookedEntrySceneHandle = AssetHandle(rawEntrySceneHandle);
 		m_CookedBuildSceneHandles = std::move(buildSceneHandles);
 		m_CookedPhysics2DSettings = mountedPhysicsSettings;
+		m_CookedPhysics3DSettings = mountedPhysics3DSettings;
 		m_CookedPlayerSettings = std::move(mountedPlayerSettings);
 		m_CookedManagedPayload = std::move(mountedManagedPayload);
 		m_CookedModulePayload = std::move(mountedModulePayload);
@@ -666,6 +737,7 @@ namespace TomCat {
 		m_CookedEntrySceneHandle = AssetHandle(0);
 		m_CookedBuildSceneHandles.clear();
 		m_CookedPhysics2DSettings = Physics2DSettings{};
+		m_CookedPhysics3DSettings = Physics3DSettings{};
 		m_CookedPlayerSettings = PlayerSettings{};
 		m_CookedManagedPayload.reset();
 		m_CookedModulePayload.clear();

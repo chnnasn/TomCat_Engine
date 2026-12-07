@@ -71,10 +71,53 @@ namespace TomCat {
 		bool operator==(const Physics2DSettings&) const = default;
 	};
 
+	struct Physics3DProjectSettings
+	{
+		std::array<uint16_t, Physics2DLayerCount> CollisionMasks{};
+		float GravityX = 0.0f;
+		float GravityY = -9.81f;
+		float GravityZ = 0.0f;
+		float FixedTimestep = 1.0f / 60.0f;
+		int32_t CollisionSteps = 1;
+
+		Physics3DProjectSettings()
+		{
+			CollisionMasks.fill(0xFFFF);
+		}
+
+		bool CanLayersCollide(uint8_t layerA, uint8_t layerB) const
+		{
+			if (layerA >= Physics2DLayerCount || layerB >= Physics2DLayerCount)
+				return false;
+			return (CollisionMasks[layerA] & (uint16_t(1) << layerB)) != 0;
+		}
+
+		void SetLayersCollide(uint8_t layerA, uint8_t layerB, bool enabled)
+		{
+			if (layerA >= Physics2DLayerCount || layerB >= Physics2DLayerCount)
+				return;
+			const uint16_t bitA = uint16_t(1) << layerA;
+			const uint16_t bitB = uint16_t(1) << layerB;
+			if (enabled)
+			{
+				CollisionMasks[layerA] |= bitB;
+				CollisionMasks[layerB] |= bitA;
+			}
+			else
+			{
+				CollisionMasks[layerA] &= static_cast<uint16_t>(~bitB);
+				CollisionMasks[layerB] &= static_cast<uint16_t>(~bitA);
+			}
+		}
+
+		bool operator==(const Physics3DProjectSettings&) const = default;
+	};
+
 	struct ProjectSettings
 	{
 		TagsAndLayersSettings TagsAndLayers;
 		Physics2DSettings Physics2D;
+		Physics3DProjectSettings Physics3D;
 
 		bool operator==(const ProjectSettings&) const = default;
 	};

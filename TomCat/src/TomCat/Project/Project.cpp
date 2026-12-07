@@ -922,6 +922,43 @@ namespace TomCat {
 					}
 				}
 			}
+
+			if (!std::isfinite(settings.Physics3D.GravityX)
+				|| !std::isfinite(settings.Physics3D.GravityY)
+				|| !std::isfinite(settings.Physics3D.GravityZ))
+			{
+				errorMessage = "Physics3D gravity must be finite numbers";
+				return false;
+			}
+			if (!std::isfinite(settings.Physics3D.FixedTimestep)
+				|| settings.Physics3D.FixedTimestep < Physics2DMinimumFixedTimestep
+				|| settings.Physics3D.FixedTimestep > Physics2DMaximumFixedTimestep)
+			{
+				errorMessage = "Physics3D.FixedTimestep must be between "
+					+ std::to_string(Physics2DMinimumFixedTimestep) + " and "
+					+ std::to_string(Physics2DMaximumFixedTimestep) + " seconds";
+				return false;
+			}
+			if (settings.Physics3D.CollisionSteps < 1 || settings.Physics3D.CollisionSteps > 8)
+			{
+				errorMessage = "Physics3D.CollisionSteps must be between 1 and 8";
+				return false;
+			}
+			for (std::size_t layerA = 0; layerA < Physics2DLayerCount; ++layerA)
+			{
+				for (std::size_t layerB = layerA; layerB < Physics2DLayerCount; ++layerB)
+				{
+					const bool aAcceptsB = (settings.Physics3D.CollisionMasks[layerA]
+						& (uint16_t(1) << layerB)) != 0;
+					const bool bAcceptsA = (settings.Physics3D.CollisionMasks[layerB]
+						& (uint16_t(1) << layerA)) != 0;
+					if (aAcceptsB != bAcceptsA)
+					{
+						errorMessage = "Physics3D.CollisionMasks must be symmetric";
+						return false;
+					}
+				}
+			}
 			return true;
 		}
 
@@ -974,12 +1011,23 @@ namespace TomCat {
 				const char* tagsField = "tags";
 				const char* layerNamesField = "layerNames";
 				const char* physicsField = "physics2D";
+				const char* physics3DField = "physics3D";
 				const char* masksField = "collisionMasks";
 				const char* gravityXField = "gravityX";
 				const char* gravityYField = "gravityY";
+				const char* gravityZField = "gravityZ";
 				const char* fixedTimestepField = "fixedTimestep";
-				RequireExactMapFields(root, "Project settings document",
-					std::array<const char*, 3>{ schemaField, tagsAndLayersField, physicsField });
+				const char* collisionStepsField = "collisionSteps";
+				if (root[physics3DField])
+				{
+					RequireExactMapFields(root, "Project settings document",
+						std::array<const char*, 4>{ schemaField, tagsAndLayersField, physicsField, physics3DField });
+				}
+				else
+				{
+					RequireExactMapFields(root, "Project settings document",
+						std::array<const char*, 3>{ schemaField, tagsAndLayersField, physicsField });
+				}
 				const uint32_t schemaVersion = root[schemaField].as<uint32_t>();
 				if (schemaVersion < kProjectSettingsOldestSchemaVersion
 					|| schemaVersion > kProjectSettingsSchemaVersion)
@@ -1032,6 +1080,22 @@ namespace TomCat {
 					loaded.Physics2D.GravityY = physics[gravityYField].as<float>();
 					loaded.Physics2D.FixedTimestep =
 						physics[fixedTimestepField].as<float>();
+				}
+				if (const YAML::Node physics3D = root[physics3DField])
+				{
+					RequireExactMapFields(physics3D, "Physics3D",
+						std::array<const char*, 6>{ masksField, gravityXField, gravityYField,
+							gravityZField, fixedTimestepField, collisionStepsField });
+					const YAML::Node masks3D = physics3D[masksField];
+					if (!masks3D.IsSequence() || masks3D.size() != Physics2DLayerCount)
+						throw std::runtime_error("Physics3D.CollisionMasks must contain exactly 16 entries");
+					for (std::size_t index = 0; index < Physics2DLayerCount; ++index)
+						loaded.Physics3D.CollisionMasks[index] = masks3D[index].as<uint16_t>();
+					loaded.Physics3D.GravityX = physics3D[gravityXField].as<float>();
+					loaded.Physics3D.GravityY = physics3D[gravityYField].as<float>();
+					loaded.Physics3D.GravityZ = physics3D[gravityZField].as<float>();
+					loaded.Physics3D.FixedTimestep = physics3D[fixedTimestepField].as<float>();
+					loaded.Physics3D.CollisionSteps = physics3D[collisionStepsField].as<int32_t>();
 				}
 				if (!ValidateProjectSettings(loaded, errorMessage))
 					return ProjectSettingsLoadResult::Failed;
@@ -1107,8 +1171,31 @@ namespace TomCat {
 				<< "    \"gravityY\": " << m_Settings.Physics2D.GravityY << ",\n"
 				<< "    \"fixedTimestep\": " << m_Settings.Physics2D.FixedTimestep
 				<< "\n"
-				<< "  }\n"
-				<< "}\n";
+				<< "  }";
+			if (m_Settings.Physics3D != Physics3DProjectSettings{})
+			{
+				output << ",\n"
+					<< "  \"physics3D\": {\n"
+					<< "    \"collisionMasks\": [";
+				for (std::size_t index = 0; index < m_Settings.Physics3D.CollisionMasks.size(); ++index)
+				{
+					if (index != 0)
+						output << ", ";
+					output << m_Settings.Physics3D.CollisionMasks[index];
+				}
+				output << "],\n"
+					<< "    \"gravityX\": " << m_Settings.Physics3D.GravityX << ",\n"
+					<< "    \"gravityY\": " << m_Settings.Physics3D.GravityY << ",\n"
+					<< "    \"gravityZ\": " << m_Settings.Physics3D.GravityZ << ",\n"
+					<< "    \"fixedTimestep\": " << m_Settings.Physics3D.FixedTimestep << ",\n"
+					<< "    \"collisionSteps\": " << m_Settings.Physics3D.CollisionSteps << "\n"
+					<< "  }\n";
+			}
+			else
+			{
+				output << "\n";
+			}
+			output << "}\n";
 			if (!output.good())
 				throw std::runtime_error("Could not serialize project settings JSON");
 

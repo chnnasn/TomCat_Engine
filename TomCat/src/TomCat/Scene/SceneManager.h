@@ -120,6 +120,7 @@ namespace TomCat {
 		AssetHandle m_EntrySceneHandle = AssetHandle(0);
 		std::vector<AssetHandle> m_BuildSceneHandles;
 		Physics2DSettings m_Physics2DSettings;
+		Physics3DSettings m_Physics3DSettings;
 		uint32_t m_ViewportWidth = 0;
 		uint32_t m_ViewportHeight = 0;
 		glm::vec2 m_RuntimeUIViewportOrigin{ 0.0f };

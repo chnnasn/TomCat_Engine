@@ -278,7 +278,12 @@ namespace TomCat {
 				relRot = -relRot;
 		}
 
-		auto hashCommon = [&](const ColliderDesc& desc) {
+		auto hashCommon = [&](ColliderDesc& desc) {
+			uint16_t matrixMask = 0;
+			for (uint8_t bit = 0; bit < 16; ++bit)
+				if ((desc.Layer & (uint16_t(1) << bit)) != 0)
+					matrixMask |= Settings.LayerCollisionMasks[bit];
+			desc.Mask = static_cast<uint16_t>(desc.Mask & matrixMask);
 			hash = HashQuantizedVec3(hash, desc.LocalPos);
 			hash = HashQuantized(hash, desc.LocalRot.x); hash = HashQuantized(hash, desc.LocalRot.y);
 			hash = HashQuantized(hash, desc.LocalRot.z); hash = HashQuantized(hash, desc.LocalRot.w);

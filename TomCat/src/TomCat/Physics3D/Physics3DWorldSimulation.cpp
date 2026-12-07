@@ -241,7 +241,7 @@ namespace TomCat {
 			data.EntityB = UUID(pair.B);
 			data.ContactPoint = ev.Point;
 			data.ContactNormal = (mA->EntityUUID <= mB->EntityUUID) ? ev.Normal : -ev.Normal;
-			data.RelativeVelocity = ev.RelativeVelocity;
+			data.RelativeVelocity = (mA->EntityUUID <= mB->EntityUUID) ? ev.RelativeVelocity : -ev.RelativeVelocity;
 			data.Impulse = ev.Impulse;
 
 			ActiveSubShapeContacts[ev.SubShapePairKey] = { pair, data };
