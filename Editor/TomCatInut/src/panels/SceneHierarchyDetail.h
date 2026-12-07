@@ -2030,6 +2030,12 @@ inline void DrawComponent(const std::string& name, Entity entity,
 							labels = textAlignmentLabels;
 							labelCount = static_cast<int>(std::size(textAlignmentLabels));
 						}
+						else if (componentType == ComponentIds::UIText && property.StableName == "VerticalAlignment")
+						{
+							static const char* verticalLabels[] = { "Top", "Middle", "Bottom", "Glyph Midline" };
+							labels = verticalLabels;
+							labelCount = static_cast<int>(std::size(verticalLabels));
+						}
 						else if (componentType == ComponentIds::Canvas
 							&& property.StableName == "ScaleMode")
 						{

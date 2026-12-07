@@ -792,6 +792,7 @@ namespace TomCat {
 		float ScaleFactor = 1.0f;
 		float ReferenceDPI = 96.0f;
 		int32_t SortingOrder = 0;
+		bool ScaleWithDPI = true;
 	};
 
 	struct RectTransform
@@ -832,6 +833,8 @@ namespace TomCat {
 		float FillAmount = 1.0f;
 	};
 
+	enum class TextVerticalAlignment : int32_t { Top, Middle, Bottom, Midline };
+
 	struct UIText
 	{
 		bool Enabled = true;
@@ -847,6 +850,7 @@ namespace TomCat {
 		bool RaycastTarget = false;
 		glm::vec4 OutlineColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 		float OutlineWidth = 0.0f;
+		TextVerticalAlignment VerticalAlignment = TextVerticalAlignment::Top;
 	};
 
 	// Persistent, authoring-time listener for UIButton.OnClick. TargetAttachmentID

@@ -407,6 +407,7 @@ namespace TomCat {
 			inline constexpr uint64_t ScaleFactor = 0x9f01200000000005ULL;
 			inline constexpr uint64_t ReferenceDPI = 0x9f01200000000006ULL;
 			inline constexpr uint64_t SortingOrder = 0x9f01200000000007ULL;
+			inline constexpr uint64_t ScaleWithDPI = 0x9f01200000000008ULL;
 		}
 		namespace RectTransformProperties {
 			inline constexpr uint64_t AnchorMin = 0x9f01300000000001ULL;
@@ -439,6 +440,7 @@ namespace TomCat {
 			inline constexpr uint64_t EmojiFont = 0x9f0150000000000bULL;
 			inline constexpr uint64_t OutlineColor = 0x9f0150000000000cULL;
 			inline constexpr uint64_t OutlineWidth = 0x9f0150000000000dULL;
+			inline constexpr uint64_t VerticalAlignment = 0x9f0150000000000eULL;
 		}
 		namespace UIButtonProperties {
 			inline constexpr uint64_t Enabled = 0x9f01600000000001ULL;

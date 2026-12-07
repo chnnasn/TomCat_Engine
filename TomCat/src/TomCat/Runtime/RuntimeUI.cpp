@@ -174,7 +174,7 @@ namespace TomCat {
 					* (1.0f - match) + std::log(std::max(heightScale, 1.0e-6f)) * match);
 			}
 			return std::clamp(screenScale * canvas.ScaleFactor
-				* (dpi / canvas.ReferenceDPI), 0.01f, 100.0f);
+				* (canvas.ScaleWithDPI ? dpi / canvas.ReferenceDPI : 1.0f), 0.01f, 100.0f);
 		}
 
 		UIRect ResolveAnchors(const RectTransform& transform,
@@ -514,8 +514,30 @@ namespace TomCat {
 				markup.Visible, text.FontSize * canvasScale,
 				text.Wrap ? rectangle.Width : 0.0f,
 				text.Alignment, text.LineSpacing);
-			const glm::vec2 origin(rectangle.X - horizontalOffset,
+			glm::vec2 origin(rectangle.X - horizontalOffset,
 				rectangle.Y + std::max(0.0f, rectangle.Height - layout.Height));
+			if (parseMarkup && !text.Wrap)
+			{
+				const float spareWidth = rectangle.Width - layout.Width;
+				if (text.Alignment == TextAlignment::Center) origin.x += spareWidth * 0.5f;
+				else if (text.Alignment == TextAlignment::Right) origin.x += spareWidth;
+			}
+			// Align the visible glyph block, including wrapped lines and fallback faces.
+			if (parseMarkup && text.VerticalAlignment == TextVerticalAlignment::Middle)
+				origin.y = rectangle.Y + (rectangle.Height - layout.Height) * 0.5f;
+			else if (parseMarkup && text.VerticalAlignment != TextVerticalAlignment::Top && !layout.Glyphs.empty())
+			{
+				float bottom = layout.Glyphs.front().Rect.Y;
+				float top = bottom;
+				for (const auto& glyph : layout.Glyphs)
+				{
+					bottom = std::min(bottom, glyph.Rect.Y);
+					top = std::max(top, glyph.Rect.Y + glyph.Rect.Height);
+				}
+				origin.y = rectangle.Y - bottom;
+				if (text.VerticalAlignment == TextVerticalAlignment::Midline)
+					origin.y += (rectangle.Height - (top - bottom)) * 0.5f;
+			}
 			std::vector<RuntimeUIClipRegion> clipRegions = inheritedClipRegions;
 			clipRegions.push_back({ rectangle, elementTransform });
 			const bool drawOutline = Finite(text.OutlineWidth) && text.OutlineWidth > 0.0f

@@ -7,6 +7,8 @@ public enum TextAlignment
 	Right = 2
 }
 
+public enum TextVerticalAlignment { Top, Middle, Bottom, Midline }
+
 public enum CanvasScaleMode
 {
 	ConstantPixelSize = 0,
@@ -67,6 +69,7 @@ public sealed class Canvas : IEntityComponent
 	public Vector2 ReferenceResolution { get => GetVector(ReferenceResolutionId, "ReferenceResolution"); set => SetVector(ReferenceResolutionId, value, "ReferenceResolution"); }
 	public float MatchWidthOrHeight { get => GetFloat(MatchId, "MatchWidthOrHeight"); set => SetFloat(MatchId, value, "MatchWidthOrHeight"); }
 	public float ScaleFactor { get => GetFloat(ScaleFactorId, "ScaleFactor"); set => SetFloat(ScaleFactorId, value, "ScaleFactor"); }
+	public bool ScaleWithDPI { get => NativeBridge.GetRegisteredBool(Entity, TypeId, 0x9f01200000000008UL, "Canvas.ScaleWithDPI"); set => NativeBridge.SetRegisteredBool(Entity, TypeId, 0x9f01200000000008UL, value, "Canvas.ScaleWithDPI"); }
 	public float ReferenceDPI { get => GetFloat(ReferenceDpiId, "ReferenceDPI"); set => SetFloat(ReferenceDpiId, value, "ReferenceDPI"); }
 	public int SortingOrder { get => GetInt(SortingOrderId, "SortingOrder"); set => SetInt(SortingOrderId, value, "SortingOrder"); }
 	private bool GetBool(ulong id, string name) => NativeBridge.GetRegisteredBool(Entity, TypeId, id, $"Canvas.{name}");
@@ -162,6 +165,7 @@ public sealed class UIText : IEntityComponent
 	private const ulong EmojiFontId = 0x9f0150000000000bUL;
 	private const ulong OutlineColorId = 0x9f0150000000000cUL;
 	private const ulong OutlineWidthId = 0x9f0150000000000dUL;
+	private const ulong VerticalAlignmentId = 0x9f0150000000000eUL;
 
 	internal UIText(Entity entity) => Entity = entity;
 	public Entity Entity { get; }
@@ -173,6 +177,7 @@ public sealed class UIText : IEntityComponent
 	public float FontSize { get => Float(FontSizeId, "FontSize"); set => Float(FontSizeId, value, "FontSize"); }
 	public Color Color { get => NativeBridge.GetRegisteredColor(Entity, TypeId, ColorId, "UIText.Color"); set => NativeBridge.SetRegisteredColor(Entity, TypeId, ColorId, value, "UIText.Color"); }
 	public TextAlignment Alignment { get => (TextAlignment)NativeBridge.GetRegisteredInt32(Entity, TypeId, AlignmentId, "UIText.Alignment"); set => NativeBridge.SetRegisteredInt32(Entity, TypeId, AlignmentId, (int)value, "UIText.Alignment"); }
+	public TextVerticalAlignment VerticalAlignment { get => (TextVerticalAlignment)NativeBridge.GetRegisteredInt32(Entity, TypeId, VerticalAlignmentId, "UIText.VerticalAlignment"); set => NativeBridge.SetRegisteredInt32(Entity, TypeId, VerticalAlignmentId, (int)value, "UIText.VerticalAlignment"); }
 	public bool Wrap { get => Bool(WrapId, "Wrap"); set => Bool(WrapId, value, "Wrap"); }
 	public float LineSpacing { get => Float(LineSpacingId, "LineSpacing"); set => Float(LineSpacingId, value, "LineSpacing"); }
 	public bool RaycastTarget { get => Bool(RaycastTargetId, "RaycastTarget"); set => Bool(RaycastTargetId, value, "RaycastTarget"); }

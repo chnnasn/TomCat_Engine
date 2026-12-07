@@ -312,6 +312,8 @@ namespace TomCat {
 						|| propertyId == UIImageProperties::FillAmount
 						|| propertyId == UITextProperties::OutlineColor
 						|| propertyId == UITextProperties::OutlineWidth
+						|| propertyId == UITextProperties::VerticalAlignment
+						|| propertyId == CanvasProperties::ScaleWithDPI
 						|| propertyId == UILayoutGroupProperties::GridColumns;
 				};
 				if (!propertiesNode || !propertiesNode.IsSequence()
@@ -509,7 +511,8 @@ namespace TomCat {
 			MemberProperty(CanvasProperties::MatchWidthOrHeight, "MatchWidthOrHeight", "Match Width Or Height", &::TomCat::Canvas::MatchWidthOrHeight, FiniteFloat(0.0f, 1.0f)),
 			MemberProperty(CanvasProperties::ScaleFactor, "ScaleFactor", "Scale Factor", &::TomCat::Canvas::ScaleFactor, FiniteFloat(0.01f, 100.0f)),
 			MemberProperty(CanvasProperties::ReferenceDPI, "ReferenceDPI", "Reference DPI", &::TomCat::Canvas::ReferenceDPI, FiniteFloat(1.0f, 1000.0f)),
-			MemberProperty(CanvasProperties::SortingOrder, "SortingOrder", "Sorting Order", &::TomCat::Canvas::SortingOrder)
+			MemberProperty(CanvasProperties::SortingOrder, "SortingOrder", "Sorting Order", &::TomCat::Canvas::SortingOrder),
+			MemberProperty(CanvasProperties::ScaleWithDPI, "ScaleWithDPI", "Scale With DPI", &::TomCat::Canvas::ScaleWithDPI)
 		}, [](const ::TomCat::Canvas& value, std::string& error) { if (value.ReferenceResolution.x <= 0.0f || value.ReferenceResolution.y <= 0.0f) { error = "Canvas reference resolution must be positive"; return false; } return true; }));
 
 		result.push_back(MakeDescriptor<::TomCat::RectTransform>(
@@ -555,6 +558,11 @@ namespace TomCat {
 			MemberProperty(UITextProperties::Color, "Color", "Color", &::TomCat::UIText::Color, FiniteColor()),
 			MemberProperty(UITextProperties::Alignment, "Alignment", "Alignment", &::TomCat::UIText::Alignment,
 				[](const TextAlignment& value, std::string& error) { if (value < TextAlignment::Left || value > TextAlignment::Right) { error = "invalid text alignment"; return false; } return true; }),
+			MemberProperty(UITextProperties::VerticalAlignment, "VerticalAlignment", "Vertical Alignment", &::TomCat::UIText::VerticalAlignment,
+				[](const TextVerticalAlignment& value, std::string& error) {
+					if (value < TextVerticalAlignment::Top || value > TextVerticalAlignment::Midline) { error = "invalid vertical text alignment"; return false; }
+					return true;
+				}),
 			MemberProperty(UITextProperties::Wrap, "Wrap", "Wrap", &::TomCat::UIText::Wrap),
 			MemberProperty(UITextProperties::LineSpacing, "LineSpacing", "Line Spacing", &::TomCat::UIText::LineSpacing, FiniteFloat(0.1f, 10.0f)),
 			MemberProperty(UITextProperties::RaycastTarget, "RaycastTarget", "Raycast Target", &::TomCat::UIText::RaycastTarget),
