@@ -107,7 +107,10 @@ namespace TomCat {
 				PathToUTF8(assetRoot));
 		}
 		if (m_RegistryInitialized)
+		{
+			++m_ProjectGeneration;
 			EnableAsyncLoads();
+		}
 		return m_RegistryInitialized;
 	}
 
@@ -197,7 +200,8 @@ namespace TomCat {
 			return;
 		}
 		m_ImportCoordinator.Shutdown();
-		ReleaseAll();
+		++m_ProjectGeneration;
+		InvalidateAllRuntimeResources("AssetManager::Shutdown");
 		{
 			std::lock_guard<std::mutex> lock(m_CookedPackageMutex);
 			m_CookedPackageStream.close();
@@ -261,22 +265,146 @@ namespace TomCat {
 		return true;
 	}
 
+	void AssetManager::NotifyGraphicsDeviceChanged(const char* reason)
+	{
+		++m_GraphicsDeviceGeneration;
+		InvalidateAllRuntimeResources(reason ? reason : "graphics device changed");
+	}
+
+	void AssetManager::InvalidateAllRuntimeResources(const char* reason)
+	{
+		m_CacheDiagnostics.LastGlobalInvalidationReason = reason ? reason : "explicit";
+		ReleaseAll();
+	}
+
+	bool AssetManager::SyncRegistry(AssetRegistryChangeSet* outChanges)
+	{
+		if (!m_RegistryInitialized || IsCookedPackageMounted())
+			return false;
+		++m_CacheDiagnostics.RegistrySyncCalls;
+		const AssetRegistry::AssetMap before = m_Registry.GetAssets();
+		const bool complete = m_Database.RefreshRegistry();
+		const AssetRegistry::AssetMap& after = m_Registry.GetAssets();
+
+		AssetRegistryChangeSet changes;
+		changes.RefreshComplete = complete;
+
+		auto appendSubAssets = [](const AssetMetadata& meta, std::vector<AssetHandle>& dst)
+		{
+			for (const AssetSubAsset& sub : meta.SubAssets)
+				if (static_cast<uint64_t>(sub.Handle) != 0)
+					dst.push_back(sub.Handle);
+		};
+
+		for (const auto& [handle, beforeMeta] : before)
+		{
+			const auto afterIt = after.find(handle);
+			if (afterIt == after.end())
+			{
+				changes.Removed.push_back(handle);
+				appendSubAssets(beforeMeta, changes.AffectedSubAssets);
+			}
+			else if (!(beforeMeta == afterIt->second))
+			{
+				changes.Modified.push_back(handle);
+				appendSubAssets(beforeMeta, changes.AffectedSubAssets);
+				appendSubAssets(afterIt->second, changes.AffectedSubAssets);
+			}
+		}
+		for (const auto& [handle, afterMeta] : after)
+		{
+			if (!before.contains(handle))
+			{
+				changes.Added.push_back(handle);
+				appendSubAssets(afterMeta, changes.AffectedSubAssets);
+			}
+		}
+
+		if (changes.HasAnyChange())
+		{
+			++m_CacheDiagnostics.RegistryChangedSyncs;
+			std::unordered_set<AssetHandle> invalidSet;
+			auto addWithSubAssets = [&](AssetHandle h)
+			{
+				if (static_cast<uint64_t>(h) == 0)
+					return;
+				invalidSet.insert(h);
+				if (auto it = before.find(h); it != before.end())
+					for (const auto& sub : it->second.SubAssets)
+						if (static_cast<uint64_t>(sub.Handle) != 0) invalidSet.insert(sub.Handle);
+				if (auto it = after.find(h); it != after.end())
+					for (const auto& sub : it->second.SubAssets)
+						if (static_cast<uint64_t>(sub.Handle) != 0) invalidSet.insert(sub.Handle);
+			};
+
+			for (AssetHandle h : changes.Removed)
+			{
+				addWithSubAssets(h);
+				for (AssetHandle dep : m_Database.GetDependents(h, true))
+					addWithSubAssets(dep);
+			}
+			for (AssetHandle h : changes.Modified)
+			{
+				addWithSubAssets(h);
+				for (AssetHandle dep : m_Database.GetDependents(h, true))
+					addWithSubAssets(dep);
+			}
+
+			if (!invalidSet.empty())
+			{
+				std::vector<AssetHandle> invalidList(invalidSet.begin(), invalidSet.end());
+				ReleaseHandles(invalidList);
+			}
+
+			// Newly added handles (and their sub-assets) should clear stale missing/failure
+			// placeholders and notify consumers without evicting unrelated live caches.
+			if (!changes.Added.empty())
+			{
+				std::unordered_set<AssetHandle> addedSet;
+				for (AssetHandle h : changes.Added)
+				{
+					if (!invalidSet.contains(h)) addedSet.insert(h);
+					if (auto it = after.find(h); it != after.end())
+					{
+						for (const auto& sub : it->second.SubAssets)
+							if (static_cast<uint64_t>(sub.Handle) != 0 && !invalidSet.contains(sub.Handle))
+								addedSet.insert(sub.Handle);
+					}
+				}
+				if (!addedSet.empty())
+				{
+					++m_ImportRevision;
+					{
+						std::lock_guard lock(m_TextureStreamingMutex);
+						for (AssetHandle h : addedSet)
+							m_TextureFailures.erase(h);
+					}
+					for (AssetHandle h : addedSet)
+					{
+						RecordImportHandleChangeLocked(h);
+						if (auto it = m_TextureCache.find(h); it != m_TextureCache.end() && it->second == m_MissingTexture)
+							m_TextureCache.erase(it);
+						if (auto it = m_MaterialCache.find(h); it != m_MaterialCache.end() && !it->second)
+							m_MaterialCache.erase(it);
+					}
+				}
+			}
+		}
+
+		if (outChanges)
+			*outChanges = std::move(changes);
+		return complete;
+	}
+
 	bool AssetManager::Refresh(bool invalidateRuntimeResources)
 	{
 		if (!m_RegistryInitialized || IsCookedPackageMounted())
 			return false;
-		const auto before = invalidateRuntimeResources ? AssetRegistry::AssetMap{} : m_Registry.GetAssets();
-		if (invalidateRuntimeResources)
-			m_ImportCoordinator.CancelPendingImports();
+		if (!invalidateRuntimeResources)
+			return SyncRegistry();
+		m_ImportCoordinator.CancelPendingImports();
 		const bool complete = m_Database.RefreshRegistry();
-		// Refresh may apply a safe partial scan while reporting damaged sidecars.
-		// Any such metadata change must invalidate both successful and missing loads.
-		// Script discovery runs several times per second. Dropping the font atlas
-		// on every unchanged scan leaves blank frames until async publication.
-		// Changed identities (including partial scans) must still invalidate caches;
-		// source-only edits are published by the import coordinator per handle.
-		if (invalidateRuntimeResources || before != m_Registry.GetAssets())
-			ReleaseAll();
+		InvalidateAllRuntimeResources("AssetManager::Refresh(true)");
 		return complete;
 	}
 
@@ -285,12 +413,40 @@ namespace TomCat {
 		if (!m_RegistryInitialized || IsCookedPackageMounted())
 			return AssetHandle(0);
 		m_ImportCoordinator.CancelPendingImports();
+		const AssetRegistry::AssetMap before = m_Registry.GetAssets();
 		const AssetHandle handle = m_Registry.ImportAsset(path);
-		// ImportAsset may perform a full registry refresh (for example when a
-		// duplicate UUID appears or is resolved). A handle can therefore acquire a
-		// different path even when the requested path has no before/after record.
-		// Invalidate all typed instances so cached bytes can never cross identities.
-		ReleaseAll();
+		const AssetRegistry::AssetMap& after = m_Registry.GetAssets();
+		std::unordered_set<AssetHandle> affected;
+		auto addSubs = [&](const AssetMetadata& meta)
+		{
+			for (const AssetSubAsset& sub : meta.SubAssets)
+				if (static_cast<uint64_t>(sub.Handle) != 0) affected.insert(sub.Handle);
+		};
+		for (const auto& [h, meta] : before)
+		{
+			auto it = after.find(h);
+			if (it == after.end() || !(meta == it->second))
+			{
+				affected.insert(h);
+				addSubs(meta);
+				if (it != after.end()) addSubs(it->second);
+			}
+		}
+		for (const auto& [h, meta] : after)
+		{
+			if (!before.contains(h))
+			{
+				affected.insert(h);
+				addSubs(meta);
+			}
+		}
+		if (static_cast<uint64_t>(handle) != 0)
+			affected.insert(handle);
+		if (!affected.empty())
+		{
+			std::vector<AssetHandle> list(affected.begin(), affected.end());
+			ReleaseHandles(list);
+		}
 		return handle;
 	}
 
@@ -314,6 +470,12 @@ namespace TomCat {
 		return m_ImportCoordinator.PumpMainThread(
 			[this, &callback](const AssetImportEvent& event)
 			{
+				if (event.ContentUnchanged)
+				{
+					if (callback)
+						callback(event);
+					return;
+				}
 				++m_ImportRevision;
 				if (static_cast<uint64_t>(event.Handle) != 0)
 				{
@@ -330,30 +492,83 @@ namespace TomCat {
 			});
 	}
 
+	void AssetManager::EvictSharedRenderCaches(const std::unordered_set<AssetHandle>& handles)
+	{
+		if (handles.empty())
+			return;
+		for (AssetHandle handle : handles)
+		{
+			const uint64_t raw = static_cast<uint64_t>(handle);
+			m_SharedMeshCache.erase(raw);
+			m_SharedSkeletonCache.erase(raw);
+		}
+		std::erase_if(m_WarmSharedResources, [&](const WarmSharedResource& entry)
+		{
+			return handles.contains(entry.Handle);
+		});
+	}
+
+	void AssetManager::ClearSharedRenderCaches()
+	{
+		m_SharedMeshCache.clear();
+		m_SharedSkeletonCache.clear();
+		m_WarmSharedResources.clear();
+	}
+
+	void AssetManager::SetWarmSharedResourceCapacity(size_t capacity)
+	{
+		m_WarmSharedResourceCapacity = capacity;
+		while (m_WarmSharedResources.size() > m_WarmSharedResourceCapacity)
+			m_WarmSharedResources.pop_front();
+	}
+
+	void AssetManager::TouchWarmSharedResource(AssetHandle handle, const Ref<Mesh>& geometry,
+		const Ref<Model>& model, const Ref<const SkeletonArtifact>& skeleton)
+	{
+		if (m_WarmSharedResourceCapacity == 0 || static_cast<uint64_t>(handle) == 0)
+			return;
+		auto it = std::find_if(m_WarmSharedResources.begin(), m_WarmSharedResources.end(),
+			[handle](const WarmSharedResource& e) { return e.Handle == handle; });
+		WarmSharedResource entry;
+		if (it != m_WarmSharedResources.end())
+		{
+			entry = std::move(*it);
+			m_WarmSharedResources.erase(it);
+		}
+		else
+		{
+			entry.Handle = handle;
+		}
+		if (geometry) entry.Geometry = geometry;
+		if (model) entry.ImportedModel = model;
+		if (skeleton) entry.Skeleton = skeleton;
+		m_WarmSharedResources.push_back(std::move(entry));
+		while (m_WarmSharedResources.size() > m_WarmSharedResourceCapacity)
+			m_WarmSharedResources.pop_front();
+	}
+
 	void AssetManager::Release(AssetHandle handle)
 	{
-		CancelTextureStreaming(false);
+		if (static_cast<uint64_t>(handle) == 0)
+			return;
+		std::unordered_set<AssetHandle> affected;
+		affected.insert(handle);
 		if (m_RegistryInitialized)
 		{
 			if (const AssetMetadata* metadata = m_Registry.GetMetadata(handle))
 			{
 				for (const AssetSubAsset& child : metadata->SubAssets)
-				{
-					m_TextureCache.erase(child.Handle);
-					m_SpriteDescriptorCache.erase(child.Handle);
-				}
+					if (static_cast<uint64_t>(child.Handle) != 0)
+						affected.insert(child.Handle);
 			}
 		}
-		m_TextureCache.erase(handle);
-		m_ShaderCache.erase(handle);
-        m_MaterialCache.erase(handle);
-		m_SpriteDescriptorCache.erase(handle);
-		FontManager::Get().Release(handle);
-		AudioEngine::Get().ReleaseClip(handle);
+		std::vector<AssetHandle> list(affected.begin(), affected.end());
+		ReleaseHandles(list);
 	}
 
 	void AssetManager::ReleaseAll()
 	{
+		++m_CacheDiagnostics.GlobalInvalidations;
 		++m_ImportRevision;
 		m_GlobalImportResetRevision = m_ImportRevision;
 		m_ImportChangeLog.clear();
@@ -363,6 +578,7 @@ namespace TomCat {
 		m_MaterialChangeLog.clear();
 		m_AssetMaterialRevisions.clear();
 		CancelTextureStreaming(true);
+		ClearSharedRenderCaches();
 		m_TextureCache.clear();
 		m_ShaderCache.clear();
         m_MaterialCache.clear();
@@ -374,13 +590,33 @@ namespace TomCat {
 
 	void AssetManager::ReleaseHandles(const std::vector<AssetHandle>& handles)
 	{
-		if (!handles.empty())
-		{
-			++m_ImportRevision;
-			++m_MaterialOverrideRevision;
-		}
-		CancelTextureStreaming(false);
+		if (handles.empty())
+			return;
+		std::unordered_set<AssetHandle> affected;
+		affected.reserve(handles.size() * 2);
 		for (const AssetHandle handle : handles)
+		{
+			if (static_cast<uint64_t>(handle) == 0)
+				continue;
+			affected.insert(handle);
+			if (m_RegistryInitialized)
+			{
+				if (const AssetMetadata* metadata = m_Registry.GetMetadata(handle))
+				{
+					for (const AssetSubAsset& child : metadata->SubAssets)
+						if (static_cast<uint64_t>(child.Handle) != 0)
+							affected.insert(child.Handle);
+				}
+			}
+		}
+		if (affected.empty())
+			return;
+		m_CacheDiagnostics.HandleInvalidations += affected.size();
+		++m_ImportRevision;
+		++m_MaterialOverrideRevision;
+		CancelTextureStreamingForHandles(affected);
+		EvictSharedRenderCaches(affected);
+		for (const AssetHandle handle : affected)
 		{
 			RecordImportHandleChangeLocked(handle);
 			RecordMaterialHandleChangeLocked(handle);
@@ -508,7 +744,7 @@ namespace TomCat {
 	{
 		if (!m_RegistryInitialized || IsCookedPackageMounted())
 			return false;
-		if (!Refresh())
+		if (!SyncRegistry())
 		{
 			TC_Core_Error("Asset move refused because the registry refresh was incomplete");
 			return false;
@@ -520,9 +756,16 @@ namespace TomCat {
 			if (const AssetMetadata* metadata = m_Registry.GetMetadata(source))
 				handles.push_back(metadata->Handle);
 		}
+		std::vector<AssetHandle> affected = handles;
+		for (AssetHandle h : handles)
+		{
+			if (const AssetMetadata* meta = m_Registry.GetMetadata(h))
+				for (const AssetSubAsset& sub : meta->SubAssets)
+					if (static_cast<uint64_t>(sub.Handle) != 0) affected.push_back(sub.Handle);
+		}
 		if (!m_Registry.MoveAsset(source, destination))
 			return false;
-		ReleaseHandles(handles);
+		ReleaseHandles(affected);
 		return true;
 	}
 
@@ -531,7 +774,7 @@ namespace TomCat {
 		if (static_cast<uint64_t>(handle) == 0 || !m_RegistryInitialized ||
 			IsCookedPackageMounted())
 			return false;
-		if (!Refresh())
+		if (!SyncRegistry())
 			return false;
 		const AssetMetadata* metadata = m_Registry.GetMetadata(handle);
 		if (!metadata || metadata->IsMissing)
@@ -539,10 +782,13 @@ namespace TomCat {
 		const AssetMetadata* current = m_Registry.GetMetadata(metadata->FilePath);
 		if (!current || current->Handle != handle)
 			return false;
+		std::vector<AssetHandle> affected{ handle };
+		for (const AssetSubAsset& sub : metadata->SubAssets)
+			if (static_cast<uint64_t>(sub.Handle) != 0) affected.push_back(sub.Handle);
 		const std::filesystem::path source = m_Registry.GetFileSystemPath(handle);
 		if (source.empty() || !m_Registry.MoveAsset(source, destination, handle))
 			return false;
-		Release(handle);
+		ReleaseHandles(affected);
 		return true;
 	}
 
@@ -557,7 +803,7 @@ namespace TomCat {
 	{
 		if (!m_RegistryInitialized || IsCookedPackageMounted())
 			return false;
-		const bool refreshComplete = Refresh();
+		const bool refreshComplete = SyncRegistry();
 		if (!refreshComplete && (!force || static_cast<uint64_t>(expectedHandle) != 0))
 		{
 			TC_Core_Error("Asset delete refused because the registry refresh was incomplete");
@@ -580,6 +826,13 @@ namespace TomCat {
 				if (const AssetMetadata* metadata = m_Registry.GetMetadata(path))
 					handles.push_back(metadata->Handle);
 			}
+		}
+		std::vector<AssetHandle> affected = handles;
+		for (AssetHandle h : handles)
+		{
+			if (const AssetMetadata* meta = m_Registry.GetMetadata(h))
+				for (const AssetSubAsset& sub : meta->SubAssets)
+					if (static_cast<uint64_t>(sub.Handle) != 0) affected.push_back(sub.Handle);
 		}
 		std::vector<AssetReference> liveReferences;
 		for (AssetHandle handle : handles)
@@ -628,7 +881,7 @@ namespace TomCat {
 		if (!deleted)
 			return false;
 
-		ReleaseHandles(handles);
+		ReleaseHandles(affected);
 		return true;
 	}
 
@@ -638,7 +891,7 @@ namespace TomCat {
 		if (static_cast<uint64_t>(handle) == 0 || !m_RegistryInitialized ||
 			IsCookedPackageMounted())
 			return false;
-		if (!Refresh())
+		if (!SyncRegistry())
 			return false;
 		const AssetMetadata* metadata = m_Registry.GetMetadata(handle);
 		if (!metadata || metadata->IsMissing)

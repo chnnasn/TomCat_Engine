@@ -31,6 +31,42 @@ namespace TomCat {
 
 	class Project;
 	class Shader;
+	class Mesh;
+	class Model;
+
+	struct AssetCacheDiagnostics
+	{
+		uint64_t GlobalInvalidations = 0;
+		uint64_t HandleInvalidations = 0;
+		uint64_t RegistrySyncCalls = 0;
+		uint64_t RegistryChangedSyncs = 0;
+		uint64_t TextureDecodes = 0;
+		uint64_t TextureCacheHits = 0;
+		uint64_t MeshDecodes = 0;
+		uint64_t ModelCacheHits = 0;
+		uint64_t ModelBuilds = 0;
+		uint64_t SkeletonCacheHits = 0;
+		uint64_t SkeletonBuilds = 0;
+		uint64_t StaticGpuBufferCreates = 0;
+		std::string LastGlobalInvalidationReason;
+	};
+
+	struct AssetRegistryChangeSet
+	{
+		bool RefreshComplete = false;
+		bool GlobalResetRequired = false;
+		std::string ResetReason;
+		std::vector<AssetHandle> Added;
+		std::vector<AssetHandle> Removed;
+		std::vector<AssetHandle> Modified;
+		std::vector<AssetHandle> AffectedSubAssets;
+
+		[[nodiscard]] bool HasAnyChange() const noexcept
+		{
+			return GlobalResetRequired || !Added.empty() || !Removed.empty()
+				|| !Modified.empty() || !AffectedSubAssets.empty();
+		}
+	};
 
 	template<AssetType ExpectedType>
 	struct TypedAssetLoadResult
@@ -135,8 +171,14 @@ namespace TomCat {
         bool ResolveRigChild(AssetHandle handle,AssetType expected,AssetHandle& owner,std::string& name) const;
 		bool IsInitialized() const { return m_RegistryInitialized || IsCookedPackageMounted(); }
 
-		// Discovery polling preserves live resources when metadata is unchanged.
-		// Explicit refresh still invalidates all resources, including source edits.
+		// Incremental registry sync: computes a precise change set and invalidates
+		// only removed/modified handles, their old+new sub-assets, and dependents.
+		// Unchanged assets and unrelated additions stay cached.
+		bool SyncRegistry(AssetRegistryChangeSet* outChanges = nullptr);
+		// Explicit global invalidation (project switch, device reset, manual clear).
+		void InvalidateAllRuntimeResources(const char* reason = "explicit");
+		// Discovery polling preserves live resources via SyncRegistry().
+		// Explicit Refresh(true) remains available for callers requiring a full reset.
 		bool Refresh(bool invalidateRuntimeResources = true);
 		AssetHandle ImportAsset(const std::filesystem::path& path);
 		bool SetImportSettings(AssetHandle handle, const AssetImportSettings& settings);
@@ -215,7 +257,32 @@ namespace TomCat {
 			AssetLoadOptions options = {});
 		size_t PumpImportCoordinator(
 			const AssetImportCoordinator::Callback& callback = {});
-		void RequestAssetScan() { m_ImportCoordinator.RequestScan(); }
+		uint64_t RequestAssetScan(bool flushDebounce = false)
+		{
+			return m_ImportCoordinator.RequestScan(flushDebounce);
+		}
+		uint64_t GetCompletedAssetScanSequence() const
+		{
+			return m_ImportCoordinator.GetCompletedScanSequence();
+		}
+		uint64_t GetProjectGeneration() const { return m_ProjectGeneration; }
+		uint64_t GetGraphicsDeviceGeneration() const { return m_GraphicsDeviceGeneration; }
+		void NotifyGraphicsDeviceChanged(const char* reason = "graphics device changed");
+		const AssetCacheDiagnostics& GetCacheDiagnostics() const { return m_CacheDiagnostics; }
+		void ResetCacheDiagnostics() { m_CacheDiagnostics = {}; }
+		void RecordStaticGpuBufferCreate() { ++m_CacheDiagnostics.StaticGpuBufferCreates; }
+
+		// Project-scoped read-only render/rig caches shared across Edit and Play scenes.
+		// Mutable per-entity state (MaterialInstance overrides, animation time, bone matrices)
+		// remains strictly per-Scene.
+		bool ResolveSharedMeshResource(AssetHandle handle, Ref<Mesh>& outMesh, Ref<Model>& outModel);
+		Ref<const SkeletonArtifact> LoadSharedSkeleton(AssetHandle handle);
+		// Optional bounded strong-reference warm cache for unloaded shared models/rigs.
+		// Default is 0 (pure weak-reference index: live scenes keep shared resources resident,
+		// and unloaded resources expire immediately).
+		void SetWarmSharedResourceCapacity(size_t capacity);
+		size_t GetWarmSharedResourceCapacity() const noexcept { return m_WarmSharedResourceCapacity; }
+
 		uint64_t GetTextureCacheRevision() const { return m_TextureCacheRevision; }
 		uint64_t GetImportRevision() const { return m_ImportRevision; }
 		AssetImportCoordinator& GetImportCoordinator() { return m_ImportCoordinator; }
@@ -346,12 +413,38 @@ namespace TomCat {
 		{
 			AssetHandle Handle = AssetHandle(0);
 			uint64_t Generation = 0;
+			uint64_t HandleGeneration = 0;
 			std::vector<uint8_t> Bytes;
 			std::filesystem::path SourcePath;
 			ResolvedSpriteAsset Sprite;
 			bool HasSpriteDescriptor = false;
 			uint64_t EstimatedUploadBytes = 0;
 			std::string Error;
+		};
+
+		struct SharedMeshCacheEntry
+		{
+			uint64_t ProjectGeneration = 0;
+			uint64_t GraphicsDeviceGeneration = 0;
+			uint64_t ImportRevision = 0;
+			uint64_t TextureResetRevision = 0;
+			std::weak_ptr<Mesh> Geometry;
+			std::weak_ptr<Model> ImportedModel;
+		};
+
+		struct SharedSkeletonCacheEntry
+		{
+			uint64_t ProjectGeneration = 0;
+			uint64_t ImportRevision = 0;
+			std::weak_ptr<const SkeletonArtifact> Skeleton;
+		};
+
+		struct WarmSharedResource
+		{
+			AssetHandle Handle = AssetHandle(0);
+			Ref<Mesh> Geometry;
+			Ref<Model> ImportedModel;
+			Ref<const SkeletonArtifact> Skeleton;
 		};
 
 		AssetManager() = default;
@@ -363,11 +456,17 @@ namespace TomCat {
 		bool RequestCookedTexture(AssetHandle handle, bool prioritize);
 		void ScheduleTextureBacklog();
 		void PrepareCookedTexture(AssetHandle handle, uint64_t generation,
+			uint64_t handleGeneration,
 			std::filesystem::path packagePath, uint64_t offset, uint64_t size,
 			const std::array<uint8_t, 32>& expectedDigest, bool verifyDigest,
 			bool requireArtifact);
 		void CancelTextureStreaming(bool waitForJobs);
+		void CancelTextureStreamingForHandles(const std::unordered_set<AssetHandle>& handles);
 		void ReleaseHandles(const std::vector<AssetHandle>& handles);
+		void EvictSharedRenderCaches(const std::unordered_set<AssetHandle>& handles);
+		void ClearSharedRenderCaches();
+		void TouchWarmSharedResource(AssetHandle handle, const Ref<Mesh>& geometry,
+			const Ref<Model>& model, const Ref<const SkeletonArtifact>& skeleton);
 		bool DeleteAssetInternal(const std::filesystem::path& path, bool force,
 			std::vector<AssetReference>* references, AssetHandle expectedHandle);
 		bool BeginAsyncLoad();
@@ -404,6 +503,13 @@ namespace TomCat {
         std::unordered_map<AssetHandle, Ref<const MaterialArtifact>> m_MaterialCache;
 		std::unordered_set<AssetHandle> m_OverriddenMaterials;
 		mutable std::unordered_map<AssetHandle, ResolvedSpriteAsset> m_SpriteDescriptorCache;
+		std::unordered_map<uint64_t, SharedMeshCacheEntry> m_SharedMeshCache;
+		std::unordered_map<uint64_t, SharedSkeletonCacheEntry> m_SharedSkeletonCache;
+		std::deque<WarmSharedResource> m_WarmSharedResources;
+		size_t m_WarmSharedResourceCapacity = 0;
+		uint64_t m_ProjectGeneration = 1;
+		uint64_t m_GraphicsDeviceGeneration = 1;
+		AssetCacheDiagnostics m_CacheDiagnostics;
 		Ref<Texture2D> m_MissingTexture;
 		mutable std::mutex m_TextureStreamingMutex;
 		std::condition_variable m_TextureStreamingCapacity;
@@ -413,6 +519,7 @@ namespace TomCat {
 		std::unordered_set<AssetHandle> m_TexturePending;
 		std::deque<PreparedTexture> m_PreparedTextures;
 		std::unordered_map<AssetHandle, std::string> m_TextureFailures;
+		std::unordered_map<AssetHandle, uint64_t> m_TextureHandleGenerations;
 		uint64_t m_PreparedTextureBytes = 0;
 		uint64_t m_TextureStreamingGeneration = 1;
 		size_t m_TextureJobsInFlight = 0;

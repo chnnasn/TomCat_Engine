@@ -169,8 +169,12 @@ namespace TomCat {
 			std::scoped_lock lock(m_WatcherMutex);
 			m_Snapshot.clear();
 			m_ScanRequest = 0;
+			m_FlushRequested = false;
+			m_CompletedScanSequence.store(0, std::memory_order_release);
 			m_StopRequested = false;
 		}
+		m_LastPublishedArtifactKeys.clear();
+		m_LastImportErrors.clear();
 		m_Revision = 0;
 		m_MainThread = {};
 		m_AssetRoot.clear();
@@ -178,18 +182,22 @@ namespace TomCat {
 		m_Registry = nullptr;
 	}
 
-	void AssetImportCoordinator::RequestScan()
+	uint64_t AssetImportCoordinator::RequestScan(bool flushDebounce)
 	{
+		uint64_t seq = 0;
 		{
 			std::scoped_lock lock(m_WatcherMutex);
 			// Recheck while synchronized with Shutdown's queue reset. An observer
 			// that raced a shutdown must not leave a scan request for a later
 			// reinitialization of this coordinator instance.
 			if (!m_Initialized.load(std::memory_order_acquire))
-				return;
-			++m_ScanRequest;
+				return 0;
+			seq = ++m_ScanRequest;
+			if (flushDebounce)
+				m_FlushRequested = true;
 		}
 		m_WatcherWake.notify_all();
+		return seq;
 	}
 
 	bool AssetImportCoordinator::RequestReimport(AssetHandle handle)
@@ -276,6 +284,7 @@ namespace TomCat {
 		for (;;)
 		{
 			bool explicitScan = false;
+			bool flushDebounce = false;
 			FileSnapshot baseline;
 			{
 				std::unique_lock lock(m_WatcherMutex);
@@ -287,6 +296,11 @@ namespace TomCat {
 					break;
 				explicitScan = m_ScanRequest != observedRequest;
 				observedRequest = m_ScanRequest;
+				if (m_FlushRequested)
+				{
+					flushDebounce = true;
+					m_FlushRequested = false;
+				}
 				baseline = m_Snapshot;
 			}
 
@@ -298,17 +312,19 @@ namespace TomCat {
 				nextContentVerification =
 					now + m_Options.ContentVerificationInterval;
 			if (BuildSnapshot(snapshot, &baseline, verifyAllContent))
-				ObserveSnapshot(std::move(snapshot), now);
+				ObserveSnapshot(std::move(snapshot), now, flushDebounce);
 			else
 			{
 				std::scoped_lock lock(m_WatcherMutex);
-				PublishDebounced(now);
+				PublishDebounced(now, flushDebounce);
 			}
+			if (explicitScan)
+				m_CompletedScanSequence.store(observedRequest, std::memory_order_release);
 		}
 	}
 
 	void AssetImportCoordinator::ObserveSnapshot(FileSnapshot snapshot,
-		Clock::time_point now)
+		Clock::time_point now, bool flushImmediately)
 	{
 		std::scoped_lock lock(m_WatcherMutex);
 		for (const auto& [key, state] : snapshot)
@@ -325,7 +341,7 @@ namespace TomCat {
 				QueueChange(key, state, AssetFileChangeKind::Removed, now);
 		}
 		m_Snapshot = std::move(snapshot);
-		PublishDebounced(now);
+		PublishDebounced(now, flushImmediately);
 	}
 
 	void AssetImportCoordinator::QueueChange(const std::string& key,
@@ -355,12 +371,12 @@ namespace TomCat {
 		pending.LastObserved = now;
 	}
 
-	void AssetImportCoordinator::PublishDebounced(Clock::time_point now)
+	void AssetImportCoordinator::PublishDebounced(Clock::time_point now, bool flushAll)
 	{
 		std::vector<std::string> publish;
 		for (const auto& [key, pending] : m_DebouncedChanges)
 		{
-			if (now - pending.LastObserved >= m_Options.Debounce)
+			if (flushAll || now - pending.LastObserved >= m_Options.Debounce)
 				publish.push_back(key);
 		}
 		std::sort(publish.begin(), publish.end());
@@ -639,6 +655,14 @@ namespace TomCat {
 		size_t published = 0;
 		for (const AssetImportEvent& event : immediate)
 		{
+			if (static_cast<uint64_t>(event.Handle) != 0)
+			{
+				m_LastPublishedArtifactKeys.erase(event.Handle);
+				if (event.Change == AssetFileChangeKind::Removed)
+					m_LastImportErrors.erase(event.Handle);
+				else if (!event.Result.Succeeded() && event.Result.Status != AssetLoadStatus::Cancelled)
+					m_LastImportErrors[event.Handle] = event.Result.Error;
+			}
 			if (callback)
 				callback(event);
 			++published;
@@ -766,6 +790,27 @@ namespace TomCat {
 			event.Handle = iterator->Handle;
 			event.IsDependency = iterator->IsDependency;
 			event.Result = std::move(result);
+			if (static_cast<uint64_t>(event.Handle) != 0)
+			{
+				if (event.Result.Succeeded())
+				{
+					m_LastImportErrors.erase(event.Handle);
+					const std::string& key = event.Result.Artifact.ArtifactKey;
+					if (!key.empty())
+					{
+						auto prevIt = m_LastPublishedArtifactKeys.find(event.Handle);
+						if (event.IsDependency && prevIt != m_LastPublishedArtifactKeys.end() && prevIt->second == key)
+							event.ContentUnchanged = true;
+						m_LastPublishedArtifactKeys[event.Handle] = key;
+					}
+				}
+				else if (event.Result.Status != AssetLoadStatus::Cancelled)
+				{
+					m_LastPublishedArtifactKeys.erase(event.Handle);
+					m_LastImportErrors[event.Handle] = event.Result.Error.empty()
+						? "asset import failed" : event.Result.Error;
+				}
+			}
 			if (!event.Result.Succeeded() &&
 				event.Result.Status != AssetLoadStatus::Cancelled)
 			{
@@ -833,6 +878,71 @@ namespace TomCat {
 		std::scoped_lock lock(m_WatcherMutex);
 		return m_DebouncedChanges.size() + m_ReadyChanges.size()
 			+ m_JobCount.load(std::memory_order_acquire);
+	}
+
+	bool AssetImportCoordinator::HasPendingImportsFor(
+		const std::unordered_set<AssetHandle>& handles) const
+	{
+		if (handles.empty())
+			return false;
+		if (std::this_thread::get_id() == m_MainThread)
+		{
+			for (const ImportJob& job : m_Jobs)
+			{
+				if (handles.contains(job.Handle))
+					return true;
+				if (job.Replacement && handles.contains(job.Replacement->Handle))
+					return true;
+			}
+		}
+		std::scoped_lock lock(m_WatcherMutex);
+		if (m_ReadyChanges.empty() && m_DebouncedChanges.empty())
+			return false;
+		if (!m_Database)
+			return true;
+		auto matchesHandle = [&](const std::filesystem::path& relativePath) -> bool
+		{
+			const std::filesystem::path source = SourcePathForChange(relativePath);
+			const auto meta = m_Database->GetMetadataSnapshot(source);
+			if (!meta)
+				return true; // Newly added or unresolved path could affect target set
+			if (handles.contains(meta->Handle))
+				return true;
+			for (const AssetSubAsset& sub : meta->SubAssets)
+				if (handles.contains(sub.Handle))
+					return true;
+			for (AssetHandle dep : m_Database->GetDependents(meta->Handle, true))
+				if (handles.contains(dep))
+					return true;
+			return false;
+		};
+		for (const ReadyChange& rc : m_ReadyChanges)
+			if (matchesHandle(rc.RelativePath))
+				return true;
+		for (const auto& [key, pending] : m_DebouncedChanges)
+		{
+			(void)key;
+			if (matchesHandle(pending.RelativePath))
+				return true;
+		}
+		return false;
+	}
+
+	std::optional<std::string> AssetImportCoordinator::GetLastImportError(
+		AssetHandle handle) const
+	{
+		if (static_cast<uint64_t>(handle) == 0 || std::this_thread::get_id() != m_MainThread)
+			return std::nullopt;
+		auto it = m_LastImportErrors.find(handle);
+		if (it == m_LastImportErrors.end())
+			return std::nullopt;
+		return it->second;
+	}
+
+	void AssetImportCoordinator::ClearImportError(AssetHandle handle)
+	{
+		if (std::this_thread::get_id() == m_MainThread)
+			m_LastImportErrors.erase(handle);
 	}
 
 }

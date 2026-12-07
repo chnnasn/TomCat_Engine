@@ -9,46 +9,82 @@ namespace TomCat {
         const uint64_t impRev = assets.GetImportRevision();
         const uint64_t texRev = assets.GetTextureCacheRevision();
         const uint64_t ovrRev = assets.GetMaterialOverrideRevision();
-        if (m_TextureRevision != texRev) {
+        auto clearAll = [&]() {
             m_Materials.clear();
             m_MaterialShaderDeps.clear();
-            m_Revision = impRev; m_TextureRevision = texRev; m_OverrideRevision = ovrRev;
-        } else {
-            if (m_Revision != impRev) {
-                std::vector<AssetHandle> changed;
-                if (!assets.CollectChangedImportHandlesSince(m_Revision, changed)) {
-                    m_Materials.clear();
-                    m_MaterialShaderDeps.clear();
-                } else {
-                    for (AssetHandle h : changed) {
-                        const uint64_t raw = static_cast<uint64_t>(h);
-                        m_Materials.erase(raw);
-                        m_MaterialShaderDeps.erase(raw);
-                        for (auto it = m_MaterialShaderDeps.begin(); it != m_MaterialShaderDeps.end();) {
-                            if (it->second == raw) {
-                                m_Materials.erase(it->first);
-                                it = m_MaterialShaderDeps.erase(it);
-                            } else {
-                                ++it;
-                            }
+            m_MaterialTextureDeps.clear();
+        };
+        if (m_TextureRevision != texRev) {
+            std::vector<AssetHandle> changedTex;
+            if (!assets.CollectChangedTextureHandlesSince(m_TextureRevision, changedTex)) {
+                clearAll();
+                m_Revision = impRev; m_TextureRevision = texRev; m_OverrideRevision = ovrRev;
+            } else {
+                for (AssetHandle th : changedTex) {
+                    const uint64_t rawTex = static_cast<uint64_t>(th);
+                    for (auto it = m_MaterialTextureDeps.begin(); it != m_MaterialTextureDeps.end();) {
+                        const auto& deps = it->second;
+                        if (std::find(deps.begin(), deps.end(), rawTex) != deps.end()) {
+                            const uint64_t matRaw = it->first;
+                            m_Materials.erase(matRaw);
+                            m_MaterialShaderDeps.erase(matRaw);
+                            it = m_MaterialTextureDeps.erase(it);
+                        } else {
+                            ++it;
                         }
                     }
                 }
-                m_Revision = impRev;
+                m_TextureRevision = texRev;
             }
-            if (m_OverrideRevision != ovrRev) {
-                std::vector<AssetHandle> changed;
-                if (!assets.CollectChangedMaterialHandlesSince(m_OverrideRevision, changed)) {
-                    m_Materials.clear();
-                    m_MaterialShaderDeps.clear();
-                } else {
-                    for (AssetHandle h : changed) {
-                        m_Materials.erase(static_cast<uint64_t>(h));
-                        m_MaterialShaderDeps.erase(static_cast<uint64_t>(h));
+        }
+        if (m_Revision != impRev) {
+            std::vector<AssetHandle> changed;
+            if (!assets.CollectChangedImportHandlesSince(m_Revision, changed)) {
+                clearAll();
+            } else {
+                for (AssetHandle h : changed) {
+                    const uint64_t raw = static_cast<uint64_t>(h);
+                    m_Materials.erase(raw);
+                    m_MaterialShaderDeps.erase(raw);
+                    m_MaterialTextureDeps.erase(raw);
+                    for (auto it = m_MaterialShaderDeps.begin(); it != m_MaterialShaderDeps.end();) {
+                        if (it->second == raw) {
+                            const uint64_t matRaw = it->first;
+                            m_Materials.erase(matRaw);
+                            m_MaterialTextureDeps.erase(matRaw);
+                            it = m_MaterialShaderDeps.erase(it);
+                        } else {
+                            ++it;
+                        }
+                    }
+                    for (auto it = m_MaterialTextureDeps.begin(); it != m_MaterialTextureDeps.end();) {
+                        const auto& deps = it->second;
+                        if (std::find(deps.begin(), deps.end(), raw) != deps.end()) {
+                            const uint64_t matRaw = it->first;
+                            m_Materials.erase(matRaw);
+                            m_MaterialShaderDeps.erase(matRaw);
+                            it = m_MaterialTextureDeps.erase(it);
+                        } else {
+                            ++it;
+                        }
                     }
                 }
-                m_OverrideRevision = ovrRev;
             }
+            m_Revision = impRev;
+        }
+        if (m_OverrideRevision != ovrRev) {
+            std::vector<AssetHandle> changed;
+            if (!assets.CollectChangedMaterialHandlesSince(m_OverrideRevision, changed)) {
+                clearAll();
+            } else {
+                for (AssetHandle h : changed) {
+                    const uint64_t raw = static_cast<uint64_t>(h);
+                    m_Materials.erase(raw);
+                    m_MaterialShaderDeps.erase(raw);
+                    m_MaterialTextureDeps.erase(raw);
+                }
+            }
+            m_OverrideRevision = ovrRev;
         }
         auto& entry=m_Materials[uint64_t(handle)];
         if(auto existing=entry.lock()) return existing;
@@ -92,8 +128,10 @@ namespace TomCat {
                 else if(p.Name=="Additive") result->Additive=p.AsBool();
             }
         }
+        std::vector<uint64_t> texDeps;
         for(const auto& t:loaded->Textures) {
             if(!uint64_t(t.Texture)) continue;
+            texDeps.push_back(static_cast<uint64_t>(t.Texture));
             auto texture=assets.LoadTexture(t.Texture);
             if(t.Name=="AlbedoMap") result->Albedo=texture;
             else if(t.Name=="NormalMap") result->Normal=texture;
@@ -101,6 +139,10 @@ namespace TomCat {
             else if(t.Name=="OcclusionMap") result->Occlusion=texture;
             else if(t.Name=="EmissiveMap") result->Emissive=texture;
         }
+        if (!texDeps.empty())
+            m_MaterialTextureDeps[uint64_t(handle)] = std::move(texDeps);
+        else
+            m_MaterialTextureDeps.erase(uint64_t(handle));
         entry=result;return result;
     }
 }

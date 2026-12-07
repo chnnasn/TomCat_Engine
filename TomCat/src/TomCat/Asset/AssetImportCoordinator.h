@@ -49,6 +49,7 @@ namespace TomCat {
 		std::filesystem::path FilePath;
 		AssetHandle Handle = AssetHandle(0);
 		bool IsDependency = false;
+		bool ContentUnchanged = false;
 		AssetLoadResult Result;
 	};
 
@@ -71,12 +72,22 @@ namespace TomCat {
 		void Stop();
 		void Shutdown();
 
-		// Forces an immediate content-hash pass. It is useful for deterministic
-		// tests and for platforms whose timestamp resolution is coarse.
-		void RequestScan();
+		// Forces an immediate content-hash pass and returns the scan sequence number.
+		// Callers can wait until GetCompletedScanSequence() >= returned sequence.
+		// Pass flushDebounce=true (e.g. Play start) to flush debounced changes immediately.
+		uint64_t RequestScan(bool flushDebounce = false);
+		[[nodiscard]] uint64_t GetCompletedScanSequence() const noexcept
+		{
+			return m_CompletedScanSequence.load(std::memory_order_acquire);
+		}
 		[[nodiscard]] bool RequestReimport(AssetHandle handle);
 		[[nodiscard]] size_t PumpMainThread(const Callback& callback = {});
 		void CancelPendingImports();
+		[[nodiscard]] bool HasPendingImportsFor(
+			const std::unordered_set<AssetHandle>& handles) const;
+		[[nodiscard]] std::optional<std::string> GetLastImportError(
+			AssetHandle handle) const;
+		void ClearImportError(AssetHandle handle);
 
 		[[nodiscard]] bool IsInitialized() const noexcept
 		{
@@ -141,10 +152,11 @@ namespace TomCat {
 			const FileSnapshot* baseline = nullptr,
 			bool verifyAllContent = true) const;
 		void WatcherMain();
-		void ObserveSnapshot(FileSnapshot snapshot, Clock::time_point now);
+		void ObserveSnapshot(FileSnapshot snapshot, Clock::time_point now,
+			bool flushImmediately = false);
 		void QueueChange(const std::string& key, const FileState& state,
 			AssetFileChangeKind kind, Clock::time_point now);
-		void PublishDebounced(Clock::time_point now);
+		void PublishDebounced(Clock::time_point now, bool flushAll = false);
 		std::vector<ReadyChange> DrainReadyChanges();
 		size_t ProcessChanges(std::vector<ReadyChange> changes,
 			const Callback& callback);
@@ -165,12 +177,16 @@ namespace TomCat {
 		std::unordered_map<std::string, PendingChange> m_DebouncedChanges;
 		std::deque<ReadyChange> m_ReadyChanges;
 		uint64_t m_ScanRequest = 0;
+		bool m_FlushRequested = false;
+		std::atomic_uint64_t m_CompletedScanSequence = 0;
 		std::atomic_bool m_StopRequested = false;
 		std::atomic_bool m_Initialized = false;
 		std::thread m_Watcher;
 		std::atomic_bool m_Running = false;
 
 		std::vector<ImportJob> m_Jobs;
+		std::unordered_map<AssetHandle, std::string> m_LastPublishedArtifactKeys;
+		std::unordered_map<AssetHandle, std::string> m_LastImportErrors;
 		std::atomic_size_t m_JobCount = 0;
 		uint64_t m_Revision = 0;
 	};

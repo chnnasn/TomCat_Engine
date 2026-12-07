@@ -12,6 +12,8 @@
 #include "TomCat/Module/ModulePackage.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Renderer/Font.h"
+#include "TomCat/Renderer/Mesh.h"
+#include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/Shader.h"
 #include "TomCat/Runtime/RuntimeCompatibility.h"
 #include "TomCat/Scene/Serialization/AssetReferenceVisitor.h"
@@ -355,13 +357,157 @@ namespace TomCat {
 	DecodedMeshLoadResult AssetManager::LoadMesh(AssetHandle handle,
 		AssetLoadOptions options)
 	{
-		return DecodeLoadedArtifact<MeshArtifact, AssetType::Mesh>(
+		DecodedMeshLoadResult result = DecodeLoadedArtifact<MeshArtifact, AssetType::Mesh>(
 			LoadImportedArtifact(handle, std::move(options)),
 			[](std::vector<uint8_t>&& bytes, MeshArtifact& artifact,
 				std::string& error)
 			{
 				return DecodeMeshArtifact(std::move(bytes), artifact, error);
 			});
+		if (result.Succeeded())
+			++m_CacheDiagnostics.MeshDecodes;
+		return result;
+	}
+
+	bool AssetManager::ResolveSharedMeshResource(AssetHandle handle, Ref<Mesh>& outMesh, Ref<Model>& outModel)
+	{
+		outMesh.reset();
+		outModel.reset();
+		const uint64_t raw = static_cast<uint64_t>(handle);
+		if (raw == 0)
+			return false;
+		const uint64_t assetRev = GetAssetImportRevision(handle);
+		const uint64_t texResetRev = [&]()
+		{
+			std::lock_guard lock(m_TextureStreamingMutex);
+			return m_GlobalTextureResetRevision;
+		}();
+
+		if (auto it = m_SharedMeshCache.find(raw); it != m_SharedMeshCache.end())
+		{
+			const SharedMeshCacheEntry& entry = it->second;
+			if (entry.ProjectGeneration == m_ProjectGeneration
+				&& entry.GraphicsDeviceGeneration == m_GraphicsDeviceGeneration
+				&& entry.ImportRevision == assetRev
+				&& entry.TextureResetRevision == texResetRev)
+			{
+				outMesh = entry.Geometry.lock();
+				outModel = entry.ImportedModel.lock();
+				if (outMesh || outModel)
+				{
+					++m_CacheDiagnostics.ModelCacheHits;
+					TouchWarmSharedResource(handle, outMesh, outModel, {});
+					return true;
+				}
+			}
+		}
+
+		auto loaded = LoadMesh(handle);
+		if (!loaded.Succeeded())
+		{
+			TC_Core_Warn("Mesh load failed: {0}", loaded.Error);
+			return false;
+		}
+		if (!loaded.Asset.GetParts().empty())
+		{
+			outModel = Model::FromArtifact(loaded.Asset);
+			if (!outModel)
+				return false;
+		}
+		else
+		{
+			std::vector<Vertex> vertices(loaded.Asset.GetVertexCount());
+			std::vector<uint32_t> indices(loaded.Asset.GetIndexCount());
+			for (uint32_t i = 0; i < vertices.size(); ++i)
+			{
+				MeshArtifactVertex v;
+				if (!loaded.Asset.DecodeVertex(i, v))
+					return false;
+				vertices[i] = { { v.Position[0], v.Position[1], v.Position[2] },
+					{ v.Normal[0], v.Normal[1], v.Normal[2] }, { v.TexCoord[0], v.TexCoord[1] },
+					{ v.Tangent[0], v.Tangent[1], v.Tangent[2], v.Tangent[3] } };
+			}
+			for (uint32_t i = 0; i < indices.size(); ++i)
+				if (!loaded.Asset.DecodeIndex(i, indices[i]))
+					return false;
+			outMesh = Mesh::Create(vertices, indices);
+			outMesh->SetLods(loaded.Asset.GetLods());
+		}
+
+		++m_CacheDiagnostics.ModelBuilds;
+		SharedMeshCacheEntry entry;
+		entry.ProjectGeneration = m_ProjectGeneration;
+		entry.GraphicsDeviceGeneration = m_GraphicsDeviceGeneration;
+		entry.ImportRevision = GetAssetImportRevision(handle);
+		{
+			std::lock_guard lock(m_TextureStreamingMutex);
+			entry.TextureResetRevision = m_GlobalTextureResetRevision;
+		}
+		entry.Geometry = outMesh;
+		entry.ImportedModel = outModel;
+		m_SharedMeshCache[raw] = std::move(entry);
+		TouchWarmSharedResource(handle, outMesh, outModel, {});
+		return true;
+	}
+
+	Ref<const SkeletonArtifact> AssetManager::LoadSharedSkeleton(AssetHandle handle)
+	{
+		const uint64_t raw = static_cast<uint64_t>(handle);
+		if (raw == 0)
+			return {};
+		const uint64_t assetRev = GetAssetImportRevision(handle);
+
+		if (auto it = m_SharedSkeletonCache.find(raw); it != m_SharedSkeletonCache.end())
+		{
+			const SharedSkeletonCacheEntry& entry = it->second;
+			if (entry.ProjectGeneration == m_ProjectGeneration && entry.ImportRevision == assetRev)
+			{
+				if (auto existing = entry.Skeleton.lock())
+				{
+					++m_CacheDiagnostics.SkeletonCacheHits;
+					TouchWarmSharedResource(handle, {}, {}, existing);
+					return existing;
+				}
+			}
+		}
+
+		// If the full renderable model is already resident in the shared cache, reuse its rig
+		// definition without re-decoding the mesh artifact from disk.
+		if (auto it = m_SharedMeshCache.find(raw); it != m_SharedMeshCache.end())
+		{
+			const SharedMeshCacheEntry& entry = it->second;
+			if (entry.ProjectGeneration == m_ProjectGeneration && entry.ImportRevision == assetRev)
+			{
+				if (auto model = entry.ImportedModel.lock())
+				{
+					if (!model->GetSkeleton().Bones.empty() || !model->GetSkeleton().Clips.empty())
+					{
+						auto skel = std::make_shared<const SkeletonArtifact>(model->GetSkeleton());
+						++m_CacheDiagnostics.SkeletonCacheHits;
+						SharedSkeletonCacheEntry sEntry;
+						sEntry.ProjectGeneration = m_ProjectGeneration;
+						sEntry.ImportRevision = assetRev;
+						sEntry.Skeleton = skel;
+						m_SharedSkeletonCache[raw] = std::move(sEntry);
+						TouchWarmSharedResource(handle, {}, {}, skel);
+						return skel;
+					}
+				}
+			}
+		}
+
+		auto loaded = LoadMesh(handle);
+		if (!loaded.Succeeded())
+			return {};
+		auto skel = std::make_shared<const SkeletonArtifact>(loaded.Asset.GetSkeleton());
+		++m_CacheDiagnostics.SkeletonBuilds;
+		SharedSkeletonCacheEntry sEntry;
+		sEntry.ProjectGeneration = m_ProjectGeneration;
+		sEntry.ImportRevision = GetAssetImportRevision(handle);
+		sEntry.Skeleton = skel;
+		m_SharedSkeletonCache[raw] = std::move(sEntry);
+		TouchWarmSharedResource(handle, {}, {}, skel);
+		return skel;
 	}
 
 	std::future<DecodedMeshLoadResult> AssetManager::LoadMeshAsync(
@@ -445,6 +591,7 @@ namespace TomCat {
 		{
 			AssetHandle handle(0);
 			uint64_t generation = 0;
+			uint64_t handleGeneration = 0;
 			CookedEntry entry;
 			std::filesystem::path packagePath;
 			uint32_t packageVersion = 0;
@@ -464,6 +611,7 @@ namespace TomCat {
 				packagePath = m_CookedPackagePath;
 				packageVersion = m_CookedPackageVersion;
 				generation = m_TextureStreamingGeneration;
+				handleGeneration = m_TextureHandleGenerations[handle];
 				m_TexturePending.emplace(handle);
 				++m_TextureJobsInFlight;
 			}
@@ -472,7 +620,7 @@ namespace TomCat {
 			try
 			{
 				scheduled = AssetJobSystem::Get().TrySchedule(entry.Size,
-					[this, handle, generation, packagePath = std::move(packagePath),
+					[this, handle, generation, handleGeneration, packagePath = std::move(packagePath),
 						offset = entry.Offset, size = entry.Size,
 						expectedDigest = entry.SHA256Digest,
 						verifyDigest = entry.HasSHA256Digest,
@@ -480,14 +628,15 @@ namespace TomCat {
 					{
 						try
 						{
-							PrepareCookedTexture(handle, generation,
+							PrepareCookedTexture(handle, generation, handleGeneration,
 								std::move(packagePath), offset, size, expectedDigest,
 								verifyDigest, requireArtifact);
 						}
 						catch (const std::exception& exception)
 						{
 							std::lock_guard lock(m_TextureStreamingMutex);
-							if (generation == m_TextureStreamingGeneration)
+							if (generation == m_TextureStreamingGeneration
+								&& handleGeneration == m_TextureHandleGenerations[handle])
 							{
 								m_TexturePending.erase(handle);
 								try { m_TextureFailures[handle] = exception.what(); }
@@ -499,7 +648,8 @@ namespace TomCat {
 						catch (...)
 						{
 							std::lock_guard lock(m_TextureStreamingMutex);
-							if (generation == m_TextureStreamingGeneration)
+							if (generation == m_TextureStreamingGeneration
+								&& handleGeneration == m_TextureHandleGenerations[handle])
 								m_TexturePending.erase(handle);
 							--m_TextureJobsInFlight;
 							m_TextureStreamingIdle.notify_all();
@@ -533,17 +683,19 @@ namespace TomCat {
 	}
 
 	void AssetManager::PrepareCookedTexture(AssetHandle handle,
-		uint64_t generation, std::filesystem::path packagePath, uint64_t offset,
+		uint64_t generation, uint64_t handleGeneration, std::filesystem::path packagePath, uint64_t offset,
 		uint64_t size, const std::array<uint8_t, 32>& expectedDigest,
 		bool verifyDigest, bool requireArtifact)
 	{
 		PreparedTexture prepared;
 		prepared.Handle = handle;
 		prepared.Generation = generation;
+		prepared.HandleGeneration = handleGeneration;
 		prepared.SourcePath = std::move(packagePath);
 		{
 			std::lock_guard lock(m_TextureStreamingMutex);
-			if (generation != m_TextureStreamingGeneration)
+			if (generation != m_TextureStreamingGeneration
+				|| handleGeneration != m_TextureHandleGenerations[handle])
 			{
 				--m_TextureJobsInFlight;
 				m_TextureStreamingIdle.notify_all();
@@ -622,7 +774,8 @@ namespace TomCat {
 		std::unique_lock lock(m_TextureStreamingMutex);
 		m_TextureStreamingCapacity.wait(lock, [&]()
 		{
-			if (generation != m_TextureStreamingGeneration)
+			if (generation != m_TextureStreamingGeneration
+				|| handleGeneration != m_TextureHandleGenerations[handle])
 				return true;
 			if (m_PreparedTextures.empty() && byteCount <= limits.MemoryBudgetBytes)
 				return true;
@@ -630,7 +783,8 @@ namespace TomCat {
 				&& byteCount <= preparedBudget
 				&& m_PreparedTextureBytes <= preparedBudget - byteCount;
 		});
-		if (generation == m_TextureStreamingGeneration)
+		if (generation == m_TextureStreamingGeneration
+			&& handleGeneration == m_TextureHandleGenerations[handle])
 		{
 			m_PreparedTextures.emplace_back(std::move(prepared));
 			m_PreparedTextureBytes += byteCount;
@@ -703,6 +857,7 @@ namespace TomCat {
 			{
 				std::lock_guard lock(m_TextureStreamingMutex);
 				if (prepared.Generation != m_TextureStreamingGeneration
+					|| prepared.HandleGeneration != m_TextureHandleGenerations[prepared.Handle]
 					|| !m_TexturePending.contains(prepared.Handle))
 					continue;
 			}
@@ -726,6 +881,7 @@ namespace TomCat {
 			}
 			std::lock_guard lock(m_TextureStreamingMutex);
 			if (prepared.Generation != m_TextureStreamingGeneration
+				|| prepared.HandleGeneration != m_TextureHandleGenerations[prepared.Handle]
 				|| !m_TexturePending.contains(prepared.Handle))
 				continue;
 			m_TexturePending.erase(prepared.Handle);
@@ -782,6 +938,7 @@ namespace TomCat {
 		m_PreparedTextures.clear();
 		m_PreparedTextureBytes = 0;
 		m_TextureFailures.clear();
+		m_TextureHandleGenerations.clear();
 		lock.unlock();
 		m_TextureStreamingCapacity.notify_all();
 		if (!waitForJobs)
@@ -789,6 +946,43 @@ namespace TomCat {
 		lock.lock();
 		m_TextureStreamingIdle.wait(lock,
 			[this]() { return m_TextureJobsInFlight == 0; });
+	}
+
+	void AssetManager::CancelTextureStreamingForHandles(const std::unordered_set<AssetHandle>& handles)
+	{
+		if (handles.empty())
+			return;
+		bool freedPrepared = false;
+		{
+			std::lock_guard lock(m_TextureStreamingMutex);
+			++m_TextureCacheRevision;
+			for (AssetHandle handle : handles)
+			{
+				if (static_cast<uint64_t>(handle) == 0)
+					continue;
+				++m_TextureHandleGenerations[handle];
+				RecordTextureHandleChangeLocked(handle);
+				m_TextureBacklogSet.erase(handle);
+				m_TexturePending.erase(handle);
+				m_TextureFailures.erase(handle);
+			}
+			std::erase_if(m_TexturePreloadBacklog, [&](AssetHandle h) { return handles.contains(h); });
+			for (auto it = m_PreparedTextures.begin(); it != m_PreparedTextures.end();)
+			{
+				if (handles.contains(it->Handle))
+				{
+					m_PreparedTextureBytes -= it->Bytes.size();
+					it = m_PreparedTextures.erase(it);
+					freedPrepared = true;
+				}
+				else
+				{
+					++it;
+				}
+			}
+		}
+		if (freedPrepared)
+			m_TextureStreamingCapacity.notify_all();
 	}
 
 	Ref<Texture2D> AssetManager::GetMissingTexture()
@@ -977,7 +1171,10 @@ namespace TomCat {
 			// the source is restored. Never let the shared placeholder pin that stale
 			// state once the current registry/package identity is valid again.
 			if (cached->second && cached->second != m_MissingTexture)
+			{
+				++m_CacheDiagnostics.TextureCacheHits;
 				return cached->second;
+			}
 			m_TextureCache.erase(cached);
 		}
 		if (IsCookedPackageMounted())
@@ -1019,6 +1216,7 @@ namespace TomCat {
 		if (!texture || !texture->IsLoaded())
 			return CacheMissingTexture(handle, "encoded image could not be decoded");
 
+		++m_CacheDiagnostics.TextureDecodes;
 		m_TextureCache.emplace(handle, texture);
 		return texture;
 	}

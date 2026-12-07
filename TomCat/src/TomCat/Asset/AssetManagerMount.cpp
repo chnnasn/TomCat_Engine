@@ -692,7 +692,8 @@ namespace TomCat {
 
 		if (!StopAndWaitForAsyncLoads())
 			return false;
-		ReleaseAll();
+		++m_ProjectGeneration;
+		InvalidateAllRuntimeResources("MountCookedPackage");
 		{
 			std::lock_guard<std::mutex> lock(m_CookedPackageMutex);
 			m_CookedPackageStream = std::move(input);
@@ -724,7 +725,8 @@ namespace TomCat {
 			return;
 		if (!StopAndWaitForAsyncLoads())
 			return;
-		ReleaseAll();
+		++m_ProjectGeneration;
+		InvalidateAllRuntimeResources("UnmountCookedPackage");
 		{
 			std::lock_guard<std::mutex> lock(m_CookedPackageMutex);
 			m_CookedPackageStream.close();

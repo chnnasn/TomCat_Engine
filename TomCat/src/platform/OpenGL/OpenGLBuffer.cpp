@@ -2,6 +2,7 @@
 #include"OpenGLBuffer.h"
 
 #include "OpenGLApi.h"
+#include "TomCat/Asset/AssetManager.h"
 
 namespace TomCat {
 
@@ -30,6 +31,7 @@ namespace TomCat {
 
 		glBufferData(GL_ARRAY_BUFFER, size, vertices, GL_STATIC_DRAW);
 		ProfileResourceTracker::Get().Buffer(1, m_Size);
+		AssetManager::Get().RecordStaticGpuBufferCreate();
 
 	}
 
@@ -76,6 +78,7 @@ namespace TomCat {
 
 		glBufferData(GL_ELEMENT_ARRAY_BUFFER, count *sizeof(uint32_t), indices, GL_STATIC_DRAW);
 		ProfileResourceTracker::Get().Buffer(1, static_cast<int64_t>(m_Count) * sizeof(uint32_t));
+		AssetManager::Get().RecordStaticGpuBufferCreate();
 
 	}
 

@@ -3854,6 +3854,115 @@ namespace {
 		registry.Shutdown();
 	}
 
+	void TestPrecisionCacheInvalidationAndScanSequence()
+	{
+		TemporaryProject project;
+		const auto texAPath = project.Assets / "TexA.bmp";
+		const auto texBPath = project.Assets / "TexB.bmp";
+		const auto matPath = project.Assets / "MatA.tcmat";
+		WriteBinary(texAPath, MakeFourByFourBMP());
+		WriteBinary(texBPath, MakeFourByFourBMP());
+
+		auto& manager = TomCat::AssetManager::Get();
+		manager.Shutdown();
+		struct ManagerCleanup final
+		{
+			~ManagerCleanup() { TomCat::AssetManager::Get().Shutdown(); }
+		} cleanup;
+		Require(manager.Initialize(project.Assets, project.Library),
+			"precision invalidation fixture did not initialize");
+		const auto handleA = RequireHandle(manager.Registry(), texAPath,
+			TomCat::AssetType::Texture2D);
+		const auto handleB = RequireHandle(manager.Registry(), texBPath,
+			TomCat::AssetType::Texture2D);
+
+		WriteBytes(matPath,
+			"SchemaVersion: 1\n"
+			"Shader: " + std::to_string(TomCat::BuiltinSprite2DShader) + "\n"
+			"Textures:\n"
+			"  Albedo: " + std::to_string(static_cast<uint64_t>(handleA)) + "\n");
+		const auto matHandle = manager.ImportAsset(matPath);
+		Require(static_cast<uint64_t>(matHandle) != 0,
+			"precision invalidation material did not import");
+
+		// Ensure material dependency is registered and loaded.
+		Require(manager.GetRuntimeMaterial(matHandle) != nullptr,
+			"precision invalidation material did not load");
+		const auto diagBefore = manager.GetCacheDiagnostics();
+		const uint64_t revABefore = manager.GetAssetImportRevision(handleA);
+		const uint64_t revBBefore = manager.GetAssetImportRevision(handleB);
+
+		// 1. Unchanged SyncRegistry (Play/Stop with no edits): 0 changes, 0 global invalidations.
+		TomCat::AssetRegistryChangeSet unchanged;
+		Require(manager.SyncRegistry(&unchanged), "unchanged SyncRegistry failed");
+		Require(!unchanged.HasAnyChange(),
+			"unchanged SyncRegistry unexpectedly reported changes");
+		Require(manager.GetCacheDiagnostics().GlobalInvalidations == diagBefore.GlobalInvalidations,
+			"unchanged SyncRegistry triggered a global invalidation");
+
+		// 2. Adding an unrelated asset must not invalidate existing assets.
+		const auto extraPath = project.Assets / "Unrelated.bmp";
+		WriteBinary(extraPath, MakeFourByFourBMP());
+		TomCat::AssetRegistryChangeSet addedSet;
+		Require(manager.SyncRegistry(&addedSet), "SyncRegistry after unrelated add failed");
+		Require(addedSet.Added.size() == 1 && addedSet.Modified.empty() && addedSet.Removed.empty(),
+			"adding an unrelated asset misclassified the registry change set");
+		Require(manager.GetCacheDiagnostics().GlobalInvalidations == diagBefore.GlobalInvalidations,
+			"adding an unrelated asset triggered a global invalidation");
+		Require(manager.GetAssetImportRevision(handleA) == revABefore
+			&& manager.GetAssetImportRevision(handleB) == revBBefore,
+			"adding an unrelated asset bumped revisions of untouched assets");
+
+		// 3. Explicit scan sequence completes deterministically and detects content change.
+		const auto coordBefore = manager.GetCompletedAssetScanSequence();
+		auto mutatedBmp = MakeFourByFourBMP();
+		mutatedBmp.back() ^= 0x3C;
+		WriteBinary(texAPath, mutatedBmp);
+		const uint64_t seq = manager.RequestAssetScan(true);
+		if (seq > 0)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (manager.GetCompletedAssetScanSequence() < seq
+				&& std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			Require(manager.GetCompletedAssetScanSequence() >= seq
+				&& manager.GetCompletedAssetScanSequence() > coordBefore,
+				"explicit RequestAssetScan(true) did not advance CompletedScanSequence");
+			const std::unordered_set<TomCat::AssetHandle> required{ handleA };
+			const auto importDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (std::chrono::steady_clock::now() < importDeadline)
+			{
+				(void)manager.PumpImportCoordinator();
+				if (!manager.GetImportCoordinator().HasPendingImportsFor(required)
+					&& manager.GetAssetImportRevision(handleA) > revABefore)
+					break;
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			Require(manager.GetAssetImportRevision(handleA) > revABefore,
+				"modifying TexA did not advance TexA import revision");
+			Require(manager.GetAssetImportRevision(handleB) == revBBefore,
+				"modifying TexA unexpectedly invalidated untouched TexB");
+			Require(manager.GetCacheDiagnostics().GlobalInvalidations == diagBefore.GlobalInvalidations,
+				"single-texture edit triggered a global invalidation");
+		}
+
+		// 4. Delete + same-path new identity replacement invalidates old handle cleanly.
+		Require(manager.DeleteAsset(texAPath, true), "failed to delete TexA for identity replacement test");
+		WriteBinary(texAPath, MakeFourByFourBMP());
+		TomCat::AssetRegistryChangeSet replacedSet;
+		// MatA still references the deleted handleA, so RefreshRegistry reports an incomplete dependency graph
+		// while still publishing the new handle and invalidating the old identity.
+		(void)manager.SyncRegistry(&replacedSet);
+		const auto newHandleA = RequireHandle(manager.Registry(), texAPath, TomCat::AssetType::Texture2D);
+		Require(static_cast<uint64_t>(newHandleA) != 0 && newHandleA != handleA,
+			"recreating asset at same path did not assign a new identity");
+		Require(manager.Registry().GetMetadata(handleA) == nullptr,
+			"deleted old asset identity remained in registry after same-path replacement");
+		Require(replacedSet.HasAnyChange(),
+			"same-path replacement did not produce a registry change set");
+		std::cout << "PASS precision cache invalidation, scan sequence, and identity replacement\n";
+	}
+
 }
 
 int main()
@@ -3894,6 +4003,7 @@ int main()
 		TestFileMonitorImportCoordinator();
 		TestAuthoringDependencyValidationRejectsInvalidEdges();
 		TestBoundedAssetJobSystem();
+		TestPrecisionCacheInvalidationAndScanSequence();
 		std::cout << "PASS production artifacts, bounded jobs, DDC, tcmeta v2, and monitored reimport\n";
 		return 0;
 	}
