@@ -245,6 +245,39 @@ Entities:
           - PropertyId: 1808
             StableName: Exposure
             Value: 1
+          - PropertyId: 1809
+            StableName: BloomStrength
+            Value: 0.0599999987
+          - PropertyId: 1810
+            StableName: AOStrength
+            Value: 0.800000012
+          - PropertyId: 1811
+            StableName: FogEnabled
+            Value: false
+          - PropertyId: 1812
+            StableName: FogColor
+            Value: [0.550000012, 0.620000005, 0.720000029, 1]
+          - PropertyId: 1813
+            StableName: FogStart
+            Value: 20
+          - PropertyId: 1814
+            StableName: FogEnd
+            Value: 100
+          - PropertyId: 1815
+            StableName: OutlineEnabled
+            Value: false
+          - PropertyId: 1816
+            StableName: OutlineColor
+            Value: [0.0500000007, 0.0500000007, 0.0799999982, 1]
+          - PropertyId: 1817
+            StableName: OutlineThickness
+            Value: 1
+          - PropertyId: 1818
+            StableName: OutlineDepthSensitivity
+            Value: 0.800000012
+          - PropertyId: 1819
+            StableName: OutlineNormalSensitivity
+            Value: 0.449999988
     Parent: 0
   - Entity: 706
     Tag:
@@ -322,85 +355,6 @@ Entities:
           - PropertyId: 6
             StableName: LocalScale
             Value: [1, 1, 1]
-      - TypeId: 11457157452030541854
-        StableName: TomCat.ParticleSystem3D
-        SchemaVersion: 1
-        Properties:
-          - PropertyId: 2000
-            StableName: Enabled
-            Value: true
-          - PropertyId: 2001
-            StableName: Emitting
-            Value: true
-          - PropertyId: 2002
-            StableName: Preview
-            Value: true
-          - PropertyId: 2003
-            StableName: Additive
-            Value: true
-          - PropertyId: 2004
-            StableName: Shape
-            Value: 3
-          - PropertyId: 2005
-            StableName: RenderMode
-            Value: 0
-          - PropertyId: 2006
-            StableName: Burst
-            Value: 0
-          - PropertyId: 2007
-            StableName: MaxParticles
-            Value: 256
-          - PropertyId: 2008
-            StableName: Columns
-            Value: 1
-          - PropertyId: 2009
-            StableName: Rows
-            Value: 1
-          - PropertyId: 2010
-            StableName: Rate
-            Value: 20
-          - PropertyId: 2011
-            StableName: Lifetime
-            Value: 1
-          - PropertyId: 2012
-            StableName: Speed
-            Value: 1
-          - PropertyId: 2013
-            StableName: EndSpeed
-            Value: 1
-          - PropertyId: 2014
-            StableName: Drag
-            Value: 0
-          - PropertyId: 2015
-            StableName: Radius
-            Value: 0.0799999982
-          - PropertyId: 2016
-            StableName: ConeAngle
-            Value: 25
-          - PropertyId: 2017
-            StableName: StartSize
-            Value: 0.0799999982
-          - PropertyId: 2018
-            StableName: EndSize
-            Value: 0
-          - PropertyId: 2019
-            StableName: Stretch
-            Value: 1
-          - PropertyId: 2020
-            StableName: Gravity
-            Value: [0, -1, 0]
-          - PropertyId: 2021
-            StableName: StartColor
-            Value: [1, 0.5, 0.100000001, 1]
-          - PropertyId: 2022
-            StableName: EndColor
-            Value: [1, 0.0500000007, 0.00999999978, 0]
-          - PropertyId: 2023
-            StableName: Texture
-            Value: 0
-          - PropertyId: 2024
-            StableName: MeshAsset
-            Value: 0
       - TypeId: 11457157452030541833
         StableName: TomCat.CSharpScripts
         SchemaVersion: 1
@@ -412,4 +366,128 @@ Entities:
               ClassName: EmissionDemo
               Fields:
                 []
+      - TypeId: 11457157452030541870
+        StableName: TomCat.ParticleSystem
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 4100
+            StableName: Enabled
+            Value: true
+          - PropertyId: 4101
+            StableName: PlayOnStart
+            Value: true
+          - PropertyId: 4102
+            StableName: Dimension
+            Value: 1
+          - PropertyId: 4103
+            StableName: SimulationSpace
+            Value: 0
+          - PropertyId: 4104
+            StableName: SemanticPolicy
+            Value: 2
+          - PropertyId: 4105
+            StableName: Duration
+            Value: 5
+          - PropertyId: 4106
+            StableName: Loop
+            Value: true
+          - PropertyId: 4107
+            StableName: Capacity
+            Value: 256
+          - PropertyId: 4108
+            StableName: Lifetime
+            Value: 1
+          - PropertyId: 4109
+            StableName: StartSpeed
+            Value: 1
+          - PropertyId: 4110
+            StableName: StartSize
+            Value: 0.0799999982
+          - PropertyId: 4111
+            StableName: Seed
+            Value: 1
+          - PropertyId: 4112
+            StableName: EmissionEnabled
+            Value: true
+          - PropertyId: 4113
+            StableName: EmissionRate
+            Value: 20
+          - PropertyId: 4114
+            StableName: BurstCount
+            Value: 0
+          - PropertyId: 4115
+            StableName: DirectionXY
+            Value: [1, 0]
+          - PropertyId: 4116
+            StableName: SpreadDegrees
+            Value: 25
+          - PropertyId: 4117
+            StableName: Shape3D
+            Value: 3
+          - PropertyId: 4118
+            StableName: ShapeRadius
+            Value: 0.0799999982
+          - PropertyId: 4119
+            StableName: ConeAngle
+            Value: 25
+          - PropertyId: 4120
+            StableName: Gravity
+            Value: [0, -1, 0]
+          - PropertyId: 4121
+            StableName: Drag
+            Value: 0
+          - PropertyId: 4122
+            StableName: EndSpeedFactor
+            Value: 1
+          - PropertyId: 4123
+            StableName: AngularVelocity
+            Value: 0
+          - PropertyId: 4124
+            StableName: StartColor
+            Value: [1, 0.5, 0.100000001, 1]
+          - PropertyId: 4125
+            StableName: EndColor
+            Value: [1, 0.0500000007, 0.00999999978, 0]
+          - PropertyId: 4126
+            StableName: EndSize
+            Value: 0
+          - PropertyId: 4127
+            StableName: SpeedVariance
+            Value: 0
+          - PropertyId: 4128
+            StableName: LifetimeVariance
+            Value: 0
+          - PropertyId: 4129
+            StableName: SizeVariance
+            Value: 0
+          - PropertyId: 4130
+            StableName: RenderMode
+            Value: 1
+          - PropertyId: 4131
+            StableName: SpriteAsset
+            Value: 0
+          - PropertyId: 4132
+            StableName: SortingLayer
+            Value: 0
+          - PropertyId: 4133
+            StableName: OrderInLayer
+            Value: 0
+          - PropertyId: 4134
+            StableName: TextureAsset
+            Value: 0
+          - PropertyId: 4135
+            StableName: MeshAsset
+            Value: 0
+          - PropertyId: 4136
+            StableName: Stretch
+            Value: 1
+          - PropertyId: 4137
+            StableName: Additive
+            Value: true
+          - PropertyId: 4138
+            StableName: TextureSheetColumns
+            Value: 1
+          - PropertyId: 4139
+            StableName: TextureSheetRows
+            Value: 1
     Parent: 0

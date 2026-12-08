@@ -3,14 +3,14 @@ using TomCat;
 
 public sealed class EmissionDemo : MonoBehaviour
 {
-    ParticleSystem3D emitter;
+    ParticleSystem emitter;
     UIText readout;
     int last = -1;
     float elapsed;
 
     private void Start()
     {
-        emitter = GetComponent<ParticleSystem3D>();
+        emitter = GetComponent<ParticleSystem>();
         var canvas = World.CreateEntity("Emission readout");
         canvas.AddComponent<Canvas>();
         var label = World.CreateEntity("Rate", default, canvas);
@@ -29,7 +29,7 @@ public sealed class EmissionDemo : MonoBehaviour
         float u = Math.Clamp((phase < 6f ? phase - 1.5f : 9f - phase) / 3f, 0f, 1f);
         int rate = 5 + 5 * (int)MathF.Round(35f * u);
         if (rate == last) return;
-        emitter.Rate = rate;
+        emitter.EmissionRate = rate;
         last = rate;
         readout.Text = $"Emission   {rate} particles/s";
     }
