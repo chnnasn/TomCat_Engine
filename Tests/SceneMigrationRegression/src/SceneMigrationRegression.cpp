@@ -12,12 +12,67 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_set>
 
 int main()
 {
     TomCat::Log::Init();
     try
     {
+        {
+            // Editor history encoding: one Inspector edit re-emits only that
+            // entity, the assembled document matches a full encode of the same
+            // format, and it decodes back to the same Scene.
+            auto scene = TomCat::CreateRef<TomCat::Scene>();
+            std::vector<TomCat::Entity> entities;
+            for (int i = 0; i < 64; ++i)
+                entities.push_back(scene->CreateEntity("History " + std::to_string(i)));
+            TomCat::SceneSerializer serializer(scene);
+            TomCat::SceneSerializer::EntityDocumentCache cache;
+            std::string first, error;
+            if (!serializer.SerializeDocumentCached(first, error, cache, nullptr))
+                throw std::runtime_error(error);
+            const uint64_t afterFull = cache.BlocksEncoded;
+            entities[10].GetComponent<TomCat::Tag>()._Tag = "Renamed by Inspector";
+            const std::unordered_set<TomCat::UUID> dirty{ entities[10].GetUUID() };
+            std::string incremental;
+            if (!serializer.SerializeDocumentCached(incremental, error, cache, &dirty))
+                throw std::runtime_error(error);
+            TomCat::SceneSerializer::EntityDocumentCache fresh;
+            std::string full;
+            if (!serializer.SerializeDocumentCached(full, error, fresh, nullptr))
+                throw std::runtime_error(error);
+            if (afterFull != 64 || cache.BlocksEncoded != afterFull + 1)
+                throw std::runtime_error("incremental history encode re-emitted unchanged entities");
+            if (incremental != full || incremental == first)
+                throw std::runtime_error("incremental history encode differs from a full encode");
+            scene->DestroyEntity(entities[20]);
+            std::string removed;
+            if (!serializer.SerializeDocumentCached(removed, error, cache, &dirty)
+                || removed.find("History 20") != std::string::npos)
+                throw std::runtime_error("incremental history encode kept a destroyed entity");
+            const std::vector<uint8_t> bytes(incremental.begin(), incremental.end());
+            auto decoded = TomCat::CreateRef<TomCat::Scene>();
+            if (!TomCat::SceneSerializer(decoded).DeserializeDocument(bytes, "history-test", false))
+                throw std::runtime_error("incremental history archive did not decode");
+            TomCat::SceneSerializer::EntityDocumentCache decodedCache;
+            std::string reencoded;
+            if (!TomCat::SceneSerializer(decoded).SerializeDocumentCached(reencoded, error, decodedCache, nullptr))
+                throw std::runtime_error(error);
+            if (reencoded != incremental)
+                throw std::runtime_error("incremental history archive did not round-trip");
+            auto emptyScene = TomCat::CreateRef<TomCat::Scene>();
+            TomCat::SceneSerializer::EntityDocumentCache emptyCache;
+            std::string emptyDocument;
+            const std::vector<uint8_t> emptyBytes;
+            if (!TomCat::SceneSerializer(emptyScene).SerializeDocumentCached(emptyDocument, error, emptyCache, nullptr))
+                throw std::runtime_error(error);
+            auto emptyDecoded = TomCat::CreateRef<TomCat::Scene>();
+            if (!TomCat::SceneSerializer(emptyDecoded).DeserializeDocument(
+                std::vector<uint8_t>(emptyDocument.begin(), emptyDocument.end()), "history-empty", false))
+                throw std::runtime_error("empty incremental history archive did not decode");
+            std::cout << "PASS incremental history encoding re-emits only edited entities" << std::endl;
+        }
         auto source = TomCat::CreateRef<TomCat::Scene>();
         const auto id = source->CreateEntity("Roundtrip").GetUUID();
         std::string text, error;

@@ -9,6 +9,8 @@ namespace YAML { class Node; }
 #include <filesystem>
 #include <iosfwd>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace TomCat {
@@ -26,6 +28,23 @@ namespace TomCat {
 		// serializer's single canonical component schema while allowing Prefabs to
 		// validate through an in-memory synthetic Scene document.
 		bool SerializeDocument(std::string& document, std::string& error) const;
+
+		// Editor history encoding. Each entity is emitted as its own YAML block and
+		// kept in `cache`; only entities in `dirtyEntities` (all of them when null,
+		// or when the cache belongs to another Scene) are emitted again, and the
+		// document is assembled from the cached blocks. The result decodes with
+		// DeserializeDocument but is not byte-identical to SerializeDocument, so
+		// every archive compared within one history must use this encoder.
+		struct EntityDocumentCache
+		{
+			// Weak so a later Scene allocated at the same address never matches.
+			std::weak_ptr<Scene> Owner;
+			std::unordered_map<UUID, std::string> Blocks;
+			uint64_t BlocksEncoded = 0;
+		};
+		bool SerializeDocumentCached(std::string& document, std::string& error,
+			EntityDocumentCache& cache,
+			const std::unordered_set<UUID>* dirtyEntities) const;
 		bool DeserializeDocument(const std::vector<uint8_t>& bytes,
 			const std::filesystem::path& diagnosticPath, bool resolveAssets);
 
@@ -43,6 +62,7 @@ namespace TomCat {
 		bool Deserialize(AssetHandle handle);
 
 	private:
+		void ValidateForSerialization() const;
 		bool DeserializeStream(std::istream& input,
 			const std::filesystem::path& diagnosticPath, bool resolveAssets);
 

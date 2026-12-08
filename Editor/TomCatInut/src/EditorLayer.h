@@ -1,5 +1,8 @@
 #pragma once
 
+#include "TomCat/Scene/SceneSerializer.h"
+#include <string_view>
+#include <unordered_set>
 #include "TomCat.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "EditorIcons.h"
@@ -109,7 +112,9 @@ namespace TomCat {
 		void UI_RecoveryModal();
 		void RequestExit();
 
-		bool CaptureSceneArchive(std::string& archive) const;
+		// History archives re-encode only `dirtyEntity` when it is nonzero, reusing
+		// cached YAML blocks for every other entity; see m_HistoryEncodeCache.
+		bool CaptureSceneArchive(std::string& archive, UUID dirtyEntity = UUID(0)) const;
 		void InitializeSceneHistory(bool isSaved);
 		void BeginSceneTransaction(const char* label);
 		void UpdateSceneTransaction();
@@ -337,6 +342,12 @@ namespace TomCat {
 		std::optional<EditorRecoveryService::RecoveryCandidate> m_PendingRecovery;
 		bool m_OpenRecoveryModal = false;
 		bool m_SceneTransactionChanged = false;
+		// Entity an Inspector transaction edits, or 0 when the edit may touch any
+		// entity and the history archive must be encoded in full.
+		UUID m_SceneTransactionEntity = UUID(0);
+		mutable SceneSerializer::EntityDocumentCache m_HistoryEncodeCache;
+		// Every 16th incremental archive is checked against a full encode.
+		mutable uint32_t m_IncrementalArchivesSinceCheck = 0;
 		bool m_GizmoTransactionActive = false;
 		bool m_GizmoDragActive = false;
 		bool m_GizmoHandleHovered = false;

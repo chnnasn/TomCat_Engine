@@ -1100,7 +1100,10 @@ std::string EditorLayer::ExecuteAutomation(const std::string& request)
                 const auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
                 const auto selectedId = selected ? selected.GetUUID() : UUID(0);
                 std::string archive, error;
-                Require(SceneArchiveCodec::Encode(staged, archive, error), "EDIT_REJECTED", error);
+                // History archives share one encoding; see CaptureSceneArchive.
+                SceneSerializer::EntityDocumentCache stagedCache;
+                Require(SceneSerializer(staged).SerializeDocumentCached(archive, error, stagedCache, nullptr),
+                    "EDIT_REJECTED", error);
                 Require(m_SceneHistory.GetCurrentSnapshot() != nullptr
                     && m_SceneHistory.BeginTransaction(tool), "HISTORY_UNAVAILABLE", "Scene history is not ready.");
                 const bool changed = m_SceneHistory.CommitTransaction(std::move(archive),

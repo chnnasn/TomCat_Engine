@@ -656,6 +656,110 @@ namespace TomCat {
 
 		try
 		{
+			ValidateForSerialization();
+			YAML::Emitter out;
+			out << YAML::BeginMap;
+			out << YAML::Key << "SchemaVersion" << YAML::Value
+				<< SceneSerializer::CurrentSchemaVersion;
+			out << YAML::Key << "SceneName" << YAML::Value << m_Scene->GetSceneName();
+			out << YAML::Key << "Entities" << YAML::Value << YAML::BeginSeq;
+			for (UUID uuid : m_Scene->m_EntityOrder)
+				SerializeEntity(out, m_Scene.get(), m_Scene->FindEntityByUUID(uuid));
+			out << YAML::EndSeq << YAML::EndMap;
+			if (!out.good())
+				throw std::runtime_error(out.GetLastError());
+			document.assign(out.c_str());
+			return true;
+		}
+		catch (const std::exception& exception)
+		{
+			error = exception.what();
+			return false;
+		}
+	}
+
+	bool SceneSerializer::SerializeDocumentCached(std::string& document,
+		std::string& error, EntityDocumentCache& cache,
+		const std::unordered_set<UUID>* dirtyEntities) const
+	{
+		document.clear();
+		error.clear();
+		if (!m_Scene)
+		{
+			error = "Cannot serialize a null scene";
+			return false;
+		}
+		try
+		{
+			ValidateForSerialization();
+			if (cache.Owner.lock() != m_Scene)
+			{
+				cache.Blocks.clear();
+				cache.Owner = m_Scene;
+				dirtyEntities = nullptr;
+			}
+			YAML::Emitter header;
+			header << YAML::BeginMap;
+			header << YAML::Key << "SchemaVersion" << YAML::Value
+				<< SceneSerializer::CurrentSchemaVersion;
+			header << YAML::Key << "SceneName" << YAML::Value << m_Scene->GetSceneName();
+			header << YAML::EndMap;
+			if (!header.good())
+				throw std::runtime_error(header.GetLastError());
+			std::unordered_map<UUID, std::string> blocks;
+			blocks.reserve(m_Scene->m_EntityOrder.size());
+			size_t total = header.size() + 16;
+			for (UUID uuid : m_Scene->m_EntityOrder)
+			{
+				auto cached = cache.Blocks.find(uuid);
+				if (cached == cache.Blocks.end() || !dirtyEntities || dirtyEntities->contains(uuid))
+				{
+					YAML::Emitter out;
+					out << YAML::BeginSeq;
+					SerializeEntity(out, m_Scene.get(), m_Scene->FindEntityByUUID(uuid));
+					out << YAML::EndSeq;
+					if (!out.good())
+						throw std::runtime_error(out.GetLastError());
+					++cache.BlocksEncoded;
+					total += out.size() + 1;
+					blocks.emplace(uuid, std::string(out.c_str()));
+				}
+				else
+				{
+					total += cached->second.size() + 1;
+					blocks.emplace(uuid, std::move(cached->second));
+				}
+			}
+			// Entities that left the Scene drop out with the old map.
+			cache.Blocks = std::move(blocks);
+			document.reserve(total);
+			document.append(header.c_str());
+			if (m_Scene->m_EntityOrder.empty())
+				document.append("\nEntities: []");
+			else
+			{
+				// A block sequence may sit at the indentation of its key.
+				document.append("\nEntities:");
+				for (UUID uuid : m_Scene->m_EntityOrder)
+				{
+					document.push_back('\n');
+					document.append(cache.Blocks.at(uuid));
+				}
+			}
+			return true;
+		}
+		catch (const std::exception& exception)
+		{
+			cache.Blocks.clear();
+			cache.Owner.reset();
+			error = exception.what();
+			return false;
+		}
+	}
+
+	void SceneSerializer::ValidateForSerialization() const
+	{
+		{
 			if (m_Scene->m_EntityMap.size() != m_Scene->m_EntityOrder.size())
 				throw std::runtime_error(
 					"Scene entity index and serialization order are inconsistent");
@@ -686,25 +790,6 @@ namespace TomCat {
 			if (!m_Scene->ValidateTransformHierarchy())
 				throw std::runtime_error(
 					"Scene transform hierarchy cannot be synchronized losslessly as TRS values");
-
-			YAML::Emitter out;
-			out << YAML::BeginMap;
-			out << YAML::Key << "SchemaVersion" << YAML::Value
-				<< SceneSerializer::CurrentSchemaVersion;
-			out << YAML::Key << "SceneName" << YAML::Value << m_Scene->GetSceneName();
-			out << YAML::Key << "Entities" << YAML::Value << YAML::BeginSeq;
-			for (UUID uuid : m_Scene->m_EntityOrder)
-				SerializeEntity(out, m_Scene.get(), m_Scene->FindEntityByUUID(uuid));
-			out << YAML::EndSeq << YAML::EndMap;
-			if (!out.good())
-				throw std::runtime_error(out.GetLastError());
-			document.assign(out.c_str());
-			return true;
-		}
-		catch (const std::exception& exception)
-		{
-			error = exception.what();
-			return false;
 		}
 	}
 

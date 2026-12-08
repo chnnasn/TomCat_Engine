@@ -56,16 +56,54 @@ namespace TomCat {
 
 	using namespace EditorLayerDetail;
 
-	bool EditorLayer::CaptureSceneArchive(std::string& archive) const
+	bool EditorLayer::CaptureSceneArchive(std::string& archive, UUID dirtyEntity) const
 	{
 		archive.clear();
 		if (!m_EditorScene)
 			return false;
 		std::string error;
-		if (SceneArchiveCodec::Encode(m_EditorScene, archive, error))
+		SceneSerializer serializer(m_EditorScene);
+		const bool incremental = static_cast<uint64_t>(dirtyEntity) != 0;
+		// Descendants serialize world-space TRS, so a parent edit changes them too.
+		std::unordered_set<UUID> dirty;
+		if (incremental)
+		{
+			std::vector<UUID> pending{ dirtyEntity };
+			while (!pending.empty())
+			{
+				const UUID current = pending.back();
+				pending.pop_back();
+				if (!dirty.insert(current).second)
+					continue;
+				for (UUID child : m_EditorScene->GetChildrenUUIDsByUUIDRef(current))
+					pending.push_back(child);
+			}
+		}
+		if (!serializer.SerializeDocumentCached(archive, error, m_HistoryEncodeCache,
+			incremental ? &dirty : nullptr))
+		{
+			TC_Core_Error("Could not capture Scene history: {0}", error);
+			return false;
+		}
+		if (!incremental || ++m_IncrementalArchivesSinceCheck < 16)
 			return true;
-		TC_Core_Error("Could not capture Scene history: {0}", error);
-		return false;
+		// Periodic guard: an Inspector edit that also changed another entity
+		// would otherwise leave a stale cached block in every later snapshot.
+		m_IncrementalArchivesSinceCheck = 0;
+		SceneSerializer::EntityDocumentCache fresh;
+		std::string full;
+		if (!serializer.SerializeDocumentCached(full, error, fresh, nullptr))
+		{
+			TC_Core_Error("Could not verify Scene history: {0}", error);
+			return false;
+		}
+		if (full != archive)
+		{
+			TC_Core_Warn("Scene history cache was stale after an Inspector edit; re-encoded the full Scene");
+			archive = std::move(full);
+			m_HistoryEncodeCache = std::move(fresh);
+		}
+		return true;
 	}
 
 	void EditorLayer::InitializeSceneHistory(bool isSaved)
@@ -91,6 +129,10 @@ namespace TomCat {
 		m_SceneHistory.SetCurrentSelection(
 			selected ? static_cast<uint64_t>(selected.GetUUID()) : 0);
 		m_SceneTransactionChanged = false;
+		// Inspector edits target the selected entity; everything else (hierarchy
+		// commands, gizmos, Prefab operations) may touch several entities.
+		m_SceneTransactionEntity = label && std::string_view(label) == "Inspector Edit" && selected
+			? selected.GetUUID() : UUID(0);
 		m_SceneHistory.BeginTransaction(label ? label : "Scene Edit");
 	}
 
@@ -113,12 +155,15 @@ namespace TomCat {
 			return;
 		}
 		std::string archive;
-		if (!CaptureSceneArchive(archive))
+		const Entity selected = m_SceneHierarchyPanel.GetSelectedEntity();
+		// The entity must still be the selection; otherwise encode in full.
+		const UUID dirtyEntity = selected && selected.GetUUID() == m_SceneTransactionEntity
+			? m_SceneTransactionEntity : UUID(0);
+		if (!CaptureSceneArchive(archive, dirtyEntity))
 		{
 			CancelSceneTransaction();
 			return;
 		}
-		const Entity selected = m_SceneHierarchyPanel.GetSelectedEntity();
 		const uint64_t selectedID =
 			selected ? static_cast<uint64_t>(selected.GetUUID()) : 0;
 		const bool committed =
