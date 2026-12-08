@@ -172,7 +172,15 @@ namespace TomCat {
 		TC_PROFILE_FUNCTION();
 		// Window metrics are cached by the platform. Follow monitor DPI changes in
 		// every authoring host, not only hosts that forward resize events themselves.
-		SetUiScale(Application::Get().GetWindow().GetDPIScale());
+		// Only a change of the window DPI is applied, so an explicit SetUiScale
+		// (display-scale tests, hosts that set their own scale) is not overridden
+		// on the next frame.
+		const float windowDpi = Application::Get().GetWindow().GetDPIScale();
+		if (std::abs(windowDpi - m_LastWindowDpiScale) >= 0.001f)
+		{
+			m_LastWindowDpiScale = windowDpi;
+			SetUiScale(windowDpi);
+		}
 
 #ifndef TC_PLATFORM_WEB
         if (RendererAPI::GetAPI() == RendererAPI::API::Vulkan)

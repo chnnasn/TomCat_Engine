@@ -61,6 +61,7 @@ namespace TomCat {
 		bool m_BlockKeyboardEvents = true;
 		// Kept apart so each source can change without clobbering the other.
 		float m_DpiScale = 1.0f;
+		float m_LastWindowDpiScale = -1.0f;
 		float m_UserScale = 1.0f;
 		std::unique_ptr<ImGuiStyle> m_BaseStyle;
 		bool m_BaseStyleCaptured = false;
