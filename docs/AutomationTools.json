@@ -1041,14 +1041,14 @@
   },
   {
     "name": "build_set_scenes",
-    "description": "Validate and persist entry scene and ordered scene list.",
+    "description": "Validate and persist the ordered scene list. The first enabled scene (build index 0) is the startup scene.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "entry_scene": {
           "type": "string",
           "pattern": "^[0-9]+$",
-          "description": "Decimal uint64 string; never convert IDs to floating point."
+          "description": "Deprecated compatibility argument; ignored. Startup is derived from the first enabled scene."
         },
         "scenes": {
           "type": "array",
@@ -1081,7 +1081,6 @@
         }
       },
       "required": [
-        "entry_scene",
         "scenes"
       ],
       "additionalProperties": false

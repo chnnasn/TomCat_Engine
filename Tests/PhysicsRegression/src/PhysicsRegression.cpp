@@ -618,10 +618,45 @@ namespace {
 		requireBuildRejected(invalidBuild, "SetBuildSettings accepted a duplicate scene handle");
 		invalidBuild = buildSettings;
 		invalidBuild.EntrySceneHandle = TomCat::AssetHandle(303);
-		requireBuildRejected(invalidBuild, "SetBuildSettings accepted an entry absent from scenes");
+		Require(project->SetBuildSettings(invalidBuild)
+			&& project->GetBuildSettings().EntrySceneHandle == TomCat::AssetHandle(101),
+			"legacy independent entry overrode the first enabled scene");
+		auto orderedBuild = buildSettings;
+		orderedBuild.Scenes[1].Enabled = true;
+		std::swap(orderedBuild.Scenes[0], orderedBuild.Scenes[1]);
+		Require(project->SetBuildSettings(orderedBuild)
+			&& project->GetBuildSettings().EntrySceneHandle == TomCat::AssetHandle(202)
+			&& project->GetConfig().StartScene == "Bonus.tomcat",
+			"reordering did not move startup to build index zero");
+		auto reorderedRoundtrip = TomCat::Project::Load(projectPath);
+		Require(reorderedRoundtrip
+			&& reorderedRoundtrip->GetBuildSettings().EntrySceneHandle == TomCat::AssetHandle(202),
+			"reordered startup scene did not survive reload");
+		orderedBuild.Scenes[0].Enabled = false;
+		Require(project->SetBuildSettings(orderedBuild)
+			&& project->GetBuildSettings().EntrySceneHandle == TomCat::AssetHandle(101),
+			"disabled first row was not skipped for startup");
 		invalidBuild = buildSettings;
 		invalidBuild.Scenes.front().Enabled = false;
-		requireBuildRejected(invalidBuild, "SetBuildSettings accepted a disabled entry scene");
+		Require(project->SetBuildSettings(invalidBuild)
+			&& static_cast<uint64_t>(project->GetBuildSettings().EntrySceneHandle) == 0
+			&& project->GetConfig().StartScene.empty(),
+			"all-disabled list retained an independent startup scene");
+		Require(project->SetBuildSettings({})
+			&& static_cast<uint64_t>(project->GetBuildSettings().EntrySceneHandle) == 0,
+			"empty list retained a startup scene");
+		Require(project->SetBuildSettings(buildSettings), "could not restore build settings fixture");
+		std::string staleEntryDocument = validBuildSettingsDocument;
+		const auto entryOffset = staleEntryDocument.find("\"entrySceneHandle\": 101");
+		Require(entryOffset != std::string::npos, "could not find entry mirror in fixture");
+		staleEntryDocument.replace(entryOffset, std::string("\"entrySceneHandle\": 101").size(),
+			"\"entrySceneHandle\": 202");
+		WriteTextFile(project->GetBuildSettingsPath(), staleEntryDocument);
+		auto legacyEntryProject = TomCat::Project::Load(projectPath);
+		Require(legacyEntryProject
+			&& legacyEntryProject->GetBuildSettings().EntrySceneHandle == TomCat::AssetHandle(101),
+			"old independent entry was not normalized on load");
+		WriteTextFile(project->GetBuildSettingsPath(), validBuildSettingsDocument);
 		invalidBuild = buildSettings;
 		invalidBuild.Scenes.front().PathHint = "../Outside.tomcat";
 		requireBuildRejected(invalidBuild, "SetBuildSettings accepted an escaping PathHint");

@@ -633,7 +633,7 @@ namespace TomCat {
 			}
 
 			std::unordered_set<AssetHandle> sceneHandles;
-			bool entrySceneIsEnabled = false;
+			AssetHandle firstEnabledScene(0);
 			for (std::size_t index = 0; index < settings.Scenes.size(); ++index)
 			{
 				BuildSceneSettings& scene = settings.Scenes[index];
@@ -659,15 +659,13 @@ namespace TomCat {
 					}
 					scene.PathHint = scene.PathHint.lexically_normal();
 				}
-				if (scene.Handle == settings.EntrySceneHandle && scene.Enabled)
-					entrySceneIsEnabled = true;
+				if (scene.Enabled && static_cast<uint64_t>(firstEnabledScene) == 0)
+					firstEnabledScene = scene.Handle;
 			}
 
-			if (static_cast<uint64_t>(settings.EntrySceneHandle) != 0 && !entrySceneIsEnabled)
-			{
-				errorMessage = "BuildSettings.EntrySceneHandle must identify an enabled scene in BuildSettings.Scenes";
-				return false;
-			}
+			// Keep the schema-v1 field as a compatibility mirror. Author order is
+			// authoritative, including when loading an older independent entry.
+			settings.EntrySceneHandle = firstEnabledScene;
 			return true;
 		}
 
@@ -1428,13 +1426,14 @@ namespace TomCat {
 				entry.Handle = handle;
 				entry.Enabled = true;
 				entry.PathHint = m_Config.StartScene;
-				candidate.Scenes.push_back(std::move(entry));
+				candidate.Scenes.insert(candidate.Scenes.begin(), std::move(entry));
 			}
 			else
 			{
 				scene->Enabled = true;
 				if (!m_Config.StartScene.empty())
 					scene->PathHint = m_Config.StartScene;
+				std::rotate(candidate.Scenes.begin(), scene, scene + 1);
 			}
 		}
 

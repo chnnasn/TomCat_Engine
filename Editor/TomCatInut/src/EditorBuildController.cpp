@@ -1,3 +1,4 @@
+#include "InspectorControls.h"
 #include "EditorLayer.h"
 #include "EditorPlayToolbar.h"
 #include "SceneToolbarDrawing.h"
@@ -125,14 +126,14 @@ using namespace EditorLayerDetail;
 			const ImGuiTableFlags sceneFlags = ImGuiTableFlags_RowBg |
 				ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp |
 				ImGuiTableFlags_ScrollY;
-			if (ImGui::BeginTable("##SceneBuildRows", 6, sceneFlags))
+			if (ImGui::BeginTable("##SceneBuildRows", 5, sceneFlags))
 			{
-				ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, 34.0f);
-				ImGui::TableSetupColumn("Entry", ImGuiTableColumnFlags_WidthFixed, 42.0f);
-				ImGui::TableSetupColumn("Scene / Path Hint", ImGuiTableColumnFlags_WidthStretch);
-				ImGui::TableSetupColumn("Index", ImGuiTableColumnFlags_WidthFixed, 42.0f);
-				ImGui::TableSetupColumn("Order", ImGuiTableColumnFlags_WidthFixed, 62.0f);
-				ImGui::TableSetupColumn("Remove", ImGuiTableColumnFlags_WidthFixed, 56.0f);
+				const float columnScale = InspectorUI::Scale();
+				ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, 34.0f * columnScale);
+				ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableSetupColumn("Index", ImGuiTableColumnFlags_WidthFixed, 42.0f * columnScale);
+				ImGui::TableSetupColumn("Order", ImGuiTableColumnFlags_WidthFixed, 62.0f * columnScale);
+				ImGui::TableSetupColumn("Remove", ImGuiTableColumnFlags_WidthFixed, 68.0f * columnScale);
 				ImGui::TableHeadersRow();
 				uint32_t enabledIndex = 0;
 				for (std::size_t index = 0; index < edited.Scenes.size(); ++index)
@@ -144,7 +145,7 @@ using namespace EditorLayerDetail;
 					const bool hasResolvedPath = metadata && !metadata->IsMissing;
 					const std::filesystem::path shownPath = hasResolvedPath
 						? metadata->FilePath : scene.PathHint;
-					std::string label = PathToUTF8(shownPath);
+					std::string label = PathToUTF8(shownPath.stem());
 					if (label.empty())
 						label = "Scene " + std::to_string(static_cast<uint64_t>(scene.Handle));
 
@@ -153,7 +154,7 @@ using namespace EditorLayerDetail;
 					ImGui::TableSetColumnIndex(0);
 					bool enabled = scene.Enabled;
 					ImGui::BeginDisabled(!buildSettingsEditable);
-					if (ImGui::Checkbox("##Enabled", &enabled))
+					if (InspectorUI::Toggle("##Enabled", &enabled))
 					{
 						scene.Enabled = enabled;
 						buildSettingsChanged = true;
@@ -163,18 +164,6 @@ using namespace EditorLayerDetail;
 					ImGui::EndDisabled();
 
 					ImGui::TableSetColumnIndex(1);
-					const bool isEntry = edited.EntrySceneHandle == scene.Handle;
-					ImGui::BeginDisabled(!buildSettingsEditable);
-					if (ImGui::RadioButton("##Entry", isEntry))
-					{
-						scene.Enabled = true;
-						edited.EntrySceneHandle = scene.Handle;
-						buildSettingsChanged = true;
-						buildSettingsChangeDescription = "Changed Entry Scene.";
-					}
-					ImGui::EndDisabled();
-
-					ImGui::TableSetColumnIndex(2);
 					ImGui::AlignTextToFramePadding();
 					if (live)
 						ImGui::TextUnformatted(label.c_str());
@@ -184,20 +173,22 @@ using namespace EditorLayerDetail;
 								? "Missing" : "Wrong Type");
 					if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
 					{
+						const std::string sourcePath = PathToUTF8(shownPath);
 						const std::string pathHint = PathToUTF8(scene.PathHint);
-						ImGui::SetTooltip("Handle: %llu\nPathHint: %s",
+						ImGui::SetTooltip("Path: %s\nHandle: %llu\nPathHint: %s",
+							sourcePath.empty() ? "<unresolved>" : sourcePath.c_str(),
 							static_cast<unsigned long long>(static_cast<uint64_t>(scene.Handle)),
 							pathHint.empty() ? "<no path hint>" : pathHint.c_str());
 					}
 
-					ImGui::TableSetColumnIndex(3);
+					ImGui::TableSetColumnIndex(2);
 					ImGui::AlignTextToFramePadding();
 					if (scene.Enabled)
 						ImGui::Text("%u", enabledIndex++);
 					else
 						ImGui::TextDisabled("-");
 
-					ImGui::TableSetColumnIndex(4);
+					ImGui::TableSetColumnIndex(3);
 					ImGui::BeginDisabled(!buildSettingsEditable || index == 0);
 					if (ImGui::SmallButton("^"))
 						moveScene = std::pair{ index, index - 1 };
@@ -208,7 +199,7 @@ using namespace EditorLayerDetail;
 						moveScene = std::pair{ index, index + 1 };
 					ImGui::EndDisabled();
 
-					ImGui::TableSetColumnIndex(5);
+					ImGui::TableSetColumnIndex(4);
 					ImGui::BeginDisabled(!buildSettingsEditable);
 					if (ImGui::SmallButton("Remove"))
 						removeScene = index;
@@ -247,8 +238,6 @@ using namespace EditorLayerDetail;
 					else
 					{
 						edited.Scenes.push_back({ handle, true, metadata->FilePath });
-						if (static_cast<uint64_t>(edited.EntrySceneHandle) == 0)
-							edited.EntrySceneHandle = handle;
 						buildSettingsChanged = true;
 						buildSettingsChangeDescription = "Added dropped Scene asset.";
 					}
@@ -265,32 +254,9 @@ using namespace EditorLayerDetail;
 		}
 		if (removeScene)
 		{
-			const AssetHandle removedHandle = edited.Scenes[*removeScene].Handle;
 			edited.Scenes.erase(edited.Scenes.begin() + static_cast<std::ptrdiff_t>(*removeScene));
-			if (edited.EntrySceneHandle == removedHandle)
-				edited.EntrySceneHandle = AssetHandle(0);
 			buildSettingsChanged = true;
 			buildSettingsChangeDescription = "Removed build scene.";
-		}
-		const auto entryIsEnabled = [&edited]()
-		{
-			return std::any_of(edited.Scenes.begin(), edited.Scenes.end(),
-				[&](const BuildSceneSettings& scene)
-				{
-					return scene.Enabled && scene.Handle == edited.EntrySceneHandle;
-				});
-		};
-		if (buildSettingsChanged && !entryIsEnabled())
-		{
-			edited.EntrySceneHandle = AssetHandle(0);
-			for (const BuildSceneSettings& scene : edited.Scenes)
-			{
-				if (scene.Enabled)
-				{
-					edited.EntrySceneHandle = scene.Handle;
-					break;
-				}
-			}
 		}
 
 		const AssetHandle openSceneHandle = m_Layer.GetSavedEditorSceneHandle();
@@ -312,8 +278,6 @@ using namespace EditorLayerDetail;
 			if (metadata && !metadata->IsMissing && metadata->Type == AssetType::Scene)
 			{
 				edited.Scenes.push_back({ openSceneHandle, true, metadata->FilePath });
-				if (static_cast<uint64_t>(edited.EntrySceneHandle) == 0)
-					edited.EntrySceneHandle = openSceneHandle;
 				buildSettingsChanged = true;
 				buildSettingsChangeDescription = "Added the saved open Scene.";
 			}
@@ -478,38 +442,18 @@ using namespace EditorLayerDetail;
 			{
 				ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch, 0.55f);
 				ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-				auto drawDisabledCombo = [](const char* label, const char* id, const char* preview)
+				auto drawReadOnlyValue = [](const char* label, const char* value)
 				{
-					ImGui::TableNextRow();
-					ImGui::TableSetColumnIndex(0);
-					ImGui::AlignTextToFramePadding();
+					ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
 					ImGui::TextUnformatted(label);
-					ImGui::TableSetColumnIndex(1);
-					ImGui::SetNextItemWidth(-1.0f);
-					ImGui::BeginDisabled();
-					if (ImGui::BeginCombo(id, preview))
-						ImGui::EndCombo();
-					ImGui::EndDisabled();
+					ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(value);
 				};
-				auto drawDisabledCheckbox = [](const char* label, const char* id, bool muted)
-				{
-					ImGui::TableNextRow();
-					ImGui::TableSetColumnIndex(0);
-					if (muted)
-						ImGui::TextDisabled("%s", label);
-					else
-						ImGui::TextUnformatted(label);
-					ImGui::TableSetColumnIndex(1);
-					bool value = false;
-					ImGui::BeginDisabled();
-					ImGui::Checkbox(id, &value);
-					ImGui::EndDisabled();
-				};
-
-				drawDisabledCombo("Target Platform", "##TargetPlatform", targetPlatform);
-				drawDisabledCombo("Architecture", "##Architecture", "Intel 64-bit");
+				drawReadOnlyValue("Target Platform", targetPlatform);
+				drawReadOnlyValue("Architecture", "Intel 64-bit");
                 ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
-                ImGui::Checkbox("Development Build", &m_BuildState.DevelopmentBuild);
+                ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Development Build");
+                ImGui::TableSetColumnIndex(1);
+                InspectorUI::Checkbox("##DevelopmentBuild", &m_BuildState.DevelopmentBuild);
                 ImGui::TextWrapped(m_BuildState.DevelopmentBuild ? "Unoptimized C# with portable symbols" : "Optimized C# with portable symbols");
 				ImGui::EndTable();
 			}
@@ -548,7 +492,7 @@ using namespace EditorLayerDetail;
 			if (!m_Layer.m_CurrentProject)
 				ImGui::SetTooltip("Open a project before building a Player.");
 			else if (!entrySceneReady)
-				ImGui::SetTooltip("Choose an enabled, live Entry Scene in Build Settings.");
+				ImGui::SetTooltip("Enable a live scene in Build Settings. Build index 0 is the startup scene.");
 			else if (m_Layer.IsSceneRunning())
 				ImGui::SetTooltip("Stop Play mode before building a Player.");
 			else

@@ -96,15 +96,14 @@ namespace TomCat::Build {
 	{
 		entryScene = AssetHandle(0);
 		const auto entry = std::find_if(settings.Scenes.begin(), settings.Scenes.end(),
-			[&](const BuildSceneSettings& scene)
+			[](const BuildSceneSettings& scene)
 			{
-				return scene.Enabled && scene.Handle == settings.EntrySceneHandle;
+				return scene.Enabled;
 			});
-		if (static_cast<uint64_t>(settings.EntrySceneHandle) == 0 ||
-			entry == settings.Scenes.end())
+		if (entry == settings.Scenes.end() || static_cast<uint64_t>(entry->Handle) == 0)
 			return Fail(error, BuildFailure::EntryScene,
-				"choose an enabled Entry Scene in Build Settings.");
-		entryScene = settings.EntrySceneHandle;
+				"enable at least one scene in Build Settings; build index 0 is the startup scene.");
+		entryScene = entry->Handle;
 		return true;
 	}
 

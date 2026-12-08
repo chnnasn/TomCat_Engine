@@ -828,7 +828,7 @@ std::string EditorLayer::ExecuteAutomation(const std::string& request)
                     "Project was created, but its sample scene could not be installed.");
             }
             Require(bool(Project::Inspect(path)), "OPEN_FAILED", "Project metadata is invalid.");
-            OpenProject(path);
+            OpenProject(path, true);
             std::error_code ec;
             Require(m_CurrentProject && std::filesystem::equivalent(path, m_CurrentProject->GetProjectPath(), ec) && !ec,
                 "OPEN_FAILED", "Editor could not open the project; inspect console diagnostics.");
@@ -963,7 +963,8 @@ std::string EditorLayer::ExecuteAutomation(const std::string& request)
                 Require(m_SceneState == SceneState::Edit, "EDIT_MODE_REQUIRED", "Stop Play first.");
                 Require(args["scenes"].IsSequence() && args["scenes"].size() <= 256, "INVALID_ARGUMENT", "scenes must be an array of at most 256 objects.");
                 BuildSettings settings;
-                settings.EntrySceneHandle = AssetHandle(Id(args, "entry_scene"));
+                // Legacy entry_scene is accepted for client compatibility;
+                // SetBuildSettings derives startup from the ordered scene list.
                 for (const auto& item : args["scenes"])
                 {
                     const auto handle = AssetHandle(Id(item, "handle"));

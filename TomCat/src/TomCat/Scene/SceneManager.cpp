@@ -87,7 +87,8 @@ namespace TomCat {
 			if (scene.Enabled)
 				enabledScenes.push_back(scene.Handle);
 		}
-		return Configure(settings.EntrySceneHandle, std::move(enabledScenes));
+		const AssetHandle entryScene = enabledScenes.empty() ? AssetHandle(0) : enabledScenes.front();
+		return Configure(entryScene, std::move(enabledScenes));
 	}
 
 	bool SceneManager::Configure(AssetHandle entryScene,

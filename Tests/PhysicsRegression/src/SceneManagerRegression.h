@@ -256,11 +256,14 @@ namespace SceneManagerRegression {
 		{
 			TomCat::SceneManager manager;
 			manager.SetViewportSize(1280, 720);
-			Require(manager.ConfigureBuildSettings(project->GetBuildSettings()),
+			auto runtimeBuildSettings = project->GetBuildSettings();
+			runtimeBuildSettings.EntrySceneHandle = second; // stale legacy input must not override order
+			Require(manager.ConfigureBuildSettings(runtimeBuildSettings),
 				"SceneManager rejected a valid authoring build list");
 			Require(manager.GetBuildSceneHandles().size() == 2
 				&& manager.GetBuildSceneHandles()[0] == first
-				&& manager.GetBuildSceneHandles()[1] == second,
+				&& manager.GetBuildSceneHandles()[1] == second
+				&& manager.GetEntrySceneHandle() == first,
 				"SceneManager did not preserve enabled build-scene order");
 			Require(manager.ActivateRuntime()
 				&& TomCat::SceneManager::GetRuntime() == &manager,

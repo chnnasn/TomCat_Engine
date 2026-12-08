@@ -19,6 +19,7 @@ namespace TomCat {
 
 	struct BuildSettings
 	{
+		// Compatibility mirror, normalized from the first enabled scene (build index 0).
 		AssetHandle EntrySceneHandle = AssetHandle(0);
 		// Author order is stable. tcpak stores enabled handles in this order.
 		std::vector<BuildSceneSettings> Scenes;
