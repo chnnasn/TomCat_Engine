@@ -737,6 +737,11 @@ namespace TomCat {
 		}
 	}
 
+	void Scene::NotifyRuntimeComponentEdited()
+	{
+		InvalidateRuntimePhysicsDefinitionScan();
+	}
+
 	void Scene::FlushPendingRuntimeEntityCreates()
 	{
 		// This public entry point can be reached directly from ScriptEngine after

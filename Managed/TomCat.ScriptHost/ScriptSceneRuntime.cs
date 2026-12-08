@@ -299,8 +299,8 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
     public void ApplySerializedFields(string json)
     {
         ObjectDisposedException.ThrowIf(_destroyed, this);
-        if (!_instantiated || _createInvoked)
-            throw new InvalidOperationException("Serialized fields must be applied after InstantiateAll and before InvokeCreateAll.");
+        if (!_instantiated)
+            throw new InvalidOperationException("Serialized fields must be applied after InstantiateAll.");
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
 		ApplySerializedFieldsCore(json, null);
 	}

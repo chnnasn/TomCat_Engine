@@ -279,6 +279,9 @@ namespace TomCat {
 		static void SetRuntimeTimeScale(float scale);
 		static float GetRuntimeTimeScale();
 		bool IsRuntimeRunning() const { return m_RuntimeRunning; }
+		// Marks runtime subsystems (such as 2D physics definition scanning) dirty
+		// after an Inspector edit directly mutates components on a running scene.
+		void NotifyRuntimeComponentEdited();
 		// Prefab commits enqueue a complete UUID batch. Delivery occurs only after
 		// managed callbacks / Box2D locked regions have returned to a Scene safe
 		// point, allowing ScriptEngine to attach dynamic managed instances safely.

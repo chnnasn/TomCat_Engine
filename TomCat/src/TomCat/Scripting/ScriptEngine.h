@@ -22,6 +22,8 @@ namespace TomCat {
 
 	class Entity;
 	class Scene;
+	struct CSharpScriptEntry;
+	struct ScriptField;
 
 	namespace Scripting {
 
@@ -207,6 +209,14 @@ namespace TomCat {
 			std::string SerializeFields(Scene& scene) const;
 			std::string SerializeFields(Scene& scene,
 				std::span<const UUID> entityIDs) const;
+			// Hot-applies Inspector edits onto live managed script instances while
+			// the scene is running. Single-field sync avoids overwriting unrelated
+			// runtime-mutated fields on the managed instance.
+			bool SyncRuntimeScriptEnabled(Scene& scene, UUID attachmentId, bool enabled);
+			bool SyncRuntimeScriptField(Scene& scene, const CSharpScriptEntry& entry,
+				const ScriptField& field);
+			bool SyncRuntimeScriptEntryFields(Scene& scene,
+				const CSharpScriptEntry& entry);
 
 		private:
 			ScriptEngine();

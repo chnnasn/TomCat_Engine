@@ -30,6 +30,7 @@
 #include "TomCat/Utils/PathUtils.h"
 #include "TomCat/Utils/FileSystemUtils.h"
 #include "TomCat/Scene/Serialization/PrefabLink.h"
+#include "TomCat/Scripting/ScriptEngine.h"
 #include "../EditorDragDrop.h"
 #include "../EditorPropertyTransaction.h"
 #include "../EditorVisuals.h"
@@ -99,6 +100,12 @@ namespace TomCat {
 			{
                 Entity inspected = m_InspectorLocked ? m_Shared.Context->FindEntityByUUID(m_InspectedEntity) : m_Shared.SelectionContext;
                 if (!inspected) { m_InspectorLocked = false; inspected = m_Shared.SelectionContext; }
+                if (m_Shared.Context->IsRuntimeRunning())
+                {
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextDisabled("Play Mode: changes affect the running scene only and reset on Stop.");
+                    ImGui::PopTextWrapPos();
+                }
                 if (!m_InspectorLocked && m_Shared.MultiSelection.size()>1) DrawMultiSelectionInspector();
                 else DrawComponents(inspected);
 				const ImVec2 windowPosition = ImGui::GetWindowPos();
@@ -2302,30 +2309,48 @@ namespace TomCat {
 			const std::string header = ScriptDisplayName(className) + (missing ? " (Missing Script)" : " (Script)");
 			if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f,0.34f,0.34f,1.0f));
 			const bool open = DrawComponentHeader(header, m_Shared.Icons, EditorIcon::Script,
-				&entry.Enabled, m_Shared.ColliderEditingAllowed, [this] {m_Shared.MarkModified();}, "ScriptSettings");
+				&entry.Enabled, m_Shared.ScriptEditingEnabled, [this, &entry] {
+					if (m_Shared.Context && m_Shared.Context->IsRuntimeRunning())
+						Scripting::ScriptEngine::Get().SyncRuntimeScriptEnabled(
+							*m_Shared.Context, entry.AttachmentID, entry.Enabled);
+					m_Shared.MarkModified();
+				}, "ScriptSettings");
 			if (missing) ImGui::PopStyleColor();
 			if (ImGui::BeginPopup("ScriptSettings"))
 			{
-				const bool editable = m_Shared.ColliderEditingAllowed;
-				if (ImGui::MenuItem("Reset", nullptr, false, editable && metadata.has_value())) {
+				const bool structuralEditable = m_Shared.ColliderEditingAllowed;
+				const bool valuesEditable = m_Shared.ScriptEditingEnabled;
+				if (ImGui::MenuItem("Reset", nullptr, false, valuesEditable && metadata.has_value())) {
 					entry.Fields.clear();
 					for (const auto& field : metadata->Fields)
 						entry.Fields.emplace_back(field.FieldID, field.Name, field.Type, ScriptMetadataDefaultValue(field));
-					entry.Enabled = true; m_Shared.MarkModified(true);
+					entry.Enabled = true;
+					if (m_Shared.Context && m_Shared.Context->IsRuntimeRunning())
+					{
+						Scripting::ScriptEngine::Get().SyncRuntimeScriptEntryFields(*m_Shared.Context, entry);
+						Scripting::ScriptEngine::Get().SyncRuntimeScriptEnabled(*m_Shared.Context, entry.AttachmentID, entry.Enabled);
+					}
+					m_Shared.MarkModified(true);
 				}
 				ImGui::Separator();
-				if (ImGui::MenuItem("Remove Component", nullptr, false, editable)) removeIndex = scriptIndex;
-				if (ImGui::MenuItem("Move Up", nullptr, false, editable && scriptIndex>0)) move = {scriptIndex,scriptIndex-1};
-				if (ImGui::MenuItem("Move Down", nullptr, false, editable && scriptIndex+1<scripts.size())) move = {scriptIndex,scriptIndex+1};
+				if (ImGui::MenuItem("Remove Component", nullptr, false, structuralEditable)) removeIndex = scriptIndex;
+				if (ImGui::MenuItem("Move Up", nullptr, false, structuralEditable && scriptIndex>0)) move = {scriptIndex,scriptIndex-1};
+				if (ImGui::MenuItem("Move Down", nullptr, false, structuralEditable && scriptIndex+1<scripts.size())) move = {scriptIndex,scriptIndex+1};
 				if (ImGui::MenuItem("Copy Component")) m_ScriptClipboard = entry;
 				const bool sameScript = m_ScriptClipboard && m_ScriptClipboard->ScriptAsset == entry.ScriptAsset;
-				if (ImGui::MenuItem("Paste Component As New", nullptr, false, editable && sameScript && metadata && !metadata->DisallowMultiple)) {
+				if (ImGui::MenuItem("Paste Component As New", nullptr, false, structuralEditable && sameScript && metadata && !metadata->DisallowMultiple)) {
 					addition = *m_ScriptClipboard; addition->AttachmentID = UUID();
 					ReconcileScriptEntryFields(*addition, *metadata);
 				}
-				if (ImGui::MenuItem("Paste Component Values", nullptr, false, editable && sameScript && metadata)) {
+				if (ImGui::MenuItem("Paste Component Values", nullptr, false, valuesEditable && sameScript && metadata)) {
 					entry.Fields = m_ScriptClipboard->Fields; entry.Enabled = m_ScriptClipboard->Enabled;
-					ReconcileScriptEntryFields(entry, *metadata); m_Shared.MarkModified(true);
+					ReconcileScriptEntryFields(entry, *metadata);
+					if (m_Shared.Context && m_Shared.Context->IsRuntimeRunning())
+					{
+						Scripting::ScriptEngine::Get().SyncRuntimeScriptEntryFields(*m_Shared.Context, entry);
+						Scripting::ScriptEngine::Get().SyncRuntimeScriptEnabled(*m_Shared.Context, entry.AttachmentID, entry.Enabled);
+					}
+					m_Shared.MarkModified(true);
 				}
 				ImGui::Separator();
 				if (ImGui::MenuItem("Find References In Scene", nullptr, false, !missing)) {
@@ -2388,7 +2413,6 @@ namespace TomCat {
 					ImGui::EndDisabled();
 					ImGui::EndTable();
 				}
-				ImGui::BeginDisabled(!m_Shared.ColliderEditingAllowed);
 				if (missing)
 					ImGui::TextWrapped("The script asset is missing or no longer resolves to a C# script. Stored values are preserved.");
 				else if (!metadata && pendingMetadata)
@@ -2438,7 +2462,12 @@ namespace TomCat {
 						{
 							if (DrawScriptFieldValue(entry.Fields[matchedIndex],
 								&fieldMetadata, false, &m_Shared, &entry))
+							{
+								if (m_Shared.Context && m_Shared.Context->IsRuntimeRunning())
+									Scripting::ScriptEngine::Get().SyncRuntimeScriptField(
+										*m_Shared.Context, entry, entry.Fields[matchedIndex]);
 								m_Shared.MarkModified();
+							}
 						}
 						else
 						{
@@ -2449,6 +2478,9 @@ namespace TomCat {
 							{
 								entry.Fields.push_back(std::move(pending));
 								consumed.push_back(true);
+								if (m_Shared.Context && m_Shared.Context->IsRuntimeRunning())
+									Scripting::ScriptEngine::Get().SyncRuntimeScriptField(
+										*m_Shared.Context, entry, entry.Fields.back());
 								m_Shared.MarkModified();
 							}
 						}
@@ -2468,9 +2500,13 @@ namespace TomCat {
 						drewOrphanHeader = true;
 					}
 					if (DrawScriptFieldValue(entry.Fields[fieldIndex], nullptr, true, &m_Shared))
+					{
+						if (m_Shared.Context && m_Shared.Context->IsRuntimeRunning())
+							Scripting::ScriptEngine::Get().SyncRuntimeScriptField(
+								*m_Shared.Context, entry, entry.Fields[fieldIndex]);
 						m_Shared.MarkModified();
+					}
 				}
-				ImGui::EndDisabled();
 			}
 			ImGui::PopID();
 		}
@@ -2519,7 +2555,6 @@ namespace TomCat {
         if (allHaveMeta && m_Shared.Project)
         {
             const ProjectSettings& settings = m_Shared.Project->GetSettings();
-            ImGui::BeginDisabled(!m_Shared.ColliderEditingAllowed);
             std::string firstTag = entities.front().GetComponent<EntityMetadata>().GameplayTag;
             bool tagMixed = false;
             uint8_t firstLayer = entities.front().GetComponent<EntityMetadata>().Layer;
@@ -2568,7 +2603,6 @@ namespace TomCat {
                 }
                 ImGui::EndCombo();
             }
-            ImGui::EndDisabled();
         }
         ImGui::Separator();
         for(const auto& descriptor:ComponentRegistry::Get().GetDescriptors())
@@ -2576,7 +2610,7 @@ namespace TomCat {
             if(!descriptor.InspectorVisible || descriptor.Properties.empty()) continue;
             bool common=true;
             for(Entity e:entities) if(!descriptor.Has(e)) { common=false; break; }
-            if(common) DrawRegisteredComponent(descriptor,entities.front(),[this](){m_Shared.MarkModified();},m_Shared.ColliderEditingAllowed,&entities);
+            if(common) DrawRegisteredComponent(descriptor,entities.front(),[this](){m_Shared.MarkModified();},true,&entities);
         }
     }
 
@@ -2674,7 +2708,7 @@ namespace TomCat {
     }
 	if (entity.HasComponent<EntityMetadata>())
 		{
-			if (DrawEntityIconSelector(m_Shared.Icons, entity, m_Shared.ColliderEditingAllowed))
+			if (DrawEntityIconSelector(m_Shared.Icons, entity, true))
 				m_Shared.MarkModified();
 			ImGui::SameLine(0.0f, 4.0f);
 		}
@@ -2699,7 +2733,7 @@ namespace TomCat {
 	{
 		auto& metadata = entity.GetComponent<EntityMetadata>();
 		const ProjectSettings* projectSettings = m_Shared.Project ? &m_Shared.Project->GetSettings() : nullptr;
-		const bool metadataEditable = m_Shared.ColliderEditingAllowed && projectSettings != nullptr;
+		const bool metadataEditable = projectSettings != nullptr;
 		ImGui::PushID("EntityMetadata");
 
 		bool tagDefined = false;
@@ -2810,9 +2844,7 @@ namespace TomCat {
 
 			if (!metadataEditable && (tagHovered || layerHovered))
 			{
-				ImGui::SetTooltip("%s", m_Shared.ColliderEditingAllowed
-					? "Open a project to choose a Tag or Layer."
-					: "Tag and Layer are read-only while the scene is running.");
+				ImGui::SetTooltip("Open a project to choose a Tag or Layer.");
 			}
 			ImGui::EndTable();
 		}
@@ -3456,7 +3488,7 @@ namespace TomCat {
 			m_Shared.Icons, EditorIcon::BoxCollider2D, [this](auto& component)
 		{
 			DrawTilemapCollider2DInspector(component);
-		}, onModified, m_Shared.ColliderEditingAllowed);
+		}, onModified);
 		});
 
 		richInspectors.emplace(ComponentIds::ParticleSystem, [&]()
@@ -3652,7 +3684,7 @@ namespace TomCat {
 						if (InspectorUI::SliderFloat("Fill Amount", &component.FillAmount, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
 							m_Shared.MarkModified();
 					}
-				}, onModified, m_Shared.ColliderEditingAllowed);
+				}, onModified);
 		});
 
 		richInspectors.emplace(ComponentIds::UIText, [&]()
@@ -3734,7 +3766,7 @@ namespace TomCat {
 						m_Shared.MarkModified();
 					if (InspectorUI::Checkbox("Raycast Target", &component.RaycastTarget))
 						m_Shared.MarkModified();
-				}, onModified, m_Shared.ColliderEditingAllowed);
+				}, onModified);
 		});
 
 		richInspectors.emplace(ComponentIds::Rigidbody2D, [&]()
@@ -3755,7 +3787,7 @@ namespace TomCat {
 				ImGui::EndCombo();
 			}
 			if (InspectorUI::Checkbox("Fixed Rotation", &component.FixedRotation)) m_Shared.MarkModified();
-			}, onModified, m_Shared.ColliderEditingAllowed);
+			}, onModified);
 		});
 		richInspectors.emplace(ComponentIds::UIButton, [&]()
 		{
@@ -3763,7 +3795,7 @@ namespace TomCat {
 				EditorIcon::Count, [&](UIButton& button)
 				{
 					DrawUIButtonInspector(button, entity);
-				}, onModified, m_Shared.ColliderEditingAllowed);
+				}, onModified);
 		});
 
 		richInspectors.emplace(ComponentIds::BoxCollider2D, [&]()
@@ -3830,7 +3862,7 @@ namespace TomCat {
 			}
 			if (changed)
 				m_Shared.MarkModified();
-		}, onModified, m_Shared.ColliderEditingAllowed);
+		}, onModified);
 		});
 
 		richInspectors.emplace(ComponentIds::CircleCollider2D, [&]()
@@ -3886,7 +3918,7 @@ namespace TomCat {
 				component.Friction, component.Restitution);
 			if (changed)
 				m_Shared.MarkModified();
-		}, onModified, m_Shared.ColliderEditingAllowed);
+		}, onModified);
 		});
 
 		richInspectors.emplace(ComponentIds::DistanceJoint2D, [&]()
@@ -4010,7 +4042,7 @@ namespace TomCat {
 				changed = true;
 			if (changed)
 				m_Shared.MarkModified();
-		}, onModified, m_Shared.ColliderEditingAllowed);
+		}, onModified);
 		});
 
 		// Shared authoring surface for revolute and weld joints: endpoint
@@ -4160,7 +4192,7 @@ namespace TomCat {
 				changed = true;
 			if (changed)
 				m_Shared.MarkModified();
-		}, onModified, m_Shared.ColliderEditingAllowed);
+		}, onModified);
 		});
 
 		richInspectors.emplace(ComponentIds::WeldJoint2D, [&]()
@@ -4209,7 +4241,7 @@ namespace TomCat {
 				changed = true;
 			if (changed)
 				m_Shared.MarkModified();
-		}, onModified, m_Shared.ColliderEditingAllowed);
+		}, onModified);
 		});
 
         richInspectors.emplace(ComponentIds::UILocalization, [&]()
@@ -4281,7 +4313,7 @@ namespace TomCat {
                     catch(const std::exception& error) { ImGui::TextWrapped("Table error: %s",error.what()); }
                     if(ImGui::TreeNode("Source table / recovery"))
                     { if(DrawBoundedMultilineText("##LocalizationSource",component.Table,ImVec2(-1,120))) m_Shared.MarkModified(); ImGui::TreePop(); }
-                }, onModified, m_Shared.ColliderEditingAllowed);
+                }, onModified);
         });
         richInspectors.emplace(ComponentIds::UITheme, [&]()
         {
@@ -4297,7 +4329,7 @@ namespace TomCat {
                 ImGui::SameLine(); ImGui::ColorButton("Accent tint",ImVec4(theme.AccentColor.x,theme.AccentColor.y,theme.AccentColor.z,theme.AccentColor.w),0,ImVec2(80,24));
                 ImGui::TextColored(ImVec4(theme.TextColor.x,theme.TextColor.y,theme.TextColor.z,theme.TextColor.w),"Sample text");
                 if(changed) m_Shared.MarkModified();
-            },onModified,m_Shared.ColliderEditingAllowed);
+            },onModified);
         });
 		richInspectors.emplace(ComponentIds::CSharpScripts, [&]()
 		{
@@ -4321,8 +4353,7 @@ namespace TomCat {
 			if (rich != richInspectors.end())
 				rich->second();
 			else if (descriptor.UseGenericInspector)
-				DrawRegisteredComponent(descriptor, entity, onModified,
-					m_Shared.ColliderEditingAllowed);
+				DrawRegisteredComponent(descriptor, entity, onModified, true);
 		}
 		if (entity.HasComponent<OpaqueComponents>())
 		{
@@ -4346,14 +4377,12 @@ namespace TomCat {
 		}
 		ImGui::Spacing();
 		ImGui::SetNextItemWidth(-1.0f);
-		ImGui::BeginDisabled(!m_Shared.ColliderEditingAllowed);
 		const bool addComponentPressed = ImGui::Button("Add Component", ImVec2(-1.0f, 0.0f));
         const auto addMin=ImGui::GetItemRectMin(),addMax=ImGui::GetItemRectMax();
         const float addSize=ImGui::GetFontSize()*0.85f;
         const ImVec2 addStart(addMin.x+ImGui::GetStyle().FramePadding.x,addMin.y+(addMax.y-addMin.y-addSize)*0.5f);
         DrawEditorGlyph(ImGui::GetWindowDrawList(),m_Shared.Icons,EditorIcon::Add,addStart,
             ImVec2(addStart.x+addSize,addStart.y+addSize),ImGui::GetColorU32(ImVec4(1,1,1,1)));
-		ImGui::EndDisabled();
 		if (addComponentPressed || m_AddComponentPopupRequested)
 		{
 			m_AddComponentSearch.fill('\0');
@@ -4365,7 +4394,6 @@ namespace TomCat {
 		PrepareEditorPopup("AddComponent",420);
         if (ImGui::BeginPopup("AddComponent"))
 		{
-			ImGui::BeginDisabled(!m_Shared.ColliderEditingAllowed);
 			if (m_AddComponentSearchFocusRequested)
 			{
 				ImGui::SetKeyboardFocusHere();
@@ -4546,7 +4574,6 @@ namespace TomCat {
 			}
 			if (!drewResult)
 				ImGui::TextDisabled("No matching components");
-			ImGui::EndDisabled();
 			ImGui::EndPopup();
 		}
 

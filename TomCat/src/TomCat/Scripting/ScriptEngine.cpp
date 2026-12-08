@@ -378,6 +378,56 @@ namespace TomCat::Scripting {
 		return SerializeFields(scene, std::span<const UUID>(scene.m_EntityOrder));
 	}
 
+	namespace {
+		void AppendSerializedScriptField(std::string& output,
+			const CSharpScriptEntry& script, const ScriptField& field)
+		{
+			output += "{\"fieldId\":";
+			AppendJsonString(output, field.FieldID);
+			output += ",\"name\":";
+			AppendJsonString(output, field.Name);
+			output += ",\"type\":";
+			AppendJsonString(output, ScriptFieldTypeToString(field.Type));
+			output += ",\"value\":";
+			if (field.Type == ScriptFieldType::Event)
+			{
+				// Event fields serialize their persistent listener list;
+				// the managed runtime binds it into SerializableEvent.
+				const auto event = std::find_if(script.Events.begin(),
+					script.Events.end(), [&field](const ScriptEvent& candidate)
+					{ return candidate.FieldID == field.FieldID; });
+				output.push_back('[');
+				bool firstListener = true;
+				if (event != script.Events.end())
+				{
+					for (const ScriptEventListener& listener : event->Listeners)
+					{
+						if (!firstListener) output.push_back(',');
+						firstListener = false;
+						output += "{\"enabled\":";
+						output += listener.Enabled ? "true" : "false";
+						output += ",\"target\":";
+						AppendNumber(output,
+							static_cast<uint64_t>(listener.TargetEntity));
+						output += ",\"attachment\":";
+						AppendNumber(output,
+							static_cast<uint64_t>(listener.TargetAttachmentID));
+						output += ",\"scriptAsset\":";
+						AppendNumber(output,
+							static_cast<uint64_t>(listener.ScriptAsset));
+						output += ",\"method\":";
+						AppendJsonString(output, listener.MethodName);
+						output.push_back('}');
+					}
+				}
+				output.push_back(']');
+			}
+			else
+				AppendFieldValue(output, field.Value);
+			output.push_back('}');
+		}
+	}
+
 	std::string ScriptEngine::SerializeFields(Scene& scene,
 		std::span<const UUID> entityIDs) const
 	{
@@ -400,55 +450,127 @@ namespace TomCat::Scripting {
 				{
 					if (!firstField) output.push_back(',');
 					firstField = false;
-					output += "{\"fieldId\":";
-					AppendJsonString(output, field.FieldID);
-					output += ",\"name\":";
-					AppendJsonString(output, field.Name);
-					output += ",\"type\":";
-					AppendJsonString(output, ScriptFieldTypeToString(field.Type));
-					output += ",\"value\":";
-					if (field.Type == ScriptFieldType::Event)
-					{
-						// Event fields serialize their persistent listener list;
-						// the managed runtime binds it into SerializableEvent.
-						const auto event = std::find_if(script.Events.begin(),
-							script.Events.end(), [&field](const ScriptEvent& candidate)
-							{ return candidate.FieldID == field.FieldID; });
-						output.push_back('[');
-						bool firstListener = true;
-						if (event != script.Events.end())
-						{
-							for (const ScriptEventListener& listener : event->Listeners)
-							{
-								if (!firstListener) output.push_back(',');
-								firstListener = false;
-								output += "{\"enabled\":";
-								output += listener.Enabled ? "true" : "false";
-								output += ",\"target\":";
-								AppendNumber(output,
-									static_cast<uint64_t>(listener.TargetEntity));
-								output += ",\"attachment\":";
-								AppendNumber(output,
-									static_cast<uint64_t>(listener.TargetAttachmentID));
-								output += ",\"scriptAsset\":";
-								AppendNumber(output,
-									static_cast<uint64_t>(listener.ScriptAsset));
-								output += ",\"method\":";
-								AppendJsonString(output, listener.MethodName);
-								output.push_back('}');
-							}
-						}
-						output.push_back(']');
-					}
-					else
-						AppendFieldValue(output, field.Value);
-					output.push_back('}');
+					AppendSerializedScriptField(output, script, field);
 				}
 				output += "]}";
 			}
 		}
 		output += "]}";
 		return output;
+	}
+
+	bool ScriptEngine::SyncRuntimeScriptEnabled(Scene& scene,
+		UUID attachmentId, bool enabled)
+	{
+		if (!scene.IsRuntimeRunning() || static_cast<uint64_t>(attachmentId) == 0)
+			return false;
+		uint64_t sessionId = 0;
+		{
+			std::lock_guard<std::mutex> lock(m_Mutex);
+			for (const auto& [candidateId, binding] : m_Scenes)
+			{
+				if (binding.ScenePointer == &scene
+					&& m_StoppingSceneSessions.find(candidateId) == m_StoppingSceneSessions.end())
+				{
+					sessionId = candidateId;
+					break;
+				}
+			}
+		}
+		if (sessionId == 0)
+			return false;
+		auto runtime = GetRuntime();
+		if (!runtime || !runtime->IsReady())
+			return false;
+		const ScriptStatus status = runtime->SetEnabled(
+			static_cast<uint64_t>(attachmentId), enabled);
+		if (!IsSuccess(status))
+		{
+			ReportFailure("SyncRuntimeScriptEnabled", status);
+			return false;
+		}
+		FlushDeferredCommands(sessionId);
+		return true;
+	}
+
+	bool ScriptEngine::SyncRuntimeScriptField(Scene& scene,
+		const CSharpScriptEntry& entry, const ScriptField& field)
+	{
+		if (!scene.IsRuntimeRunning() || static_cast<uint64_t>(entry.AttachmentID) == 0)
+			return false;
+		bool hasActiveSession = false;
+		{
+			std::lock_guard<std::mutex> lock(m_Mutex);
+			for (const auto& [candidateId, binding] : m_Scenes)
+			{
+				if (binding.ScenePointer == &scene
+					&& m_StoppingSceneSessions.find(candidateId) == m_StoppingSceneSessions.end())
+				{
+					hasActiveSession = true;
+					break;
+				}
+			}
+		}
+		if (!hasActiveSession)
+			return false;
+		auto runtime = GetRuntime();
+		if (!runtime || !runtime->IsReady())
+			return false;
+		std::string payload = "{\"attachments\":[{\"attachmentId\":";
+		AppendNumber(payload, static_cast<uint64_t>(entry.AttachmentID));
+		payload += ",\"fields\":[";
+		AppendSerializedScriptField(payload, entry, field);
+		payload += "]}]}";
+		const ScriptStatus status = runtime->ApplySerializedFields(payload);
+		if (!IsSuccess(status))
+		{
+			ReportFailure("SyncRuntimeScriptField", status);
+			return false;
+		}
+		return true;
+	}
+
+	bool ScriptEngine::SyncRuntimeScriptEntryFields(Scene& scene,
+		const CSharpScriptEntry& entry)
+	{
+		if (!scene.IsRuntimeRunning() || static_cast<uint64_t>(entry.AttachmentID) == 0)
+			return false;
+		bool hasActiveSession = false;
+		{
+			std::lock_guard<std::mutex> lock(m_Mutex);
+			for (const auto& [candidateId, binding] : m_Scenes)
+			{
+				if (binding.ScenePointer == &scene
+					&& m_StoppingSceneSessions.find(candidateId) == m_StoppingSceneSessions.end())
+				{
+					hasActiveSession = true;
+					break;
+				}
+			}
+		}
+		if (!hasActiveSession)
+			return false;
+		auto runtime = GetRuntime();
+		if (!runtime || !runtime->IsReady())
+			return false;
+		std::string payload = "{\"attachments\":[{\"attachmentId\":";
+		AppendNumber(payload, static_cast<uint64_t>(entry.AttachmentID));
+		payload += ",\"fields\":[";
+		bool firstField = true;
+		for (const ScriptField& field : entry.Fields)
+		{
+			if (!firstField) payload.push_back(',');
+			firstField = false;
+			AppendSerializedScriptField(payload, entry, field);
+		}
+		payload += "]}]}";
+		const ScriptStatus status = runtime->ApplySerializedFields(payload);
+		if (!IsSuccess(status))
+		{
+			ReportFailure("SyncRuntimeScriptEntryFields", status);
+			return false;
+		}
+		return true;
 	}
 
 	bool ScriptEngine::InstantiateRuntimeAttachments(Scene& scene,

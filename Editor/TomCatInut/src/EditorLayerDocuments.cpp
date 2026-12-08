@@ -151,7 +151,11 @@ namespace TomCat {
 		SceneHierarchyPanel::SceneModificationPhase phase)
 	{
 		if (m_SceneState != SceneState::Edit)
+		{
+			if (m_ActiveScene && m_ActiveScene->IsRuntimeRunning())
+				m_ActiveScene->NotifyRuntimeComponentEdited();
 			return;
+		}
 		switch (phase)
 		{
 			case SceneHierarchyPanel::SceneModificationPhase::Begin:
