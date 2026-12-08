@@ -724,17 +724,27 @@ namespace TomCat {
 			&& mouseX < static_cast<int>(sceneWidth)
 			&& mouseY < static_cast<int>(sceneHeight))
 		{
-			if (!m_Framebuffer->RequestPixelReadback(1, mouseX, mouseY, m_PickSceneToken, ++m_HoverPickSeq))
+			const HoverPickRequestKey key{ mouseX, mouseY, m_PickSceneToken, sceneWidth, sceneHeight };
+			const bool requestNeeded = m_SceneViewDirty
+				|| key.X != m_LastHoverPickRequest.X || key.Y != m_LastHoverPickRequest.Y
+				|| key.SceneToken != m_LastHoverPickRequest.SceneToken
+				|| key.Width != m_LastHoverPickRequest.Width || key.Height != m_LastHoverPickRequest.Height;
+			if (requestNeeded)
 			{
-				int pixelData = m_Framebuffer->ReadPixel(1, mouseX, mouseY);
-				m_LastHoverPick = { true, m_HoverPickSeq, m_PickSceneToken, sceneWidth, sceneHeight, mouseX, mouseY, pixelData };
-				m_HoveredEntity = resolvePickedEntity(pixelData);
+				m_LastHoverPickRequest = key;
+				if (!m_Framebuffer->RequestPixelReadback(1, mouseX, mouseY, m_PickSceneToken, ++m_HoverPickSeq))
+				{
+					int pixelData = m_Framebuffer->ReadPixel(1, mouseX, mouseY);
+					m_LastHoverPick = { true, m_HoverPickSeq, m_PickSceneToken, sceneWidth, sceneHeight, mouseX, mouseY, pixelData };
+					m_HoveredEntity = resolvePickedEntity(pixelData);
+				}
 			}
 		}
 		else
 		{
 			m_HoveredEntity = {};
 			m_LastHoverPick = {};
+			m_LastHoverPickRequest = {};
 		}
 		// Collider editing remains a visual overlay. It intentionally renders after
 		// picking so its non-pickable handles cannot erase an Entity ID underneath.

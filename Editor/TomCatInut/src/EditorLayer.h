@@ -224,6 +224,10 @@ namespace TomCat {
 		glm::uvec2 m_LastPickViewportSize{ 0, 0 };
 		glm::vec2 m_LastScreenToFramebufferScale{ 1.0f, 1.0f };
 		AsyncPixelPickResult m_LastHoverPick{};
+		// Last hover readback request; a new one is issued only when the pixel,
+		// scene token, viewport size or the rendered Scene view changed.
+		struct HoverPickRequestKey { int X = -1, Y = -1; uint64_t SceneToken = 0; uint32_t Width = 0, Height = 0; };
+		HoverPickRequestKey m_LastHoverPickRequest{};
 		void InvalidateScenePicking(bool clearHovered = true);
 
 		EditorCamera m_EditorCamera;

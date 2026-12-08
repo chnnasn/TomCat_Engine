@@ -2,6 +2,7 @@
 #include "OpenGLFramebuffer.h"
 
 #include <glad/glad.h>
+#include <atomic>
 #include <stdexcept>
 
 namespace TomCat {
@@ -183,6 +184,7 @@ namespace TomCat {
 
 	OpenGLFramebuffer::~OpenGLFramebuffer()
 	{
+		ReleasePixelReadbacks();
 		if (m_RendererID)
 			ProfileResourceTracker::Get().Framebuffer(-1, -static_cast<int64_t>(m_ProfileBytes));
 		if (m_RendererID)
@@ -467,6 +469,136 @@ namespace TomCat {
 		glReadPixels(x, y, 1, 1, GL_RED_INTEGER, GL_INT, &pixelData);
 		return pixelData;
 
+	}
+
+	namespace {
+		std::atomic<uint64_t> s_AsyncPickRequests = 0, s_AsyncPickHits = 0, s_AsyncPickDropped = 0;
+	}
+
+	OpenGLFramebuffer::AsyncReadbackStats OpenGLFramebuffer::GetAsyncReadbackStats()
+	{
+		return { s_AsyncPickRequests.load(), s_AsyncPickHits.load(), s_AsyncPickDropped.load() };
+	}
+
+	void OpenGLFramebuffer::ReleasePixelReadbacks()
+	{
+		for (PixelReadbackSlot& slot : m_PixelReadbacks)
+		{
+			if (slot.Fence)
+				glDeleteSync(static_cast<GLsync>(slot.Fence));
+			if (slot.Buffer)
+				glDeleteBuffers(1, &slot.Buffer);
+			slot = {};
+		}
+	}
+
+	bool OpenGLFramebuffer::RequestPixelReadback(uint32_t attachmentIndex, int x, int y,
+		uint64_t sceneToken, uint64_t requestSeq)
+	{
+		if (!m_RendererID || attachmentIndex >= m_ColorAttachments.size() || m_Specification.Samples > 1
+			|| m_ColorAttachmentSpecifications[attachmentIndex].TextureFormat != FramebufferTextureFormat::RED_INTEGER
+			|| x < 0 || y < 0 || x >= static_cast<int>(m_Specification.Width)
+			|| y >= static_cast<int>(m_Specification.Height)
+			|| !glFenceSync || !glClientWaitSync)
+			return false;
+
+		// Prefer a free slot; otherwise drop the oldest pending request. Hover
+		// picking only needs the newest answer, so replacing never waits.
+		PixelReadbackSlot* chosen = nullptr;
+		for (PixelReadbackSlot& slot : m_PixelReadbacks)
+			if (!slot.Pending) { chosen = &slot; break; }
+		if (!chosen)
+		{
+			chosen = &m_PixelReadbacks[0];
+			for (PixelReadbackSlot& slot : m_PixelReadbacks)
+				if (slot.RequestSeq < chosen->RequestSeq)
+					chosen = &slot;
+			s_AsyncPickDropped.fetch_add(1, std::memory_order_relaxed);
+		}
+		if (chosen->Fence)
+		{
+			glDeleteSync(static_cast<GLsync>(chosen->Fence));
+			chosen->Fence = nullptr;
+		}
+
+		GLint previousReadFramebuffer = 0, previousPackBuffer = 0, previousReadBuffer = 0;
+		glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+		glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousPackBuffer);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_RendererID);
+		glGetIntegerv(GL_READ_BUFFER, &previousReadBuffer);
+		if (!chosen->Buffer)
+		{
+			glGenBuffers(1, &chosen->Buffer);
+			glBindBuffer(GL_PIXEL_PACK_BUFFER, chosen->Buffer);
+			glBufferData(GL_PIXEL_PACK_BUFFER, sizeof(int), nullptr, GL_STREAM_READ);
+		}
+		else
+			glBindBuffer(GL_PIXEL_PACK_BUFFER, chosen->Buffer);
+		glReadBuffer(GL_COLOR_ATTACHMENT0 + attachmentIndex);
+		glReadPixels(x, y, 1, 1, GL_RED_INTEGER, GL_INT, nullptr);
+		chosen->Fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+		glReadBuffer(static_cast<GLenum>(previousReadBuffer));
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(previousPackBuffer));
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+		if (!chosen->Fence)
+		{
+			chosen->Pending = false;
+			return false;
+		}
+		chosen->Pending = true;
+		chosen->RequestSeq = requestSeq;
+		chosen->SceneToken = sceneToken;
+		chosen->Width = m_Specification.Width;
+		chosen->Height = m_Specification.Height;
+		chosen->X = x;
+		chosen->Y = y;
+		s_AsyncPickRequests.fetch_add(1, std::memory_order_relaxed);
+		return true;
+	}
+
+	bool OpenGLFramebuffer::TryConsumePixelReadback(AsyncPixelPickResult& outResult)
+	{
+		outResult = {};
+		bool found = false;
+		for (PixelReadbackSlot& slot : m_PixelReadbacks)
+		{
+			if (!slot.Pending || !slot.Fence)
+				continue;
+			// Zero timeout: only poll. The flush bit makes sure the fence reaches
+			// the GPU even when no buffer swap has happened since the request.
+			const GLenum status = glClientWaitSync(static_cast<GLsync>(slot.Fence),
+				GL_SYNC_FLUSH_COMMANDS_BIT, 0);
+			if (status == GL_TIMEOUT_EXPIRED)
+				continue;
+			glDeleteSync(static_cast<GLsync>(slot.Fence));
+			slot.Fence = nullptr;
+			slot.Pending = false;
+			if (status == GL_WAIT_FAILED)
+				continue;
+			// A resize replaced the attachment; the old answer has no meaning.
+			if (slot.Width != m_Specification.Width || slot.Height != m_Specification.Height)
+				continue;
+			if (found && slot.RequestSeq < outResult.RequestSeq)
+				continue;
+			int value = -1;
+			GLint previousCopyRead = 0;
+			glGetIntegerv(GL_COPY_READ_BUFFER_BINDING, &previousCopyRead);
+			glBindBuffer(GL_COPY_READ_BUFFER, slot.Buffer);
+			glGetBufferSubData(GL_COPY_READ_BUFFER, 0, sizeof(value), &value);
+			glBindBuffer(GL_COPY_READ_BUFFER, static_cast<GLuint>(previousCopyRead));
+			outResult.Valid = true;
+			outResult.RequestSeq = slot.RequestSeq;
+			outResult.SceneToken = slot.SceneToken;
+			outResult.ViewportWidth = slot.Width;
+			outResult.ViewportHeight = slot.Height;
+			outResult.X = slot.X;
+			outResult.Y = slot.Y;
+			outResult.Value = value;
+			found = true;
+		}
+		if (found)
+			s_AsyncPickHits.fetch_add(1, std::memory_order_relaxed);
+		return found;
 	}
 
 	bool OpenGLFramebuffer::ReadColorAttachment(uint32_t attachmentIndex, std::vector<uint8_t>& pixels)

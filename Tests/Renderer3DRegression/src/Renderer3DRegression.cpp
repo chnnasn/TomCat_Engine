@@ -25,6 +25,8 @@
 #include "TomCat/Renderer/Frustum.h"
 #include "TomCat/Debug/FrameProfiler.h"
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <fstream>
 #include <array>
 #include <cstring>
@@ -2010,6 +2012,43 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
                 "Game view cube picking: expected " + std::to_string(static_cast<uint32_t>(cube))
                 + ", got " + std::to_string(picked) + ", submitted " + std::to_string(stats.SubmittedSubmeshes)
                 + ", main visible " + std::to_string(stats.MainVisibleCount));
+        }
+        if (backend == "opengl") {
+            // Hover picking on OpenGL reads into a fenced pack buffer and is
+            // consumed later; the request itself must never return the value.
+            // Polls until the request with `seq` completes; earlier ones may finish first.
+            auto pollPick = [&](AsyncPixelPickResult& result, uint64_t seq) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                for (;;) {
+                    AsyncPixelPickResult ready;
+                    if (buffer->TryConsumePixelReadback(ready) && ready.RequestSeq >= seq) {
+                        result = ready;
+                        return true;
+                    }
+                    if (std::chrono::steady_clock::now() > deadline) return false;
+                    std::this_thread::yield();
+                }
+            };
+            Check(buffer->RequestPixelReadback(1, 64, 64, 9001, 1)
+                && buffer->RequestPixelReadback(1, 10, 10, 9001, 2),
+                "OpenGL async pixel readback was not available");
+            AsyncPixelPickResult pick;
+            const bool polled = pollPick(pick, 2);
+            const int expectedCorner = buffer->ReadPixel(1, 10, 10);
+            Check(polled && pick.Valid && pick.RequestSeq == 2 && pick.SceneToken == 9001
+                && pick.X == 10 && pick.Y == 10 && pick.Value == expectedCorner
+                && pick.ViewportWidth == 128 && pick.ViewportHeight == 128,
+                "OpenGL async pick did not return the newest request with its metadata");
+            Check(buffer->RequestPixelReadback(1, 64, 64, 9001, 3) && pollPick(pick, 3)
+                && pick.Value == static_cast<int>(static_cast<uint32_t>(cube)),
+                "OpenGL async pick returned the wrong entity");
+            Check(buffer->RequestPixelReadback(1, 64, 64, 9001, 4) && buffer->Resize(96, 96),
+                "OpenGL async pick resize setup failed");
+            Check(!pollPick(pick, 4), "OpenGL async pick survived a framebuffer resize");
+            Check(buffer->Resize(128, 128), "OpenGL framebuffer could not restore its size");
+            buffer->Bind();
+            buffer->ClearAttachment(1, -1);
+            scene->OnRenderRuntime();
         }
         Check(cube.GetComponent<MeshComponent>().MeshAsset != nullptr, "Original scene did not resolve primitive GPU data");
         auto playCopy = Scene::Copy(scene);

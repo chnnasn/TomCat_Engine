@@ -21,6 +21,16 @@ namespace TomCat {
 		bool Resize(uint32_t width, uint32_t height) override;
 
 		int ReadPixel(uint32_t attachmentIndex, int x, int y) override;
+#ifndef __EMSCRIPTEN__
+		// Hover picking: glReadPixels into a pixel-pack buffer guarded by a fence.
+		// The result is consumed in a later frame once the fence has signalled, so
+		// the request never waits for the GPU.
+		bool RequestPixelReadback(uint32_t attachmentIndex, int x, int y,
+			uint64_t sceneToken, uint64_t requestSeq) override;
+		bool TryConsumePixelReadback(AsyncPixelPickResult& outResult) override;
+		struct AsyncReadbackStats { uint64_t Requests = 0, Hits = 0, Dropped = 0; };
+		static AsyncReadbackStats GetAsyncReadbackStats();
+#endif
 		bool ReadColorAttachment(uint32_t attachmentIndex, std::vector<uint8_t>& pixels) override;
 
 		void ClearAttachment(uint32_t attachmentIndex, int value) override;
@@ -42,6 +52,20 @@ namespace TomCat {
 		std::vector<uint32_t> m_ColorAttachments;
 		uint32_t m_DepthAttachment = 0;
 		uint64_t m_ProfileBytes = 0;
+#ifndef __EMSCRIPTEN__
+		struct PixelReadbackSlot
+		{
+			uint32_t Buffer = 0;
+			void* Fence = nullptr; // GLsync
+			bool Pending = false;
+			uint64_t RequestSeq = 0, SceneToken = 0;
+			uint32_t Width = 0, Height = 0;
+			int X = 0, Y = 0;
+		};
+		static constexpr size_t kPixelReadbackSlots = 4;
+		PixelReadbackSlot m_PixelReadbacks[kPixelReadbackSlots]{};
+		void ReleasePixelReadbacks();
+#endif
 	};
 
 }
