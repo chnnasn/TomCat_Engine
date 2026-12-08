@@ -65,6 +65,9 @@ class VKStream final : public GpuDrawStream {
     std::shared_ptr<Kernels> Programs;
     Allocation Vertices, Indices, Objects, Commands, Pyramid;
     Ref<VertexArray> Format;
+    // Count buffers return here only after their readback observed the
+    // submission as complete, so a reused buffer is never still in flight.
+    std::shared_ptr<std::vector<Allocation>> StatsPool = std::make_shared<std::vector<Allocation>>();
 
   public:
     explicit VKStream(std::shared_ptr<VulkanDevice> device)
@@ -118,25 +121,36 @@ class VKStream final : public GpuDrawStream {
                                   VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     }
     void Update(size_t first, std::span<const GpuObject> data) override {
-        auto stage = Device->Buffer(data.size_bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data.data());
+        if (data.empty()) return;
+        // Staging comes from the submission's upload pages, which are recycled
+        // once that submission completes, instead of a new allocation per update.
+        const auto stage = Device->Upload(data.size_bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data.data(), 16);
         Device->Barrier();
-        VkBufferCopy copy{0, first * sizeof(GpuObject), data.size_bytes()};
-        vkCmdCopyBuffer(Device->Commands(), stage->Buffer, Objects->Buffer, 1, &copy);
-        Device->Keep(stage);
+        VkBufferCopy copy{stage.Offset, first * sizeof(GpuObject), data.size_bytes()};
+        vkCmdCopyBuffer(Device->Commands(), stage.Buffer, Objects->Buffer, 1, &copy);
         Device->Keep(Objects);
     }
     GpuCountReadback Dispatch(const GpuCullView &view) override {
         Device->Barrier();
-        auto params = Device->Buffer(sizeof(view), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &view);
+        const auto params = Device->Upload(sizeof(view), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &view);
         GpuCullCounts zero{};
-        auto stats = Device->Buffer(sizeof(zero), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &zero);
+        Allocation stats;
+        if (!StatsPool->empty()) {
+            stats = std::move(StatsPool->back());
+            StatsPool->pop_back();
+            std::memcpy(stats->Mapped, &zero, sizeof(zero));
+        } else
+            stats = Device->Buffer(sizeof(zero), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &zero);
         auto set = Device->AllocateDescriptor(Programs->Descriptors);
-        Allocation allocations[] = {Objects, Commands, Pyramid, params, stats};
+        Allocation allocations[] = {Objects, Commands, Pyramid, nullptr, stats};
         VkDescriptorBufferInfo buffers[5]{};
         VkWriteDescriptorSet writes[5]{};
         for (uint32_t i = 0; i < 5; ++i) {
-            Device->Keep(allocations[i]);
-            buffers[i] = {allocations[i]->Buffer, 0, allocations[i]->Size};
+            if (allocations[i]) {
+                Device->Keep(allocations[i]);
+                buffers[i] = {allocations[i]->Buffer, 0, allocations[i]->Size};
+            } else
+                buffers[i] = {params.Buffer, params.Offset, params.Size};
             writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             writes[i].dstSet = set;
             writes[i].dstBinding = i;
@@ -154,7 +168,8 @@ class VKStream final : public GpuDrawStream {
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Cull);
         vkCmdDispatch(cb, (view.Info.z + 63) / 64, 1, 1);
         Device->Barrier();
-        return [device = Device, stats,
+        std::weak_ptr<std::vector<Allocation>> poolWeak = StatsPool;
+        return [device = Device, stats, poolWeak,
                 serial = Device->CurrentSubmissionSerial()](bool wait) -> std::optional<GpuCullCounts> {
             if (!wait && !device->PollSubmission(serial))
                 return {};
@@ -162,6 +177,8 @@ class VKStream final : public GpuDrawStream {
                 device->WaitForReadback(serial);
             GpuCullCounts result;
             std::memcpy(&result, stats->Mapped, sizeof(result));
+            if (auto pool = poolWeak.lock(); pool && pool->size() < 32)
+                pool->push_back(stats);
             return result;
         };
     }

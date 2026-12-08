@@ -568,6 +568,7 @@ std::shared_ptr<VulkanBufferAllocation> VulkanDevice::Buffer(VkDeviceSize size, 
     memory.allocationSize = requirements.size;
     memory.memoryTypeIndex = MemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     VulkanCheck(vkAllocateMemory(Device, &memory, nullptr, &buffer->Memory), "Allocate buffer memory");
+    ++m_Stats.BufferAllocations;
     VulkanCheck(vkBindBufferMemory(Device, buffer->Buffer, buffer->Memory, 0), "Bind buffer memory");
     VulkanCheck(vkMapMemory(Device, buffer->Memory, 0, size, 0, &buffer->Mapped), "Map buffer");
     if (data) std::memcpy(buffer->Mapped, data, static_cast<size_t>(size));

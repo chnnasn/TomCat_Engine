@@ -24,6 +24,7 @@
 #include "TomCat/Utils/PathUtils.h"
 #include "TomCat/Renderer/Frustum.h"
 #include "TomCat/Debug/FrameProfiler.h"
+#include "platform/Vulkan/VulkanDevice.h"
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -877,7 +878,12 @@ static void TestIncrementalRenderCache100kCameraPan(const Ref<Framebuffer>& buff
     scene.GetRenderCache().ResetStats();
     std::vector<float> submitMs, flushMs;
     uint32_t totalUpdates = 0, totalIndirect = 0;
+    const bool vulkan = Renderer::GetAPI() == RendererAPI::API::Vulkan;
+    uint64_t vulkanBuffersWarm = 0;
     for (int f = 0; f < 20; ++f) {
+        // GPU culling params, count readbacks and object staging are pooled:
+        // after a few warm frames steady panning must not allocate buffers.
+        if (vulkan && f == 4) vulkanBuffersWarm = VulkanDevice::Current()->SubmissionStats().BufferAllocations;
         camera.GetComponent<Transform>()._Translation.x = (f == 19) ? 0.f : (float(f - 10) * 0.35f);
         RenderCommand::Clear();
         buffer->ClearAttachment(1, -1);
@@ -889,6 +895,9 @@ static void TestIncrementalRenderCache100kCameraPan(const Ref<Framebuffer>& buff
         submitMs.push_back(s.CpuSubmitMs);
         flushMs.push_back(s.CpuFlushMs);
     }
+    if (vulkan && hasIndirect)
+        Check(VulkanDevice::Current()->SubmissionStats().BufferAllocations == vulkanBuffersWarm,
+            "Vulkan GPU culling allocated buffers during steady camera panning");
     if (hasIndirect) {
         // Non-blocking stats never wait for GPU culling counts. When the current
         // window is still in flight they come from the newest completed window of

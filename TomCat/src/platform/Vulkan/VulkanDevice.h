@@ -50,6 +50,7 @@ struct VulkanSubmissionStats {
     uint64_t UniformUploadHits = 0, DescriptorCacheHits = 0, DescriptorUpdates = 0;
     uint64_t AsyncPickRequests = 0, AsyncPickHits = 0, SyncPickWaits = 0;
     uint64_t DeferredReleases = 0, DeferredReleasesCompleted = 0;
+    uint64_t BufferAllocations = 0;
 };
 
 struct VulkanDescriptorCacheKey {
