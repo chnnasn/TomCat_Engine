@@ -80,7 +80,7 @@ internal static class AnimationFrameEvents
         {
             if(item.Entity.SceneSessionId!=session || !s_items.Contains(item))continue;
             using var scope=ScriptExecutionContext.Enter(item.Entity,token);
-            if(!item.Entity.IsValid || !item.Entity.HasComponent<Animator3D>()){item.Dispose();continue;}
+            if(!item.Entity.IsValid || (!item.Entity.HasComponent<Animator3D>() && !(item.Entity.TryGetComponent(out Animator uAnim) && uAnim.BindingKind == AnimatorTargetKind.Skeletal))){item.Dispose();continue;}
             var clock=NativeBridge.AnimationClock(item.Entity);
             if(clock.Clip!=item.LastClip || clock.Epoch!=item.Epoch || clock.Time<item.Prior)
                 item.Prior=-float.Epsilon;
@@ -90,13 +90,36 @@ internal static class AnimationFrameEvents
             if(marker>=clock.Duration)continue;
             long first=Math.Max(0,(long)Math.Floor((prior-marker)/clock.Duration)+1);
             long last=(long)Math.Floor((clock.Time-marker)/clock.Duration);
+            const long maxOccurrencesPerTick = 32;
+            long count = last - first + 1;
+            if (count > maxOccurrencesPerTick)
+            {
+                Log.Warn($"[Animator] Frame event on clip {item.Clip} frame {item.Frame} crossed {count} times in one tick; clamping delivery to {maxOccurrencesPerTick}.");
+                last = first + maxOccurrencesPerTick - 1;
+            }
             for(long occurrence=first;occurrence<=last && s_items.Contains(item);++occurrence)item.Callback();
         }
     }
 }
 
-public sealed class AnimationStateMachine(Animator3D animator,string initialState)
+public sealed class AnimationStateMachine
 {
+    private readonly Animator3D? legacyAnimator;
+    private readonly Animator? unifiedAnimator;
+    public AnimationStateMachine(Animator3D animator, string initialState)
+    {
+        legacyAnimator = animator ?? throw new ArgumentNullException(nameof(animator));
+        State = initialState;
+    }
+    public AnimationStateMachine(Animator animator, string initialState)
+    {
+        unifiedAnimator = animator ?? throw new ArgumentNullException(nameof(animator));
+        if (animator.BindingKind != AnimatorTargetKind.Skeletal)
+            throw new NotSupportedException("AnimationStateMachine requires a Skeletal Animator.");
+        if (animator.ControllerHandle != 0)
+            throw new InvalidOperationException("Cannot drive an Animator with AnimationStateMachine while an engine Controller asset is bound (single-owner drive policy).");
+        State = initialState;
+    }
     private sealed record Transition(string? From,string To,float Fade,float ExitTime,Func<bool> Match,Action? Consume);
     private readonly List<Transition> transitions=[];
     private readonly Dictionary<string,bool> flags=[];
@@ -104,7 +127,7 @@ public sealed class AnimationStateMachine(Animator3D animator,string initialStat
     private readonly Dictionary<string,float> numbers=[];
     private readonly HashSet<string> triggers=[];
     private readonly Dictionary<string,string> clipOverrides=[];
-    public string State {get;private set;}=initialState;
+    public string State {get;private set;}
     public void SetBool(string name,bool value)=>flags[name]=value;
     public void SetInt(string name,int value)=>integers[name]=value;
     public void SetFloat(string name,float value)=>numbers[name]=value;
@@ -127,14 +150,15 @@ public sealed class AnimationStateMachine(Animator3D animator,string initialStat
         transitions.Add(new(from,to,fade,exitTime,()=>true,null));
     public void Update()
     {
-        float normalized = animator.NormalizedTime;
+        float normalized = legacyAnimator is not null ? legacyAnimator.NormalizedTime : unifiedAnimator!.NormalizedProgress;
         foreach(var t in transitions)
         {
             if(t.From is not null && t.From!=State) continue;
             if(t.ExitTime>=0f && normalized<t.ExitTime) continue;
             if(!t.Match()) continue;
             string clip = clipOverrides.TryGetValue(t.To, out string? mapped) ? mapped : t.To;
-            animator.CrossFade(clip,t.Fade);
+            if (legacyAnimator is not null) legacyAnimator.CrossFade(clip, t.Fade);
+            else unifiedAnimator!.CrossFade(clip, t.Fade);
             t.Consume?.Invoke();
             State=t.To;
             return;

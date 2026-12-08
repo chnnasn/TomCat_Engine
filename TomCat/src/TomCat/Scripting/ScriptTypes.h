@@ -268,6 +268,33 @@ namespace TomCat::Scripting {
             uint32_t count, int32_t worldSpace) = nullptr;
     };
 
+	inline constexpr std::string_view UnifiedAnimationParticleCapabilityName = "TomCat.UnifiedAnimationParticleApiV1";
+	struct NativeUnifiedAnimationParticleApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativeUnifiedAnimationParticleApiV1);
+		int32_t(TC_SCRIPT_CALL* AnimatorPlayState)(EntityHandleV1 entity, NativeUtf8View stateName, int32_t restart) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorPlayMotion)(EntityHandleV1 entity, int32_t motionKind, uint64_t assetHandle,
+			NativeUtf8View motionName, uint64_t entryId, int32_t restart, float blendSeconds) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorControl)(EntityHandleV1 entity, int32_t action) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorSetBool)(EntityHandleV1 entity, NativeUtf8View name, int32_t value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorSetInt)(EntityHandleV1 entity, NativeUtf8View name, int32_t value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorSetFloat)(EntityHandleV1 entity, NativeUtf8View name, float value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorSetTrigger)(EntityHandleV1 entity, NativeUtf8View name) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorResetTrigger)(EntityHandleV1 entity, NativeUtf8View name) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorGetCurrentState)(EntityHandleV1 entity, uint8_t* buffer, uint32_t capacity, uint32_t* required) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorGetPlaybackInfo)(EntityHandleV1 entity, int32_t* clipIndex, uint64_t* epoch,
+			double* cumulativeSeconds, double* loopTime, double* duration, float* frameRate, float* normalizedProgress) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorSetClipOverride)(EntityHandleV1 entity, uint64_t stateId, NativeUtf8View stateName,
+			int32_t motionKind, uint64_t assetHandle, NativeUtf8View motionName, uint64_t entryId, int32_t clear) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorSetLayer)(EntityHandleV1 entity, uint64_t clipHandle, NativeUtf8View clipName,
+			NativeUtf8View maskRootBone, float weight, float speed, int32_t loop) = nullptr;
+		int32_t(TC_SCRIPT_CALL* AnimatorSetBoneOverride)(EntityHandleV1 entity, NativeUtf8View boneName,
+			NativeVector4 rotQuat, float weight, int32_t additive, int32_t clearAll) = nullptr;
+		int32_t(TC_SCRIPT_CALL* ParticleControl)(EntityHandleV1 entity, int32_t action, int32_t count,
+			int32_t* outLiveCount, uint32_t* outFlags, float* outPlaybackTime) = nullptr;
+	};
+
 	inline constexpr std::string_view Physics3DCapabilityName = "TomCat.Physics3DApiV1";
 	struct NativeRaycastHit3D
 	{

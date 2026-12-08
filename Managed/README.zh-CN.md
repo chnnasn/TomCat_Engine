@@ -48,6 +48,12 @@ Profiler 的 **C# Debugger** 视图给出进程信息与流程，编辑器没有
 `UIInputField`、`UITheme`、`UILocalization`、`UILocalizedText`。
 控件行为、主题继承、语言回退及 IME 提交边界见[运行时 UI 指南](../docs/RUNTIME_UI_PRODUCT.zh-CN.md)。
 
+统一动画与粒子 API 位于 [UnifiedAnimationAndParticles.cs](TomCat.Managed/UnifiedAnimationAndParticles.cs)
+（`Animator` 与 `ParticleSystem`），通过版本化能力 `TomCat.UnifiedAnimationParticleApiV1` 暴露，不破坏既有 V1 ABI 表。
+`Animator` 提供统一状态机/参数/播放控制，骨骼专属接口（`CrossFade`、`SetLayerClip`、`SetBoneRotationOverride`、`AimBoneAt`、`OnFrame`）在 `Sprite` 绑定上显式抛出 `NotSupportedException`。
+`ParticleSystem` 提供显式播放语义（`Play`、`Resume`、`Pause`、`StopEmitting`、`StopAndClear`、`Restart`、`Emit`）与正交维度/空间/渲染配置。
+旧脚本中的 `SpriteAnimator`、`Animator3D`、`ParticleSystem2D`、`ParticleSystem3D` 与 `AnimationStateMachine` 在迁移后的实体上继续通过兼容门面保持源码兼容。
+
 ## 项目输入与生成清单
 
 项目可通过根目录的标准 `TomCat.Dependencies.csproj` 还原纯托管 NuGet 包并引用 C# 库。

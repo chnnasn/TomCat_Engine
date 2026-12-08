@@ -246,6 +246,26 @@ public unsafe struct NativeSceneQueriesApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeUnifiedAnimationParticleApiV1
+{
+    public uint Version, Size;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, int, int> AnimatorPlayState;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, ulong, NativeUtf8View, ulong, int, float, int> AnimatorPlayMotion;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> AnimatorControl;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, int, int> AnimatorSetBool;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, int, int> AnimatorSetInt;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, float, int> AnimatorSetFloat;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, int> AnimatorSetTrigger;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, int> AnimatorResetTrigger;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, byte*, uint, uint*, int> AnimatorGetCurrentState;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int*, ulong*, double*, double*, double*, float*, float*, int> AnimatorGetPlaybackInfo;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, NativeUtf8View, int, ulong, NativeUtf8View, ulong, int, int> AnimatorSetClipOverride;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, NativeUtf8View, NativeUtf8View, float, float, int, int> AnimatorSetLayer;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, NativeVector4, float, int, int, int> AnimatorSetBoneOverride;
+    public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int, int*, uint*, float*, int> ParticleControl;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public struct NativeRaycastHit3D
 {
     public NativeEntityHandleV1 Entity;

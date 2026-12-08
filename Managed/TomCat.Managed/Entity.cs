@@ -112,7 +112,7 @@ public sealed class Entity : IEquatable<Entity>
             return false;
         }
         if (ComponentProxyRuntime.TryGetRegisteredTypeId(targetType, out ulong typeId)
-            && NativeBridge.HasRegisteredComponent(this, typeId))
+            && HasComponentWithLegacyUnifiedMatch(targetType, typeId))
         {
             component = (T)(object)ComponentProxyRuntime.Create(targetType, this);
             return true;
@@ -127,8 +127,29 @@ public sealed class Entity : IEquatable<Entity>
         if (targetType.IsAssignableTo(typeof(MonoBehaviour)) || targetType.IsInterface)
             return ScriptComponents.FindOnEntity(this, targetType) is not null;
         if (ComponentProxyRuntime.TryGetRegisteredTypeId(targetType, out ulong typeId))
-            return NativeBridge.HasRegisteredComponent(this, typeId);
+            return HasComponentWithLegacyUnifiedMatch(targetType, typeId);
         throw new TomCatException($"{targetType.FullName} is not a registered component proxy.");
+    }
+
+    private static bool IsLegacyUnifiedAnimationOrParticleType(Type targetType) =>
+        targetType == typeof(Animator3D) || targetType == typeof(SpriteAnimator)
+        || targetType == typeof(ParticleSystem3D) || targetType == typeof(ParticleSystem2D);
+
+    private bool HasComponentWithLegacyUnifiedMatch(Type targetType, ulong typeId)
+    {
+        if (NativeBridge.HasRegisteredComponent(this, typeId))
+            return true;
+        if (!NativeBridge.HasUnifiedAnimationParticleCapability || !IsLegacyUnifiedAnimationOrParticleType(targetType))
+            return false;
+        if (targetType == typeof(Animator3D) && NativeBridge.HasRegisteredComponent(this, Animator.RegisteredTypeId))
+            return new Animator(this).BindingKind == AnimatorTargetKind.Skeletal;
+        if (targetType == typeof(SpriteAnimator) && NativeBridge.HasRegisteredComponent(this, Animator.RegisteredTypeId))
+            return new Animator(this).BindingKind == AnimatorTargetKind.Sprite;
+        if (targetType == typeof(ParticleSystem3D) && NativeBridge.HasRegisteredComponent(this, ParticleSystem.RegisteredTypeId))
+            return new ParticleSystem(this).Dimension == ParticleDimension.XYZ;
+        if (targetType == typeof(ParticleSystem2D) && NativeBridge.HasRegisteredComponent(this, ParticleSystem.RegisteredTypeId))
+            return new ParticleSystem(this).Dimension == ParticleDimension.XY;
+        return false;
     }
 
     /// <summary>Every matching script, interface implementation, or built-in component on this entity.</summary>
@@ -238,6 +259,14 @@ public sealed class Entity : IEquatable<Entity>
 			throw new TomCatException(
 				$"{typeof(T).FullName} is not a registered component proxy.");
 		}
+		// Prevent creating a duplicate legacy runtime when a compatible unified component already exists.
+		if (IsLegacyUnifiedAnimationOrParticleType(typeof(T))
+			&& NativeBridge.HasUnifiedAnimationParticleCapability
+			&& !NativeBridge.HasRegisteredComponent(this, typeId)
+			&& HasComponentWithLegacyUnifiedMatch(typeof(T), typeId))
+		{
+			return ComponentProxy<T>.Create(this);
+		}
 		NativeBridge.AddRegisteredComponent(this, typeId);
 		try
 		{
@@ -264,6 +293,16 @@ public sealed class Entity : IEquatable<Entity>
 		}
 		if (ComponentProxy<T>.TryGetRegisteredTypeId(out ulong typeId))
 		{
+			if (IsLegacyUnifiedAnimationOrParticleType(typeof(T))
+				&& NativeBridge.HasUnifiedAnimationParticleCapability
+				&& !NativeBridge.HasRegisteredComponent(this, typeId)
+				&& HasComponentWithLegacyUnifiedMatch(typeof(T), typeId))
+			{
+				ulong unifiedId = (typeof(T) == typeof(Animator3D) || typeof(T) == typeof(SpriteAnimator))
+					? Animator.RegisteredTypeId : ParticleSystem.RegisteredTypeId;
+				NativeBridge.RemoveRegisteredComponent(this, unifiedId);
+				return;
+			}
 			NativeBridge.RemoveRegisteredComponent(this, typeId);
 			return;
 		}

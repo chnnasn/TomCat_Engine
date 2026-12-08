@@ -250,6 +250,106 @@ namespace TomCat::Scripting {
 			});
 		}
 
+		bool TryTranslateLegacyUnifiedProperty(Entity entity, uint64_t& typeId, uint64_t& propertyId,
+			bool& isGravityScale2D)
+		{
+			isGravityScale2D = false;
+			namespace AP = ComponentIds::AnimatorProperties;
+			namespace PP = ComponentIds::ParticleSystemProperties;
+			if (typeId == ComponentIds::Animator3D && !entity.HasComponent<Animator3DComponent>()
+				&& entity.HasComponent<AnimatorComponent>()
+				&& entity.GetComponent<AnimatorComponent>().BindingKind == AnimatorTargetKind::Skeletal)
+			{
+				typeId = ComponentIds::Animator;
+				switch (propertyId)
+				{
+					case 2200: propertyId = AP::Enabled; return true;
+					case 2203: propertyId = AP::AlwaysUpdate; return true;
+					case 2204: propertyId = AP::Speed; return true;
+					case 2205: propertyId = AP::BlendDuration; return true;
+					case 2206: propertyId = AP::DefaultMotionAsset; return true;
+					case 2207: propertyId = AP::DefaultMotionName; return true;
+					default: return false;
+				}
+			}
+			if (typeId == ComponentIds::ParticleSystem3D && !entity.HasComponent<ParticleSystem3D>()
+				&& entity.HasComponent<ParticleSystemComponent>()
+				&& entity.GetComponent<ParticleSystemComponent>().Config.Dimension == ParticleDimension::XYZ)
+			{
+				typeId = ComponentIds::ParticleSystem;
+				switch (propertyId)
+				{
+					case 2000: propertyId = PP::Enabled; return true;
+					case 2001: propertyId = PP::EmissionEnabled; return true;
+					case 2003: propertyId = PP::Additive; return true;
+					case 2004: propertyId = PP::Shape3D; return true;
+					case 2006: propertyId = PP::BurstCount; return true;
+					case 2007: propertyId = PP::Capacity; return true;
+					case 2008: propertyId = PP::TextureSheetColumns; return true;
+					case 2009: propertyId = PP::TextureSheetRows; return true;
+					case 2010: propertyId = PP::EmissionRate; return true;
+					case 2011: propertyId = PP::Lifetime; return true;
+					case 2012: propertyId = PP::StartSpeed; return true;
+					case 2013: propertyId = PP::EndSpeedFactor; return true;
+					case 2014: propertyId = PP::Drag; return true;
+					case 2015: propertyId = PP::ShapeRadius; return true;
+					case 2016: propertyId = PP::ConeAngle; return true;
+					case 2017: propertyId = PP::StartSize; return true;
+					case 2018: propertyId = PP::EndSize; return true;
+					case 2019: propertyId = PP::Stretch; return true;
+					case 2020: propertyId = PP::Gravity; return true;
+					case 2021: propertyId = PP::StartColor; return true;
+					case 2022: propertyId = PP::EndColor; return true;
+					case 2023: propertyId = PP::TextureAsset; return true;
+					case 2024: propertyId = PP::MeshAsset; return true;
+					case 2026: propertyId = PP::Loop; return true;
+					case 2027: propertyId = PP::Duration; return true;
+					case 2028: propertyId = PP::SpeedVariance; return true;
+					case 2029: propertyId = PP::LifetimeVariance; return true;
+					case 2030: propertyId = PP::SizeVariance; return true;
+					case 2031: propertyId = PP::AngularVelocity; return true;
+					default: return false;
+				}
+			}
+			if (typeId == ComponentIds::ParticleSystem2D && !entity.HasComponent<ParticleSystem2D>()
+				&& entity.HasComponent<ParticleSystemComponent>()
+				&& entity.GetComponent<ParticleSystemComponent>().Config.Dimension == ParticleDimension::XY)
+			{
+				typeId = ComponentIds::ParticleSystem;
+				switch (propertyId)
+				{
+					case ComponentIds::ParticleSystem2DProperties::Enabled: propertyId = PP::Enabled; return true;
+					case ComponentIds::ParticleSystem2DProperties::PlayOnStart: propertyId = PP::PlayOnStart; return true;
+					case ComponentIds::ParticleSystem2DProperties::Loop: propertyId = PP::Loop; return true;
+					case ComponentIds::ParticleSystem2DProperties::Duration: propertyId = PP::Duration; return true;
+					case ComponentIds::ParticleSystem2DProperties::EmissionRate: propertyId = PP::EmissionRate; return true;
+					case ComponentIds::ParticleSystem2DProperties::MaxParticles: propertyId = PP::Capacity; return true;
+					case ComponentIds::ParticleSystem2DProperties::StartLifetime: propertyId = PP::Lifetime; return true;
+					case ComponentIds::ParticleSystem2DProperties::StartSpeed: propertyId = PP::StartSpeed; return true;
+					case ComponentIds::ParticleSystem2DProperties::StartSize: propertyId = PP::StartSize; return true;
+					case ComponentIds::ParticleSystem2DProperties::EndSize: propertyId = PP::EndSize; return true;
+					case ComponentIds::ParticleSystem2DProperties::GravityScale: isGravityScale2D = true; return true;
+					case ComponentIds::ParticleSystem2DProperties::Direction: propertyId = PP::DirectionXY; return true;
+					case ComponentIds::ParticleSystem2DProperties::SpreadDegrees: propertyId = PP::SpreadDegrees; return true;
+					case ComponentIds::ParticleSystem2DProperties::StartColor: propertyId = PP::StartColor; return true;
+					case ComponentIds::ParticleSystem2DProperties::EndColor: propertyId = PP::EndColor; return true;
+					case ComponentIds::ParticleSystem2DProperties::Sprite: propertyId = PP::SpriteAsset; return true;
+					case ComponentIds::ParticleSystem2DProperties::SortingLayer: propertyId = PP::SortingLayer; return true;
+					case ComponentIds::ParticleSystem2DProperties::OrderInLayer: propertyId = PP::OrderInLayer; return true;
+					case ComponentIds::ParticleSystem2DProperties::Seed: propertyId = PP::Seed; return true;
+					default: return false;
+				}
+			}
+			return false;
+		}
+
+		bool IsLegacyUnifiedTranslatableType(uint64_t typeId) noexcept
+		{
+			return typeId == ComponentIds::Animator3D
+				|| typeId == ComponentIds::ParticleSystem3D
+				|| typeId == ComponentIds::ParticleSystem2D;
+		}
+
 		int32_t ComponentGetPropertyCallback(EntityHandleV1 handle, uint64_t typeId,
 			uint64_t propertyId, NativePropertyValueV1* value) noexcept
 		{
@@ -257,6 +357,18 @@ namespace TomCat::Scripting {
 			{
 				if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
 				if (!value) return Code(ScriptStatus::InvalidArgument);
+				bool isGravityScale2D = false;
+				if (IsLegacyUnifiedTranslatableType(typeId))
+				{
+					Entity resolvedEarly = ScriptEngine::Get().ResolveEntity(handle);
+					if (resolvedEarly && TryTranslateLegacyUnifiedProperty(resolvedEarly, typeId, propertyId, isGravityScale2D))
+					{
+						if (isGravityScale2D)
+						{
+							propertyId = ComponentIds::ParticleSystemProperties::Gravity;
+						}
+					}
+				}
 				const ComponentDescriptor* descriptor = FindScriptComponent(typeId);
 				if (!descriptor) return Code(ScriptStatus::InvalidArgument);
 				const PropertyDescriptor* property = FindProperty(*descriptor, propertyId);
@@ -270,11 +382,26 @@ namespace TomCat::Scripting {
 				if (ScriptEngine::Get().TryGetProjectedRegisteredComponentProperty(
 					handle, typeId, propertyId, projected, useDefault))
 				{
+					if (isGravityScale2D)
+					{
+						PropertyValue grav;
+						if (ReadNativeProperty(PropertyKind::Vector3, projected, grav))
+						{
+							const float scale = std::get<glm::vec3>(grav).y / -9.81f;
+							return WriteNativeProperty(PropertyKind::Float, PropertyValue(scale), *value)
+								? Code(ScriptStatus::Success) : Code(ScriptStatus::Unavailable);
+						}
+					}
 					*value = projected;
 					return Code(ScriptStatus::Success);
 				}
 				if (useDefault)
 				{
+					if (isGravityScale2D)
+					{
+						return WriteNativeProperty(PropertyKind::Float, PropertyValue(1.0f), *value)
+							? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidState);
+					}
 					return property->DefaultValue
 						&& WriteNativeProperty(property->Kind,
 							*property->DefaultValue, *value)
@@ -282,6 +409,13 @@ namespace TomCat::Scripting {
 				}
 				Entity entity = Resolve(handle);
 				if (!entity || !descriptor->Has(entity)) return Code(ScriptStatus::NotFound);
+				if (isGravityScale2D)
+				{
+					const PropertyValue grav = property->Get(entity);
+					const float scale = std::get<glm::vec3>(grav).y / -9.81f;
+					return WriteNativeProperty(PropertyKind::Float, PropertyValue(scale), *value)
+						? Code(ScriptStatus::Success) : Code(ScriptStatus::Unavailable);
+				}
 				return WriteNativeProperty(property->Kind, property->Get(entity), *value)
 					? Code(ScriptStatus::Success) : Code(ScriptStatus::Unavailable);
 			});
@@ -295,6 +429,28 @@ namespace TomCat::Scripting {
 			return Guard([&]()
 			{
 				if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+				if (IsLegacyUnifiedTranslatableType(typeId))
+				{
+					Entity resolvedEarly = ScriptEngine::Get().ResolveEntity(handle);
+					bool isGravityScale2D = false;
+					if (resolvedEarly && TryTranslateLegacyUnifiedProperty(resolvedEarly, typeId, propertyId, isGravityScale2D))
+					{
+						if (isGravityScale2D)
+						{
+							PropertyValue decodedScale;
+							if (!ReadNativeProperty(PropertyKind::Float, value, decodedScale))
+								return RejectDeferredMutation(handle, ScriptStatus::InvalidArgument,
+									"GravityScale value is invalid");
+							const float s = std::get<float>(decodedScale);
+							if (!std::isfinite(s))
+								return RejectDeferredMutation(handle, ScriptStatus::InvalidArgument,
+									"GravityScale must be finite");
+							propertyId = ComponentIds::ParticleSystemProperties::Gravity;
+							WriteNativeProperty(PropertyKind::Vector3,
+								PropertyValue(glm::vec3(0.0f, -9.81f * s, 0.0f)), value);
+						}
+					}
+				}
 				const ComponentDescriptor* descriptor = FindScriptComponent(typeId);
 				if (!descriptor)
 					return RejectDeferredMutation(handle,

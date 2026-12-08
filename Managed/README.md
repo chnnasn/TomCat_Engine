@@ -61,6 +61,14 @@ Runtime UI uses [RuntimeUI.cs](TomCat.Managed/RuntimeUI.cs) and the
 `UILocalizedText`. See the [runtime UI guide](../docs/RUNTIME_UI_PRODUCT.zh-CN.md)
 for controls, inherited themes, language fallback and IME commit limitations.
 
+Unified animation and particles use [UnifiedAnimationAndParticles.cs](TomCat.Managed/UnifiedAnimationAndParticles.cs)
+(`Animator` and `ParticleSystem`), backed by the versioned capability `TomCat.UnifiedAnimationParticleApiV1`.
+`Animator` exposes shared state/parameter/playback controls plus skeletal-only operations (`CrossFade`,
+`SetLayerClip`, `SetBoneRotationOverride`, `AimBoneAt`, `OnFrame`, which throw `NotSupportedException` on `Sprite` bindings).
+`ParticleSystem` exposes explicit playback controls (`Play`, `Resume`, `Pause`, `StopEmitting`, `StopAndClear`, `Restart`, `Emit`)
+and orthogonal dimension/space/render properties. Existing scripts using `SpriteAnimator`, `Animator3D`, `ParticleSystem2D`,
+`ParticleSystem3D`, and `AnimationStateMachine` remain source-compatible on migrated entities through compatibility facades.
+
 ## Project input and generated manifest
 
 Projects can maintain a standard `TomCat.Dependencies.csproj` beside their `.tcproj`

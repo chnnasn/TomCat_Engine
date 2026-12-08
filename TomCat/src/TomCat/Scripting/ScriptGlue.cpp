@@ -266,10 +266,25 @@ namespace TomCat::Scripting {
                     api.PlayClip=+[](EntityHandleV1 h,uint64_t clip,NativeUtf8View name,float blend) noexcept {
                         return Guard([&](){
                             if(!RequireMainThread())return Code(ScriptStatus::WrongThread);
-                            auto entity=Resolve(h);if(!entity || !entity.HasComponent<Animator3DComponent>())return Code(ScriptStatus::NotFound);
+                            auto entity=Resolve(h);if(!entity)return Code(ScriptStatus::NotFound);
                             std::string text;if(!ReadUtf8(name,text) || !std::isfinite(blend) || blend<0)return Code(ScriptStatus::InvalidArgument);
+                            if (entity.HasComponent<AnimatorComponent>()) {
+                                auto& a = entity.GetComponent<AnimatorComponent>();
+                                if (a.BindingKind != AnimatorTargetKind::Skeletal) return Code(ScriptStatus::InvalidState);
+                                a.Runtime.DirectSkeletalOverrideActive = true;
+                                a.Runtime.DirectSkeletalClip = AssetHandle(clip);
+                                a.Runtime.DirectSkeletalClipName = std::move(text);
+                                a.BlendDuration = blend;
+                                a.Runtime.Graph.Playing = true;
+                                a.Runtime.Graph.Paused = false;
+                                a.Runtime.Graph.Stopped = false;
+                                ++a.Runtime.Restart;
+                                ++a.Runtime.PoseRevision;
+                                return Code(ScriptStatus::Success);
+                            }
+                            if(!entity.HasComponent<Animator3DComponent>())return Code(ScriptStatus::NotFound);
                             auto& a=entity.GetComponent<Animator3DComponent>();
-                            a.Clip=AssetHandle(clip);a.ClipName=std::move(text);a.BlendDuration=blend;a.Playing=true;++a.Runtime.Restart;
+                            a.Clip=AssetHandle(clip);a.ClipName=std::move(text);a.BlendDuration=blend;a.Playing=true;++a.Runtime.Restart;++a.Runtime.PoseRevision;
                             return Code(ScriptStatus::Success);
                         });
                     };
@@ -277,11 +292,28 @@ namespace TomCat::Scripting {
                         return Guard([&](){
                             if(!RequireMainThread())return Code(ScriptStatus::WrongThread);
                             if(!clip || !epoch || !clock)return Code(ScriptStatus::InvalidArgument);
-                            auto e=Resolve(h);if(!e || !e.HasComponent<Animator3DComponent>() || !e.HasComponent<SkinnedMeshComponent>())return Code(ScriptStatus::NotFound);
-                            const auto& a=e.GetComponent<Animator3DComponent>();const auto& m=e.GetComponent<SkinnedMeshComponent>();
-                            *clip=-1;*epoch=a.Runtime.AppliedRestart;*clock={};
-                            if(m.Model && a.Runtime.Current>=0 && size_t(a.Runtime.Current)<m.Model->GetSkeleton().Clips.size()){
-                                const auto& c=m.Model->GetSkeleton().Clips[a.Runtime.Current];
+                            auto e=Resolve(h);if(!e || !e.HasComponent<SkinnedMeshComponent>())return Code(ScriptStatus::NotFound);
+                            const auto& m=e.GetComponent<SkinnedMeshComponent>();
+                            *clip=-1;*epoch=0;*clock={};
+                            if (e.HasComponent<AnimatorComponent>()) {
+                                const auto& a = e.GetComponent<AnimatorComponent>();
+                                if (a.BindingKind != AnimatorTargetKind::Skeletal) return Code(ScriptStatus::InvalidState);
+                                *epoch = a.Runtime.AppliedRestart;
+                                const SkeletonArtifact* activeRig = a.Runtime.CurrentRig ? a.Runtime.CurrentRig : (m.Model ? &m.Model->GetSkeleton() : nullptr);
+                                if (activeRig && a.Runtime.Current >= 0 && size_t(a.Runtime.Current) < activeRig->Clips.size()) {
+                                    const auto& c = activeRig->Clips[a.Runtime.Current];
+                                    const bool loop = a.LoopOverride != AnimatorLoopOverride::Once;
+                                    *clip = a.Runtime.Current;
+                                    *clock = { loop ? a.Runtime.Time : std::min(a.Runtime.Time, c.Duration), c.Duration, c.FrameRate };
+                                }
+                                return Code(ScriptStatus::Success);
+                            }
+                            if(!e.HasComponent<Animator3DComponent>())return Code(ScriptStatus::NotFound);
+                            const auto& a=e.GetComponent<Animator3DComponent>();
+                            *epoch=a.Runtime.AppliedRestart;
+                            const SkeletonArtifact* activeRig = a.Runtime.CurrentRig ? a.Runtime.CurrentRig : (m.Model ? &m.Model->GetSkeleton() : nullptr);
+                            if(activeRig && a.Runtime.Current>=0 && size_t(a.Runtime.Current)<activeRig->Clips.size()){
+                                const auto& c=activeRig->Clips[a.Runtime.Current];
                                 *clip=a.Runtime.Current;*clock={a.Loop?a.Runtime.Time:std::min(a.Runtime.Time,c.Duration),c.Duration,c.FrameRate};
                             }
                             return Code(ScriptStatus::Success);
@@ -365,12 +397,24 @@ namespace TomCat::Scripting {
                         return Guard([&]() {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
                             auto e = Resolve(h);
-                            if (!e || !e.HasComponent<Animator3DComponent>()) return Code(ScriptStatus::NotFound);
+                            if (!e) return Code(ScriptStatus::NotFound);
                             std::string nameText, maskText;
                             if (!ReadUtf8(clipName, nameText) || !ReadUtf8(maskRootBone, maskText)
                                 || !std::isfinite(weight) || !std::isfinite(speed))
                                 return Code(ScriptStatus::InvalidArgument);
-                            auto& ov = e.GetComponent<Animator3DComponent>().Runtime.Overlay;
+                            Animator3DComponent::OverlayLayer* ovPtr = nullptr;
+                            uint64_t* poseRevPtr = nullptr;
+                            if (e.HasComponent<AnimatorComponent>()) {
+                                auto& anim = e.GetComponent<AnimatorComponent>();
+                                if (anim.BindingKind != AnimatorTargetKind::Skeletal) return Code(ScriptStatus::InvalidState);
+                                ovPtr = &anim.Runtime.Overlay;
+                                poseRevPtr = &anim.Runtime.PoseRevision;
+                            } else if (e.HasComponent<Animator3DComponent>()) {
+                                auto& anim = e.GetComponent<Animator3DComponent>();
+                                ovPtr = &anim.Runtime.Overlay;
+                                poseRevPtr = &anim.Runtime.PoseRevision;
+                            } else return Code(ScriptStatus::NotFound);
+                            auto& ov = *ovPtr;
                             const bool clipChanged = uint64_t(ov.Clip) != clipHandle || ov.ClipName != nameText;
                             ov.Clip = AssetHandle(clipHandle);
                             ov.ClipName = std::move(nameText);
@@ -379,6 +423,7 @@ namespace TomCat::Scripting {
                             ov.Speed = std::clamp(speed, 0.0f, 100.0f);
                             ov.Loop = loop != 0;
                             if (clipChanged) ov.Time = 0.0f;
+                            ++(*poseRevPtr);
                             return Code(ScriptStatus::Success);
                         });
                     };
@@ -387,9 +432,21 @@ namespace TomCat::Scripting {
                         return Guard([&]() {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
                             auto e = Resolve(h);
-                            if (!e || !e.HasComponent<Animator3DComponent>()) return Code(ScriptStatus::NotFound);
-                            auto& list = e.GetComponent<Animator3DComponent>().Runtime.BoneOverrides;
-                            if (clearAll != 0) { list.clear(); return Code(ScriptStatus::Success); }
+                            if (!e) return Code(ScriptStatus::NotFound);
+                            std::vector<Animator3DComponent::BoneOverride>* listPtr = nullptr;
+                            uint64_t* poseRevPtr = nullptr;
+                            if (e.HasComponent<AnimatorComponent>()) {
+                                auto& anim = e.GetComponent<AnimatorComponent>();
+                                if (anim.BindingKind != AnimatorTargetKind::Skeletal) return Code(ScriptStatus::InvalidState);
+                                listPtr = &anim.Runtime.BoneOverrides;
+                                poseRevPtr = &anim.Runtime.PoseRevision;
+                            } else if (e.HasComponent<Animator3DComponent>()) {
+                                auto& anim = e.GetComponent<Animator3DComponent>();
+                                listPtr = &anim.Runtime.BoneOverrides;
+                                poseRevPtr = &anim.Runtime.PoseRevision;
+                            } else return Code(ScriptStatus::NotFound);
+                            auto& list = *listPtr;
+                            if (clearAll != 0) { list.clear(); ++(*poseRevPtr); return Code(ScriptStatus::Success); }
                             std::string nameText;
                             if (!ReadUtf8(boneName, nameText) || nameText.empty() || !std::isfinite(weight)
                                 || !std::isfinite(rotQuat.X) || !std::isfinite(rotQuat.Y)
@@ -402,10 +459,12 @@ namespace TomCat::Scripting {
                             for (auto& item : list) {
                                 if (item.BoneName == nameText) {
                                     item.Rotation = q; item.Weight = std::clamp(weight, 0.0f, 1.0f); item.Additive = additive != 0;
+                                    ++(*poseRevPtr);
                                     return Code(ScriptStatus::Success);
                                 }
                             }
                             list.push_back({ std::move(nameText), q, std::clamp(weight, 0.0f, 1.0f), additive != 0 });
+                            ++(*poseRevPtr);
                             return Code(ScriptStatus::Success);
                         });
                     };
@@ -413,9 +472,24 @@ namespace TomCat::Scripting {
                         return Guard([&]() {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
                             auto scene = ResolveScene(h); auto e = Resolve(h);
-                            if (!scene || !e || !e.HasComponent<ParticleSystem3D>()) return Code(ScriptStatus::NotFound);
+                            if (!scene || !e) return Code(ScriptStatus::NotFound);
                             if (action < 0 || action > 4 || (action == 3 && count < 0))
                                 return Code(ScriptStatus::InvalidArgument);
+                            if (e.HasComponent<ParticleSystemComponent>() && !e.HasComponent<ParticleSystem3D>()) {
+                                auto& ps = e.GetComponent<ParticleSystemComponent>();
+                                if (ps.Config.Dimension != ParticleDimension::XYZ) return Code(ScriptStatus::InvalidState);
+                                if (action == 0) { ps.Config.EmissionEnabled = true; ParticleCore::Play(ps.Runtime.Simulation, ps.Config); ScriptEngine::Get().NotifyImmediateMutation(); }
+                                else if (action == 1) { ps.Config.EmissionEnabled = false; ParticleCore::StopEmitting(ps.Runtime.Simulation); ScriptEngine::Get().NotifyImmediateMutation(); }
+                                else if (action == 2) { ParticleCore::StopAndClear(ps.Runtime.Simulation); }
+                                else if (action == 3 && count > 0) {
+                                    const bool ws = ps.Config.SimulationSpace == ParticleSimulationSpace::World;
+                                    const glm::mat4 world = ws && e.HasComponent<Transform>() ? scene->GetRuntimeRenderTransform(e.GetUUID()) : glm::mat4(1.0f);
+                                    ParticleCore::Emit(ps.Runtime.Simulation, ps.Config, count, ws ? &world : nullptr);
+                                }
+                                if (outLiveCount) *outLiveCount = static_cast<int32_t>(ps.Runtime.Simulation.LiveCount());
+                                return Code(ScriptStatus::Success);
+                            }
+                            if (!e.HasComponent<ParticleSystem3D>()) return Code(ScriptStatus::NotFound);
                             auto& ps = e.GetComponent<ParticleSystem3D>();
                             if (action == 0) { ps.Emitting = true; ps.Runtime.Started = false; ps.Runtime.Elapsed = 0.0f; ScriptEngine::Get().NotifyImmediateMutation(); }
                             else if (action == 1) { ps.Emitting = false; ScriptEngine::Get().NotifyImmediateMutation(); }
@@ -1021,6 +1095,329 @@ namespace TomCat::Scripting {
 				if (capability == GameplayCapabilityName)
 				{
 					const NativeGameplayApiV1 api = BuildGameplayApiV1();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version)
+						return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api))
+						return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
+				if (capability == UnifiedAnimationParticleCapabilityName)
+				{
+					NativeUnifiedAnimationParticleApiV1 api;
+					api.AnimatorPlayState = +[](EntityHandleV1 h, NativeUtf8View stateName, int32_t restart) noexcept -> int32_t
+					{
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							std::string name;
+							if (!ReadUtf8(stateName, name) || name.empty()) return Code(ScriptStatus::InvalidArgument);
+							auto& anim = e.GetComponent<AnimatorComponent>();
+							anim.Runtime.DirectSkeletalOverrideActive = false;
+							auto query = [&](const AnimatorMotionRef& motion) -> AnimatorMotionMetrics {
+								AnimatorMotionMetrics m;
+								if (anim.BindingKind == AnimatorTargetKind::Sprite) {
+									for (size_t i = 0; i < anim.EmbeddedClips.size(); ++i) {
+										if (anim.EmbeddedClips[i].Name == motion.Name || (motion.EntryId != 0 && anim.EmbeddedClips[i].EntryId == motion.EntryId)) {
+											m.Playable = SpriteAnimatorRuntime::IsPlayable(anim.EmbeddedClips[i]);
+											m.DurationSeconds = SpriteAnimatorRuntime::ClipDuration(anim.EmbeddedClips[i]);
+											m.DefaultLoop = anim.EmbeddedClips[i].Loop;
+											m.ResolvedIndex = static_cast<uint32_t>(i);
+											return m;
+										}
+									}
+									auto it = anim.Runtime.HydratedClipHandleToIndex.find(static_cast<uint64_t>(motion.Asset));
+									if (it != anim.Runtime.HydratedClipHandleToIndex.end() && it->second < anim.Runtime.HydratedSpriteClips.size()) {
+										const auto& c = anim.Runtime.HydratedSpriteClips[it->second];
+										m.Playable = SpriteAnimatorRuntime::IsPlayable(c);
+										m.DurationSeconds = SpriteAnimatorRuntime::ClipDuration(c);
+										m.DefaultLoop = c.Loop;
+										m.ResolvedIndex = it->second;
+									}
+									return m;
+								}
+								if (e.HasComponent<SkinnedMeshComponent>()) {
+									const auto& sm = e.GetComponent<SkinnedMeshComponent>();
+									if (sm.Model) {
+										const auto& rig = sm.Model->GetSkeleton();
+										const int idx = motion.Name.empty() ? 0 : rig.FindClip(motion.Name);
+										if (idx >= 0 && size_t(idx) < rig.Clips.size()) {
+											m.Playable = true;
+											m.DurationSeconds = rig.Clips[idx].Duration;
+											m.DefaultLoop = anim.LoopOverride != AnimatorLoopOverride::Once;
+											m.ResolvedIndex = static_cast<uint32_t>(idx);
+										}
+									}
+								}
+								return m;
+							};
+							const bool ok = AnimatorCore::PlayState(anim.Runtime.Graph, name, restart != 0, anim.LoopOverride, query);
+							if (ok) { ++anim.Runtime.PoseRevision; ScriptEngine::Get().NotifyImmediateMutation(); }
+							return ok ? Code(ScriptStatus::Success) : Code(ScriptStatus::NotFound);
+						});
+					};
+					api.AnimatorPlayMotion = +[](EntityHandleV1 h, int32_t motionKind, uint64_t assetHandle,
+						NativeUtf8View motionName, uint64_t entryId, int32_t restart, float blendSeconds) noexcept -> int32_t
+					{
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							if (!std::isfinite(blendSeconds) || blendSeconds < 0.0f) return Code(ScriptStatus::InvalidArgument);
+							Entity e = Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							std::string name;
+							if (!ReadUtf8(motionName, name)) return Code(ScriptStatus::InvalidArgument);
+							auto& anim = e.GetComponent<AnimatorComponent>();
+							if (anim.BindingKind == AnimatorTargetKind::Sprite)
+							{
+								if (blendSeconds > 0.0f) return Code(ScriptStatus::InvalidArgument);
+								AnimatorMotionRef motion;
+								motion.Kind = static_cast<AnimatorMotionKind>(motionKind);
+								motion.Asset = AssetHandle(assetHandle);
+								motion.Name = name;
+								motion.EntryId = entryId;
+								auto query = [&](const AnimatorMotionRef& mref) -> AnimatorMotionMetrics {
+									AnimatorMotionMetrics m;
+									for (size_t i = 0; i < anim.EmbeddedClips.size(); ++i) {
+										if (anim.EmbeddedClips[i].Name == mref.Name || (mref.EntryId != 0 && anim.EmbeddedClips[i].EntryId == mref.EntryId)) {
+											m.Playable = SpriteAnimatorRuntime::IsPlayable(anim.EmbeddedClips[i]);
+											m.DurationSeconds = SpriteAnimatorRuntime::ClipDuration(anim.EmbeddedClips[i]);
+											m.DefaultLoop = anim.EmbeddedClips[i].Loop;
+											m.ResolvedIndex = static_cast<uint32_t>(i);
+											return m;
+										}
+									}
+									return m;
+								};
+								const bool ok = AnimatorCore::PlayMotion(anim.Runtime.Graph, motion, restart != 0, anim.LoopOverride, query);
+								if (ok) ScriptEngine::Get().NotifyImmediateMutation();
+								return ok ? Code(ScriptStatus::Success) : Code(ScriptStatus::NotFound);
+							}
+							anim.Runtime.DirectSkeletalOverrideActive = true;
+							anim.Runtime.DirectSkeletalClip = AssetHandle(assetHandle);
+							anim.Runtime.DirectSkeletalClipName = std::move(name);
+							anim.BlendDuration = blendSeconds;
+							anim.Runtime.Graph.Playing = true;
+							anim.Runtime.Graph.Paused = false;
+							anim.Runtime.Graph.Stopped = false;
+							if (restart != 0) ++anim.Runtime.Restart;
+							++anim.Runtime.PoseRevision;
+							ScriptEngine::Get().NotifyImmediateMutation();
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.AnimatorControl = +[](EntityHandleV1 h, int32_t action) noexcept -> int32_t
+					{
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							auto& anim = e.GetComponent<AnimatorComponent>();
+							if (action == 0) AnimatorCore::Pause(anim.Runtime.Graph);
+							else if (action == 1) AnimatorCore::Resume(anim.Runtime.Graph);
+							else if (action == 2) AnimatorCore::Stop(anim.Runtime.Graph);
+							else if (action == 3) {
+								if (anim.BindingKind == AnimatorTargetKind::Skeletal && anim.Runtime.DirectSkeletalOverrideActive) {
+									anim.Runtime.Graph.Playing = true; anim.Runtime.Graph.Paused = false; anim.Runtime.Graph.Stopped = false;
+									++anim.Runtime.Restart;
+								} else {
+									AnimatorCore::Restart(anim.Runtime.Graph, anim.DefaultMotion, anim.LoopOverride, nullptr);
+								}
+							}
+							else return Code(ScriptStatus::InvalidArgument);
+							++anim.Runtime.PoseRevision;
+							ScriptEngine::Get().NotifyImmediateMutation();
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.AnimatorSetBool = +[](EntityHandleV1 h, NativeUtf8View name, int32_t value) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h); std::string n;
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							if (!ReadUtf8(name, n) || n.empty()) return Code(ScriptStatus::InvalidArgument);
+							return AnimatorCore::SetBool(e.GetComponent<AnimatorComponent>().Runtime.Graph, n, value != 0)
+								? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+						});
+					};
+					api.AnimatorSetInt = +[](EntityHandleV1 h, NativeUtf8View name, int32_t value) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h); std::string n;
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							if (!ReadUtf8(name, n) || n.empty()) return Code(ScriptStatus::InvalidArgument);
+							return AnimatorCore::SetInt(e.GetComponent<AnimatorComponent>().Runtime.Graph, n, value)
+								? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+						});
+					};
+					api.AnimatorSetFloat = +[](EntityHandleV1 h, NativeUtf8View name, float value) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h); std::string n;
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							if (!ReadUtf8(name, n) || n.empty() || !std::isfinite(value)) return Code(ScriptStatus::InvalidArgument);
+							return AnimatorCore::SetFloat(e.GetComponent<AnimatorComponent>().Runtime.Graph, n, value)
+								? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+						});
+					};
+					api.AnimatorSetTrigger = +[](EntityHandleV1 h, NativeUtf8View name) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h); std::string n;
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							if (!ReadUtf8(name, n) || n.empty()) return Code(ScriptStatus::InvalidArgument);
+							return AnimatorCore::SetTrigger(e.GetComponent<AnimatorComponent>().Runtime.Graph, n)
+								? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+						});
+					};
+					api.AnimatorResetTrigger = +[](EntityHandleV1 h, NativeUtf8View name) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h); std::string n;
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							if (!ReadUtf8(name, n) || n.empty()) return Code(ScriptStatus::InvalidArgument);
+							return AnimatorCore::ResetTrigger(e.GetComponent<AnimatorComponent>().Runtime.Graph, n)
+								? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+						});
+					};
+					api.AnimatorGetCurrentState = +[](EntityHandleV1 h, uint8_t* buffer, uint32_t capacity, uint32_t* required) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							return WriteUtf8(std::string(AnimatorCore::CurrentStateName(
+								e.GetComponent<AnimatorComponent>().Runtime.Graph)), buffer, capacity, required);
+						});
+					};
+					api.AnimatorGetPlaybackInfo = +[](EntityHandleV1 h, int32_t* clipIndex, uint64_t* epoch,
+						double* cumulativeSeconds, double* loopTime, double* duration, float* frameRate, float* normalizedProgress) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							const auto& anim = e.GetComponent<AnimatorComponent>();
+							const auto& g = anim.Runtime.Graph;
+							if (clipIndex) *clipIndex = anim.BindingKind == AnimatorTargetKind::Skeletal ? anim.Runtime.Current : static_cast<int32_t>(g.ActiveResolvedIndex);
+							if (epoch) *epoch = anim.BindingKind == AnimatorTargetKind::Skeletal ? anim.Runtime.AppliedRestart : g.Clock.RestartEpoch;
+							if (cumulativeSeconds) *cumulativeSeconds = g.Clock.CumulativeSeconds;
+							if (loopTime) *loopTime = g.Clock.LoopTime;
+							if (duration) *duration = g.ActiveDuration;
+							if (frameRate) {
+								*frameRate = 0.0f;
+								if (anim.BindingKind == AnimatorTargetKind::Skeletal && anim.Runtime.CurrentRig
+									&& anim.Runtime.Current >= 0 && size_t(anim.Runtime.Current) < anim.Runtime.CurrentRig->Clips.size())
+									*frameRate = anim.Runtime.CurrentRig->Clips[anim.Runtime.Current].FrameRate;
+							}
+							if (normalizedProgress) *normalizedProgress = static_cast<float>(AnimatorCore::NormalizedProgress(g));
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.AnimatorSetClipOverride = +[](EntityHandleV1 h, uint64_t stateId, NativeUtf8View stateName,
+						int32_t motionKind, uint64_t assetHandle, NativeUtf8View motionName, uint64_t entryId, int32_t clear) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							std::string sName, mName;
+							if (!ReadUtf8(stateName, sName) || !ReadUtf8(motionName, mName)) return Code(ScriptStatus::InvalidArgument);
+							auto& g = e.GetComponent<AnimatorComponent>().Runtime.Graph;
+							if (clear != 0)
+								return AnimatorCore::ClearClipOverride(g, stateId, sName) ? Code(ScriptStatus::Success) : Code(ScriptStatus::NotFound);
+							AnimatorMotionRef ref;
+							ref.Kind = static_cast<AnimatorMotionKind>(motionKind);
+							ref.Asset = AssetHandle(assetHandle);
+							ref.Name = std::move(mName);
+							ref.EntryId = entryId;
+							return AnimatorCore::SetClipOverride(g, stateId, sName, ref) ? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+						});
+					};
+					api.AnimatorSetLayer = +[](EntityHandleV1 h, uint64_t clipHandle, NativeUtf8View clipName,
+						NativeUtf8View maskRootBone, float weight, float speed, int32_t loop) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							auto& anim = e.GetComponent<AnimatorComponent>();
+							if (anim.BindingKind != AnimatorTargetKind::Skeletal) return Code(ScriptStatus::InvalidState);
+							std::string nameText, maskText;
+							if (!ReadUtf8(clipName, nameText) || !ReadUtf8(maskRootBone, maskText)
+								|| !std::isfinite(weight) || !std::isfinite(speed)) return Code(ScriptStatus::InvalidArgument);
+							auto& ov = anim.Runtime.Overlay;
+							const bool changed = uint64_t(ov.Clip) != clipHandle || ov.ClipName != nameText;
+							ov.Clip = AssetHandle(clipHandle); ov.ClipName = std::move(nameText);
+							ov.MaskRootBone = std::move(maskText); ov.Weight = std::clamp(weight, 0.0f, 1.0f);
+							ov.Speed = std::clamp(speed, 0.0f, 100.0f); ov.Loop = loop != 0;
+							if (changed) ov.Time = 0.0f;
+							++anim.Runtime.PoseRevision;
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.AnimatorSetBoneOverride = +[](EntityHandleV1 h, NativeUtf8View boneName,
+						NativeVector4 rotQuat, float weight, int32_t additive, int32_t clearAll) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e = Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							auto& anim = e.GetComponent<AnimatorComponent>();
+							if (anim.BindingKind != AnimatorTargetKind::Skeletal) return Code(ScriptStatus::InvalidState);
+							auto& list = anim.Runtime.BoneOverrides;
+							if (clearAll != 0) { list.clear(); ++anim.Runtime.PoseRevision; return Code(ScriptStatus::Success); }
+							std::string nameText;
+							if (!ReadUtf8(boneName, nameText) || nameText.empty() || !std::isfinite(weight)) return Code(ScriptStatus::InvalidArgument);
+							glm::quat q(rotQuat.W, rotQuat.X, rotQuat.Y, rotQuat.Z);
+							const float lenSq = glm::dot(q, q);
+							q = (!std::isfinite(lenSq) || lenSq < 1e-6f) ? glm::quat(1, 0, 0, 0) : glm::normalize(q);
+							for (auto& item : list) {
+								if (item.BoneName == nameText) {
+									item.Rotation = q; item.Weight = std::clamp(weight, 0.0f, 1.0f); item.Additive = additive != 0;
+									++anim.Runtime.PoseRevision; return Code(ScriptStatus::Success);
+								}
+							}
+							list.push_back({ std::move(nameText), q, std::clamp(weight, 0.0f, 1.0f), additive != 0 });
+							++anim.Runtime.PoseRevision;
+							return Code(ScriptStatus::Success);
+						});
+					};
+					api.ParticleControl = +[](EntityHandleV1 h, int32_t action, int32_t count,
+						int32_t* outLiveCount, uint32_t* outFlags, float* outPlaybackTime) noexcept -> int32_t {
+						return Guard([&]() {
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto scene = ResolveScene(h); Entity e = Resolve(h);
+							if (!scene || !e || !e.HasComponent<ParticleSystemComponent>()) return Code(ScriptStatus::NotFound);
+							auto& ps = e.GetComponent<ParticleSystemComponent>();
+							switch (action)
+							{
+								case 0: ParticleCore::Play(ps.Runtime.Simulation, ps.Config); ScriptEngine::Get().NotifyImmediateMutation(); break;
+								case 1: ParticleCore::Resume(ps.Runtime.Simulation); break;
+								case 2: ParticleCore::Pause(ps.Runtime.Simulation); break;
+								case 3: ParticleCore::StopEmitting(ps.Runtime.Simulation); break;
+								case 4: ParticleCore::StopAndClear(ps.Runtime.Simulation); break;
+								case 5: ParticleCore::Restart(ps.Runtime.Simulation, ps.Config); ScriptEngine::Get().NotifyImmediateMutation(); break;
+								case 6: {
+									if (count < 0) return Code(ScriptStatus::InvalidArgument);
+									const bool ws = ps.Config.SimulationSpace == ParticleSimulationSpace::World;
+									const glm::mat4 world = ws && e.HasComponent<Transform>() ? scene->GetRuntimeRenderTransform(e.GetUUID()) : glm::mat4(1.0f);
+									ParticleCore::Emit(ps.Runtime.Simulation, ps.Config, count, ws ? &world : nullptr);
+									break;
+								}
+								case 7: break;
+								default: return Code(ScriptStatus::InvalidArgument);
+							}
+							if (outLiveCount) *outLiveCount = static_cast<int32_t>(ps.Runtime.Simulation.LiveCount());
+							if (outFlags) {
+								uint32_t f = 0;
+								if (ps.Runtime.Simulation.IsPlaying()) f |= 1u;
+								if (ps.Runtime.Simulation.IsEmitting()) f |= 2u;
+								if (ps.Runtime.Simulation.IsAlive()) f |= 4u;
+								if (ps.Runtime.Simulation.IsPaused()) f |= 8u;
+								if (ps.Runtime.Simulation.RestartRequired) f |= 16u;
+								*outFlags = f;
+							}
+							if (outPlaybackTime) *outPlaybackTime = static_cast<float>(ps.Runtime.Simulation.PlaybackTime);
+							return Code(ScriptStatus::Success);
+						});
+					};
 					*required = sizeof(api);
 					if (minimumVersion > api.Version)
 						return Code(ScriptStatus::VersionMismatch);
