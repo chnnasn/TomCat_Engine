@@ -165,6 +165,7 @@ namespace HierarchyDetail {
 		case ComponentIds::SkinnedMesh:
 		case ComponentIds::Light3D:
 		case ComponentIds::Environment3D:
+		case ComponentIds::ParticleSystem:
 		case ComponentIds::ParticleSystem3D:
 		case ComponentIds::TrailRenderer3D:
 		case ComponentIds::Camera:
@@ -174,6 +175,7 @@ namespace HierarchyDetail {
 		case ComponentIds::Light2D:
 		case ComponentIds::TextRenderer:
 			return "Rendering";
+		case ComponentIds::Animator:
 		case ComponentIds::SpriteAnimator:
 		case ComponentIds::Animator3D:
 		case ComponentIds::BoneAttachment:
@@ -223,6 +225,14 @@ namespace HierarchyDetail {
 		default:
 			return "Gameplay";
 		}
+	}
+
+	inline bool IsLegacyAnimationOrParticleComponent(uint64_t typeId)
+	{
+		return typeId == ComponentIds::SpriteAnimator
+			|| typeId == ComponentIds::Animator3D
+			|| typeId == ComponentIds::ParticleSystem2D
+			|| typeId == ComponentIds::ParticleSystem3D;
 	}
 
 	inline bool MatchesAddComponentSearch(const ComponentDescriptor& descriptor,
@@ -1489,7 +1499,8 @@ namespace HierarchyDetail {
 		if (entity.HasComponent<C_Camera>())
 			return EditorIcon::Camera;
 		if (entity.HasComponent<SpriteRenderer>() || entity.HasComponent<Tilemap2D>()
-			|| entity.HasComponent<ParticleSystem2D>())
+			|| entity.HasComponent<ParticleSystem2D>()
+			|| entity.HasComponent<ParticleSystemComponent>())
 			return EditorIcon::Sprite;
 		if (entity.HasComponent<Rigidbody2D>())
 			return EditorIcon::Rigidbody2D;
@@ -1691,10 +1702,12 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
 	template<> inline bool* GetComponentEnabledFlag<C_Camera>(C_Camera& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<SpriteRenderer>(SpriteRenderer& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<SpriteAnimator>(SpriteAnimator& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<AnimatorComponent>(AnimatorComponent& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<LineRenderer>(LineRenderer& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<Tilemap2D>(Tilemap2D& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<TilemapRenderer2D>(TilemapRenderer2D& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<ParticleSystem2D>(ParticleSystem2D& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<ParticleSystemComponent>(ParticleSystemComponent& component) { return &component.Config.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<Light2D>(Light2D& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<Rigidbody2D>(Rigidbody2D& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<BoxCollider2D>(BoxCollider2D& component) { return &component.Enabled; }

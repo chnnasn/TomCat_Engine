@@ -371,6 +371,29 @@ namespace TomCat {
 			ImGui::SameLine();
 			ImGui::TextDisabled("%s", editor.Message.c_str());
 		}
+		const char* targetKinds[] = { "Sprite", "Skeletal" };
+		int targetKind = static_cast<int>(asset.TargetKind);
+		if (ImGui::Combo("Target Kind", &targetKind, targetKinds, 2))
+		{
+			AnimatorControllerAssetCodec::UpgradeToV2(asset);
+			asset.TargetKind = static_cast<AnimatorTargetKind>(targetKind);
+			for (auto& state : asset.States)
+			{
+				state.MotionKind = asset.TargetKind == AnimatorTargetKind::Sprite
+					? AnimatorMotionKind::SpriteClipAsset
+					: (static_cast<uint64_t>(state.ClipHandle) != 0
+						? AnimatorMotionKind::SkeletalClipAsset
+						: AnimatorMotionKind::SkeletalClipName);
+			}
+			if (asset.TargetKind == AnimatorTargetKind::Sprite)
+			{
+				for (auto& transition : asset.Transitions)
+					transition.DurationSeconds = 0.0f;
+			}
+			editor.DraftClip = AssetHandle(0);
+			editor.Dirty = true;
+		}
+		const bool isSkeletalController = asset.TargetKind == AnimatorTargetKind::Skeletal;
 		DrawAnimatorSectionLabel("Parameters");
 		std::optional<size_t> removeParameter;
 		for (size_t index = 0; index < asset.Parameters.size(); ++index)
@@ -453,13 +476,44 @@ namespace TomCat {
 			auto& state = asset.States[index];
 			ImGui::PushID(static_cast<int>(index));
 			ImGui::Text("%s", state.Name.c_str());
-			if (DrawTypedAuthoringAssetField("StateClip", AssetType::AnimationClip,
-				state.ClipHandle)) editor.Dirty = true;
+			if (isSkeletalController)
+			{
+				if (DrawTypedAuthoringAssetField("StateClip", AssetType::SkeletalClip,
+					state.ClipHandle))
+				{
+					state.MotionKind = static_cast<uint64_t>(state.ClipHandle) != 0
+						? AnimatorMotionKind::SkeletalClipAsset
+						: AnimatorMotionKind::SkeletalClipName;
+					editor.Dirty = true;
+				}
+				std::array<char, 256> clipNameBuf{};
+				std::snprintf(clipNameBuf.data(), clipNameBuf.size(), "%s",
+					state.ClipName.c_str());
+				if (ImGui::InputText("Clip Name", clipNameBuf.data(), clipNameBuf.size()))
+				{
+					state.ClipName = clipNameBuf.data();
+					if (static_cast<uint64_t>(state.ClipHandle) == 0)
+						state.MotionKind = AnimatorMotionKind::SkeletalClipName;
+					editor.Dirty = true;
+				}
+			}
+			else
+			{
+				if (DrawTypedAuthoringAssetField("StateClip", AssetType::AnimationClip,
+					state.ClipHandle))
+				{
+					state.MotionKind = AnimatorMotionKind::SpriteClipAsset;
+					editor.Dirty = true;
+				}
+			}
 			if (ImGui::DragFloat("Speed", &state.Speed, 0.05f, 0.001f, 100.0f,
 				"%.2f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
-			if (ImGui::SmallButton("Open Clip"))
-				OpenAuthoringAsset(state.ClipHandle, AssetType::AnimationClip);
-			ImGui::SameLine();
+			if (!isSkeletalController)
+			{
+				if (ImGui::SmallButton("Open Clip"))
+					OpenAuthoringAsset(state.ClipHandle, AssetType::AnimationClip);
+				ImGui::SameLine();
+			}
 			if (ImGui::SmallButton("Remove State")) removeState = index;
 			ImGui::PopID();
 		}
@@ -477,10 +531,14 @@ namespace TomCat {
 				: asset.States.front().Name;
 			editor.Dirty = true;
 		}
-		ImGui::TextUnformatted("New State Animation Clip");
-		DrawTypedAuthoringAssetField("NewStateClip", AssetType::AnimationClip,
+		ImGui::TextUnformatted(isSkeletalController
+			? "New State Skeletal Clip (optional)"
+			: "New State Animation Clip");
+		DrawTypedAuthoringAssetField("NewStateClip",
+			isSkeletalController ? AssetType::SkeletalClip : AssetType::AnimationClip,
 			editor.DraftClip);
-		ImGui::BeginDisabled(static_cast<uint64_t>(editor.DraftClip) == 0);
+		ImGui::BeginDisabled(!isSkeletalController
+			&& static_cast<uint64_t>(editor.DraftClip) == 0);
 		if (ImGui::Button("Add State"))
 		{
 			AnimatorControllerAsset::State state;
@@ -488,6 +546,18 @@ namespace TomCat {
 				std::string("State"), [](const AnimatorControllerAsset::State& value)
 				{ return value.Name; });
 			state.ClipHandle = editor.DraftClip;
+			if (isSkeletalController)
+			{
+				AnimatorControllerAssetCodec::UpgradeToV2(asset);
+				state.MotionKind = static_cast<uint64_t>(editor.DraftClip) != 0
+					? AnimatorMotionKind::SkeletalClipAsset
+					: AnimatorMotionKind::SkeletalClipName;
+				state.ClipName = state.Name;
+			}
+			else
+			{
+				state.MotionKind = AnimatorMotionKind::SpriteClipAsset;
+			}
 			asset.States.push_back(std::move(state));
 			if (asset.InitialState.empty()) asset.InitialState = asset.States.back().Name;
 			editor.DraftClip = AssetHandle(0);
@@ -529,6 +599,17 @@ namespace TomCat {
 			}
 			if (ImGui::DragFloat("Exit Time", &transition.ExitTime, 0.01f, -1.0f,
 				1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
+			if (isSkeletalController)
+			{
+				float duration = transition.DurationSeconds;
+				if (ImGui::DragFloat("Blend Duration", &duration, 0.01f, 0.0f, 10.0f,
+					"%.2f s", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(duration))
+				{
+					AnimatorControllerAssetCodec::UpgradeToV2(asset);
+					transition.DurationSeconds = std::max(duration, 0.0f);
+					editor.Dirty = true;
+				}
+			}
 			ImGui::TextDisabled("Conditions: %zu", transition.Conditions.size());
 			std::optional<size_t> removeCondition;
 			for (size_t conditionIndex = 0;
@@ -761,13 +842,34 @@ namespace TomCat {
 			}
 			else if (!m_Shared.SelectionContext)
 			{
-				ImGui::TextDisabled("Select an entity with a Sprite Animator component.");
+				ImGui::TextDisabled("Select an entity with an Animator component.");
+			}
+			else if (m_Shared.SelectionContext.HasComponent<AnimatorComponent>()
+				&& !m_Shared.SelectionContext.HasComponent<SpriteAnimator>())
+			{
+				Entity entity = m_Shared.SelectionContext;
+				AnimatorComponent& animator = entity.GetComponent<AnimatorComponent>();
+				ImGui::Text("Selected: %s (%s)", entity.GetName().c_str(),
+					animator.BindingKind == AnimatorTargetKind::Skeletal ? "Skeletal" : "Sprite");
+				ImGui::Separator();
+				if (static_cast<uint64_t>(animator.ControllerHandle) != 0)
+				{
+					ImGui::TextWrapped("This Animator uses an external Animator Controller asset.");
+					if (ImGui::Button("Open Controller"))
+						OpenAuthoringAsset(animator.ControllerHandle,
+							AssetType::AnimatorController);
+				}
+				else
+				{
+					ImGui::TextWrapped("Assign an Animator Controller asset to edit states and transitions in the Animator panel, or configure Direct Motion in the Inspector.");
+				}
+				drewAnimator = true;
 			}
 			else if (!m_Shared.SelectionContext.HasComponent<SpriteAnimator>())
 			{
 				ImGui::Text("%s", m_Shared.SelectionContext.GetName().c_str());
 				ImGui::Separator();
-				ImGui::TextDisabled("The selected entity does not have a Sprite Animator component.");
+				ImGui::TextDisabled("The selected entity does not have an Animator component.");
 			}
 			else
 			{

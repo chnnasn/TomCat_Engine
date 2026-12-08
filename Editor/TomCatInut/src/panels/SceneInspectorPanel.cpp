@@ -232,6 +232,229 @@ namespace TomCat {
 	}
 
 
+	void SceneInspectorPanel::DrawAnimatorInspector(AnimatorComponent& animator,
+		Entity entity)
+	{
+		bool changed = false;
+
+		const char* bindingKinds[] = { "Sprite", "Skeletal" };
+		int bindingKind = static_cast<int>(animator.BindingKind);
+		if (ImGui::Combo("Binding", &bindingKind, bindingKinds, 2))
+		{
+			animator.BindingKind = static_cast<AnimatorTargetKind>(bindingKind);
+			changed = true;
+		}
+
+		const bool isSprite = animator.BindingKind == AnimatorTargetKind::Sprite;
+		if (isSprite && !entity.HasComponent<SpriteRenderer>())
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.72f, 0.28f, 1.0f));
+			ImGui::TextWrapped("Target Sprite Renderer missing on this entity.");
+			ImGui::PopStyleColor();
+		}
+		else if (!isSprite && !entity.HasComponent<SkinnedMeshComponent>())
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.72f, 0.28f, 1.0f));
+			ImGui::TextWrapped("Target Skinned Mesh missing on this entity.");
+			ImGui::PopStyleColor();
+		}
+
+		const ComponentDescriptor* animatorDescriptor =
+			ComponentRegistry::Get().Find(UUID(ComponentIds::Animator));
+		const PropertyDescriptor* controllerProperty = nullptr;
+		if (animatorDescriptor)
+		{
+			const auto found = std::find_if(animatorDescriptor->Properties.begin(),
+				animatorDescriptor->Properties.end(), [](const PropertyDescriptor& property)
+				{
+					return property.PropertyId == UUID(ComponentIds::AnimatorProperties::Controller);
+				});
+			if (found != animatorDescriptor->Properties.end())
+				controllerProperty = &*found;
+		}
+		if (controllerProperty && controllerProperty->AssetReference)
+		{
+			AssetHandle controller = animator.ControllerHandle;
+			if (DrawRegisteredAssetReference(*controllerProperty, controller,
+				&m_Shared.AssetReveal)
+				&& controller != animator.ControllerHandle)
+			{
+				std::string error;
+				if (controllerProperty->Set(entity, static_cast<uint64_t>(controller), error))
+					m_Shared.MarkModified(true);
+				else
+					TC_Core_Warn("Could not assign Animator Controller: {0}", error);
+			}
+		}
+
+		const bool hasController = static_cast<uint64_t>(animator.ControllerHandle) != 0;
+		if (hasController)
+		{
+			if (ImGui::Button("Open Animator"))
+			{
+				m_Authors.OpenAuthoringAsset(animator.ControllerHandle,
+					AssetType::AnimatorController);
+				m_Authors.m_AnimatorGraphOpenRequested = true;
+			}
+		}
+
+		changed |= ImGui::Checkbox("Play On Start", &animator.PlayOnStart);
+		float speed = animator.Speed;
+		if (ImGui::DragFloat("Speed", &speed, 0.05f, 0.0f, 100.0f,
+			"%.2f", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(speed))
+		{
+			speed = std::clamp(speed, 0.0f, 100.0f);
+			if (speed != animator.Speed)
+			{
+				animator.Speed = speed;
+				changed = true;
+			}
+		}
+
+		if (!hasController)
+		{
+			ImGui::Separator();
+			ImGui::TextDisabled("DIRECT MOTION");
+			if (isSprite)
+			{
+				AssetHandle clipHandle = animator.DefaultMotion.Asset;
+				ImGui::TextUnformatted("Default Clip");
+				if (DrawTypedAuthoringAssetField("UnifiedAnimatorSpriteClip",
+					AssetType::AnimationClip, clipHandle))
+				{
+					animator.DefaultMotion.Asset = clipHandle;
+					animator.DefaultMotion.Kind = static_cast<uint64_t>(clipHandle) != 0
+						? AnimatorMotionKind::SpriteClipAsset
+						: AnimatorMotionKind::None;
+					changed = true;
+				}
+				if (!animator.EmbeddedStates.empty() || !animator.EmbeddedClips.empty())
+				{
+					ImGui::TextDisabled("Embedded Sprite graph retained (%zu clips, %zu states).",
+						animator.EmbeddedClips.size(), animator.EmbeddedStates.size());
+				}
+			}
+			else
+			{
+				AssetHandle clipHandle = animator.DefaultMotion.Asset;
+				ImGui::TextUnformatted("Skeletal Clip Asset");
+				if (DrawTypedAuthoringAssetField("UnifiedAnimatorSkeletalClip",
+					AssetType::SkeletalClip, clipHandle))
+				{
+					animator.DefaultMotion.Asset = clipHandle;
+					animator.DefaultMotion.Kind = static_cast<uint64_t>(clipHandle) != 0
+						? AnimatorMotionKind::SkeletalClipAsset
+						: (!animator.DefaultMotion.Name.empty()
+							? AnimatorMotionKind::SkeletalClipName
+							: AnimatorMotionKind::None);
+					changed = true;
+				}
+				std::array<char, 256> clipNameBuf{};
+				std::snprintf(clipNameBuf.data(), clipNameBuf.size(), "%s",
+					animator.DefaultMotion.Name.c_str());
+				if (ImGui::InputText("Clip Name", clipNameBuf.data(), clipNameBuf.size()))
+				{
+					animator.DefaultMotion.Name = clipNameBuf.data();
+					if (static_cast<uint64_t>(animator.DefaultMotion.Asset) == 0)
+					{
+						animator.DefaultMotion.Kind = animator.DefaultMotion.Name.empty()
+							? AnimatorMotionKind::None
+							: AnimatorMotionKind::SkeletalClipName;
+					}
+					changed = true;
+				}
+			}
+
+			const char* loopModes[] = { "Inherit", "Force Loop", "Force Once" };
+			int loopMode = static_cast<int>(animator.LoopOverride);
+			if (ImGui::Combo("Loop Mode", &loopMode, loopModes, 3))
+			{
+				animator.LoopOverride = static_cast<AnimatorLoopOverride>(loopMode);
+				changed = true;
+			}
+		}
+
+		if (!isSprite)
+		{
+			ImGui::Separator();
+			ImGui::TextDisabled("SKELETAL SETTINGS");
+			changed |= ImGui::Checkbox("Always Update", &animator.AlwaysUpdate);
+			float blendDuration = animator.BlendDuration;
+			if (ImGui::DragFloat("Blend Duration", &blendDuration, 0.01f, 0.0f, 10.0f,
+				"%.2f s", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(blendDuration))
+			{
+				animator.BlendDuration = std::max(blendDuration, 0.0f);
+				changed = true;
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Runtime##AnimatorRuntime"))
+		{
+			const auto& graph = animator.Runtime.Graph;
+			const char* status = "Idle";
+			if (graph.Stopped) status = "Stopped";
+			else if (graph.Paused) status = "Paused";
+			else if (graph.Playing) status = "Playing";
+
+			std::string activeState = "None";
+			if (graph.Graph && graph.CurrentStateIndex < graph.Graph->States.size())
+				activeState = graph.Graph->States[graph.CurrentStateIndex].Name;
+			else if (!animator.Runtime.ResolvedClipName.empty())
+				activeState = animator.Runtime.ResolvedClipName;
+			else if (!animator.DefaultMotion.Name.empty())
+				activeState = animator.DefaultMotion.Name;
+
+			ImGui::TextDisabled("Status: %s", status);
+			ImGui::TextDisabled("Active: %s", activeState.c_str());
+			const double displayTime = isSprite
+				? graph.Clock.LoopTime
+				: static_cast<double>(animator.Runtime.Time);
+			ImGui::TextDisabled("Time: %.2f s (Loops: %llu)", displayTime,
+				static_cast<unsigned long long>(graph.Clock.LoopCount));
+			if (graph.ActiveDuration > 0.0)
+			{
+				const float pct = static_cast<float>(std::clamp(
+					graph.Clock.LoopTime / graph.ActiveDuration, 0.0, 1.0) * 100.0);
+				ImGui::TextDisabled("Progress: %.0f%%", pct);
+			}
+			if (graph.TransitionActive && graph.TransitionBlendDuration > 0.0)
+			{
+				const float blendPct = static_cast<float>(std::clamp(
+					graph.TransitionBlendElapsed / graph.TransitionBlendDuration, 0.0, 1.0) * 100.0);
+				ImGui::TextDisabled("Transition Blend: %.0f%%", blendPct);
+			}
+			else if (!isSprite && animator.Runtime.BlendTime > 0.0f)
+			{
+				ImGui::TextDisabled("CrossFade Remaining: %.2f s", animator.Runtime.BlendTime);
+			}
+			if (!isSprite)
+			{
+				if (animator.Runtime.Overlay.Weight > 0.0f)
+				{
+					ImGui::TextDisabled("Overlay Layer: %s (%.2f)",
+						animator.Runtime.Overlay.ClipName.c_str(),
+						animator.Runtime.Overlay.Weight);
+				}
+				ImGui::TextDisabled("Bone Overrides: %zu", animator.Runtime.BoneOverrides.size());
+			}
+			if (graph.TransitionLoopLimitHit)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.72f, 0.28f, 1.0f));
+				ImGui::TextWrapped("Warning: Transition loop limit reached this tick.");
+				ImGui::PopStyleColor();
+			}
+			if (!graph.LastDiagnostic.empty())
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.55f, 0.35f, 1.0f));
+				ImGui::TextWrapped("%s", graph.LastDiagnostic.c_str());
+				ImGui::PopStyleColor();
+			}
+		}
+
+		if (changed)
+			m_Shared.MarkModified();
+	}
+
 	void SceneInspectorPanel::DrawSpriteAnimatorInspector(SpriteAnimator& animator,
 		Entity entity)
 	{
@@ -1188,6 +1411,396 @@ namespace TomCat {
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 			ImGui::SetTooltip("renderer backend support pending");
 		ImGui::TextDisabled("Mode, chunk culling, and Material: renderer backend support pending");
+		if (changed)
+			m_Shared.MarkModified();
+	}
+
+	void SceneInspectorPanel::DrawParticleSystemInspector(
+		ParticleSystemComponent& system, Entity entity)
+	{
+		auto& cfg = system.Config;
+		auto& sim = system.Runtime.Simulation;
+
+		ImGui::TextDisabled("PREVIEW");
+		if (sim.IsPaused())
+		{
+			if (ImGui::Button("Resume##UnifiedPS"))
+			{
+				ParticleCore::Resume(sim);
+				system.Runtime.EditorPreviewActive = true;
+			}
+		}
+		else
+		{
+			if (ImGui::Button("Play##UnifiedPS"))
+			{
+				ParticleCore::Play(sim, cfg);
+				system.Runtime.EditorPreviewActive = true;
+			}
+		}
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!sim.IsPlaying());
+		if (ImGui::Button("Pause##UnifiedPS"))
+			ParticleCore::Pause(sim);
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!sim.IsEmitting());
+		if (ImGui::Button("Stop Emit##UnifiedPS"))
+			ParticleCore::StopEmitting(sim);
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!sim.IsAlive() && !sim.Playing && !sim.Paused);
+		if (ImGui::Button("Clear##UnifiedPS"))
+		{
+			ParticleCore::StopAndClear(sim);
+			system.Runtime.EditorPreviewActive = false;
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		if (ImGui::Button("Restart##UnifiedPS"))
+		{
+			ParticleCore::Restart(sim, cfg);
+			system.Runtime.EditorPreviewActive = true;
+		}
+
+		const char* statusLabel = sim.IsEmitting() ? "Emitting"
+			: (sim.IsPaused() ? "Paused"
+				: (sim.IsAlive() ? "Draining" : "Stopped"));
+		ImGui::TextDisabled("%zu / %d  |  %s  |  %.2f s",
+			sim.LiveCount(), std::max(cfg.Capacity, 0), statusLabel, sim.PlaybackTime);
+
+		if (sim.RestartRequired)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.72f, 0.28f, 1.0f));
+			ImGui::TextWrapped("Dimension or Simulation Space changed. Restart required.");
+			ImGui::PopStyleColor();
+			if (ImGui::SmallButton("Restart Now##UnifiedPS"))
+			{
+				ParticleCore::Restart(sim, cfg);
+				system.Runtime.EditorPreviewActive = true;
+			}
+		}
+
+		bool changed = false;
+		if (cfg.SemanticPolicy != ParticleSemanticPolicy::Unified)
+		{
+			const char* policyName = cfg.SemanticPolicy == ParticleSemanticPolicy::Legacy2D
+				? "Legacy 2D Compatibility Policy"
+				: "Legacy 3D Compatibility Policy";
+			ImGui::TextDisabled("%s", policyName);
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Upgrade Simulation##UnifiedPS"))
+			{
+				cfg.SemanticPolicy = ParticleSemanticPolicy::Unified;
+				changed = true;
+			}
+		}
+
+		const bool isXY = cfg.Dimension == ParticleDimension::XY;
+
+		if (ImGui::CollapsingHeader("Main##UnifiedPS", ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			const char* dimensions[] = { "XY Plane", "XYZ Space" };
+			int dim = static_cast<int>(cfg.Dimension);
+			if (ImGui::Combo("Dimension", &dim, dimensions, 2))
+			{
+				const auto newDim = static_cast<ParticleDimension>(dim);
+				if (newDim != cfg.Dimension)
+				{
+					cfg.Dimension = newDim;
+					if (cfg.Dimension == ParticleDimension::XY)
+						cfg.RenderMode = ParticleRenderMode::Sprite;
+					else if (cfg.RenderMode == ParticleRenderMode::Sprite)
+						cfg.RenderMode = ParticleRenderMode::Billboard;
+					if (sim.Initialized)
+						sim.RestartRequired = true;
+					changed = true;
+				}
+			}
+
+			const char* spaces[] = { "Local", "World" };
+			int space = static_cast<int>(cfg.SimulationSpace);
+			if (ImGui::Combo("Simulation Space", &space, spaces, 2))
+			{
+				const auto newSpace = static_cast<ParticleSimulationSpace>(space);
+				if (newSpace != cfg.SimulationSpace)
+				{
+					cfg.SimulationSpace = newSpace;
+					if (sim.Initialized)
+						sim.RestartRequired = true;
+					changed = true;
+				}
+			}
+
+			changed |= ImGui::Checkbox("Play On Start", &cfg.PlayOnStart);
+			ImGui::SameLine();
+			changed |= ImGui::Checkbox("Loop", &cfg.Loop);
+
+			float duration = cfg.Duration;
+			if (ImGui::DragFloat("Duration", &duration, 0.05f, 0.0f, 0.0f, "%.2f s")
+				&& std::isfinite(duration))
+			{
+				cfg.Duration = std::max(duration, 0.0f);
+				changed = true;
+			}
+			int capacity = cfg.Capacity;
+			if (ImGui::DragInt("Capacity", &capacity, 1.0f, 0, ParticleCore::MaxCapacity))
+			{
+				cfg.Capacity = std::clamp(capacity, 0, ParticleCore::MaxCapacity);
+				changed = true;
+			}
+			float lifetime = cfg.Lifetime;
+			if (ImGui::DragFloat("Lifetime", &lifetime, 0.02f, 0.0001f, 0.0f, "%.2f s")
+				&& std::isfinite(lifetime))
+			{
+				cfg.Lifetime = std::max(lifetime, 0.0001f);
+				changed = true;
+			}
+			float speed = cfg.StartSpeed;
+			if (ImGui::DragFloat("Start Speed", &speed, 0.02f, 0.0f, 0.0f)
+				&& std::isfinite(speed))
+			{
+				cfg.StartSpeed = std::max(speed, 0.0f);
+				changed = true;
+			}
+			float startSize = cfg.StartSize;
+			if (ImGui::DragFloat("Start Size", &startSize, 0.01f, 0.0f, 0.0f)
+				&& std::isfinite(startSize))
+			{
+				cfg.StartSize = std::max(startSize, 0.0f);
+				changed = true;
+			}
+			uint32_t seed = cfg.Seed;
+			if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed))
+			{
+				cfg.Seed = seed;
+				changed = true;
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Emission##UnifiedPS", ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			changed |= ImGui::Checkbox("Emitting", &cfg.EmissionEnabled);
+			float rate = cfg.EmissionRate;
+			if (ImGui::DragFloat("Rate", &rate, 0.1f, 0.0f, 0.0f, "%.1f / s")
+				&& std::isfinite(rate))
+			{
+				cfg.EmissionRate = std::max(rate, 0.0f);
+				changed = true;
+			}
+			int burst = cfg.BurstCount;
+			if (ImGui::DragInt("Burst Count", &burst, 1.0f, 0, ParticleCore::MaxCapacity))
+			{
+				cfg.BurstCount = std::max(burst, 0);
+				changed = true;
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Shape##UnifiedPS"))
+		{
+			if (cfg.Dimension == ParticleDimension::XY)
+			{
+				glm::vec2 direction = cfg.DirectionXY;
+				if (ImGui::DragFloat2("Direction", glm::value_ptr(direction), 0.02f)
+					&& std::isfinite(direction.x) && std::isfinite(direction.y))
+				{
+					cfg.DirectionXY = direction;
+					changed = true;
+				}
+				float spread = cfg.SpreadDegrees;
+				if (ImGui::SliderFloat("Spread", &spread, 0.0f, 360.0f, "%.0f deg"))
+				{
+					cfg.SpreadDegrees = spread;
+					changed = true;
+				}
+			}
+			else
+			{
+				const char* shapes[] = { "Point", "Sphere", "Hemisphere", "Cone", "Box" };
+				int shape = static_cast<int>(cfg.Shape3D);
+				if (ImGui::Combo("Shape", &shape, shapes, 5))
+				{
+					cfg.Shape3D = static_cast<ParticleShape3D>(shape);
+					changed = true;
+				}
+				if (cfg.Shape3D != ParticleShape3D::Point)
+				{
+					const char* extentLabel = cfg.Shape3D == ParticleShape3D::Box
+						? "Half Extent" : "Radius";
+					float radius = cfg.ShapeRadius;
+					if (ImGui::DragFloat(extentLabel, &radius, 0.02f, 0.0f, 0.0f)
+						&& std::isfinite(radius))
+					{
+						cfg.ShapeRadius = std::max(radius, 0.0f);
+						changed = true;
+					}
+				}
+				if (cfg.Shape3D == ParticleShape3D::Cone)
+				{
+					float angle = cfg.ConeAngle;
+					if (ImGui::SliderFloat("Cone Angle", &angle, 0.0f, 89.0f, "%.0f deg"))
+					{
+						cfg.ConeAngle = angle;
+						changed = true;
+					}
+				}
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Motion##UnifiedPS"))
+		{
+			if (cfg.Dimension == ParticleDimension::XY)
+			{
+				glm::vec2 gravityXY(cfg.Gravity.x, cfg.Gravity.y);
+				if (ImGui::DragFloat2("Gravity", glm::value_ptr(gravityXY), 0.05f)
+					&& std::isfinite(gravityXY.x) && std::isfinite(gravityXY.y))
+				{
+					cfg.Gravity.x = gravityXY.x;
+					cfg.Gravity.y = gravityXY.y;
+					changed = true;
+				}
+			}
+			else
+			{
+				glm::vec3 gravity = cfg.Gravity;
+				if (ImGui::DragFloat3("Gravity", glm::value_ptr(gravity), 0.05f)
+					&& std::isfinite(gravity.x) && std::isfinite(gravity.y) && std::isfinite(gravity.z))
+				{
+					cfg.Gravity = gravity;
+					changed = true;
+				}
+			}
+			float drag = cfg.Drag;
+			if (ImGui::DragFloat("Drag", &drag, 0.02f, 0.0f, 100.0f) && std::isfinite(drag))
+			{
+				cfg.Drag = std::max(drag, 0.0f);
+				changed = true;
+			}
+			float endSpeedFactor = cfg.EndSpeedFactor;
+			if (ImGui::DragFloat("End Speed Factor", &endSpeedFactor, 0.02f, 0.0f, 10.0f)
+				&& std::isfinite(endSpeedFactor))
+			{
+				cfg.EndSpeedFactor = std::max(endSpeedFactor, 0.0f);
+				changed = true;
+			}
+			float angularVel = cfg.AngularVelocity;
+			if (ImGui::DragFloat("Angular Velocity", &angularVel, 1.0f, -3600.0f, 3600.0f, "%.0f deg/s")
+				&& std::isfinite(angularVel))
+			{
+				cfg.AngularVelocity = angularVel;
+				changed = true;
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Appearance##UnifiedPS"))
+		{
+			changed |= DrawColorField("Start Color", glm::value_ptr(cfg.StartColor));
+			changed |= DrawColorField("End Color", glm::value_ptr(cfg.EndColor));
+			float endSize = cfg.EndSize;
+			if (ImGui::DragFloat("End Size", &endSize, 0.01f, 0.0f, 0.0f)
+				&& std::isfinite(endSize))
+			{
+				cfg.EndSize = std::max(endSize, 0.0f);
+				changed = true;
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Variation##UnifiedPS"))
+		{
+			float speedVar = cfg.SpeedVariance;
+			if (ImGui::SliderFloat("Speed Variance", &speedVar, 0.0f, 1.0f, "%.2f"))
+			{
+				cfg.SpeedVariance = speedVar;
+				changed = true;
+			}
+			float lifeVar = cfg.LifetimeVariance;
+			if (ImGui::SliderFloat("Lifetime Variance", &lifeVar, 0.0f, 1.0f, "%.2f"))
+			{
+				cfg.LifetimeVariance = lifeVar;
+				changed = true;
+			}
+			float sizeVar = cfg.SizeVariance;
+			if (ImGui::SliderFloat("Size Variance", &sizeVar, 0.0f, 1.0f, "%.2f"))
+			{
+				cfg.SizeVariance = sizeVar;
+				changed = true;
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Renderer##UnifiedPS", ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			if (cfg.Dimension == ParticleDimension::XY)
+			{
+				int modeIdx = 0;
+				const char* xyModes[] = { "Sprite" };
+				ImGui::BeginDisabled();
+				ImGui::Combo("Render Mode", &modeIdx, xyModes, 1);
+				ImGui::EndDisabled();
+
+				ImGui::TextUnformatted("Sprite");
+				ImGui::SetNextItemWidth(-1.0f);
+				changed |= DrawAnimatorSpriteField("UnifiedParticleSprite", cfg.SpriteAsset);
+				changed |= ImGui::InputInt("Sorting Layer", &cfg.SortingLayer);
+				changed |= ImGui::InputInt("Order In Layer", &cfg.OrderInLayer);
+			}
+			else
+			{
+				const char* xyzModes[] = { "Billboard", "Stretched Billboard", "Mesh" };
+				int modeIdx = cfg.RenderMode == ParticleRenderMode::StretchedBillboard ? 1
+					: (cfg.RenderMode == ParticleRenderMode::Mesh ? 2 : 0);
+				if (ImGui::Combo("Render Mode", &modeIdx, xyzModes, 3))
+				{
+					cfg.RenderMode = modeIdx == 1 ? ParticleRenderMode::StretchedBillboard
+						: (modeIdx == 2 ? ParticleRenderMode::Mesh : ParticleRenderMode::Billboard);
+					changed = true;
+				}
+				ImGui::TextUnformatted("Texture");
+				changed |= DrawTypedAuthoringAssetField("UnifiedParticleTexture",
+					AssetType::Texture2D, cfg.TextureAsset);
+				if (cfg.RenderMode == ParticleRenderMode::Mesh)
+				{
+					ImGui::TextUnformatted("Mesh");
+					changed |= DrawTypedAuthoringAssetField("UnifiedParticleMesh",
+						AssetType::Mesh, cfg.MeshAsset);
+				}
+				if (cfg.RenderMode == ParticleRenderMode::StretchedBillboard)
+				{
+					float stretch = cfg.Stretch;
+					if (ImGui::DragFloat("Stretch", &stretch, 0.05f, 0.05f, 20.0f)
+						&& std::isfinite(stretch))
+					{
+						cfg.Stretch = std::max(stretch, 0.05f);
+						changed = true;
+					}
+				}
+				changed |= ImGui::Checkbox("Additive", &cfg.Additive);
+			}
+		}
+
+		if (!isXY && ImGui::CollapsingHeader("Texture Sheet##UnifiedPS"))
+		{
+			int cols = cfg.TextureSheetColumns;
+			if (ImGui::DragInt("Columns", &cols, 1.0f, 1, 64))
+			{
+				cfg.TextureSheetColumns = std::clamp(cols, 1, 64);
+				changed = true;
+			}
+			int rows = cfg.TextureSheetRows;
+			if (ImGui::DragInt("Rows", &rows, 1.0f, 1, 64))
+			{
+				cfg.TextureSheetRows = std::clamp(rows, 1, 64);
+				changed = true;
+			}
+		}
+
+		if (!sim.LastDiagnostic.empty())
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.55f, 0.35f, 1.0f));
+			ImGui::TextWrapped("%s", sim.LastDiagnostic.c_str());
+			ImGui::PopStyleColor();
+		}
+
+		(void)entity;
 		if (changed)
 			m_Shared.MarkModified();
 	}
@@ -2672,6 +3285,15 @@ namespace TomCat {
 		}, onModified);
 		});
 
+		richInspectors.emplace(ComponentIds::Animator, [&]()
+		{
+		DrawComponent<AnimatorComponent>("Animator", entity, m_Shared.Icons,
+			EditorIcon::Sprite, [this, entity](auto& component)
+		{
+			DrawAnimatorInspector(component, entity);
+		}, onModified);
+		});
+
 		richInspectors.emplace(ComponentIds::SpriteAnimator, [&]()
 		{
 		DrawComponent<SpriteAnimator>("Sprite Animator", entity, m_Shared.Icons,
@@ -2847,6 +3469,15 @@ namespace TomCat {
 		{
 			DrawTilemapCollider2DInspector(component);
 		}, onModified, m_Shared.ColliderEditingAllowed);
+		});
+
+		richInspectors.emplace(ComponentIds::ParticleSystem, [&]()
+		{
+		DrawComponent<ParticleSystemComponent>("Particle System", entity, m_Shared.Icons,
+			EditorIcon::Sprite, [this, entity](auto& component)
+		{
+			DrawParticleSystemInspector(component, entity);
+		}, onModified);
 		});
 
 		richInspectors.emplace(ComponentIds::ParticleSystem2D, [&]()
@@ -3795,6 +4426,47 @@ namespace TomCat {
 			bool drewResult = false;
 			auto drawDescriptor = [&](const ComponentDescriptor& descriptor)
 			{
+				const uint64_t componentType =
+					static_cast<uint64_t>(descriptor.TypeId);
+				if (componentType == ComponentIds::ParticleSystem)
+				{
+					if (ImGui::BeginMenu("Particle System"))
+					{
+						if (ImGui::MenuItem("2D Sprite (XY Plane)"))
+						{
+							std::string error;
+							if (descriptor.Add(entity, error))
+							{
+								auto& ps = entity.GetComponent<ParticleSystemComponent>();
+								ps.Config.Dimension = ParticleDimension::XY;
+								ps.Config.SimulationSpace = ParticleSimulationSpace::Local;
+								ps.Config.RenderMode = ParticleRenderMode::Sprite;
+								ps.Config.Gravity = glm::vec3(0.0f, -9.81f, 0.0f);
+								m_Shared.MarkModified();
+							}
+							else
+								TC_Core_Warn("Could not add {0}: {1}", descriptor.StableName, error);
+							ImGui::CloseCurrentPopup();
+						}
+						if (ImGui::MenuItem("3D Space (XYZ)"))
+						{
+							std::string error;
+							if (descriptor.Add(entity, error))
+							{
+								auto& ps = entity.GetComponent<ParticleSystemComponent>();
+								ps.Config.Dimension = ParticleDimension::XYZ;
+								ps.Config.SimulationSpace = ParticleSimulationSpace::Local;
+								ps.Config.RenderMode = ParticleRenderMode::Billboard;
+								m_Shared.MarkModified();
+							}
+							else
+								TC_Core_Warn("Could not add {0}: {1}", descriptor.StableName, error);
+							ImGui::CloseCurrentPopup();
+						}
+						ImGui::EndMenu();
+					}
+					return;
+				}
 				ImGui::PushID(descriptor.StableName.c_str());
 				const bool selected = ImGui::MenuItem(descriptor.DisplayName.c_str());
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
@@ -3803,8 +4475,6 @@ namespace TomCat {
 				if (selected)
 				{
 					std::string error;
-					const uint64_t componentType =
-						static_cast<uint64_t>(descriptor.TypeId);
 					if (componentType == ComponentIds::SpriteAnimator
 						&& !entity.HasComponent<SpriteRenderer>())
 						entity.AddComponent<SpriteRenderer>();
@@ -3829,7 +4499,17 @@ namespace TomCat {
 						&& !entity.HasComponent<UIEventSystem>())
 						entity.AddComponent<UIEventSystem>();
 					if (descriptor.Add(entity, error))
+					{
+						if (componentType == ComponentIds::Animator
+							&& entity.HasComponent<AnimatorComponent>())
+						{
+							auto& anim = entity.GetComponent<AnimatorComponent>();
+							anim.BindingKind = entity.HasComponent<SkinnedMeshComponent>()
+								? AnimatorTargetKind::Skeletal
+								: AnimatorTargetKind::Sprite;
+						}
 						m_Shared.MarkModified();
+					}
 					else
 						TC_Core_Warn("Could not add {0}: {1}", descriptor.StableName, error);
 					ImGui::CloseCurrentPopup();
@@ -3840,6 +4520,8 @@ namespace TomCat {
 				const char* category)
 			{
 				return descriptor.InspectorVisible && descriptor.AddableInInspector
+					&& !IsLegacyAnimationOrParticleComponent(
+						static_cast<uint64_t>(descriptor.TypeId))
 					&& !descriptor.Has(entity)
 					&& std::string_view(GetAddComponentCategory(descriptor)) == category
 					&& MatchesAddComponentSearch(descriptor, query);

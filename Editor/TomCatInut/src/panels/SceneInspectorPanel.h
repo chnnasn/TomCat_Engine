@@ -52,11 +52,13 @@ namespace TomCat {
 		bool AttachCSharpScript(Entity entity, AssetHandle handle);
 		void DrawMultiSelectionInspector();
 		void DrawComponents(Entity entity);
+		void DrawAnimatorInspector(AnimatorComponent& animator, Entity entity);
 		void DrawSpriteAnimatorInspector(SpriteAnimator& animator, Entity entity);
 		void DrawGrid2DInspector(Grid2D& grid);
 		void DrawTilemap2DInspector(Tilemap2D& tilemap, Entity entity);
 		void DrawTilemapRenderer2DInspector(TilemapRenderer2D& renderer);
 		void DrawTilemapCollider2DInspector(TilemapCollider2D& collider);
+		void DrawParticleSystemInspector(ParticleSystemComponent& system, Entity entity);
 		void DrawParticleSystem2DInspector(ParticleSystem2D& system);
 		void DrawLight2DInspector(Light2D& light);
 		void DrawPostProcess2DInspector(PostProcess2D& post);
