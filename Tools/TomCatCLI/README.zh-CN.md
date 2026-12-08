@@ -48,8 +48,13 @@ TomCat.exe --cli build --project C:/Game/Game.tcproj
 
 | 参数 | 适用命令 | 行为 |
 | --- | --- | --- |
-| `--project <路径>` | `cook`、`build` | 必填，指定 `.tcproj`；含空格的路径需加引号。 |
-| `--output <路径>` | `cook`、`fix-scene` | `cook` 默认写入 `<项目>/Build/Game.tcpak`；`fix-scene` 指定规范化重写后的输出路径（可与 `--scene` 相同）。 |
+| `--project <路径>` | `cook`、`build`、`migrate-vfx` | 必填，指定 `.tcproj`（`migrate-vfx` 也可传项目根目录）；含空格的路径需加引号。 |
+| `--output <路径>` | `cook`、`fix-scene`、`migrate-vfx` | `cook` 默认写入 `<项目>/Build/Game.tcpak`；`fix-scene` 指定重写输出路径；`migrate-vfx` 指定隔离 staging 目录。 |
+| `--analyze-only` | 仅 `migrate-vfx` | 仅扫描场景、Prefab、Controller 与 C# 脚本并输出诊断/提示，不落盘修改。 |
+| `--apply` | 仅 `migrate-vfx` | 校验 staging 产物并写入备份与 `migration-journal.yaml` 后覆盖源项目。 |
+| `--backup <目录>` | 仅 `migrate-vfx` | 指定 `--apply` 使用的备份与恢复日志目录。 |
+| `--upgrade-simulation` | 仅 `migrate-vfx` | 显式选择将迁移后的粒子行为策略由 `Legacy2D`/`Legacy3D` 升级为 `Unified`。 |
+| `--recover <journal>` | 仅 `migrate-vfx` | 根据 `migration-journal.yaml` 恢复中断的 `--apply` 源文件。 |
 | `--template <目录>` | 仅 `build` | 指定 Player 模板；发布位置仍为项目的 Build 目录。 |
 | `--development` | `cook`、`build` | 使用未优化的 Development C#，代替默认优化的 Production C#。 |
 | `--asset-report` | `cook`、`build` | 在 Cook/Build 时输出各资产体积与依赖明细报告。 |
@@ -85,6 +90,8 @@ TCPAK 只读写 **v9**，逐条目 SHA-256 摘要为必需字段。
 | 12 | Player 构建失败 |
 | 13 | 项目写锁不可用 |
 | 14 | `fix-scene`：场景无法解码、重编码或写出 |
+| 15 | `migrate-vfx`：检测到阻断性迁移冲突（如双 Animator / 双 ParticleSystem 或未知 3D 形状/渲染模式） |
+| 16 | `migrate-vfx`：staging、校验、应用或 `--recover` 恢复失败 |
 
 进一步阅读：[项目配置](../../PROJECT_SYSTEM.md)、[托管脚本](../../Managed/README.zh-CN.md)。
 

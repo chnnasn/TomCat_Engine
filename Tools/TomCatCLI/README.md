@@ -68,8 +68,13 @@ pass the resulting directory with `build --template <directory>`.
 
 | Option | Scope | Behavior |
 | --- | --- | --- |
-| `--project <path>` | `cook`, `build` | Required `.tcproj` path; quote paths containing spaces. |
-| `--output <path>` | `cook`, `fix-scene` | For `cook`, defaults to `<project>/Build/Game.tcpak`. For `fix-scene`, writes repaired scene YAML (may overwrite `--scene`). |
+| `--project <path>` | `cook`, `build`, `migrate-vfx` | Required `.tcproj` path (or project root for `migrate-vfx`); quote paths containing spaces. |
+| `--output <path>` | `cook`, `fix-scene`, `migrate-vfx` | For `cook`, defaults to `<project>/Build/Game.tcpak`. For `fix-scene`, writes repaired scene YAML (may overwrite `--scene`). For `migrate-vfx`, sets the isolated staging output directory. |
+| `--analyze-only` | `migrate-vfx` only | Scans scenes, prefabs, controllers and scripts without writing output files. |
+| `--apply` | `migrate-vfx` only | Atomically applies validated staged output over the project after writing a backup and `migration-journal.yaml`. |
+| `--backup <directory>` | `migrate-vfx` only | Overrides the backup and recovery journal directory used with `--apply`. |
+| `--upgrade-simulation` | `migrate-vfx` only | Opt-in flag to switch migrated particles from `Legacy2D`/`Legacy3D` compatibility policy to `Unified`. |
+| `--recover <journal>` | `migrate-vfx` only | Restores backed-up source files from an interrupted `--apply` using its `migration-journal.yaml`. |
 | `--template <directory>` | `build` only | Overrides Player template discovery; build output remains in the project's Build directory. |
 | `--development` | `cook`, `build` | Selects unoptimized Development C# instead of optimized Production C#. |
 | `--asset-report` | `cook`, `build` | Prints a per-asset size and dependency breakdown during cooking/building. |
@@ -104,6 +109,8 @@ TCPAK output and input use **v9** with mandatory per-entry SHA-256 digests.
 | 12 | Player build failure |
 | 13 | Project lock unavailable |
 | 14 | `fix-scene`: scene could not be decoded, re-encoded or written |
+| 15 | `migrate-vfx`: blocking migration conflicts detected (e.g. dual Animators/ParticleSystems or unknown 3D shape/render mode) |
+| 16 | `migrate-vfx`: staging, validation, apply or `--recover` failure |
 
 See [project configuration](../../PROJECT_SYSTEM.md) and
 [managed scripting](../../Managed/README.md) for the underlying contracts.

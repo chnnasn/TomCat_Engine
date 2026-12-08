@@ -8,6 +8,7 @@
 #include "TomCat/Editor/EditorRecoveryService.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Module/ModuleSystem.h"
+#include "TomCat/Scene/AnimationParticleMigrator.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/SceneSerializer.h"
 #include "TomCat/Utils/FileSystemUtils.h"
@@ -54,7 +55,7 @@ namespace {
 #endif
 	}
 
-	enum class Command { Help, Cook, Build, Pak, FixScene };
+	enum class Command { Help, Cook, Build, Pak, FixScene, MigrateVfx };
 
 	struct Options
 	{
@@ -63,8 +64,13 @@ namespace {
 		std::filesystem::path OutputPath;
 		std::filesystem::path TemplatePath;
 		std::filesystem::path ScenePath;
+		std::filesystem::path BackupPath;
+		std::filesystem::path RecoverJournalPath;
 		TomCat::CLI::PakInspectOptions Pak;
         bool ShowAssetReport = false;
+        bool AnalyzeOnly = false;
+        bool ApplyInPlace = false;
+        bool UpgradeSimulation = false;
         TomCat::ScriptBuildProfile Profile = TomCat::ScriptBuildProfile::Production;
 		std::string Error;
 	};
@@ -74,13 +80,19 @@ namespace {
 		std::cout
 			<< "TomCatCLI - deterministic headless project build/cook\n\n"
 			<< "Usage:\n"
-			<< "  TomCatCLI cook  --project <Project.tcproj> [--output <Game.tcpak>] [--development]\n"
-			<< "  TomCatCLI build --project <Project.tcproj> [--template <directory>] [--development]\n"
-			<< "  TomCatCLI pak   --inspect <Game.tcpak> [--dump-textures <dir>] [--dump-scenes <dir>]\n"
-			<< "  TomCatCLI fix-scene --scene <level.tomcat> [--output <repaired.tomcat>]\n\n"
+			<< "  TomCatCLI cook        --project <Project.tcproj> [--output <Game.tcpak>] [--development]\n"
+			<< "  TomCatCLI build       --project <Project.tcproj> [--template <directory>] [--development]\n"
+			<< "  TomCatCLI pak         --inspect <Game.tcpak> [--dump-textures <dir>] [--dump-scenes <dir>]\n"
+			<< "  TomCatCLI fix-scene   --scene <level.tomcat> [--output <repaired.tomcat>]\n"
+			<< "  TomCatCLI migrate-vfx --project <ProjectRootOrTcproj> [--analyze-only] [--output <stagingDir>]\n"
+			<< "                        [--apply] [--backup <backupDir>] [--upgrade-simulation]\n"
+			<< "                        [--recover <migration-journal.yaml>]\n\n"
 			<< "fix-scene rewrites a scene so both representations agree: when a\n"
 			<< "hand-edited legacy field disagrees with its registry payload, the\n"
 			<< "payload wins and both sides are written back in agreement.\n\n"
+			<< "migrate-vfx explicitly upgrades legacy SpriteAnimator / Animator3D / ParticleSystem2D /\n"
+			<< "ParticleSystem3D components and v1 AnimatorController assets to the unified format.\n"
+			<< "By default it stages validated output into --output without overwriting source files.\n\n"
 			<< "pak --inspect validates and lists a cooked package: manifest, build scenes,\n"
 			<< "every entry, scene entities with components and sprite references, and\n"
 			<< "texture/sprite descriptors. --dump-textures writes each texture as PNG\n"
@@ -119,6 +131,7 @@ namespace {
 		else if (command == "build") result.Operation = Command::Build;
 		else if (command == "pak") result.Operation = Command::Pak;
 		else if (command == "fix-scene") result.Operation = Command::FixScene;
+		else if (command == "migrate-vfx") result.Operation = Command::MigrateVfx;
 		else if (command == "help" || command == "--help" || command == "-h")
 			return result;
 		else
@@ -151,6 +164,21 @@ namespace {
 			}
 			if (option == "--development") result.Profile = TomCat::ScriptBuildProfile::Development;
             else if (option == "--asset-report") result.ShowAssetReport = true;
+            else if (option == "--analyze-only") result.AnalyzeOnly = true;
+            else if (option == "--apply") result.ApplyInPlace = true;
+            else if (option == "--upgrade-simulation") result.UpgradeSimulation = true;
+            else if (option == "--backup")
+            {
+                const auto parsed = value();
+                if (!parsed) { result.Error = "--backup requires a path"; return result; }
+                result.BackupPath = *parsed;
+            }
+            else if (option == "--recover")
+            {
+                const auto parsed = value();
+                if (!parsed) { result.Error = "--recover requires a path"; return result; }
+                result.RecoverJournalPath = *parsed;
+            }
             else if (option == "--project")
 			{
 				const auto parsed = value();
@@ -201,6 +229,21 @@ namespace {
 				result.Error = "--project is valid only for cook and build";
 			else if (!MakeAbsolute(result.ScenePath, "--scene", result.Error)
 				|| !MakeAbsolute(result.OutputPath, "--output", result.Error))
+				return result;
+			return result;
+		}
+		if (result.Operation == Command::MigrateVfx)
+		{
+			if (!result.RecoverJournalPath.empty())
+			{
+				(void)MakeAbsolute(result.RecoverJournalPath, "--recover", result.Error);
+				return result;
+			}
+			if (result.ProjectPath.empty())
+				result.Error = "migrate-vfx requires --project <ProjectRootOrTcproj>";
+			else if (!MakeAbsolute(result.ProjectPath, "--project", result.Error)
+				|| !MakeAbsolute(result.OutputPath, "--output", result.Error)
+				|| !MakeAbsolute(result.BackupPath, "--backup", result.Error))
 				return result;
 			return result;
 		}
@@ -280,6 +323,58 @@ namespace {
 			return 14;
 		}
 		std::cout << "Scene reconciled: " << output.string() << '\n';
+		return 0;
+	}
+
+	int RunMigrateVfx(const Options& options)
+	{
+		if (!options.RecoverJournalPath.empty())
+		{
+			std::string err;
+			if (!TomCat::Migration::AnimationParticleMigrator::RecoverFromJournal(
+				options.RecoverJournalPath, err))
+			{
+				std::cerr << "migrate-vfx --recover failed: " << err << '\n';
+				return 16;
+			}
+			std::cout << "Recovered project from migration journal: "
+				<< options.RecoverJournalPath.string() << '\n';
+			return 0;
+		}
+
+		TomCat::Migration::MigrationOptions opts;
+		opts.ProjectRoot = std::filesystem::is_regular_file(options.ProjectPath)
+			? options.ProjectPath.parent_path() : options.ProjectPath;
+		opts.StagingOutputDir = options.OutputPath;
+		opts.BackupDir = options.BackupPath;
+		opts.AnalyzeOnly = options.AnalyzeOnly;
+		opts.ApplyInPlace = options.ApplyInPlace;
+		opts.UpgradeSimulationBehavior = options.UpgradeSimulation;
+
+		const auto report = TomCat::Migration::AnimationParticleMigrator::Run(opts);
+		std::cout << "migrate-vfx baseline=" << report.EngineBaseline
+			<< " schema=" << report.SceneSchemaVersion
+			<< " files=" << report.Files.size()
+			<< " diagnostics=" << report.Diagnostics.size()
+			<< " scriptAdvisories=" << report.ScriptAdvisories.size() << '\n';
+		for (const auto& d : report.Diagnostics)
+		{
+			const char* sev = d.Severity == TomCat::Migration::ConflictSeverity::BlockingError ? "ERROR"
+				: (d.Severity == TomCat::Migration::ConflictSeverity::Warning ? "WARN" : "INFO");
+			std::cout << "  [" << sev << "] " << d.Code << " (" << d.RelativePath.generic_string()
+				<< " entity=" << d.EntityName << "): " << d.Message << '\n';
+		}
+		for (const auto& adv : report.ScriptAdvisories)
+			std::cout << "  [SCRIPT] " << adv << '\n';
+		if (!report.Succeeded)
+		{
+			std::cerr << "migrate-vfx failed: " << report.Error << '\n';
+			return report.HasBlockingConflicts ? 15 : 16;
+		}
+		if (!report.MappingTablePath.empty())
+			std::cout << "Mapping table: " << report.MappingTablePath.string() << '\n';
+		if (!report.JournalPath.empty())
+			std::cout << "Recovery journal: " << report.JournalPath.string() << '\n';
 		return 0;
 	}
 
@@ -406,6 +501,8 @@ int main(int argc, char** nativeArgs)
 		exitCode = TomCat::CLI::InspectPackage(options.Pak);
 	else if (options.Operation == Command::FixScene)
 		exitCode = RunFixScene(options);
+	else if (options.Operation == Command::MigrateVfx)
+		exitCode = RunMigrateVfx(options);
 	else
 		exitCode = Run(options);
 	TomCat::Log::Shutdown();
