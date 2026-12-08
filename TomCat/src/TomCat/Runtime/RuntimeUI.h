@@ -184,6 +184,8 @@ namespace TomCat {
 		static constexpr float EditorCanvasPixelsPerUnit = 100.0f;
 		static glm::mat4 GetEditorCanvasTransform(
 			const glm::vec2& referenceResolution);
+		// Diagnostics: total BuildLayout calls in this process.
+		static uint64_t GetLayoutBuildCount();
 		static RuntimeUILayoutSnapshot BuildLayout(Scene& scene,
 			entt::registry& registry, uint32_t viewportWidth,
 			uint32_t viewportHeight, float dpi = 96.0f,

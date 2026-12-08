@@ -3553,6 +3553,25 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
 
 namespace TomCat::Tests {
 
+	void TestUpdateLayoutBuildCount()
+	{
+		// Without a focused input field one Update builds the layout once; the
+		// IME candidate pass runs only while a field is focused.
+		UIFixture fixture = BuildUIFixture();
+		auto& registry = fixture.Scene->GetRegistry();
+		const uint64_t before = TomCat::RuntimeUISystem::GetLayoutBuildCount();
+		TomCat::RuntimeUISystem::Update(*fixture.Scene, registry, 1280, 720, 96.0f);
+		RequireUI(TomCat::RuntimeUISystem::GetLayoutBuildCount() - before == 1,
+			"Runtime UI built an IME layout without a focused input field");
+		auto& field = fixture.Second.AddComponent<TomCat::UIInputField>();
+		field.RuntimeFocused = true;
+		const uint64_t focusedBefore = TomCat::RuntimeUISystem::GetLayoutBuildCount();
+		TomCat::RuntimeUISystem::Update(*fixture.Scene, registry, 1280, 720, 96.0f);
+		RequireUI(TomCat::RuntimeUISystem::GetLayoutBuildCount() - focusedBefore == 2,
+			"Runtime UI skipped the IME layout for a focused input field");
+		TomCat::Input::SetRuntimeIMEEnabled(false);
+	}
+
 	void RunRuntimeUIRegression()
 	{
 		const std::filesystem::path executableDirectory = GetExecutableDirectory();
@@ -3576,6 +3595,7 @@ namespace TomCat::Tests {
 		TestEditorCamera2DProjection();
 		TestSceneCameraFrustumCorners();
 		TestFixedInputCaptureSnapshot();
+		TestUpdateLayoutBuildCount();
 		TestFragmentLighting();
         TestLargeSceneDecodeBudget();
         TestUnicodeProduction();

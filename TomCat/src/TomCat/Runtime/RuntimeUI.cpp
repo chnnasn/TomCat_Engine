@@ -1673,10 +1673,14 @@ namespace TomCat {
 		return result;
 	}
 
+	namespace { std::atomic<uint64_t> s_LayoutBuildCount = 0; }
+	uint64_t RuntimeUISystem::GetLayoutBuildCount() { return s_LayoutBuildCount.load(std::memory_order_relaxed); }
+
 	RuntimeUILayoutSnapshot RuntimeUISystem::BuildLayout(Scene& scene,
 		entt::registry& registry, uint32_t viewportWidth, uint32_t viewportHeight,
 		float dpi, RuntimeUIVisibilityMode visibility)
 	{
+		s_LayoutBuildCount.fetch_add(1, std::memory_order_relaxed);
 		RuntimeUILayoutSnapshot snapshot;
 		snapshot.ViewportWidth = viewportWidth;
 		snapshot.ViewportHeight = viewportHeight;
@@ -2081,6 +2085,16 @@ namespace TomCat {
 		input.GamepadSubmitHeld = source.IsGamepadButtonHeld(0, 0);
 		input.GamepadSubmitReleased = source.WasGamepadButtonReleased(0, 0);
 		UpdateWithInput(scene, registry, viewportWidth, viewportHeight, dpi, input);
+        // The IME candidate position needs a second layout pass that reflects any
+        // UI changes made by this frame's callbacks. Skip it when no field is
+        // focused, which is the common case.
+        bool anyFocused = false;
+        for (auto value : registry.view<UIInputField>())
+            if (registry.get<UIInputField>(value).RuntimeFocused) { anyFocused = true; break; }
+        if (!anyFocused) {
+            Input::SetRuntimeIMEEnabled(false);
+            return;
+        }
         const auto candidateLayout = BuildLayout(scene, registry, viewportWidth, viewportHeight, dpi);
         bool hasInput = false;
         for (auto value : registry.view<UIInputField, ID>()) {
