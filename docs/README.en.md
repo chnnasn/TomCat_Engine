@@ -26,6 +26,8 @@ This index covers repository-owned documentation and integration guides. Third-p
 | 3D skeletal animation, bone socket VFX & glass sample | [Production3D](../Samples/Production3D/README.md) | [Production3D 中文说明](../Samples/Production3D/README.zh-CN.md) |
 | 3D FBX model import (>128 bones) & hybrid shader sample | [ModelImportAndRendering](../Samples/ModelImportAndRendering/README.md) | [模型导入与渲染](../Samples/ModelImportAndRendering/README.zh-CN.md) |
 | Editor native automation service & 72-tool catalog | [Automation](Automation.md) | [Tool Catalog](AutomationTools.json) |
+| Component design principles, controls, layouts & review template | — | [编辑器组件设计规范](EDITOR_COMPONENT_DESIGN.zh-CN.md) |
+| Animator & particle unification, migration and delivery plan (proposal) | — | [Animator 与粒子统一方案](ANIMATION_PARTICLE_UNIFICATION_PLAN.zh-CN.md) |
 | Real-application showcase recordings & archives | [Recording Archive](portfolio/README.en.md) | [录制说明](portfolio/README.md) |
 | RHI & Vulkan integration, validation & limits | — | [RHI 与 Vulkan](RHI_VULKAN.zh-CN.md) |
 | Profiling & C# external IDE debugging | [Debugging & Profiling](DEBUGGING_AND_PROFILING.md) | — |
