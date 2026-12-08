@@ -3341,6 +3341,71 @@ namespace {
 	}
 
 
+	void TestMeshReimportFollowsRecordedInputs()
+	{
+		// A Mesh reimports when a file it actually read changes, and an
+		// unrelated source edit no longer reimports every Mesh in the project.
+		TemporaryProject project;
+		const std::filesystem::path modelPath = project.Assets / "tracked.obj";
+		const std::filesystem::path materialPath = project.Assets / "tracked.mtl";
+		const std::filesystem::path unrelatedPath = project.Assets / "unrelated.png";
+		WriteBytes(materialPath, "newmtl red\nKd 1 0 0\n");
+		WriteBytes(modelPath, "mtllib tracked.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nusemtl red\nf 1 2 3\n");
+		WriteBytes(unrelatedPath, "unrelated-baseline");
+		TomCat::AssetRegistry registry;
+		Require(registry.Initialize(project.Assets, project.Library),
+			"mesh input registry initialization failed");
+		const TomCat::AssetHandle mesh = RequireHandle(registry, modelPath, TomCat::AssetType::Mesh);
+		TomCat::AssetDatabase database;
+		Require(database.Initialize(registry, project.Library), "mesh input database initialization failed");
+		TomCat::AssetImportCoordinatorOptions options;
+		options.PollInterval = std::chrono::milliseconds(12);
+		options.Debounce = std::chrono::milliseconds(55);
+		TomCat::AssetImportCoordinator coordinator;
+		Require(coordinator.Initialize(registry, database, project.Assets, options) && coordinator.Start(),
+			"mesh input coordinator did not start");
+		std::vector<TomCat::AssetImportEvent> events;
+		auto receive = [&](const TomCat::AssetImportEvent& event) { events.push_back(event); };
+		auto waitFor = [&](const std::function<bool()>& predicate, const char* failure)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				(void)coordinator.PumpMainThread(receive);
+				if (predicate()) return;
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			throw std::runtime_error(failure);
+		};
+		auto meshEvent = [&](size_t first)
+		{
+			for (size_t index = first; index < events.size(); ++index)
+				if (events[index].Handle == mesh && events[index].Result.Succeeded()) return true;
+			return false;
+		};
+		Require(coordinator.RequestReimport(mesh), "could not queue the baseline Mesh import");
+		waitFor([&]() { return meshEvent(0) && coordinator.GetPendingImportCount() == 0; },
+			"baseline Mesh import did not publish");
+
+		size_t first = events.size();
+		const uint64_t skippedBefore = coordinator.GetMeshReimportsSkipped();
+		WriteBytes(unrelatedPath, "unrelated-changed");
+		coordinator.RequestScan();
+		waitFor([&]() { return coordinator.GetMeshReimportsSkipped() > skippedBefore
+			&& coordinator.GetPendingImportCount() == 0; },
+			"an unrelated source edit did not skip the Mesh reimport");
+		Require(!meshEvent(first), "an unrelated source edit reimported a Mesh that never read it");
+
+		first = events.size();
+		WriteBytes(materialPath, "newmtl red\nKd 0 1 0\n");
+		coordinator.RequestScan();
+		waitFor([&]() { return meshEvent(first) && coordinator.GetPendingImportCount() == 0; },
+			"editing a Mesh's .mtl did not reimport the Mesh");
+		coordinator.Shutdown();
+		database.Shutdown();
+		registry.Shutdown();
+	}
+
 	void TestFileMonitorImportCoordinator()
 	{
 		TemporaryProject project;
@@ -4364,6 +4429,8 @@ int main()
 		TestDiscoverableSourceCannotUseStaleDependencyKeys();
 		TestCoordinatorRetriesStaleDeferredFinalization();
 		TestCoordinatorRefreshesDiscoverableClosureBeforeStaleRetry();
+		TestMeshReimportFollowsRecordedInputs();
+		std::cout << "PASS Mesh reimports follow recorded model inputs" << std::endl;
 		TestFileMonitorImportCoordinator();
 		TestAuthoringDependencyValidationRejectsInvalidEdges();
 		TestBoundedAssetJobSystem();

@@ -790,15 +790,27 @@ namespace TomCat {
 			}
 		}
 
-		for (const auto& metadata : m_Database->GetAllMetadataSnapshots()) {
-			if (metadata.Type != AssetType::Mesh || metadata.IsMissing || candidates.contains(metadata.Handle)) continue;
-			for (const auto& change : changes) {
-				// Model sidecars can live in nested texture folders. Conservatively refresh
-				// models for any source change; their content-key cache avoids rebuilding unchanged inputs.
-				if (!AssetRegistry::IsMetaFile(change.RelativePath)) {
+		std::unordered_set<std::string> changedSources;
+		bool anySourceChange = false;
+		for (const auto& change : changes)
+			if (!AssetRegistry::IsMetaFile(change.RelativePath)) {
+				anySourceChange = true;
+				changedSources.insert(FileKey(m_AssetRoot / change.RelativePath));
+			}
+		if (anySourceChange) {
+			for (const auto& metadata : m_Database->GetAllMetadataSnapshots()) {
+				if (metadata.Type != AssetType::Mesh || metadata.IsMissing || candidates.contains(metadata.Handle)) continue;
+				// Model sidecars can live in nested texture folders, so a Mesh with
+				// no recorded inputs refreshes on any source change. Its content-key
+				// cache avoids rebuilding unchanged inputs.
+				bool affected = true;
+				if (const auto inputs = m_MeshInputs.find(metadata.Handle); inputs != m_MeshInputs.end())
+					affected = std::any_of(inputs->second.begin(), inputs->second.end(),
+						[&](const std::string& input) { return changedSources.contains(input); });
+				if (affected)
 					candidates.emplace(metadata.Handle, Candidate{metadata.Handle, metadata.FilePath, AssetFileChangeKind::Modified, true});
-					break;
-				}
+				else
+					++m_MeshReimportsSkipped;
 			}
 		}
 
@@ -1064,6 +1076,17 @@ namespace TomCat {
 				if (event.Result.Succeeded())
 				{
 					m_LastImportErrors.erase(event.Handle);
+					if (event.Result.Artifact.Type == AssetType::Mesh
+						&& !event.Result.Artifact.LoadSnapshots.empty())
+					{
+						std::vector<std::string> inputs;
+						for (const auto& [path, hash] : event.Result.Artifact.LoadSnapshots.front().ModelSources)
+						{
+							(void)hash;
+							inputs.push_back(FileKey(path));
+						}
+						m_MeshInputs[event.Handle] = std::move(inputs);
+					}
 					const std::string& key = event.Result.Artifact.ArtifactKey;
 					if (!key.empty())
 					{

@@ -228,6 +228,15 @@ namespace TomCat {
 		std::vector<ImportJob> m_Jobs;
 		std::unordered_map<AssetHandle, std::string> m_LastPublishedArtifactKeys;
 		std::unordered_map<AssetHandle, std::string> m_LastImportErrors;
+		// External files (textures, .mtl) each imported Mesh read, as FileKey
+		// absolute paths, recorded from its last successful import. A
+		// source change reimports only the Meshes that read it; Meshes without a
+		// record yet keep the conservative reimport-on-any-change behaviour.
+		std::unordered_map<AssetHandle, std::vector<std::string>> m_MeshInputs;
+		uint64_t m_MeshReimportsSkipped = 0;
+	public:
+		[[nodiscard]] uint64_t GetMeshReimportsSkipped() const noexcept { return m_MeshReimportsSkipped; }
+	private:
 		std::atomic_size_t m_JobCount = 0;
 		uint64_t m_Revision = 0;
 	};
