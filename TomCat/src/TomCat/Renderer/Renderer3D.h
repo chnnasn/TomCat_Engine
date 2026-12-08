@@ -100,10 +100,22 @@ namespace TomCat {
             uint32_t ShadowTilesCached = 0, ShadowTilesRedrawn = 0;
             uint64_t GpuUploadBytes = 0;
             float CpuSubmitMs = 0, CpuFlushMs = 0;
+            // Stats window identity. With GPU culling, visible/triangle/LOD counts
+            // come from GpuCountsWindow: the current window when its readbacks are
+            // done, otherwise the newest completed window of the same view
+            // (GpuCountsPending = true, 0 when none has completed yet).
+            uint64_t StatsWindow = 0, GpuCountsWindow = 0;
+            uint32_t StatsView = 0;
+            bool GpuCountsPending = false;
 		};
 
-		static void ResetStats();
+		// Starts a new stats window. `view` keys completed GPU counts so a delayed
+		// value is never borrowed from another view (for example, Scene vs. Game).
+		static void ResetStats(uint32_t view = 0);
+		// Never waits for the GPU; see Statistics::GpuCountsPending.
 		static Statistics GetStats();
+		// Waits for this window's GPU counts. For tests and offline captures only.
+		static Statistics GetStatsBlocking();
 	};
 
 }

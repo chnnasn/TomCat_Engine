@@ -114,7 +114,7 @@ int main() {
         openAsset(material);
         auto labels=draw(material,"Double sided");
         Require(labels.find("Render mode")!=std::string::npos && labels.find("NormalMap")!=std::string::npos &&
-            Renderer3D::GetStats().MainDrawCalls>0,"PBR controls or rendered sphere missing");
+            Renderer3D::GetStatsBlocking().MainDrawCalls>0,"PBR controls or rendered sphere missing");
         auto dropAndSave=[&](const std::filesystem::path& path) {
             drag=Drag::Locate; draw(path);
             drag=Drag::Hover; draw(path);
@@ -139,7 +139,7 @@ int main() {
         Renderer3D::ResetStats();
         labels=draw(model);
         Require(labels.find("Pause")!=std::string::npos && labels.find("Submeshes and LODs")!=std::string::npos &&
-            Renderer3D::GetStats().MainDrawCalls>0,"Imported animation preview did not play");
+            Renderer3D::GetStatsBlocking().MainDrawCalls>0,"Imported animation preview did not play");
         draw(model,"Pause");
         Require(draw(model).find("Play")!=std::string::npos,"Animation preview did not pause");
         panel.SetProject(nullptr);

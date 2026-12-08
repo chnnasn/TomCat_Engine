@@ -532,7 +532,7 @@ static void TestIndirectScene(const Ref<Framebuffer> &buffer, const Ref<Mesh> &g
         glass.Material->DoubleSided=true;Renderer3D::SetSurface(glass);
         Renderer3D::DrawMesh(cube,pose({-1,0,3},{.15f,.15f,.15f}),{},glm::vec4(1,1,1,.5f),false,901);
         Renderer3D::EndScene();
-        const auto stats = Renderer3D::GetStats();
+        const auto stats = Renderer3D::GetStatsBlocking();
         std::cout << "Indirect 100k frame " << frame << " draws=" << stats.IndirectDrawCalls
                   << " visible=" << stats.MainVisibleCount << " updates=" << stats.GpuObjectUpdates
                   << " triangles=" << stats.MainTriangles << std::endl;
@@ -617,7 +617,7 @@ static void TestImportedLods(const Ref<Framebuffer> &buffer) {
         Renderer3D::DrawMesh(component.MeshAsset, glm::translate(glm::mat4(1), glm::vec3(0, 0, distances[l])), nullptr,
                              glm::vec4(1), false, 728);
         Renderer3D::EndScene();
-        const auto stats = Renderer3D::GetStats();
+        const auto stats = Renderer3D::GetStatsBlocking();
         Check(stats.MainTriangles < previous, "Projected LOD did not reduce triangle count");
         previous = stats.MainTriangles;
         const int id = buffer->ReadPixel(1, 64, 64);
@@ -688,7 +688,7 @@ static void TestLargeScene(const Ref<Framebuffer>& buffer)
             device.EndProfileFrame();
             profiler.EndFrame(frameID);
             device.WaitIdle();
-            auto stats = Renderer3D::GetStats();
+            auto stats = Renderer3D::GetStatsBlocking();
             Check(stats.SubmittedSubmeshes == visible && stats.MainVisibleCount == visible
                 && stats.MeshCount == visible && stats.MainDrawCalls == 1 && stats.InstancedBatches == 1,
                 "Scene index or automatic batching failed for " + std::string(label));
@@ -753,7 +753,7 @@ static void TestLargeSceneGpuEntry(const Ref<Framebuffer> &buffer) {
     buffer->ClearAttachment(1, -1);
     Renderer3D::ResetStats();
     scene.OnRenderRuntime();
-    auto stats = Renderer3D::GetStats();
+    auto stats = Renderer3D::GetStatsBlocking();
     Check(stats.SubmittedSubmeshes == 100000 &&
               buffer->ReadPixel(1, 64, 64) == static_cast<int>(static_cast<uint32_t>(wall)),
           "Scene-owned large-scene rendering or picking failed");
@@ -866,7 +866,7 @@ static void TestIncrementalRenderCache100kCameraPan(const Ref<Framebuffer>& buff
     buffer->ClearAttachment(1, -1);
     Renderer3D::ResetStats();
     scene.OnRenderRuntime();
-    const auto warmStats = Renderer3D::GetStats();
+    const auto warmStats = Renderer3D::GetStatsBlocking();
     const bool hasIndirect = warmStats.IndirectDrawCalls > 0;
     Check(buffer->ReadPixel(1, 64, 64) == static_cast<int>(static_cast<uint32_t>(targetCube)),
         "100k pan warmup picking failed");
@@ -881,11 +881,43 @@ static void TestIncrementalRenderCache100kCameraPan(const Ref<Framebuffer>& buff
         buffer->ClearAttachment(1, -1);
         Renderer3D::ResetStats();
         scene.OnRenderRuntime();
-        const auto s = Renderer3D::GetStats();
+        const auto s = Renderer3D::GetStatsBlocking();
         totalUpdates += s.GpuObjectUpdates;
         totalIndirect += s.IndirectDrawCalls;
         submitMs.push_back(s.CpuSubmitMs);
         flushMs.push_back(s.CpuFlushMs);
+    }
+    if (hasIndirect) {
+        // Non-blocking stats never wait for GPU culling counts. When the current
+        // window is still in flight they come from the newest completed window of
+        // the same view, and another view never borrows them.
+        auto renderWindow = [&](uint32_t view) {
+            RenderCommand::Clear();
+            buffer->ClearAttachment(1, -1);
+            Renderer3D::ResetStats(view);
+            scene.OnRenderRuntime();
+        };
+        renderWindow(70);
+        const auto exact = Renderer3D::GetStatsBlocking();
+        Check(!exact.GpuCountsPending && exact.GpuCountsWindow == exact.StatsWindow
+            && exact.MainVisibleCount > 0, "Blocking stats did not finish GPU counts");
+        renderWindow(70);
+        const auto delayed = Renderer3D::GetStats();
+        Check(delayed.StatsWindow == exact.StatsWindow + 1, "Stats window was not advanced");
+        if (delayed.GpuCountsPending)
+            Check(delayed.GpuCountsWindow == exact.StatsWindow
+                && delayed.MainVisibleCount == exact.MainVisibleCount
+                && delayed.MainTriangles == exact.MainTriangles,
+                "Delayed GPU counts did not come from the last completed window");
+        else
+            Check(delayed.GpuCountsWindow == delayed.StatsWindow
+                && delayed.MainVisibleCount == exact.MainVisibleCount,
+                "Ready GPU counts did not match the blocking result");
+        renderWindow(71);
+        const auto otherView = Renderer3D::GetStats();
+        Check(!otherView.GpuCountsPending || otherView.GpuCountsWindow == 0,
+            "A view borrowed GPU counts from another view");
+        (void)Renderer3D::GetStatsBlocking();
     }
     const auto panCacheStats = scene.GetRenderCache().GetStats();
     Check(panCacheStats.RefreshedProxies == 0 && panCacheStats.BoundsRecomputed == 0 && panCacheStats.StaticTreeRebuilds == 0,
@@ -904,7 +936,7 @@ static void TestIncrementalRenderCache100kCameraPan(const Ref<Framebuffer>& buff
     Renderer3D::ResetStats();
     scene.OnRenderRuntime();
     const auto moveCacheStats = scene.GetRenderCache().GetStats();
-    const auto moveRenderStats = Renderer3D::GetStats();
+    const auto moveRenderStats = Renderer3D::GetStatsBlocking();
     Check(moveCacheStats.StaticTreeRebuilds == 0, "Moving 1 entity in 100k scene rebuilt static tree");
     Check(moveCacheStats.RefreshedProxies == 1, "Moving 1 entity refreshed " + std::to_string(moveCacheStats.RefreshedProxies) + " proxies instead of 1");
     if (hasIndirect)
@@ -1000,7 +1032,7 @@ static void TestPbrCity30kGpuBatching(const Ref<Framebuffer>& buffer)
     buffer->ClearAttachment(1, -1);
     Renderer3D::ResetStats();
     scene.OnRenderRuntime();
-    const auto warmStats = Renderer3D::GetStats();
+    const auto warmStats = Renderer3D::GetStatsBlocking();
     Check(warmStats.SubmittedSubmeshes == 30000, "30k PBR city submitted count mismatch");
 
     // Verify picking & distinct PBR shading of HeroFacadeA (red matte) vs HeroFacadeB (blue metallic)
@@ -1022,7 +1054,7 @@ static void TestPbrCity30kGpuBatching(const Ref<Framebuffer>& buffer)
             buffer->ClearAttachment(1, -1);
             Renderer3D::ResetStats();
             scene.OnRenderRuntime();
-            const auto st = Renderer3D::GetStats();
+            const auto st = Renderer3D::GetStatsBlocking();
             Check(st.GpuObjectUpdates == 0, "30k PBR steady frame re-uploaded GPU objects");
             Check(st.ShadowTilesRedrawn == 0 && st.ShadowTilesCached >= 4, "30k PBR steady frame redrew cached sun cascades");
             submitMs.push_back(st.CpuSubmitMs);
@@ -1102,7 +1134,7 @@ static void TestShadowCachingStaticAndMovingDoor(const Ref<Framebuffer>& buffer)
         buffer->ClearAttachment(1, -1);
         Renderer3D::ResetStats();
         scene->OnRenderRuntime();
-        auto st = Renderer3D::GetStats();
+        auto st = Renderer3D::GetStatsBlocking();
         Check(buffer->ReadColorAttachment(0, outPixels), "Shadow cache color readback failed");
         return st;
     };
@@ -1204,7 +1236,7 @@ static void TestSpatialChanges(const Ref<Framebuffer>& buffer)
         RenderCommand::Clear();
         Renderer3D::ResetStats();
         scene.OnUpdateEditor({}, camera);
-        Check(Renderer3D::GetStats().MainVisibleCount == count, "Stale mesh index across edit or camera change");
+        Check(Renderer3D::GetStatsBlocking().MainVisibleCount == count, "Stale mesh index across edit or camera change");
     };
     auto hit=scene.RaycastMesh({0,0,-3},{0,0,2},3);
     Check(hit && hit->EntityID==child.GetUUID() && std::abs(hit->Distance-2.5f)<.0001f
@@ -1299,7 +1331,7 @@ static void TestTextureBatches(const Ref<Framebuffer>& buffer)
         Renderer3D::DrawMesh(i == 23 ? quad : cube, transform, texture, glm::vec4(1), true, 300+i);
     }
     Renderer3D::EndScene();
-    auto stats = Renderer3D::GetStats();
+    auto stats = Renderer3D::GetStatsBlocking();
     Check(stats.MainVisibleCount == 24 && stats.MainDrawCalls == 5, "Texture overflow or cull-state grouping failed");
     std::vector<uint8_t> pixels;
     Check(buffer->ReadColorAttachment(0, pixels), "Texture batch color readback failed");
@@ -1339,7 +1371,7 @@ static void TestOffscreenShadow(const Ref<Framebuffer>& buffer)
             auto world = glm::translate(glm::mat4(1),glm::vec3(1.2f,0,0));
             Renderer3D::DrawMesh(cube,glm::scale(world,glm::vec3(.3f)),nullptr,glm::vec4(1),false,11);
             Renderer3D::EndScene();
-            const auto stats = Renderer3D::GetStats();
+            const auto stats = Renderer3D::GetStatsBlocking();
             Check(stats.MainVisibleCount == 1 && stats.ShadowVisibleCount >= (casts ? 2u : 1u),
                 "Main-camera culling removed an offscreen shadow caster");
             std::vector<uint8_t> pixels;
@@ -1524,7 +1556,7 @@ static void TestParticleEmitter(const Ref<Framebuffer>& buffer) {
     Renderer3D::ResetStats();
     RenderCameraView camera;camera.Position={0,0,-2};
     scene.OnUpdateEditor(Timestep(.016f),camera);
-    auto stats=Renderer3D::GetStats();
+    auto stats=Renderer3D::GetStatsBlocking();
     Check(e.Runtime.Live.size()==64 && stats.MainDrawCalls==1 && stats.MainVisibleCount==64
         && stats.ShadowDrawCalls==0 && buffer->ReadPixel(1,64,64)==71,"3D emitter batching or picking failed");
 
@@ -1753,7 +1785,7 @@ static void TestCrossSceneReuseAndMultiPoseSkinning(const Ref<Framebuffer>& buff
 
     Renderer3D::ResetStats();
     renderScene(multiPose, 0.0f);
-    const auto firstStats = Renderer3D::GetStats();
+    const auto firstStats = Renderer3D::GetStatsBlocking();
     Check(firstStats.BoneUploads == 1 && firstStats.BoneUploadBytes > 0,
         "Multi-pose A->B->A flush did not pack all poses into a single bone atlas upload");
 
@@ -1774,7 +1806,7 @@ static void TestCrossSceneReuseAndMultiPoseSkinning(const Ref<Framebuffer>& buff
     // Re-rendering the exact same static poses must skip bone texture upload completely.
     Renderer3D::ResetStats();
     renderScene(multiPose, 0.0f);
-    const auto secondStats = Renderer3D::GetStats();
+    const auto secondStats = Renderer3D::GetStatsBlocking();
     Check(secondStats.BoneUploads == 0 && secondStats.BoneUploadBytes == 0,
         "Unchanged bone poses triggered redundant GPU bone upload");
 }
@@ -1874,12 +1906,12 @@ static void TestLightingPixels(const Ref<Framebuffer>& buffer)
     environment.Panorama=Texture2D::Create(hdr.data(),static_cast<uint32_t>(hdr.size()));
     Check(environment.Panorama && environment.Panorama->IsLoaded(),"HDR GPU upload failed");
     auto panorama=render(false,{});Check(panorama!=sky,"Panorama not sampled");
-    auto bakes=Renderer3D::GetStats().EnvironmentBakes;
+    auto bakes=Renderer3D::GetStatsBlocking().EnvironmentBakes;
     Check(bakes>0,"Environment was never convolved");
-    Check(render(false,{})==panorama && Renderer3D::GetStats().EnvironmentBakes==bakes,"Static IBL was rebaked");
+    Check(render(false,{})==panorama && Renderer3D::GetStatsBlocking().EnvironmentBakes==bakes,"Static IBL was rebaked");
     environment.Rotation+=90;
     render(false,{});
-    Check(Renderer3D::GetStats().EnvironmentBakes==bakes+1,"Environment rotation did not invalidate IBL");
+    Check(Renderer3D::GetStatsBlocking().EnvironmentBakes==bakes+1,"Environment rotation did not invalidate IBL");
     std::cout<<"Sky, HDR, directional/point/spot lights, shadow ("<<shadowPixels<<" pixels), PBR tests passed\n";
 }
 
@@ -1973,7 +2005,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         scene->OnRenderRuntime();
         {
             const int picked = buffer->ReadPixel(1, 64, 64);
-            const auto stats = Renderer3D::GetStats();
+            const auto stats = Renderer3D::GetStatsBlocking();
             Check(picked == static_cast<int>(static_cast<uint32_t>(cube)),
                 "Game view cube picking: expected " + std::to_string(static_cast<uint32_t>(cube))
                 + ", got " + std::to_string(picked) + ", submitted " + std::to_string(stats.SubmittedSubmeshes)

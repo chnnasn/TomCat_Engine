@@ -104,6 +104,12 @@ namespace TomCat {
 
 	using namespace EditorLayerDetail;
 
+	namespace {
+		// Renderer3D stats window keys for the two editor viewports.
+		constexpr uint32_t kSceneViewStatsKey = 1;
+		constexpr uint32_t kGameViewStatsKey = 2;
+	}
+
 	EditorViewportHandles::EditorViewportHandles(EditorViewportState& state, EditorLayer& layer)
         : EditorViewportHandles(state, EditorViewportContext{
             layer.m_ActiveScene, layer.m_EditorCamera, layer.m_SceneHierarchyPanel,
@@ -647,6 +653,9 @@ namespace TomCat {
         const bool renderGame = m_ShowGamePanel && m_GameViewVisible && m_GameViewDirty;
         if (sceneVisible) {
 		Renderer2D::ResetStats();
+		// Separate Scene-view 3D stats from the Game window so delayed GPU culling
+		// counts are never attributed to the wrong view.
+		Renderer3D::ResetStats(kSceneViewStatsKey);
 		m_Framebuffer->Bind();
         if (m_SceneViewDirty) {
         TC_PROFILE_SCOPE("Viewport Scene redraw");
@@ -739,7 +748,7 @@ namespace TomCat {
 		Renderer2D::ResetStats();
 		if (renderGame) {
         TC_PROFILE_SCOPE("Viewport Game redraw setup");
-        Renderer3D::ResetStats();
+        Renderer3D::ResetStats(kGameViewStatsKey);
         m_GameFramebuffer->Bind();
 
 		RenderCommand::SetClearColor({ 0.1f, 0.1f, 0.1f, 1 });

@@ -89,6 +89,31 @@ namespace TomCat
             bool PersistentGpuSubmitted = false;
             std::vector<GpuPersistentBatch> GpuBatches;
             std::vector<std::pair<bool,GpuCountReadback>> PendingCounts;
+            // GPU-culling counts arrive asynchronously. The current stats window
+            // keeps them apart from CPU-side counts so a non-blocking GetStats can
+            // pair this window's CPU fields with the newest fully completed GPU
+            // counts of the same view instead of stalling on the GPU.
+            struct GpuCountTotals {
+                uint32_t MainVisible = 0, ShadowVisible = 0;
+                uint64_t MainTriangles = 0, ShadowTriangles = 0;
+                uint32_t Lod[4]{};
+            };
+            struct InFlightCounts {
+                uint64_t Window = 0;
+                uint32_t View = 0;
+                GpuCountTotals Totals;
+                std::vector<std::pair<bool,GpuCountReadback>> Counts;
+            };
+            struct CompletedCounts {
+                uint64_t Window = 0;
+                GpuCountTotals Totals;
+            };
+            GpuCountTotals CurrentGpuCounts;
+            std::vector<InFlightCounts> InFlightCountWindows;
+            std::unordered_map<uint32_t, CompletedCounts> CompletedGpuCounts;
+            uint64_t StatsWindow = 1;
+            uint32_t StatsView = 0;
+            bool StatsWindowHasGpuCounts = false;
             bool GpuReady = false;
             size_t GpuCount=0;
             uint32_t GpuEnterThreshold = 16384, GpuExitThreshold = 12288;
@@ -438,8 +463,9 @@ void main() {
  color=vec4(displayColor(result),base.a); entity=u_Entity.x;
 }
 )GLSL";
-        void CollectGpuCounts(bool wait) {
-            for (auto it = s.PendingCounts.begin(); it != s.PendingCounts.end();) {
+        using GpuCountList = std::vector<std::pair<bool,GpuCountReadback>>;
+        void PollGpuCounts(GpuCountList &pending, decltype(s.CurrentGpuCounts) &totals, bool wait) {
+            for (auto it = pending.begin(); it != pending.end();) {
                 auto &[shadow, read] = *it;
                 auto ready = read(wait);
                 if (!ready) {
@@ -448,17 +474,40 @@ void main() {
                 }
                 const auto &counts = *ready;
                 if (shadow) {
-                    s.Stats.ShadowVisibleCount += counts.Visible;
-                    s.Stats.ShadowTriangles += counts.Triangles;
+                    totals.ShadowVisible += counts.Visible;
+                    totals.ShadowTriangles += counts.Triangles;
                 } else {
-                    s.Stats.MainVisibleCount += counts.Visible;
-                    s.Stats.MeshCount += counts.Visible;
-                    s.Stats.MainTriangles += counts.Triangles;
+                    totals.MainVisible += counts.Visible;
+                    totals.MainTriangles += counts.Triangles;
                     for (unsigned l = 0; l < 4; ++l)
-                        s.Stats.MainLodCounts[l] += counts.Lod[l];
+                        totals.Lod[l] += counts.Lod[l];
                 }
-                it = s.PendingCounts.erase(it);
+                it = pending.erase(it);
             }
+        }
+        void CollectGpuCounts(bool wait) {
+            PollGpuCounts(s.PendingCounts, s.CurrentGpuCounts, wait);
+            // Earlier windows are only polled, never waited on.
+            for (auto it = s.InFlightCountWindows.begin(); it != s.InFlightCountWindows.end();) {
+                PollGpuCounts(it->Counts, it->Totals, false);
+                if (!it->Counts.empty()) {
+                    ++it;
+                    continue;
+                }
+                auto &completed = s.CompletedGpuCounts[it->View];
+                if (it->Window > completed.Window)
+                    completed = {it->Window, it->Totals};
+                it = s.InFlightCountWindows.erase(it);
+            }
+        }
+        void AddGpuCounts(Renderer3D::Statistics &stats, const decltype(s.CurrentGpuCounts) &totals) {
+            stats.ShadowVisibleCount += totals.ShadowVisible;
+            stats.ShadowTriangles += totals.ShadowTriangles;
+            stats.MainVisibleCount += totals.MainVisible;
+            stats.MeshCount += totals.MainVisible;
+            stats.MainTriangles += totals.MainTriangles;
+            for (unsigned l = 0; l < 4; ++l)
+                stats.MainLodCounts[l] += totals.Lod[l];
         }
         void Begin(const glm::mat4 &vp, const glm::vec3 &position)
         {
@@ -934,6 +983,7 @@ void main() {
                         AddOccluder(objects[cube.ObjectIndex].Instance.Model, cube.HalfExtent, view);
                 }
             s.PendingCounts.emplace_back(shadow, stream.Dispatch(view));
+            s.StatsWindowHasGpuCounts = true;
             if (!shadow)
                 for (unsigned i = 0; i < s.AlbedoSlots; ++i)
                     s.WhiteTexture->Bind(i + 2);
@@ -1693,14 +1743,56 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         }
         s.Surface.Material = previous;
     }
-    void Renderer3D::ResetStats()
+    void Renderer3D::ResetStats(uint32_t view)
     {
-        s.Stats = {};
+        CollectGpuCounts(false);
+        // Retire the closing window. Its readbacks own their result buffers, so
+        // they stay valid while they are polled in later frames.
+        if (!s.PendingCounts.empty()) {
+            constexpr size_t kMaxInFlightWindows = 8;
+            if (s.InFlightCountWindows.size() >= kMaxInFlightWindows)
+                s.InFlightCountWindows.erase(s.InFlightCountWindows.begin());
+            s.InFlightCountWindows.push_back(
+                {s.StatsWindow, s.StatsView, s.CurrentGpuCounts, std::move(s.PendingCounts)});
+        } else if (s.StatsWindowHasGpuCounts) {
+            auto &completed = s.CompletedGpuCounts[s.StatsView];
+            completed = {s.StatsWindow, s.CurrentGpuCounts};
+        }
         s.PendingCounts.clear();
+        s.CurrentGpuCounts = {};
+        s.StatsWindowHasGpuCounts = false;
+        s.Stats = {};
+        s.StatsView = view;
+        ++s.StatsWindow;
     }
     Renderer3D::Statistics Renderer3D::GetStats()
     {
+        CollectGpuCounts(false);
+        Statistics stats = s.Stats;
+        stats.StatsWindow = s.StatsWindow;
+        stats.StatsView = s.StatsView;
+        if (s.PendingCounts.empty()) {
+            AddGpuCounts(stats, s.CurrentGpuCounts);
+            stats.GpuCountsWindow = s.StatsWindowHasGpuCounts ? s.StatsWindow : 0;
+            return stats;
+        }
+        // This window's GPU counts are still in flight: report the newest window
+        // of the same view whose counts all completed, and say which window it was.
+        stats.GpuCountsPending = true;
+        if (const auto found = s.CompletedGpuCounts.find(s.StatsView); found != s.CompletedGpuCounts.end()) {
+            AddGpuCounts(stats, found->second.Totals);
+            stats.GpuCountsWindow = found->second.Window;
+        }
+        return stats;
+    }
+    Renderer3D::Statistics Renderer3D::GetStatsBlocking()
+    {
         CollectGpuCounts(true);
-        return s.Stats;
+        Statistics stats = s.Stats;
+        AddGpuCounts(stats, s.CurrentGpuCounts);
+        stats.StatsWindow = s.StatsWindow;
+        stats.StatsView = s.StatsView;
+        stats.GpuCountsWindow = s.StatsWindowHasGpuCounts ? s.StatsWindow : 0;
+        return stats;
     }
 } // namespace TomCat
