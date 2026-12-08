@@ -46,6 +46,10 @@ namespace TomCat {
 		}
 	};
 
+	// Reads from a file-backed source that found the prefetch ring empty and had
+	// to wait for the worker thread. Diagnostics only.
+	uint64_t GetAudioStreamPrefetchUnderrunCount();
+
 	// Header-only WAV footprint probe. DecodedByteCount is the resident PCM
 	// size a fully decoded AudioClip would occupy.
 	struct AudioWaveProbe

@@ -2,6 +2,11 @@
 #include "AudioStream.h"
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
 #include <array>
 #include <cstring>
 #include <fstream>
@@ -236,6 +241,140 @@ namespace TomCat {
 			uint64_t m_FramePosition = 0;
 		};
 
+		std::atomic<uint64_t> s_PrefetchUnderruns = 0;
+
+		// File-backed reader. A worker thread reads ahead into a bounded ring, so
+		// the device refill on the main thread only copies memory. A read that
+		// finds the ring empty before the end waits for the worker instead of
+		// reporting end of stream; such waits are counted as underruns.
+		class PrefetchingPcmStream final : public IAudioStream
+		{
+		public:
+			PrefetchingPcmStream(Ref<const AudioStreamSource> source, uint64_t startFrame)
+				: m_Source(std::move(source))
+			{
+				const AudioStreamFormat& format = m_Source->GetFormat();
+				const size_t align = (std::max<size_t>)(format.BlockAlign, 1);
+				// About one second of audio, at least 64 KiB, in whole frames.
+				size_t capacity = (std::max<size_t>)(format.SampleRate * align, 64 * 1024);
+				capacity -= capacity % align;
+				m_Ring.resize(capacity);
+				m_Chunk = (std::max<size_t>)(align, (std::min<size_t>)(capacity / 4, 64 * 1024) / align * align);
+				m_ReadFrame = m_FillFrame = (std::min)(startFrame, m_Source->GetFrameCount());
+				m_Worker = std::thread([this]() { Run(); });
+			}
+			~PrefetchingPcmStream() override
+			{
+				{
+					std::scoped_lock lock(m_Mutex);
+					m_Stop = true;
+				}
+				m_Wake.notify_all();
+				if (m_Worker.joinable()) m_Worker.join();
+			}
+			const AudioStreamFormat& GetFormat() const override { return m_Source->GetFormat(); }
+			uint64_t GetFrameCount() const override { return m_Source->GetFrameCount(); }
+			uint64_t GetFramePosition() const override
+			{
+				std::scoped_lock lock(m_Mutex);
+				return m_ReadFrame;
+			}
+			size_t ReadFrames(std::span<uint8_t> destination) override
+			{
+				const size_t align = GetFormat().BlockAlign;
+				if (align == 0) return 0;
+				std::unique_lock lock(m_Mutex);
+				if (m_Size == 0 && !Finished())
+				{
+					s_PrefetchUnderruns.fetch_add(1, std::memory_order_relaxed);
+					m_Wake.notify_all();
+					m_Ready.wait(lock, [this]() { return m_Size > 0 || Finished() || m_Stop; });
+				}
+				size_t count = (std::min)(m_Size, destination.size() - destination.size() % align);
+				for (size_t copied = 0; copied < count;)
+				{
+					const size_t span = (std::min)(count - copied, m_Ring.size() - m_Head);
+					std::memcpy(destination.data() + copied, m_Ring.data() + m_Head, span);
+					m_Head = (m_Head + span) % m_Ring.size();
+					copied += span;
+				}
+				m_Size -= count;
+				m_ReadFrame += count / align;
+				lock.unlock();
+				m_Wake.notify_all();
+				return count;
+			}
+			bool SeekFrame(uint64_t frame) override
+			{
+				if (frame > GetFrameCount()) return false;
+				{
+					std::scoped_lock lock(m_Mutex);
+					// Seeking to the current position keeps the prefetched data.
+					if (frame == m_ReadFrame) return true;
+					m_ReadFrame = m_FillFrame = frame;
+					m_Head = m_Size = 0;
+					m_Failed = false;
+					++m_Generation;
+				}
+				m_Wake.notify_all();
+				return true;
+			}
+			std::unique_ptr<IAudioStream> Clone() const override
+			{
+				return std::make_unique<PrefetchingPcmStream>(m_Source, GetFramePosition());
+			}
+			size_t GetDecoderBufferedByteCount() const override
+			{
+				std::scoped_lock lock(m_Mutex);
+				return m_Size;
+			}
+		private:
+			// The ring has nothing more to receive: end of data or a read error.
+			bool Finished() const { return m_FillFrame >= GetFrameCount() || m_Failed; }
+			void Run()
+			{
+				std::vector<uint8_t> chunk(m_Chunk);
+				const size_t align = (std::max<size_t>)(GetFormat().BlockAlign, 1);
+				std::unique_lock lock(m_Mutex);
+				for (;;)
+				{
+					m_Wake.wait(lock, [this]() {
+						return m_Stop || (!Finished() && m_Ring.size() - m_Size >= m_Chunk); });
+					if (m_Stop) return;
+					const uint64_t frame = m_FillFrame;
+					const uint64_t generation = m_Generation;
+					lock.unlock();
+					const size_t bytes = m_Source->CopyFrames(frame, chunk);
+					lock.lock();
+					if (generation != m_Generation) continue;
+					if (bytes == 0) m_Failed = true;
+					for (size_t written = 0; written < bytes;)
+					{
+						const size_t tail = (m_Head + m_Size) % m_Ring.size();
+						const size_t span = (std::min)(bytes - written, m_Ring.size() - tail);
+						std::memcpy(m_Ring.data() + tail, chunk.data() + written, span);
+						m_Size += span;
+						written += span;
+					}
+					m_FillFrame += bytes / align;
+					m_Ready.notify_all();
+				}
+			}
+			Ref<const AudioStreamSource> m_Source;
+			mutable std::mutex m_Mutex;
+			std::condition_variable m_Wake, m_Ready;
+			std::vector<uint8_t> m_Ring;
+			size_t m_Chunk = 0, m_Head = 0, m_Size = 0;
+			uint64_t m_ReadFrame = 0, m_FillFrame = 0, m_Generation = 0;
+			bool m_Stop = false, m_Failed = false;
+			std::thread m_Worker;
+		};
+
+	}
+
+	uint64_t GetAudioStreamPrefetchUnderrunCount()
+	{
+		return s_PrefetchUnderruns.load(std::memory_order_relaxed);
 	}
 
 	bool ProbeWaveBytes(std::span<const uint8_t> bytes,
@@ -391,6 +530,8 @@ namespace TomCat {
 
 	std::unique_ptr<IAudioStream> AudioStreamSource::CreateReader() const
 	{
+		if (IsFileBacked())
+			return std::make_unique<PrefetchingPcmStream>(shared_from_this(), 0);
 		return std::make_unique<PcmWaveStream>(shared_from_this());
 	}
 

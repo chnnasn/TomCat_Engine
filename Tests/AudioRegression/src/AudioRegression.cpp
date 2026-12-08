@@ -321,23 +321,51 @@ namespace {
 			"file-backed audio accepted bytes that no longer matched the tcpak digest");
 		flipFixtureByte();
 		auto reader = source->CreateReader();
-		Require(reader && reader->GetDecoderBufferedByteCount() == 0,
+		// File-backed readers prefetch on a worker into a ring of about one
+		// second; the decoded history stays bounded by that ring.
+		const size_t blockAlign = source->GetFormat().BlockAlign;
+		const size_t ringBound = (std::max<size_t>)(
+			size_t(source->GetFormat().SampleRate) * blockAlign, 64 * 1024);
+		Require(reader && reader->GetDecoderBufferedByteCount() <= ringBound,
 			"PCM stream decoder retained an unexpected decoded history");
 		std::vector<uint8_t> chunk(64 * 1024);
+		std::vector<uint8_t> direct(64 * 1024);
 		size_t total = 0;
 		size_t maximumRead = 0;
+		bool matches = true;
 		for (;;)
 		{
 			const size_t read = reader->ReadFrames(chunk);
 			if (read == 0) break;
+			// The prefetched bytes must equal a direct read of the same frames.
+			const size_t expected = source->CopyFrames(total / blockAlign,
+				std::span<uint8_t>(direct.data(), read));
+			matches = matches && expected == read
+				&& std::equal(chunk.begin(), chunk.begin() + read, direct.begin());
 			total += read;
 			maximumRead = (std::max)(maximumRead, read);
+			Require(reader->GetDecoderBufferedByteCount() <= ringBound,
+				"PCM stream prefetch exceeded its ring");
 		}
-		Require(total == source->GetFrameCount() * source->GetFormat().BlockAlign
-			&& maximumRead <= chunk.size(),
+		Require(total == source->GetFrameCount() * blockAlign
+			&& maximumRead <= chunk.size() && matches,
 			"PCM stream did not read the long WAV through bounded chunks");
 		Require(reader->SeekFrame(0) && reader->GetFramePosition() == 0,
 			"PCM stream seek-to-loop boundary failed");
+		{
+			const uint64_t middle = source->GetFrameCount() / 2;
+			Require(reader->SeekFrame(middle) && reader->GetFramePosition() == middle,
+				"PCM stream seek into the middle failed");
+			const size_t read = reader->ReadFrames(chunk);
+			const size_t expected = source->CopyFrames(middle, std::span<uint8_t>(direct.data(), read));
+			Require(read > 0 && expected == read
+				&& std::equal(chunk.begin(), chunk.begin() + read, direct.begin()),
+				"PCM stream returned stale prefetched data after a seek");
+			auto clone = reader->Clone();
+			Require(clone && clone->GetFramePosition() == middle + read / blockAlign,
+				"PCM stream clone lost its position");
+			Require(reader->SeekFrame(0), "PCM stream could not rewind after the middle seek");
+		}
 
 		TomCat::AudioEngine engine;
 		Require(engine.Initialize(TomCat::CreateNullAudioDevice(), error),
