@@ -122,6 +122,8 @@ public:
     void Clear(const std::array<float, 4>& color);
 private:
     void Create();
+    // Detaches every native object and hands it to the device's deferred release
+    // queue, so neither resize nor destruction waits for the GPU.
     void Destroy();
     std::shared_ptr<VulkanDevice> m_Device;
     FramebufferSpecification m_Spec;

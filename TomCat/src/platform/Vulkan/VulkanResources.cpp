@@ -130,9 +130,15 @@ void VulkanTexture2D::Load(const void* encoded, size_t size) {
 VulkanTexture2D::~VulkanTexture2D() {
     // A texture may still occur in an ImGui draw list or in recorded descriptors.
     // UI destruction happens between frames; recorded engine draws retain images.
-    if (m_UI) {
-        m_Device->DrainForDestruction();
-        vkFreeDescriptorSets(m_Device->Device, m_Device->ImGuiPool, 1, &m_UI);
+    // Defer both the ImGui descriptor and the image: ImGui platform windows sample
+    // through the descriptor without retaining the image.
+    if (m_UI || m_Image) {
+        m_Device->DeferRelease([device = m_Device->Device, pool = m_Device->ImGuiPool,
+                                   set = m_UI, image = std::move(m_Image)]() mutable {
+            if (set) vkFreeDescriptorSets(device, pool, 1, &set);
+            image.reset();
+        });
+        m_UI = VK_NULL_HANDLE;
     }
     for (auto& texture : m_Device->Textures) if (texture == this) texture = nullptr;
     if (m_ProfileBytes) ProfileResourceTracker::Get().Texture(-1, -static_cast<int64_t>(m_ProfileBytes));
@@ -180,7 +186,6 @@ VulkanFramebuffer::VulkanFramebuffer(const FramebufferSpecification& spec)
     try { Create(); } catch (...) { m_Device->DrainForDestruction(); Destroy(); throw; }
 }
 VulkanFramebuffer::~VulkanFramebuffer() {
-    m_Device->DrainForDestruction();
     if (m_Device->Target == this) m_Device->Target = nullptr;
     if (m_Device->DefaultTarget == this) m_Device->DefaultTarget = nullptr;
     Destroy();
@@ -254,16 +259,37 @@ void VulkanFramebuffer::Create() {
     Clear({0, 0, 0, 0});
 }
 void VulkanFramebuffer::Destroy() {
+    // A pass recorded on this target must end before its framebuffer is retired.
+    m_Device->EndGraphicsPass();
+    for (auto& attachment : m_Device->SampledAttachments)
+        if (attachment == m_Depth || attachment == m_ColorMipChain || std::find(m_Colors.begin(), m_Colors.end(), attachment) != m_Colors.end()) attachment.reset();
+    struct Retired {
+        std::vector<VkDescriptorSet> UI;
+        VkFramebuffer Framebuffer = VK_NULL_HANDLE;
+        VkRenderPass RenderPass = VK_NULL_HANDLE;
+        std::vector<std::shared_ptr<void>> Objects;
+    };
+    auto retired = std::make_shared<Retired>();
+    retired->UI = std::move(m_UI);
+    retired->Framebuffer = m_Framebuffer;
+    retired->RenderPass = m_RenderPass;
+    for (auto& slot : m_ReadbackRing) if (slot.Buffer) retired->Objects.push_back(std::move(slot.Buffer));
+    if (m_SyncReadbackBuffer) retired->Objects.push_back(std::move(m_SyncReadbackBuffer));
+    for (auto& color : m_Colors) retired->Objects.push_back(std::move(color));
+    if (m_Depth) retired->Objects.push_back(std::move(m_Depth));
+    if (m_ColorMipChain) retired->Objects.push_back(std::move(m_ColorMipChain));
+    if (retired->Framebuffer || retired->RenderPass || !retired->UI.empty() || !retired->Objects.empty())
+        m_Device->DeferRelease([device = m_Device->Device, pool = m_Device->ImGuiPool, retired]() {
+            for (auto descriptor : retired->UI) if (descriptor) vkFreeDescriptorSets(device, pool, 1, &descriptor);
+            if (retired->Framebuffer) vkDestroyFramebuffer(device, retired->Framebuffer, nullptr);
+            if (retired->RenderPass) vkDestroyRenderPass(device, retired->RenderPass, nullptr);
+            retired->Objects.clear();
+        });
     for (auto& slot : m_ReadbackRing) slot = {};
     m_ReadbackCursor = 0;
     m_SyncReadbackBuffer.reset();
-    for (auto descriptor : m_UI) if (descriptor) vkFreeDescriptorSets(m_Device->Device, m_Device->ImGuiPool, 1, &descriptor);
     m_UI.clear();
-    if (m_Framebuffer) vkDestroyFramebuffer(m_Device->Device, m_Framebuffer, nullptr);
-    if (m_RenderPass) vkDestroyRenderPass(m_Device->Device, m_RenderPass, nullptr);
     m_Framebuffer = VK_NULL_HANDLE; m_RenderPass = VK_NULL_HANDLE;
-    for (auto& attachment : m_Device->SampledAttachments)
-        if (attachment == m_Depth || attachment == m_ColorMipChain || std::find(m_Colors.begin(), m_Colors.end(), attachment) != m_Colors.end()) attachment.reset();
     m_ColorMipChain.reset();
     m_Colors.clear(); m_Depth.reset();
     if (m_ProfileBytes) ProfileResourceTracker::Get().Framebuffer(-1, -static_cast<int64_t>(m_ProfileBytes));
@@ -346,8 +372,10 @@ bool VulkanFramebuffer::Resize(uint32_t width, uint32_t height) {
     if (width == m_Spec.Width && height == m_Spec.Height) return true;
     try {
         auto spec = m_Spec; spec.Width = width; spec.Height = height;
+        // The old attachments retire through the deferred release queue when
+        // `replacement` is destroyed, so resizing does not drain the queue.
+        m_Device->EndGraphicsPass();
         VulkanFramebuffer replacement(spec);
-        m_Device->SubmitAndWait();
         std::swap(m_Spec, replacement.m_Spec); std::swap(m_Colors, replacement.m_Colors);
         std::swap(m_Depth, replacement.m_Depth); std::swap(m_UI, replacement.m_UI);
         std::swap(m_RenderPass, replacement.m_RenderPass); std::swap(m_Framebuffer, replacement.m_Framebuffer);

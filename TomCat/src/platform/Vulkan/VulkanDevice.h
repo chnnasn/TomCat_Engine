@@ -6,6 +6,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -48,6 +49,7 @@ struct VulkanSubmissionStats {
     uint64_t PipelineHits = 0, PipelineCreates = 0;
     uint64_t UniformUploadHits = 0, DescriptorCacheHits = 0, DescriptorUpdates = 0;
     uint64_t AsyncPickRequests = 0, AsyncPickHits = 0, SyncPickWaits = 0;
+    uint64_t DeferredReleases = 0, DeferredReleasesCompleted = 0;
 };
 
 struct VulkanDescriptorCacheKey {
@@ -114,6 +116,10 @@ public:
     VkPhysicalDeviceFeatures Features{};
     bool ComputeQueue = false;
     VkDescriptorPool ImGuiPool = VK_NULL_HANDLE;
+    // Shared by every graphics and compute pipeline creation. Loaded from and
+    // saved to the per-user product data directory; data recorded for another
+    // device or driver is ignored.
+    VkPipelineCache PipelineCache = VK_NULL_HANDLE;
     VulkanFramebuffer* Target = nullptr;
     VulkanFramebuffer* DefaultTarget = nullptr;
     const VulkanShader* Shader = nullptr;
@@ -146,6 +152,12 @@ public:
     void SubmitAndWait(VkSemaphore signal = VK_NULL_HANDLE);
     void DrainForDestruction() noexcept;
     void Keep(std::shared_ptr<void> object);
+    // Runs `release` once the GPU has finished every submission that may still
+    // use the resource: the batch being recorded, and the next one, which is
+    // queued after any ImGui platform-window submissions of this frame. A fence
+    // signal covers all earlier queue submissions, so no device wait is needed.
+    void DeferRelease(std::function<void()> release);
+    size_t PendingDeferredReleases() const;
     VulkanBufferSlice Upload(VkDeviceSize size, VkBufferUsageFlags usage, const void* data, VkDeviceSize alignment = 1);
     VulkanBufferSlice UploadUniform(uint32_t bindingSlot, VkDeviceSize size, const void* data, uint64_t revision);
     VkDescriptorSet FindCachedDescriptor(const VulkanDescriptorCacheKey& key);
@@ -219,6 +231,15 @@ private:
     uint32_t m_TimestampBits = 0;
     uint64_t m_ProfileFrame = 0;
     std::unordered_map<uint64_t, ProfileResult> m_ProfileResults;
+    struct DeferredReleaseEntry {
+        uint64_t Serial = 0;
+        std::function<void()> Release;
+    };
+    void RunDeferredReleases(bool all);
+    void CreatePipelineCache();
+    void SavePipelineCache() noexcept;
+    mutable std::mutex m_DeferredReleaseMutex;
+    std::vector<DeferredReleaseEntry> m_DeferredReleases;
     bool m_Draining = false, m_GroupDraws = false;
     VulkanFramebuffer* m_ActivePass = nullptr;
     VkDebugUtilsMessengerEXT m_DebugMessenger = VK_NULL_HANDLE;

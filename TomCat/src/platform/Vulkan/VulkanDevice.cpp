@@ -1,5 +1,14 @@
 #include "tcpch.h"
 #include "VulkanDevice.h"
+#include "TomCat/Core/ApplicationPaths.h"
+#include "TomCat/Utils/FileSystemUtils.h"
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <string_view>
 #include "VulkanSupport.h"
 #include "VulkanResources.h"
 #include "TomCat/Asset/AssetManager.h"
@@ -196,10 +205,14 @@ void VulkanDevice::Initialize(GLFWwindow* window) {
         }
     }
     ImGuiPool = CreateDescriptorPool(VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT);
+    CreatePipelineCache();
     TC_Core_Info("Vulkan device: {0}", Properties.deviceName);
 }
 VulkanDevice::~VulkanDevice() {
     if (Device) vkDeviceWaitIdle(Device);
+    RunDeferredReleases(true);
+    SavePipelineCache();
+    if (PipelineCache) vkDestroyPipelineCache(Device, PipelineCache, nullptr);
     for (auto& slot : m_Slots) {
         slot.Retained.clear();
         slot.UploadPages.clear();
@@ -287,6 +300,79 @@ bool VulkanDevice::CompleteSlot(SubmissionSlot& slot, bool wait) {
 void VulkanDevice::CollectCompleted() {
     for (auto& slot : m_Slots) CompleteSlot(slot, false);
     PublishProfiles();
+    RunDeferredReleases(false);
+}
+namespace {
+std::optional<std::filesystem::path> PipelineCachePath() {
+    if (const char* disabled = std::getenv("TC_VULKAN_PIPELINE_CACHE"); disabled && std::string_view(disabled) == "0")
+        return std::nullopt;
+    const auto root = ApplicationPaths::GetProductDataRoot(ApplicationPaths::IdentifyCurrentExecutable());
+    if (!root) return std::nullopt;
+    return *root / "ShaderCache" / "vulkan-pipelines.bin";
+}
+}
+void VulkanDevice::CreatePipelineCache() {
+    std::vector<char> initial;
+    if (const auto path = PipelineCachePath()) {
+        std::ifstream input(*path, std::ios::binary);
+        if (input) initial.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        // Header version one: size, version, vendor, device, then the cache UUID.
+        constexpr size_t headerSize = 16 + VK_UUID_SIZE;
+        uint32_t header[4]{};
+        if (initial.size() >= headerSize) std::memcpy(header, initial.data(), sizeof(header));
+        if (initial.size() < headerSize || header[0] < headerSize
+            || header[1] != VK_PIPELINE_CACHE_HEADER_VERSION_ONE
+            || header[2] != Properties.vendorID || header[3] != Properties.deviceID
+            || std::memcmp(initial.data() + 16, Properties.pipelineCacheUUID, VK_UUID_SIZE) != 0)
+            initial.clear();
+    }
+    VkPipelineCacheCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    create.initialDataSize = initial.size();
+    create.pInitialData = initial.empty() ? nullptr : initial.data();
+    if (vkCreatePipelineCache(Device, &create, nullptr, &PipelineCache) != VK_SUCCESS) {
+        create.initialDataSize = 0; create.pInitialData = nullptr;
+        if (vkCreatePipelineCache(Device, &create, nullptr, &PipelineCache) != VK_SUCCESS)
+            PipelineCache = VK_NULL_HANDLE;
+    }
+}
+void VulkanDevice::SavePipelineCache() noexcept {
+    try {
+        const auto path = PipelineCachePath();
+        if (!PipelineCache || !path) return;
+        size_t size = 0;
+        if (vkGetPipelineCacheData(Device, PipelineCache, &size, nullptr) != VK_SUCCESS || !size) return;
+        std::string data(size, '\0');
+        if (vkGetPipelineCacheData(Device, PipelineCache, &size, data.data()) != VK_SUCCESS) return;
+        data.resize(size);
+        std::error_code error;
+        std::filesystem::create_directories(path->parent_path(), error);
+        std::string message;
+        if (error || !FileSystem::WriteFileAtomically(*path, data, message))
+            TC_Core_Warn("Could not save the Vulkan pipeline cache: {0}", error ? error.message() : message);
+    } catch (...) {}
+}
+void VulkanDevice::DeferRelease(std::function<void()> release) {
+    if (!release) return;
+    std::scoped_lock lock(m_DeferredReleaseMutex);
+    m_DeferredReleases.push_back({CurrentSubmissionSerial() + 1, std::move(release)});
+    ++m_Stats.DeferredReleases;
+}
+size_t VulkanDevice::PendingDeferredReleases() const {
+    std::scoped_lock lock(m_DeferredReleaseMutex);
+    return m_DeferredReleases.size();
+}
+void VulkanDevice::RunDeferredReleases(bool all) {
+    std::vector<DeferredReleaseEntry> ready;
+    {
+        std::scoped_lock lock(m_DeferredReleaseMutex);
+        auto split = std::stable_partition(m_DeferredReleases.begin(), m_DeferredReleases.end(),
+            [&](const DeferredReleaseEntry& entry) { return !all && entry.Serial > m_CompletedSerial; });
+        ready.assign(std::make_move_iterator(split), std::make_move_iterator(m_DeferredReleases.end()));
+        m_DeferredReleases.erase(split, m_DeferredReleases.end());
+    }
+    // Releases run outside the lock; one may defer further work.
+    for (auto& entry : ready) entry.Release();
+    m_Stats.DeferredReleasesCompleted += ready.size();
 }
 void VulkanDevice::PrepareDraw() {
     auto& slot = AcquireSlot();
@@ -412,6 +498,7 @@ void VulkanDevice::DrainForDestruction() noexcept {
     try { SubmitAndWait(); }
     catch (const std::exception& e) { std::fprintf(stderr, "Vulkan cleanup: %s\n", e.what()); }
     if (Device) vkDeviceWaitIdle(Device);
+    RunDeferredReleases(true);
     m_Draining = false;
 }
 VulkanBufferSlice VulkanDevice::Upload(VkDeviceSize size, VkBufferUsageFlags usage, const void* data, VkDeviceSize alignment) {

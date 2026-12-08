@@ -175,7 +175,6 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
         (m_Device->Blending ? 1u << 6 : 0u) |
         (m_Device->CullFaces ? 1u << 7 : 0u) |
         (m_Device->FrontClockwise ? 1u << 8 : 0u);
-    key.RenderPass = target.RenderPass();
     key.DepthFormat = target.Depth() ? target.Depth()->Format : VK_FORMAT_UNDEFINED;
     key.ColorCount = static_cast<uint8_t>(colors.size());
     for (uint8_t i = 0; i < key.ColorCount; ++i) key.ColorFormats[i] = colors[i]->Format;
@@ -251,7 +250,7 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     create.pRasterizationState = &raster; create.pMultisampleState = &multisample; create.pDepthStencilState = &depth;
     create.pColorBlendState = &blend; create.pDynamicState = &dynamic; create.layout = m_Layout; create.renderPass = target.RenderPass();
     VkPipeline pipeline{};
-    VulkanCheck(vkCreateGraphicsPipelines(m_Device->Device, VK_NULL_HANDLE, 1, &create, nullptr, &pipeline), "Create graphics pipeline");
+    VulkanCheck(vkCreateGraphicsPipelines(m_Device->Device, m_Device->PipelineCache, 1, &create, nullptr, &pipeline), "Create graphics pipeline");
     m_Device->RecordPipelineCreate();
     m_Pipelines.emplace(std::move(key), pipeline); return pipeline;
 }

@@ -400,6 +400,58 @@ void RunVulkanSubmissionRegression(Application& app, UILayer& ui, const Camera& 
             "Async hover picking returned missing or incorrect entity metadata/value");
     }
 
+    // Continuous viewport resizing and UI texture eviction must not drain the
+    // queue: retired attachments, framebuffers, render passes and ImGui
+    // descriptors wait in the deferred release queue for their submissions.
+    // Pipelines are keyed by render-pass compatibility, so resizing alone must
+    // not create new ones once both sizes have been drawn.
+    {
+        FramebufferSpecification resizeSpec = spec;
+        auto resizable = Framebuffer::Create(resizeSpec);
+        auto drawResizable = [&](int id) {
+            resizable->Bind();
+            RenderCommand::SetClearColor({0, 0, 0, 1});
+            RenderCommand::Clear();
+            resizable->ClearAttachment(1, -1);
+            Renderer2D::BeginScene(camera, glm::mat4(1));
+            Renderer2D::DrawQuad(Quad(0.0f, 0.0f, 1.5f, 1.5f), glm::vec4(1), id);
+            Renderer2D::EndScene();
+            resizable->Unbind();
+        };
+        for (uint32_t size : {96u, 120u}) {
+            Require(resizable->Resize(size, size), "Vulkan resize warmup failed");
+            drawResizable(500);
+            Require(app.Tick(1.0f / 60), "Application stopped during resize warmup");
+        }
+        const auto resizeBefore = device->SubmissionStats();
+        for (uint32_t step = 0; step < 24; ++step) {
+            Require(resizable->Resize(step % 2 ? 120u : 96u, step % 2 ? 120u : 96u), "Vulkan resize failed");
+            drawResizable(600 + int(step));
+            auto evicted = Texture2D::Create(4, 4);
+            (void)evicted->GetUITextureID();
+            evicted.reset();
+            Require(app.Tick(1.0f / 60), "Application stopped during resize test");
+        }
+        const auto resizeAfter = device->SubmissionStats();
+        Require(resizeAfter.ExplicitWaitCount == resizeBefore.ExplicitWaitCount,
+            "Vulkan viewport resize or UI texture destruction drained the queue");
+        Require(resizeAfter.PipelineCreates == resizeBefore.PipelineCreates,
+            "Vulkan resize created pipelines for an already compatible render pass");
+        std::cout << "Resize deferred releases: "
+                  << (resizeAfter.DeferredReleases - resizeBefore.DeferredReleases)
+                  << ", completed " << (resizeAfter.DeferredReleasesCompleted - resizeBefore.DeferredReleasesCompleted)
+                  << ", pending " << device->PendingDeferredReleases() << "\n";
+        Require(resizeAfter.DeferredReleases >= resizeBefore.DeferredReleases + 48,
+            "Retired framebuffer and texture resources were not deferred");
+        for (int tick = 0; tick < 8 && device->PendingDeferredReleases() > 0; ++tick)
+            Require(app.Tick(1.0f / 60), "Application stopped while draining deferred releases");
+        Require(device->PendingDeferredReleases() <= 2,
+            "Deferred releases did not complete after their submissions");
+        resizable->Bind();
+        Require(resizable->ReadPixel(1, 48, 48) == 623, "Resized framebuffer lost its latest draw");
+        resizable->Unbind();
+    }
+
     // A full Renderer2D batch uploads more than 5 MiB of vertices. Its pages
     // must also stay warm; a small-draw-only test misses large vertex churn.
     VulkanSubmissionStats fullBatchWarmed;

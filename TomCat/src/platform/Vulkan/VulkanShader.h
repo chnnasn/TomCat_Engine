@@ -42,10 +42,13 @@ private:
     void Destroy();
     void SetUniform(const std::string& name, const void* value, size_t size);
     VkPipeline Pipeline(const VertexArray& array, VulkanFramebuffer& target, bool indexed, bool colorOnly) const;
+    // Every VulkanFramebuffer render pass comes from one template (single
+    // subpass, one sample, GENERAL layouts), so two passes are compatible exactly
+    // when their color formats and depth format match. The key therefore omits
+    // the VkRenderPass handle: resizing or recreating a target reuses pipelines.
     struct PipelineKey {
         uint32_t OutputMask = 0;
         uint32_t StateBits = 0;
-        VkRenderPass RenderPass = VK_NULL_HANDLE;
         VkFormat DepthFormat = VK_FORMAT_UNDEFINED;
         uint8_t ColorCount = 0;
         uint8_t VertexBufferCount = 0;
@@ -54,7 +57,7 @@ private:
         std::array<BufferLayout, 4> VertexLayouts{};
         bool operator==(const PipelineKey& o) const {
             if (OutputMask != o.OutputMask || StateBits != o.StateBits
-                || RenderPass != o.RenderPass || DepthFormat != o.DepthFormat
+                || DepthFormat != o.DepthFormat
                 || ColorCount != o.ColorCount || VertexBufferCount != o.VertexBufferCount)
                 return false;
             for (uint8_t i = 0; i < ColorCount; ++i)
@@ -72,7 +75,6 @@ private:
             auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ULL; };
             mix(k.OutputMask);
             mix(k.StateBits);
-            mix(reinterpret_cast<uint64_t>(k.RenderPass));
             mix(static_cast<uint64_t>(k.DepthFormat));
             mix((uint64_t(k.ColorCount) << 8) | k.VertexBufferCount);
             for (uint8_t i = 0; i < k.ColorCount; ++i) mix(static_cast<uint64_t>(k.ColorFormats[i]));
