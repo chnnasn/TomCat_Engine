@@ -174,6 +174,51 @@ namespace TomCat {
 						static_cast<uint64_t>(system.SpriteHandle) == 0 });
 				}
 			}
+
+			// Unified ParticleSystemComponent (XY + Sprite render adapter, Local & World space).
+			auto unifiedParticleView = registry.view<Transform, ParticleSystemComponent>();
+			for (const entt::entity entity : unifiedParticleView)
+			{
+				const auto& ps = unifiedParticleView.get<ParticleSystemComponent>(entity);
+				if (!isVisible(entity) || !ps.Config.Enabled
+					|| ps.Config.Dimension != ParticleDimension::XY
+					|| ps.Config.RenderMode != ParticleRenderMode::Sprite)
+					continue;
+				const auto& particles = ps.Runtime.Simulation.PlaneParticles;
+				if (particles.empty())
+					continue;
+				const UUID entityUUID = registry.get<ID>(entity).id;
+				const uint64_t sortableEntityID = static_cast<uint64_t>(entityUUID);
+				const bool worldSpace = ps.Config.SimulationSpace == ParticleSimulationSpace::World;
+				const glm::mat4 rootTransform = worldSpace ? glm::mat4(1.0f)
+					: scene.GetRuntimeRenderTransform(entityUUID);
+				for (size_t index = 0; index < particles.size(); ++index)
+				{
+					const ParticlePlaneState& particle = particles[index];
+					const float size = ParticleCore::EvaluatePlaneSize(ps.Config, particle);
+					if (size <= 0.0f)
+						continue;
+					glm::mat4 localPose = glm::translate(glm::mat4(1.0f), glm::vec3(particle.Position, 0.0f));
+					if (std::abs(particle.Rotation) > 1e-4f)
+						localPose = glm::rotate(localPose, particle.Rotation, glm::vec3(0.0f, 0.0f, 1.0f));
+					localPose = glm::scale(localPose, glm::vec3(size, size, 1.0f));
+					const glm::mat4 worldTransform = worldSpace ? localPose : (rootTransform * localPose);
+					if (!Renderer2D::IsQuadVisible(worldTransform, viewProjection))
+						continue;
+					SpriteRenderer renderer;
+					renderer.SpriteHandle = ps.Config.SpriteAsset;
+					renderer._Color = ParticleCore::EvaluateColor(ps.Config, particle.Age, particle.MaxAge);
+					renderer.SortingLayer = ps.Config.SortingLayer;
+					renderer.OrderInLayer = ps.Config.OrderInLayer;
+					sprites.push_back({
+						Renderer2D::MakeSpriteSortKey(renderer,
+							stableChildID(sortableEntityID, static_cast<int32_t>(index),
+								0, 0x55504152ULL)),
+						worldTransform, renderer, renderer._Color,
+						static_cast<int>(entity),
+						static_cast<uint64_t>(ps.Config.SpriteAsset) == 0 });
+				}
+			}
 			std::sort(sprites.begin(), sprites.end(),
 				[](const SpriteRenderItem& left, const SpriteRenderItem& right)
 				{

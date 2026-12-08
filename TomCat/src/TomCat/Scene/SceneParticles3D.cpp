@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #include "Scene.h"
 #include "Entity.h"
+#include "ParticleCore.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/MaterialCache.h"
 #include "TomCat/Renderer/Model.h"
@@ -9,38 +10,45 @@
 
 namespace TomCat {
     namespace {
-        float Random01(uint32_t& state) {
-            state=1664525u*state+1013904223u;
-            return float(state>>8)*(1.f/16777216.f);
-        }
-        ParticleSystem3D::Particle Spawn(const ParticleSystem3D& e, uint32_t& seed, const glm::mat4* world) {
-            const float az=Random01(seed)*glm::two_pi<float>();
-            const float z=e.Shape==2?Random01(seed):e.Shape==3?
-                glm::mix(std::cos(glm::radians(std::clamp(e.ConeAngle,0.f,179.f))),1.f,Random01(seed)):2*Random01(seed)-1;
-            const float r=std::sqrt(std::max(0.f,1-z*z));
-            glm::vec3 direction{std::cos(az)*r,std::sin(az)*r,z},offset{0};
-            if(e.Shape==1 || e.Shape==2 || e.Shape==3)
-                offset=direction*std::cbrt(Random01(seed))*e.Radius;
-            if(e.Shape==4)
-                offset=(glm::vec3(Random01(seed),Random01(seed),Random01(seed))*2.f-1.f)*e.Radius;
-            const float speedVar = e.SpeedVariance > 0.f ? (Random01(seed) * 2.f - 1.f) * e.SpeedVariance : 0.f;
-            const float lifeVar = e.LifetimeVariance > 0.f ? (Random01(seed) * 2.f - 1.f) * e.LifetimeVariance : 0.f;
-            const float sizeVar = e.SizeVariance > 0.f ? (Random01(seed) * 2.f - 1.f) * e.SizeVariance : 0.f;
-            const float maxAge = std::max(0.01f, e.Lifetime + lifeVar);
-            const float sizeScale = std::max(0.05f, 1.0f + sizeVar);
-            glm::vec3 vel = direction * (e.Speed + speedVar);
-            if (world) {
-                offset = glm::vec3((*world) * glm::vec4(offset, 1.0f));
-                glm::mat3 rot(1.0f);
-                for (int col = 0; col < 3; ++col) {
-                    const glm::vec3 axis = glm::vec3((*world)[col]);
-                    const float len = glm::length(axis);
-                    rot[col] = len > 1e-6f ? (axis / len) : glm::vec3(col == 0, col == 1, col == 2);
-                }
-                vel = rot * vel;
-            }
-            const float initialRot = std::abs(e.AngularVelocity) > 1e-4f ? Random01(seed) * glm::two_pi<float>() : 0.0f;
-            return { offset, vel, 0.0f, maxAge, sizeScale, initialRot };
+        ParticleSystemConfig ToLegacy3DConfig(const ParticleSystem3D& e) {
+            ParticleSystemConfig cfg;
+            cfg.Enabled = e.Enabled;
+            cfg.PlayOnStart = e.Emitting;
+            cfg.Dimension = ParticleDimension::XYZ;
+            cfg.SimulationSpace = e.WorldSpace ? ParticleSimulationSpace::World : ParticleSimulationSpace::Local;
+            cfg.SemanticPolicy = ParticleSemanticPolicy::Legacy3D;
+            cfg.Duration = e.Duration;
+            cfg.Loop = e.Loop;
+            cfg.Capacity = e.MaxParticles;
+            cfg.Lifetime = e.Lifetime;
+            cfg.StartSpeed = e.Speed;
+            cfg.StartSize = e.StartSize;
+            cfg.EndSize = e.EndSize;
+            cfg.Seed = 1u;
+            cfg.EmissionEnabled = e.Emitting;
+            cfg.EmissionRate = e.Rate;
+            cfg.BurstCount = e.Burst;
+            cfg.Shape3D = static_cast<ParticleShape3D>(std::clamp(e.Shape, 0, 4));
+            cfg.ShapeRadius = e.Radius;
+            cfg.ConeAngle = e.ConeAngle;
+            cfg.Gravity = e.Gravity;
+            cfg.Drag = e.Drag;
+            cfg.EndSpeedFactor = e.EndSpeed;
+            cfg.AngularVelocity = e.AngularVelocity;
+            cfg.StartColor = e.StartColor;
+            cfg.EndColor = e.EndColor;
+            cfg.SpeedVariance = e.SpeedVariance;
+            cfg.LifetimeVariance = e.LifetimeVariance;
+            cfg.SizeVariance = e.SizeVariance;
+            cfg.RenderMode = e.RenderMode == 2 ? ParticleRenderMode::Mesh
+                : (e.RenderMode == 1 ? ParticleRenderMode::StretchedBillboard : ParticleRenderMode::Billboard);
+            cfg.TextureAsset = e.Texture;
+            cfg.MeshAsset = e.MeshAsset;
+            cfg.Stretch = e.Stretch;
+            cfg.Additive = e.Additive;
+            cfg.TextureSheetColumns = e.Columns;
+            cfg.TextureSheetRows = e.Rows;
+            return cfg;
         }
         glm::vec3 WorldPoint(const glm::mat4& inverseVP,glm::vec2 xy) {
             auto h=inverseVP*glm::vec4(xy,0,1);
@@ -54,36 +62,36 @@ namespace TomCat {
             Entity entity(raw,this);
             if(!e.Enabled || (editor ? ((!e.Preview && entity.GetUUID()!=m_EditorPreviewEntity) || !IsVisibleInEditorScene(entity)) : !IsActiveInHierarchy(entity))) continue;
             auto& state=e.Runtime;
-            const float dt=editor?std::min(delta,.1f):delta;
-            const auto limit=static_cast<size_t>(std::clamp(e.MaxParticles,0,100000));
-            const float drag=std::exp(-std::max(0.f,e.Drag)*dt);
-            const float angVel = glm::radians(e.AngularVelocity);
-            for(auto& particle:state.Live) {
-                particle.Age+=dt;
-                const float life = std::max(0.0001f, particle.MaxAge);
-                if(particle.Age>=life) continue;
-                particle.Velocity=particle.Velocity*drag+e.Gravity*dt;
-                particle.Position+=particle.Velocity*dt*glm::mix(1.f,e.EndSpeed,particle.Age/life);
-                particle.Rotation+=angVel*dt;
-            }
-            std::erase_if(state.Live,[](const auto& p){return p.Age>=std::max(0.0001f,p.MaxAge);});
-            if(state.Live.size()>limit) state.Live.resize(limit);
-            if(!e.Emitting) {state.Started=false;state.Accumulator=0;state.Elapsed=0.f;continue;}
-            if(!e.Loop) {
-                state.Elapsed += dt;
-                if(state.Elapsed > std::max(0.001f, e.Duration)) {
-                    if(state.Started) continue;
-                }
+            const ParticleSystemConfig cfg = ToLegacy3DConfig(e);
+            ParticleRuntimeState coreState;
+            coreState.Initialized = true;
+            coreState.Playing = true;
+            coreState.Emitting = e.Emitting;
+            coreState.Paused = false;
+            coreState.BurstConsumed = state.Started;
+            coreState.BoundDimension = ParticleDimension::XYZ;
+            coreState.BoundSpace = cfg.SimulationSpace;
+            coreState.PlaybackTime = static_cast<double>(state.Elapsed);
+            coreState.EmissionAccumulator = state.Accumulator;
+            coreState.RandomState = state.Random;
+            coreState.SpaceParticles.resize(state.Live.size());
+            for (size_t i = 0; i < state.Live.size(); ++i) {
+                const auto& src = state.Live[i];
+                coreState.SpaceParticles[i] = { src.Position, src.Velocity, src.Age, src.MaxAge, src.SizeScale, src.Rotation };
             }
             const glm::mat4 world = e.WorldSpace && entity.HasComponent<Transform>()
                 ? GetRuntimeRenderTransform(entity.GetUUID()) : glm::mat4(1.0f);
             const glm::mat4* worldPtr = e.WorldSpace ? &world : nullptr;
-            state.Accumulator+=double(std::clamp(e.Rate,0.f,1e6f))*dt;
-            const double whole=std::floor(state.Accumulator);
-            state.Accumulator-=whole;
-            size_t count=size_t(std::min(whole+(!state.Started?std::max(0,e.Burst):0),double(limit-state.Live.size())));
-            state.Started=true;
-            for(size_t i=0;i<count;++i) state.Live.push_back(Spawn(e,state.Random,worldPtr));
+            ParticleCore::Tick(coreState, cfg, delta, worldPtr, editor);
+            state.Started = coreState.BurstConsumed;
+            state.Accumulator = coreState.EmissionAccumulator;
+            state.Elapsed = static_cast<float>(coreState.PlaybackTime);
+            state.Random = coreState.RandomState;
+            state.Live.resize(coreState.SpaceParticles.size());
+            for (size_t i = 0; i < coreState.SpaceParticles.size(); ++i) {
+                const auto& dst = coreState.SpaceParticles[i];
+                state.Live[i] = { dst.Position, dst.Velocity, dst.Age, dst.MaxAge, dst.SizeScale, dst.Rotation };
+            }
         }
 
         // Advance TrailRenderer3D ribbons.
@@ -107,8 +115,9 @@ namespace TomCat {
     }
     void Scene::SubmitParticles3D(bool editor) {
         const auto view=m_Registry.view<ID,Transform,ParticleSystem3D>();
+        const auto unifiedView = m_Registry.view<ID, Transform, ParticleSystemComponent>();
         const auto trailView = m_Registry.view<ID, Transform, TrailRenderer3D>();
-        if(view.begin()==view.end() && trailView.begin()==trailView.end()) return;
+        if(view.begin()==view.end() && unifiedView.begin()==unifiedView.end() && trailView.begin()==trailView.end()) return;
         const auto inverseVP=glm::inverse(Renderer3D::GetViewProjection());
         const auto center=WorldPoint(inverseVP,{0,0});
         const auto right=glm::normalize(WorldPoint(inverseVP,{1,0})-center);
@@ -179,6 +188,90 @@ namespace TomCat {
                 Renderer3D::SetSurface(surface);
                 Renderer3D::DrawMesh(geometry,glm::scale(pose,glm::vec3(size)),nullptr,
                     glm::mix(e.StartColor,e.EndColor,t),false,-1);
+            }
+        }
+
+        // Submit unified ParticleSystemComponent (XYZ Billboard / StretchedBillboard / Mesh).
+        for (auto raw : unifiedView) {
+            auto& ps = unifiedView.get<ParticleSystemComponent>(raw);
+            Entity entity(raw, this);
+            const auto& cfg = ps.Config;
+            if (!cfg.Enabled || cfg.Dimension != ParticleDimension::XYZ
+                || (editor ? ((!ps.Runtime.EditorPreviewActive && entity.GetUUID() != m_EditorPreviewEntity) || !IsVisibleInEditorScene(entity)) : !IsActiveInHierarchy(entity)))
+                continue;
+            const auto& live = ps.Runtime.Simulation.SpaceParticles;
+            if (live.empty()) continue;
+            auto& runtime = ps.Runtime;
+            if (!runtime.Material) runtime.Material = CreateRef<PBRMaterial3D>();
+            auto& material = *runtime.Material;
+            material.Mode = RenderMode3D::Transparent;
+            material.DoubleSided = true;
+            const int columns = std::clamp(cfg.TextureSheetColumns, 1, 256);
+            const int rows = std::clamp(cfg.TextureSheetRows, 1, 256);
+            material.UVScaleOffset = { 1.0f / columns, 1.0f / rows, 0.0f, 0.0f };
+            auto& assets = AssetManager::Get();
+            const auto revision = assets.GetTextureCacheRevision();
+            if (runtime.ResolvedTexture != cfg.TextureAsset || runtime.TextureCacheRevision != revision) {
+                material.Albedo = uint64_t(cfg.TextureAsset) ? assets.LoadTexture(cfg.TextureAsset) : nullptr;
+                runtime.ResolvedTexture = cfg.TextureAsset;
+                runtime.TextureCacheRevision = revision;
+            }
+            Ref<Mesh> geometry;
+            if (cfg.RenderMode == ParticleRenderMode::Mesh) {
+                runtime.Geometry.MeshHandle = cfg.MeshAsset;
+                runtime.Geometry.PrimitiveType = int(MeshPrimitive::Cube);
+                m_RenderCache.ResolveGeometry(runtime.Geometry);
+                geometry = runtime.Geometry.MeshAsset;
+                if (!geometry && runtime.Geometry.Model)
+                    geometry = runtime.Geometry.Model->GetParticleGeometry(cfg.MeshAsset);
+            } else {
+                geometry = Mesh::GetSharedPrimitive(MeshPrimitive::Quad);
+            }
+            if (!geometry) continue;
+            const bool worldSpace = cfg.SimulationSpace == ParticleSimulationSpace::World;
+            const auto world = GetRuntimeRenderTransform(entity.GetUUID());
+            Renderer3D::Surface surface;
+            surface.Particle = true;
+            surface.Additive = cfg.Additive;
+            surface.CastShadows = false;
+            surface.ReceiveShadows = false;
+            surface.Material = runtime.Material;
+            surface.EmitterOrigin = glm::vec3(world[3]);
+            for (const auto& particle : live) {
+                const float life = std::max(0.0001f, particle.MaxAge);
+                const float t = glm::clamp(particle.Age / life, 0.0f, 1.0f);
+                const float size = ParticleCore::EvaluateSpaceSize(cfg, particle);
+                if (size <= 0.0f) continue;
+                glm::mat4 pose = worldSpace ? glm::mat4(1.0f) : world;
+                pose[3] = worldSpace ? glm::vec4(particle.Position, 1.0f) : (world * glm::vec4(particle.Position, 1.0f));
+                if (cfg.RenderMode != ParticleRenderMode::Mesh) {
+                    glm::vec3 vertical = up, horizontal = right;
+                    float stretch = 1.0f;
+                    if (cfg.RenderMode == ParticleRenderMode::StretchedBillboard) {
+                        const glm::vec3 velocity = worldSpace ? particle.Velocity : (glm::mat3(world) * particle.Velocity);
+                        const auto projected = velocity - normal * glm::dot(velocity, normal);
+                        if (glm::dot(projected, projected) > 1e-8f) {
+                            vertical = glm::normalize(projected);
+                            horizontal = glm::cross(vertical, normal);
+                            stretch += std::max(0.0f, cfg.Stretch) * glm::length(projected);
+                        }
+                    } else if (std::abs(particle.Rotation) > 1e-4f) {
+                        const float c = std::cos(particle.Rotation), s = std::sin(particle.Rotation);
+                        horizontal = right * c + up * s;
+                        vertical = -right * s + up * c;
+                    }
+                    pose[0] = glm::vec4(horizontal, 0.0f);
+                    pose[1] = glm::vec4(vertical * stretch, 0.0f);
+                    pose[2] = glm::vec4(normal, 0.0f);
+                } else if (std::abs(particle.Rotation) > 1e-4f) {
+                    pose = glm::rotate(pose, particle.Rotation, glm::vec3(0.0f, 1.0f, 0.0f));
+                }
+                surface.EmitterOrigin = worldSpace ? particle.Position : glm::vec3(world[3]);
+                const int frame = std::min(columns * rows - 1, int(t * columns * rows));
+                surface.AtlasCell = { frame % columns, frame / columns };
+                Renderer3D::SetSurface(surface);
+                Renderer3D::DrawMesh(geometry, glm::scale(pose, glm::vec3(size)), nullptr,
+                    ParticleCore::EvaluateColor(cfg, particle.Age, particle.MaxAge), false, -1);
             }
         }
 

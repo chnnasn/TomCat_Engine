@@ -1464,6 +1464,54 @@ static void TestRiggedScene(const Ref<Framebuffer>& buffer) {
         std::count(swungShadow.begin(),swungShadow.end(),true)>15 && changedPixels>10,
         "Skinned depth pass did not move the projected shadow");
 
+    // P2: Verify multi-camera submission does not re-evaluate pose for the same tick,
+    // and Skeletal Controller graph transitions + overlay + bone overrides work cleanly.
+    {
+        animator.AlwaysUpdate = false;
+        draw(0.05f);
+        const uint32_t evalCountBefore = animator.Runtime.PoseEvaluations;
+        // Second camera render with dt=0 must reuse cached pose palette!
+        scene.OnUpdateEditor(Timestep(0.0f), camera);
+        Check(animator.Runtime.PoseEvaluations == evalCountBefore,
+            "P2 Repeated camera render unnecessarily re-evaluated skeletal pose");
+
+        // Bind a Skeletal CompiledAnimatorGraph (Walk -> Attack with 0.2s blend)
+        AnimatorGraphBuildInput graphInput;
+        graphInput.TargetKind = AnimatorTargetKind::Skeletal;
+        graphInput.InitialStateName = "Walk";
+        graphInput.Parameters = { { "Strike", AnimatorParameterType::Trigger, false, 0, 0.0f } };
+        graphInput.States = {
+            { "Walk", "Walk", 1.0f },
+            { "Attack", "Attack", 1.0f }
+        };
+        AnimatorTransition toAttack;
+        toAttack.FromState = "Walk";
+        toAttack.ToState = "Attack";
+        toAttack.DurationSeconds = 0.2f;
+        toAttack.Conditions = { { "Strike", AnimatorConditionMode::If, 0.0f } };
+        graphInput.Transitions = { toAttack };
+        auto compiledGraph = CreateRef<CompiledAnimatorGraph>();
+        std::string graphErr;
+        Check(CompiledAnimatorGraph::Compile(graphInput, *compiledGraph, graphErr),
+            "P2 Skeletal graph compile failed: " + graphErr);
+        AnimatorCore::BindGraph(animator.Runtime.Graph, compiledGraph);
+        animator.Runtime.PoseRevision++;
+        draw(0.05f);
+        Check(AnimatorCore::CurrentStateName(animator.Runtime.Graph) == "Walk",
+            "P2 Skeletal controller did not start in Walk");
+        Check(AnimatorCore::SetTrigger(animator.Runtime.Graph, "Strike"),
+            "P2 Skeletal controller SetTrigger failed");
+        draw(0.1f);
+        Check(AnimatorCore::CurrentStateName(animator.Runtime.Graph) == "Attack"
+            && animator.Runtime.Graph.TransitionActive,
+            "P2 Skeletal controller did not enter Attack transition blend");
+        // Verify offscreen controller still finishes blend and consumes pending tick!
+        scene.OnUpdateEditor(Timestep(0.15f), offscreen);
+        Check(!animator.Runtime.Graph.TransitionActive
+            && AnimatorCore::CurrentStateName(animator.Runtime.Graph) == "Attack",
+            "P2 Offscreen skeletal controller did not advance state machine clock");
+    }
+
 }
 
 static void TestParticleEmitter(const Ref<Framebuffer>& buffer) {

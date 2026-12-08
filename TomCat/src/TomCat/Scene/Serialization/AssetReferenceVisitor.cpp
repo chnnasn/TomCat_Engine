@@ -448,6 +448,120 @@ namespace TomCat {
 						errorMessage))
 					return false;
 
+				// Unified TomCat.Animator and TomCat.ParticleSystem references.
+				// For ParticleSystem, only collect active-mode assets so inactive authoring
+				// leftovers never bloat cooked packages (Plan Section 6).
+				if (registeredComponents && registeredComponents.IsSequence())
+				{
+					for (size_t cIdx = 0; cIdx < registeredComponents.size(); ++cIdx)
+					{
+						const YAML::Node comp = registeredComponents[cIdx];
+						if (!comp.IsMap() || !comp["StableName"] || !comp["StableName"].IsScalar())
+							continue;
+						const std::string cName = comp["StableName"].as<std::string>();
+						const std::string compPath = entityPath + ".Components[" + std::to_string(cIdx) + "]";
+
+						if (cName == "TomCat.Animator")
+						{
+							const YAML::Node props = comp["Properties"];
+							if (!props || !props.IsMap()) continue;
+							const int32_t bindingKind = props["BindingKind"] ? props["BindingKind"].as<int32_t>(0) : 0;
+							if (props["ControllerHandle"] && !VisitHandle(props, "ControllerHandle",
+								compPath + ".Properties", AssetType::AnimatorController,
+								SerializedAssetReferenceKind::AnimatorController, false, visitor, errorMessage))
+								return false;
+							if (const YAML::Node dm = props["DefaultMotion"]; dm && dm.IsMap() && dm["Asset"])
+							{
+								const uint64_t rawAsset = dm["Asset"].as<uint64_t>(0);
+								if (rawAsset != 0)
+								{
+									const int32_t dmKind = dm["Kind"] ? dm["Kind"].as<int32_t>(0) : 0;
+									const AssetType expected = (dmKind == 2 || (dmKind == 0 && bindingKind == 1))
+										? AssetType::SkeletalClip : AssetType::AnimationClip;
+									if (!VisitHandle(dm, "Asset", compPath + ".Properties.DefaultMotion",
+										expected, SerializedAssetReferenceKind::AnimatorController, false, visitor, errorMessage))
+										return false;
+								}
+							}
+							if (const YAML::Node ovs = props["ClipOverrides"]; ovs && ovs.IsSequence())
+							{
+								for (size_t ovIdx = 0; ovIdx < ovs.size(); ++ovIdx)
+								{
+									const YAML::Node ov = ovs[ovIdx];
+									if (!ov.IsMap() || !ov["Asset"]) continue;
+									if (ov["Asset"].as<uint64_t>(0) == 0) continue;
+									const int32_t ovKind = ov["Kind"] ? ov["Kind"].as<int32_t>(0) : 0;
+									const AssetType expected = (ovKind == 2 || bindingKind == 1)
+										? AssetType::SkeletalClip : AssetType::AnimationClip;
+									if (!VisitHandle(ov, "Asset", compPath + ".Properties.ClipOverrides[" + std::to_string(ovIdx) + "]",
+										expected, SerializedAssetReferenceKind::AnimatorController, false, visitor, errorMessage))
+										return false;
+								}
+							}
+							if (const YAML::Node clips = props["EmbeddedClips"]; clips && clips.IsSequence())
+							{
+								for (size_t clipIdx = 0; clipIdx < clips.size(); ++clipIdx)
+								{
+									const YAML::Node frames = clips[clipIdx]["Frames"];
+									if (!frames || !frames.IsSequence()) continue;
+									for (size_t fIdx = 0; fIdx < frames.size(); ++fIdx)
+									{
+										if (!VisitHandle(frames[fIdx], "SpriteHandle",
+											compPath + ".Properties.EmbeddedClips[" + std::to_string(clipIdx)
+												+ "].Frames[" + std::to_string(fIdx) + "]",
+											AssetType::Texture2D, SerializedAssetReferenceKind::SpriteAnimationFrame,
+											false, visitor, errorMessage))
+											return false;
+									}
+								}
+							}
+						}
+						else if (cName == "TomCat.ParticleSystem")
+						{
+							const YAML::Node props = comp["Properties"];
+							if (!props || !props.IsSequence()) continue;
+							int32_t dimension = 1;
+							int32_t renderMode = 1;
+							size_t spriteIdx = ~size_t(0), texIdx = ~size_t(0), meshIdx = ~size_t(0);
+							for (size_t pIdx = 0; pIdx < props.size(); ++pIdx)
+							{
+								const YAML::Node prop = props[pIdx];
+								if (!prop.IsMap() || !prop["StableName"] || !prop["StableName"].IsScalar()) continue;
+								const std::string pName = prop["StableName"].as<std::string>();
+								if (pName == "Dimension" && prop["Value"]) dimension = prop["Value"].as<int32_t>(1);
+								else if (pName == "RenderMode" && prop["Value"]) renderMode = prop["Value"].as<int32_t>(1);
+								else if (pName == "SpriteAsset") spriteIdx = pIdx;
+								else if (pName == "TextureAsset") texIdx = pIdx;
+								else if (pName == "MeshAsset") meshIdx = pIdx;
+							}
+							if (dimension == 0 && renderMode == 0) // XY + Sprite
+							{
+								if (spriteIdx != ~size_t(0)
+									&& !VisitHandle(props[spriteIdx], "Value",
+										compPath + ".Properties[" + std::to_string(spriteIdx) + "]",
+										AssetType::Texture2D, SerializedAssetReferenceKind::Particle,
+										false, visitor, errorMessage))
+									return false;
+							}
+							else if (dimension == 1) // XYZ
+							{
+								if (texIdx != ~size_t(0)
+									&& !VisitHandle(props[texIdx], "Value",
+										compPath + ".Properties[" + std::to_string(texIdx) + "]",
+										AssetType::Texture2D, SerializedAssetReferenceKind::Particle,
+										false, visitor, errorMessage))
+									return false;
+								if (renderMode == 3 && meshIdx != ~size_t(0) // Mesh mode only!
+									&& !VisitHandle(props[meshIdx], "Value",
+										compPath + ".Properties[" + std::to_string(meshIdx) + "]",
+										AssetType::Mesh, SerializedAssetReferenceKind::Particle,
+										false, visitor, errorMessage))
+									return false;
+							}
+						}
+					}
+				}
+
 				const YAML::Node csharpScripts = entity["CSharpScripts"];
 				if (!csharpScripts)
 					continue;

@@ -13,6 +13,7 @@
 namespace TomCat {
 
 	inline constexpr uint32_t Advanced2DAuthoringAssetSchemaVersion = 1;
+	inline constexpr uint32_t AnimatorControllerAssetSchemaVersionV2 = 2;
 
 	struct AnimationClipAsset
 	{
@@ -24,13 +25,18 @@ namespace TomCat {
 	struct AnimatorControllerAsset
 	{
 		uint32_t Version = Advanced2DAuthoringAssetSchemaVersion;
+		AnimatorTargetKind TargetKind = AnimatorTargetKind::Sprite;
 		std::string InitialState;
+		uint64_t InitialStateId = 0;
 		std::vector<AnimatorParameter> Parameters;
 		struct State
 		{
 			std::string Name;
 			AssetHandle ClipHandle = AssetHandle(0);
 			float Speed = 1.0f;
+			uint64_t Id = 0;
+			AnimatorMotionKind MotionKind = AnimatorMotionKind::SpriteClipAsset;
+			std::string ClipName;
 		};
 		std::vector<State> States;
 		std::vector<AnimatorTransition> Transitions;
@@ -97,6 +103,7 @@ namespace TomCat {
 			std::string& error);
 		static bool VisitAssetReferences(const AnimatorControllerAsset& asset,
 			const AuthoringAssetReferenceVisitor& visitor, std::string& error);
+		static void UpgradeToV2(AnimatorControllerAsset& asset);
 	};
 
 	class TilePaletteAssetCodec final

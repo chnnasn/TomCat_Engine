@@ -1,0 +1,1323 @@
+#include "tcpch.h"
+#include "AnimatorCore.h"
+
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+
+namespace TomCat {
+
+	namespace {
+
+		constexpr double kBoundaryEpsilon = 1.0e-12;
+
+		bool IsConditionModeValidForType(AnimatorParameterType type, AnimatorConditionMode mode)
+		{
+			switch (type)
+			{
+				case AnimatorParameterType::Bool:
+				case AnimatorParameterType::Trigger:
+					return mode == AnimatorConditionMode::If
+						|| mode == AnimatorConditionMode::IfNot;
+				case AnimatorParameterType::Int:
+					return mode == AnimatorConditionMode::Greater
+						|| mode == AnimatorConditionMode::Less
+						|| mode == AnimatorConditionMode::Equals
+						|| mode == AnimatorConditionMode::NotEqual;
+				case AnimatorParameterType::Float:
+					return mode == AnimatorConditionMode::Greater
+						|| mode == AnimatorConditionMode::Less
+						|| mode == AnimatorConditionMode::Equals
+						|| mode == AnimatorConditionMode::NotEqual;
+			}
+			return false;
+		}
+
+		bool CompareNumber(float value, AnimatorConditionMode mode, float threshold)
+		{
+			switch (mode)
+			{
+				case AnimatorConditionMode::Greater: return value > threshold;
+				case AnimatorConditionMode::Less: return value < threshold;
+				case AnimatorConditionMode::Equals: return value == threshold;
+				case AnimatorConditionMode::NotEqual: return value != threshold;
+				default: return false;
+			}
+		}
+
+		bool EvaluateConditions(const CompiledAnimatorGraph& graph,
+			const AnimatorGraphInstance& instance,
+			const CompiledAnimatorGraph::Transition& transition)
+		{
+			for (const CompiledAnimatorGraph::Condition& cond : transition.Conditions)
+			{
+				if (cond.ParameterIndex >= graph.Parameters.size()
+					|| cond.ParameterIndex >= instance.Parameters.size())
+					return false;
+				const auto& def = graph.Parameters[cond.ParameterIndex];
+				const auto& val = instance.Parameters[cond.ParameterIndex];
+				bool matched = false;
+				switch (def.Type)
+				{
+					case AnimatorParameterType::Bool:
+					case AnimatorParameterType::Trigger:
+						matched = cond.Mode == AnimatorConditionMode::If
+							? val.BoolValue
+							: (cond.Mode == AnimatorConditionMode::IfNot && !val.BoolValue);
+						break;
+					case AnimatorParameterType::Int:
+						matched = CompareNumber(static_cast<float>(val.IntValue),
+							cond.Mode, cond.Threshold);
+						break;
+					case AnimatorParameterType::Float:
+						matched = CompareNumber(val.FloatValue, cond.Mode, cond.Threshold);
+						break;
+				}
+				if (!matched)
+					return false;
+			}
+			return true;
+		}
+
+		bool TransitionSourceMatches(const CompiledAnimatorGraph::Transition& transition,
+			uint32_t currentStateIndex)
+		{
+			return transition.AnyState
+				? (transition.DestinationStateIndex != currentStateIndex)
+				: (transition.SourceStateIndex == currentStateIndex);
+		}
+
+		void ConsumeTransitionTriggers(const CompiledAnimatorGraph& graph,
+			AnimatorGraphInstance& instance,
+			const CompiledAnimatorGraph::Transition& transition)
+		{
+			for (const CompiledAnimatorGraph::Condition& cond : transition.Conditions)
+			{
+				if (cond.ParameterIndex < graph.Parameters.size()
+					&& cond.ParameterIndex < instance.Parameters.size()
+					&& graph.Parameters[cond.ParameterIndex].Type == AnimatorParameterType::Trigger)
+				{
+					instance.Parameters[cond.ParameterIndex].BoolValue = false;
+				}
+			}
+		}
+
+		bool EnterStateInternal(AnimatorGraphInstance& instance,
+			uint32_t stateIndex, bool restart,
+			AnimatorLoopOverride loopOverride,
+			const AnimatorCore::MotionQueryFn& query,
+			bool beginBlend, double blendDurationSeconds)
+		{
+			if (!instance.Graph || stateIndex >= instance.Graph->States.size())
+			{
+				instance.LastDiagnostic = "Target state index is out of range";
+				return false;
+			}
+			const AnimatorMotionRef motion = AnimatorCore::ResolveStateMotion(instance, stateIndex);
+			const AnimatorMotionMetrics metrics = query ? query(motion) : AnimatorMotionMetrics{};
+			if (!metrics.Playable)
+			{
+				instance.LastDiagnostic = "Target state '" + instance.Graph->States[stateIndex].Name
+					+ "' motion is not playable";
+				return false;
+			}
+
+			if (!restart && instance.CurrentStateIndex == stateIndex && instance.ActiveMotion == motion)
+			{
+				instance.Initialized = true;
+				instance.Playing = true;
+				instance.Paused = false;
+				instance.Stopped = false;
+				return true;
+			}
+
+			if (beginBlend && blendDurationSeconds > 0.0
+				&& instance.Graph->TargetKind == AnimatorTargetKind::Skeletal
+				&& !instance.ActiveMotion.IsEmpty())
+			{
+				instance.TransitionActive = true;
+				instance.TransitionSourceStateIndex = instance.CurrentStateIndex;
+				instance.TransitionSourceMotion = instance.ActiveMotion;
+				instance.TransitionSourceResolvedIndex = instance.ActiveResolvedIndex;
+				instance.TransitionSourceClock = instance.Clock;
+				instance.TransitionSourceLoop = instance.ActiveLoop;
+				instance.TransitionSourceDuration = instance.ActiveDuration;
+				instance.TransitionSourceSpeed = (instance.CurrentStateIndex < instance.Graph->States.size())
+					? instance.Graph->States[instance.CurrentStateIndex].Speed : 1.0f;
+				instance.TransitionBlendElapsed = 0.0;
+				instance.TransitionBlendDuration = blendDurationSeconds;
+			}
+			else
+			{
+				instance.TransitionActive = false;
+				instance.TransitionSourceStateIndex = CompiledAnimatorGraph::InvalidIndex;
+				instance.TransitionSourceMotion = {};
+				instance.TransitionSourceResolvedIndex = CompiledAnimatorGraph::InvalidIndex;
+				instance.TransitionSourceClock = {};
+				instance.TransitionBlendElapsed = 0.0;
+				instance.TransitionBlendDuration = 0.0;
+			}
+
+			instance.CurrentStateIndex = stateIndex;
+			instance.StateElapsedSeconds = 0.0;
+			instance.ActiveMotion = motion;
+			instance.ActiveResolvedIndex = metrics.ResolvedIndex;
+			instance.ActiveDuration = std::max(0.0, metrics.DurationSeconds);
+			instance.ActiveLoop = AnimatorCore::ResolveLoop(loopOverride, metrics.DefaultLoop);
+			instance.Clock.CumulativeSeconds = 0.0;
+			instance.Clock.LoopTime = 0.0;
+			instance.Clock.LoopCount = 0;
+			++instance.Clock.RestartEpoch;
+			instance.Initialized = true;
+			instance.Playing = true;
+			instance.Paused = false;
+			instance.Stopped = false;
+			return true;
+		}
+
+		struct GraphCacheKeyHash
+		{
+			size_t operator()(const AnimatorGraphCache::Key& k) const noexcept
+			{
+				size_t h = std::hash<uint64_t>{}(k.ControllerHandle);
+				h ^= std::hash<uint32_t>{}(k.SchemaVersion) + 0x9e3779b9u + (h << 6) + (h >> 2);
+				h ^= std::hash<uint64_t>{}(k.ContentRevision) + 0x9e3779b9u + (h << 6) + (h >> 2);
+				h ^= std::hash<uint64_t>{}(k.DependencyRevision) + 0x9e3779b9u + (h << 6) + (h >> 2);
+				return h;
+			}
+		};
+
+		std::mutex g_GraphCacheMutex;
+		std::unordered_map<AnimatorGraphCache::Key, Ref<const CompiledAnimatorGraph>, GraphCacheKeyHash> g_GraphCache;
+
+	}
+
+	uint64_t MakeStableAnimatorId(std::string_view domain, std::string_view key)
+	{
+		uint64_t hash = 14695981039346656037ULL;
+		auto feed = [&](std::string_view s)
+		{
+			for (unsigned char c : s)
+			{
+				hash ^= static_cast<uint64_t>(c);
+				hash *= 1099511628211ULL;
+			}
+			hash ^= 0xffULL;
+			hash *= 1099511628211ULL;
+		};
+		feed(domain);
+		feed(key);
+		return hash == 0 ? 1ULL : hash;
+	}
+
+	uint32_t CompiledAnimatorGraph::FindParameterByName(std::string_view name) const
+	{
+		const auto it = NameToParamIndex.find(std::string(name));
+		return it != NameToParamIndex.end() ? it->second : InvalidIndex;
+	}
+
+	uint32_t CompiledAnimatorGraph::FindParameterById(uint64_t id) const
+	{
+		const auto it = IdToParamIndex.find(id);
+		return it != IdToParamIndex.end() ? it->second : InvalidIndex;
+	}
+
+	uint32_t CompiledAnimatorGraph::FindStateByName(std::string_view name) const
+	{
+		const auto it = NameToStateIndex.find(std::string(name));
+		return it != NameToStateIndex.end() ? it->second : InvalidIndex;
+	}
+
+	uint32_t CompiledAnimatorGraph::FindStateById(uint64_t id) const
+	{
+		const auto it = IdToStateIndex.find(id);
+		return it != IdToStateIndex.end() ? it->second : InvalidIndex;
+	}
+
+	bool CompiledAnimatorGraph::Compile(const AnimatorGraphBuildInput& input,
+		CompiledAnimatorGraph& outGraph, std::string& outError)
+	{
+		outError.clear();
+		CompiledAnimatorGraph compiled;
+		compiled.TargetKind = input.TargetKind;
+		compiled.SchemaVersion = input.SchemaVersion;
+		compiled.ContentRevision = input.ContentRevision;
+		compiled.DependencyRevision = input.DependencyRevision;
+
+		// 1. Parameters
+		compiled.Parameters.reserve(input.Parameters.size());
+		for (size_t i = 0; i < input.Parameters.size(); ++i)
+		{
+			const AnimatorParameter& src = input.Parameters[i];
+			if (src.Name.empty())
+			{
+				outError = "Animator parameter at index " + std::to_string(i) + " has empty name";
+				return false;
+			}
+			if (src.Type < AnimatorParameterType::Bool || src.Type > AnimatorParameterType::Trigger
+				|| !std::isfinite(src.FloatValue))
+			{
+				outError = "Animator parameter '" + src.Name + "' has invalid type or non-finite value";
+				return false;
+			}
+			if (compiled.NameToParamIndex.contains(src.Name))
+			{
+				outError = "Duplicate Animator parameter name '" + src.Name + "'";
+				return false;
+			}
+			uint64_t id = src.Id != 0 ? src.Id : MakeStableAnimatorId("param", src.Name);
+			while (compiled.IdToParamIndex.contains(id))
+				++id;
+			const uint32_t idx = static_cast<uint32_t>(compiled.Parameters.size());
+			compiled.Parameters.push_back({
+				id, src.Name, src.Type, src.BoolValue, src.IntValue, src.FloatValue
+			});
+			compiled.NameToParamIndex.emplace(src.Name, idx);
+			compiled.IdToParamIndex.emplace(id, idx);
+		}
+
+		// 2. States
+		compiled.States.reserve(input.States.size());
+		for (size_t i = 0; i < input.States.size(); ++i)
+		{
+			const AnimatorState& src = input.States[i];
+			if (src.Name.empty())
+			{
+				outError = "Animator state at index " + std::to_string(i) + " has empty name";
+				return false;
+			}
+			if (!std::isfinite(src.Speed) || src.Speed <= 0.0f)
+			{
+				outError = "Animator state '" + src.Name + "' must have finite positive speed";
+				return false;
+			}
+			if (compiled.NameToStateIndex.contains(src.Name))
+			{
+				outError = "Duplicate Animator state name '" + src.Name + "'";
+				return false;
+			}
+			uint64_t id = src.Id != 0 ? src.Id : MakeStableAnimatorId("state", src.Name);
+			while (compiled.IdToStateIndex.contains(id))
+				++id;
+
+			AnimatorMotionRef motion = src.Motion;
+			if (motion.IsEmpty() && !src.Clip.empty())
+			{
+				motion.Kind = (input.TargetKind == AnimatorTargetKind::Sprite)
+					? AnimatorMotionKind::EmbeddedSpriteClip
+					: AnimatorMotionKind::SkeletalClipName;
+				motion.Name = src.Clip;
+			}
+			// Verify motion kind matches TargetKind when non-empty
+			if (!motion.IsEmpty())
+			{
+				if (input.TargetKind == AnimatorTargetKind::Sprite
+					&& motion.Kind != AnimatorMotionKind::SpriteClipAsset
+					&& motion.Kind != AnimatorMotionKind::EmbeddedSpriteClip)
+				{
+					outError = "Sprite Animator state '" + src.Name + "' cannot reference a Skeletal motion";
+					return false;
+				}
+				if (input.TargetKind == AnimatorTargetKind::Skeletal
+					&& motion.Kind != AnimatorMotionKind::SkeletalClipAsset
+					&& motion.Kind != AnimatorMotionKind::SkeletalClipName)
+				{
+					outError = "Skeletal Animator state '" + src.Name + "' cannot reference a Sprite motion";
+					return false;
+				}
+			}
+
+			const uint32_t idx = static_cast<uint32_t>(compiled.States.size());
+			compiled.States.push_back({ id, src.Name, std::move(motion), src.Speed });
+			compiled.NameToStateIndex.emplace(src.Name, idx);
+			compiled.IdToStateIndex.emplace(id, idx);
+		}
+
+		if (!compiled.States.empty())
+		{
+			if (input.InitialStateId != 0)
+			{
+				compiled.InitialStateIndex = compiled.FindStateById(input.InitialStateId);
+				if (compiled.InitialStateIndex == InvalidIndex)
+				{
+					outError = "Animator InitialStateId does not match any state";
+					return false;
+				}
+			}
+			else if (!input.InitialStateName.empty())
+			{
+				compiled.InitialStateIndex = compiled.FindStateByName(input.InitialStateName);
+				if (compiled.InitialStateIndex == InvalidIndex)
+				{
+					outError = "Animator InitialState '" + input.InitialStateName + "' does not exist";
+					return false;
+				}
+			}
+			else
+			{
+				compiled.InitialStateIndex = 0;
+			}
+		}
+
+		// 3. Transitions
+		compiled.Transitions.reserve(input.Transitions.size());
+		for (size_t i = 0; i < input.Transitions.size(); ++i)
+		{
+			const AnimatorTransition& src = input.Transitions[i];
+			if (!std::isfinite(src.ExitTime))
+			{
+				outError = "Animator transition at index " + std::to_string(i) + " has non-finite ExitTime";
+				return false;
+			}
+			if (!std::isfinite(src.DurationSeconds) || src.DurationSeconds < 0.0f)
+			{
+				outError = "Animator transition at index " + std::to_string(i) + " has invalid DurationSeconds";
+				return false;
+			}
+			if (input.TargetKind == AnimatorTargetKind::Sprite && src.DurationSeconds > 0.0f)
+			{
+				outError = "Sprite Animator transition at index " + std::to_string(i)
+					+ " cannot use non-zero DurationSeconds (" + std::to_string(src.DurationSeconds) + ")";
+				return false;
+			}
+
+			uint32_t sourceIdx = InvalidIndex;
+			if (!src.AnyState)
+			{
+				sourceIdx = src.SourceStateId != 0
+					? compiled.FindStateById(src.SourceStateId)
+					: compiled.FindStateByName(src.FromState);
+				if (sourceIdx == InvalidIndex)
+					continue; // Ignore dangling transitions gracefully for embedded authoring snapshots
+			}
+			const uint32_t destIdx = src.DestinationStateId != 0
+				? compiled.FindStateById(src.DestinationStateId)
+				: compiled.FindStateByName(src.ToState);
+			if (destIdx == InvalidIndex)
+				continue;
+
+			Transition tr;
+			tr.Id = src.Id != 0
+				? src.Id
+				: MakeStableAnimatorId("transition", std::to_string(i) + ":" + src.FromState + "->" + src.ToState);
+			tr.AnyState = src.AnyState;
+			tr.SourceStateIndex = sourceIdx;
+			tr.DestinationStateIndex = destIdx;
+			tr.ExitTime = src.ExitTime;
+			tr.DurationSeconds = src.DurationSeconds;
+			tr.Order = src.Order;
+			tr.OriginalIndex = static_cast<uint32_t>(i);
+			tr.Conditions.reserve(src.Conditions.size());
+
+			bool conditionsValid = true;
+			for (const AnimatorCondition& c : src.Conditions)
+			{
+				const uint32_t paramIdx = c.ParameterId != 0
+					? compiled.FindParameterById(c.ParameterId)
+					: compiled.FindParameterByName(c.Parameter);
+				if (paramIdx == InvalidIndex)
+				{
+					conditionsValid = false;
+					break;
+				}
+				if (!IsConditionModeValidForType(compiled.Parameters[paramIdx].Type, c.Mode)
+					|| !std::isfinite(c.Threshold))
+				{
+					conditionsValid = false;
+					break;
+				}
+				tr.Conditions.push_back({ paramIdx, c.Mode, c.Threshold });
+			}
+			if (!conditionsValid)
+				continue;
+
+			compiled.Transitions.push_back(std::move(tr));
+		}
+
+		// Stable sort by explicit Order, preserving original declaration order on ties.
+		std::stable_sort(compiled.Transitions.begin(), compiled.Transitions.end(),
+			[](const Transition& a, const Transition& b)
+			{
+				return a.Order != b.Order ? a.Order < b.Order : a.OriginalIndex < b.OriginalIndex;
+			});
+
+		outGraph = std::move(compiled);
+		return true;
+	}
+
+	bool AnimatorCore::ResolveLoop(AnimatorLoopOverride loopOverride, bool motionDefaultLoop)
+	{
+		switch (loopOverride)
+		{
+			case AnimatorLoopOverride::Loop: return true;
+			case AnimatorLoopOverride::Once: return false;
+			case AnimatorLoopOverride::Inherit:
+			default: return motionDefaultLoop;
+		}
+	}
+
+	AnimatorMotionRef AnimatorCore::ResolveStateMotion(const AnimatorGraphInstance& instance,
+		uint32_t stateIndex)
+	{
+		if (!instance.Graph || stateIndex >= instance.Graph->States.size())
+			return {};
+		const auto& state = instance.Graph->States[stateIndex];
+		for (const auto& ov : instance.ClipOverrides)
+		{
+			if ((ov.StateId != 0 && ov.StateId == state.Id)
+				|| (!ov.StateName.empty() && ov.StateName == state.Name))
+			{
+				if (!ov.Motion.IsEmpty())
+					return ov.Motion;
+			}
+		}
+		return state.Motion;
+	}
+
+	void AnimatorCore::Reset(AnimatorGraphInstance& instance)
+	{
+		instance.Clock = {};
+		instance.CurrentStateIndex = CompiledAnimatorGraph::InvalidIndex;
+		instance.StateElapsedSeconds = 0.0;
+		instance.ActiveMotion = {};
+		instance.ActiveResolvedIndex = CompiledAnimatorGraph::InvalidIndex;
+		instance.ActiveLoop = true;
+		instance.ActiveDuration = 0.0;
+		instance.Initialized = false;
+		instance.Playing = false;
+		instance.Paused = false;
+		instance.Stopped = false;
+		instance.TransitionActive = false;
+		instance.TransitionSourceStateIndex = CompiledAnimatorGraph::InvalidIndex;
+		instance.TransitionSourceMotion = {};
+		instance.TransitionSourceResolvedIndex = CompiledAnimatorGraph::InvalidIndex;
+		instance.TransitionSourceClock = {};
+		instance.TransitionSourceLoop = true;
+		instance.TransitionSourceDuration = 0.0;
+		instance.TransitionSourceSpeed = 1.0f;
+		instance.TransitionBlendElapsed = 0.0;
+		instance.TransitionBlendDuration = 0.0;
+		instance.LastTickTransitionCount = 0;
+		instance.TransitionLoopLimitHit = false;
+		instance.LastDiagnostic.clear();
+		if (instance.Graph)
+		{
+			instance.Parameters.resize(instance.Graph->Parameters.size());
+			for (size_t i = 0; i < instance.Graph->Parameters.size(); ++i)
+			{
+				const auto& def = instance.Graph->Parameters[i];
+				instance.Parameters[i] = {
+					def.Type == AnimatorParameterType::Trigger ? false : def.DefaultBool,
+					def.DefaultInt,
+					def.DefaultFloat
+				};
+			}
+		}
+		else
+		{
+			instance.Parameters.clear();
+		}
+	}
+
+	void AnimatorCore::BindGraph(AnimatorGraphInstance& instance,
+		Ref<const CompiledAnimatorGraph> graph)
+	{
+		instance.Graph = std::move(graph);
+		Reset(instance);
+	}
+
+	void AnimatorCore::ReconcileGraph(AnimatorGraphInstance& instance,
+		Ref<const CompiledAnimatorGraph> newGraph,
+		AnimatorLoopOverride loopOverride,
+		const MotionQueryFn& query)
+	{
+		if (!newGraph)
+		{
+			instance.Graph.reset();
+			Reset(instance);
+			return;
+		}
+		if (!instance.Graph || !instance.Initialized
+			|| instance.Graph->TargetKind != newGraph->TargetKind)
+		{
+			BindGraph(instance, std::move(newGraph));
+			return;
+		}
+
+		// Preserve parameters by (ParameterId, Type)
+		std::vector<AnimatorGraphInstance::ParameterValue> newParams(newGraph->Parameters.size());
+		for (size_t i = 0; i < newGraph->Parameters.size(); ++i)
+		{
+			const auto& def = newGraph->Parameters[i];
+			newParams[i] = {
+				def.Type == AnimatorParameterType::Trigger ? false : def.DefaultBool,
+				def.DefaultInt,
+				def.DefaultFloat
+			};
+			const uint32_t oldIdx = instance.Graph->FindParameterById(def.Id);
+			if (oldIdx != CompiledAnimatorGraph::InvalidIndex
+				&& oldIdx < instance.Parameters.size()
+				&& instance.Graph->Parameters[oldIdx].Type == def.Type)
+			{
+				newParams[i] = instance.Parameters[oldIdx];
+			}
+		}
+
+		const uint64_t prevStateId = CurrentStateId(instance);
+		const double prevCumulative = instance.Clock.CumulativeSeconds;
+		const double prevStateElapsed = instance.StateElapsedSeconds;
+		const uint64_t prevEpoch = instance.Clock.RestartEpoch;
+		const bool wasPlaying = instance.Playing;
+		const bool wasPaused = instance.Paused;
+		const bool wasStopped = instance.Stopped;
+
+		instance.Graph = std::move(newGraph);
+		instance.Parameters = std::move(newParams);
+		instance.TransitionActive = false;
+		instance.TransitionBlendElapsed = 0.0;
+		instance.TransitionBlendDuration = 0.0;
+
+		const uint32_t mappedState = prevStateId != 0
+			? instance.Graph->FindStateById(prevStateId)
+			: CompiledAnimatorGraph::InvalidIndex;
+		if (mappedState != CompiledAnimatorGraph::InvalidIndex)
+		{
+			const AnimatorMotionRef motion = ResolveStateMotion(instance, mappedState);
+			const AnimatorMotionMetrics metrics = query ? query(motion) : AnimatorMotionMetrics{};
+			if (metrics.Playable)
+			{
+				instance.CurrentStateIndex = mappedState;
+				instance.ActiveMotion = motion;
+				instance.ActiveResolvedIndex = metrics.ResolvedIndex;
+				instance.ActiveDuration = std::max(0.0, metrics.DurationSeconds);
+				instance.ActiveLoop = ResolveLoop(loopOverride, metrics.DefaultLoop);
+				instance.StateElapsedSeconds = prevStateElapsed;
+				instance.Clock.CumulativeSeconds = prevCumulative;
+				instance.Clock.RestartEpoch = prevEpoch;
+				if (instance.ActiveDuration > 0.0)
+				{
+					if (instance.ActiveLoop)
+					{
+						instance.Clock.LoopCount = static_cast<uint64_t>(
+							std::floor(prevCumulative / instance.ActiveDuration));
+						instance.Clock.LoopTime = std::fmod(prevCumulative, instance.ActiveDuration);
+					}
+					else
+					{
+						instance.Clock.LoopCount = 0;
+						instance.Clock.LoopTime = std::clamp(prevCumulative, 0.0, instance.ActiveDuration);
+					}
+				}
+				else
+				{
+					instance.Clock.LoopTime = 0.0;
+					instance.Clock.LoopCount = 0;
+				}
+				instance.Playing = wasPlaying;
+				instance.Paused = wasPaused;
+				instance.Stopped = wasStopped;
+				return;
+			}
+		}
+
+		// Fallback: current state deleted or incompatible -> jump to new InitialState and report diagnostic.
+		instance.LastDiagnostic = "Hot-reload fallback: previous state removed or incompatible; reset to InitialState";
+		if (instance.Graph->InitialStateIndex != CompiledAnimatorGraph::InvalidIndex)
+		{
+			(void)EnterStateInternal(instance, instance.Graph->InitialStateIndex,
+				true, loopOverride, query, false, 0.0);
+			instance.Playing = wasPlaying;
+			instance.Paused = wasPaused;
+			instance.Stopped = wasStopped;
+		}
+		else
+		{
+			instance.CurrentStateIndex = CompiledAnimatorGraph::InvalidIndex;
+			instance.Playing = false;
+		}
+	}
+
+	void AnimatorCore::Initialize(AnimatorGraphInstance& instance,
+		bool enabled, bool playOnStart,
+		const AnimatorMotionRef& defaultMotion,
+		AnimatorLoopOverride loopOverride,
+		const MotionQueryFn& query)
+	{
+		Reset(instance);
+		if (!enabled)
+			return;
+		instance.Initialized = true;
+		if (!playOnStart)
+			return;
+		if (instance.Graph && !instance.Graph->States.empty())
+		{
+			if (instance.Graph->InitialStateIndex != CompiledAnimatorGraph::InvalidIndex)
+				(void)EnterStateInternal(instance, instance.Graph->InitialStateIndex,
+					true, loopOverride, query, false, 0.0);
+			return;
+		}
+		if (!defaultMotion.IsEmpty())
+			(void)PlayMotion(instance, defaultMotion, true, loopOverride, query);
+	}
+
+	bool AnimatorCore::PlayState(AnimatorGraphInstance& instance,
+		std::string_view stateName, bool restart,
+		AnimatorLoopOverride loopOverride,
+		const MotionQueryFn& query)
+	{
+		if (!instance.Graph)
+		{
+			instance.LastDiagnostic = "Cannot PlayState without a bound Animator graph";
+			return false;
+		}
+		const uint32_t idx = instance.Graph->FindStateByName(stateName);
+		if (idx == CompiledAnimatorGraph::InvalidIndex)
+		{
+			instance.LastDiagnostic = "Animator state '" + std::string(stateName) + "' not found";
+			return false;
+		}
+		return EnterStateInternal(instance, idx, restart, loopOverride, query, false, 0.0);
+	}
+
+	bool AnimatorCore::PlayStateById(AnimatorGraphInstance& instance,
+		uint64_t stateId, bool restart,
+		AnimatorLoopOverride loopOverride,
+		const MotionQueryFn& query)
+	{
+		if (!instance.Graph)
+		{
+			instance.LastDiagnostic = "Cannot PlayStateById without a bound Animator graph";
+			return false;
+		}
+		const uint32_t idx = instance.Graph->FindStateById(stateId);
+		if (idx == CompiledAnimatorGraph::InvalidIndex)
+		{
+			instance.LastDiagnostic = "Animator state ID not found";
+			return false;
+		}
+		return EnterStateInternal(instance, idx, restart, loopOverride, query, false, 0.0);
+	}
+
+	bool AnimatorCore::PlayMotion(AnimatorGraphInstance& instance,
+		const AnimatorMotionRef& motion, bool restart,
+		AnimatorLoopOverride loopOverride,
+		const MotionQueryFn& query)
+	{
+		const AnimatorMotionMetrics metrics = query ? query(motion) : AnimatorMotionMetrics{};
+		if (!metrics.Playable)
+		{
+			instance.LastDiagnostic = "Direct motion is not playable";
+			return false;
+		}
+		instance.CurrentStateIndex = CompiledAnimatorGraph::InvalidIndex;
+		instance.StateElapsedSeconds = 0.0;
+		instance.TransitionActive = false;
+		instance.TransitionBlendElapsed = 0.0;
+		instance.TransitionBlendDuration = 0.0;
+
+		if (!restart && instance.ActiveMotion == motion && instance.ActiveResolvedIndex == metrics.ResolvedIndex)
+		{
+			instance.Initialized = true;
+			instance.Playing = true;
+			instance.Paused = false;
+			instance.Stopped = false;
+			return true;
+		}
+		instance.ActiveMotion = motion;
+		instance.ActiveResolvedIndex = metrics.ResolvedIndex;
+		instance.ActiveDuration = std::max(0.0, metrics.DurationSeconds);
+		instance.ActiveLoop = ResolveLoop(loopOverride, metrics.DefaultLoop);
+		instance.Clock.CumulativeSeconds = 0.0;
+		instance.Clock.LoopTime = 0.0;
+		instance.Clock.LoopCount = 0;
+		++instance.Clock.RestartEpoch;
+		instance.Initialized = true;
+		instance.Playing = true;
+		instance.Paused = false;
+		instance.Stopped = false;
+		return true;
+	}
+
+	void AnimatorCore::Pause(AnimatorGraphInstance& instance)
+	{
+		if (instance.Playing)
+			instance.Paused = true;
+	}
+
+	void AnimatorCore::Resume(AnimatorGraphInstance& instance)
+	{
+		if (!instance.Stopped)
+			instance.Paused = false;
+	}
+
+	void AnimatorCore::Stop(AnimatorGraphInstance& instance)
+	{
+		instance.Playing = false;
+		instance.Paused = false;
+		instance.Stopped = true;
+	}
+
+	bool AnimatorCore::Restart(AnimatorGraphInstance& instance,
+		const AnimatorMotionRef& defaultMotion,
+		AnimatorLoopOverride loopOverride,
+		const MotionQueryFn& query)
+	{
+		const uint64_t nextEpoch = instance.Clock.RestartEpoch + 1;
+		Reset(instance);
+		instance.Clock.RestartEpoch = nextEpoch;
+		instance.Initialized = true;
+		if (instance.Graph && !instance.Graph->States.empty()
+			&& instance.Graph->InitialStateIndex != CompiledAnimatorGraph::InvalidIndex)
+		{
+			return EnterStateInternal(instance, instance.Graph->InitialStateIndex,
+				true, loopOverride, query, false, 0.0);
+		}
+		if (!defaultMotion.IsEmpty())
+			return PlayMotion(instance, defaultMotion, true, loopOverride, query);
+		return false;
+	}
+
+	bool AnimatorCore::SetBool(AnimatorGraphInstance& instance, std::string_view name, bool value)
+	{
+		if (!instance.Graph) { instance.LastDiagnostic = "No bound graph"; return false; }
+		const uint32_t idx = instance.Graph->FindParameterByName(name);
+		if (idx == CompiledAnimatorGraph::InvalidIndex)
+		{
+			instance.LastDiagnostic = "Parameter '" + std::string(name) + "' does not exist";
+			return false;
+		}
+		if (instance.Graph->Parameters[idx].Type != AnimatorParameterType::Bool)
+		{
+			instance.LastDiagnostic = "Parameter '" + std::string(name) + "' is not a Bool";
+			return false;
+		}
+		if (idx < instance.Parameters.size())
+			instance.Parameters[idx].BoolValue = value;
+		return true;
+	}
+
+	bool AnimatorCore::SetInt(AnimatorGraphInstance& instance, std::string_view name, int32_t value)
+	{
+		if (!instance.Graph) { instance.LastDiagnostic = "No bound graph"; return false; }
+		const uint32_t idx = instance.Graph->FindParameterByName(name);
+		if (idx == CompiledAnimatorGraph::InvalidIndex)
+		{
+			instance.LastDiagnostic = "Parameter '" + std::string(name) + "' does not exist";
+			return false;
+		}
+		if (instance.Graph->Parameters[idx].Type != AnimatorParameterType::Int)
+		{
+			instance.LastDiagnostic = "Parameter '" + std::string(name) + "' is not an Int";
+			return false;
+		}
+		if (idx < instance.Parameters.size())
+			instance.Parameters[idx].IntValue = value;
+		return true;
+	}
+
+	bool AnimatorCore::SetFloat(AnimatorGraphInstance& instance, std::string_view name, float value)
+	{
+		if (!instance.Graph) { instance.LastDiagnostic = "No bound graph"; return false; }
+		if (!std::isfinite(value))
+		{
+			instance.LastDiagnostic = "Float parameter value must be finite";
+			return false;
+		}
+		const uint32_t idx = instance.Graph->FindParameterByName(name);
+		if (idx == CompiledAnimatorGraph::InvalidIndex)
+		{
+			instance.LastDiagnostic = "Parameter '" + std::string(name) + "' does not exist";
+			return false;
+		}
+		if (instance.Graph->Parameters[idx].Type != AnimatorParameterType::Float)
+		{
+			instance.LastDiagnostic = "Parameter '" + std::string(name) + "' is not a Float";
+			return false;
+		}
+		if (idx < instance.Parameters.size())
+			instance.Parameters[idx].FloatValue = value;
+		return true;
+	}
+
+	bool AnimatorCore::SetTrigger(AnimatorGraphInstance& instance, std::string_view name)
+	{
+		if (!instance.Graph) { instance.LastDiagnostic = "No bound graph"; return false; }
+		const uint32_t idx = instance.Graph->FindParameterByName(name);
+		if (idx == CompiledAnimatorGraph::InvalidIndex)
+		{
+			instance.LastDiagnostic = "Trigger '" + std::string(name) + "' does not exist";
+			return false;
+		}
+		if (instance.Graph->Parameters[idx].Type != AnimatorParameterType::Trigger)
+		{
+			instance.LastDiagnostic = "Parameter '" + std::string(name) + "' is not a Trigger";
+			return false;
+		}
+		if (idx < instance.Parameters.size())
+			instance.Parameters[idx].BoolValue = true;
+		return true;
+	}
+
+	bool AnimatorCore::ResetTrigger(AnimatorGraphInstance& instance, std::string_view name)
+	{
+		if (!instance.Graph) { instance.LastDiagnostic = "No bound graph"; return false; }
+		const uint32_t idx = instance.Graph->FindParameterByName(name);
+		if (idx == CompiledAnimatorGraph::InvalidIndex)
+		{
+			instance.LastDiagnostic = "Trigger '" + std::string(name) + "' does not exist";
+			return false;
+		}
+		if (instance.Graph->Parameters[idx].Type != AnimatorParameterType::Trigger)
+		{
+			instance.LastDiagnostic = "Parameter '" + std::string(name) + "' is not a Trigger";
+			return false;
+		}
+		if (idx < instance.Parameters.size())
+			instance.Parameters[idx].BoolValue = false;
+		return true;
+	}
+
+	bool AnimatorCore::GetBool(const AnimatorGraphInstance& instance, std::string_view name, bool& outValue)
+	{
+		if (!instance.Graph) return false;
+		const uint32_t idx = instance.Graph->FindParameterByName(name);
+		if (idx == CompiledAnimatorGraph::InvalidIndex || idx >= instance.Parameters.size()) return false;
+		if (instance.Graph->Parameters[idx].Type != AnimatorParameterType::Bool
+			&& instance.Graph->Parameters[idx].Type != AnimatorParameterType::Trigger)
+			return false;
+		outValue = instance.Parameters[idx].BoolValue;
+		return true;
+	}
+
+	bool AnimatorCore::GetInt(const AnimatorGraphInstance& instance, std::string_view name, int32_t& outValue)
+	{
+		if (!instance.Graph) return false;
+		const uint32_t idx = instance.Graph->FindParameterByName(name);
+		if (idx == CompiledAnimatorGraph::InvalidIndex || idx >= instance.Parameters.size()) return false;
+		if (instance.Graph->Parameters[idx].Type != AnimatorParameterType::Int) return false;
+		outValue = instance.Parameters[idx].IntValue;
+		return true;
+	}
+
+	bool AnimatorCore::GetFloat(const AnimatorGraphInstance& instance, std::string_view name, float& outValue)
+	{
+		if (!instance.Graph) return false;
+		const uint32_t idx = instance.Graph->FindParameterByName(name);
+		if (idx == CompiledAnimatorGraph::InvalidIndex || idx >= instance.Parameters.size()) return false;
+		if (instance.Graph->Parameters[idx].Type != AnimatorParameterType::Float) return false;
+		outValue = instance.Parameters[idx].FloatValue;
+		return true;
+	}
+
+	bool AnimatorCore::SetClipOverride(AnimatorGraphInstance& instance,
+		uint64_t stateId, std::string_view stateName, const AnimatorMotionRef& motion)
+	{
+		if ((stateId == 0 && stateName.empty()) || motion.IsEmpty())
+			return false;
+		for (auto& ov : instance.ClipOverrides)
+		{
+			if ((stateId != 0 && ov.StateId == stateId)
+				|| (!stateName.empty() && ov.StateName == stateName))
+			{
+				ov.Motion = motion;
+				return true;
+			}
+		}
+		instance.ClipOverrides.push_back({ stateId, std::string(stateName), motion });
+		return true;
+	}
+
+	bool AnimatorCore::ClearClipOverride(AnimatorGraphInstance& instance,
+		uint64_t stateId, std::string_view stateName)
+	{
+		const size_t before = instance.ClipOverrides.size();
+		std::erase_if(instance.ClipOverrides, [&](const AnimatorClipOverride& ov)
+		{
+			return (stateId != 0 && ov.StateId == stateId)
+				|| (!stateName.empty() && ov.StateName == stateName);
+		});
+		return instance.ClipOverrides.size() != before;
+	}
+
+	std::string_view AnimatorCore::CurrentStateName(const AnimatorGraphInstance& instance)
+	{
+		if (!instance.Graph || instance.CurrentStateIndex >= instance.Graph->States.size())
+			return {};
+		return instance.Graph->States[instance.CurrentStateIndex].Name;
+	}
+
+	uint64_t AnimatorCore::CurrentStateId(const AnimatorGraphInstance& instance)
+	{
+		if (!instance.Graph || instance.CurrentStateIndex >= instance.Graph->States.size())
+			return 0;
+		return instance.Graph->States[instance.CurrentStateIndex].Id;
+	}
+
+	double AnimatorCore::NormalizedProgress(const AnimatorGraphInstance& instance)
+	{
+		if (instance.ActiveDuration <= 0.0)
+			return 0.0;
+		return std::clamp(instance.Clock.LoopTime / instance.ActiveDuration, 0.0, 1.0);
+	}
+
+	bool AnimatorCore::AdvanceClock(AnimatorClock& clock, double deltaSeconds,
+		double durationSeconds, bool loop)
+	{
+		if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0)
+			return false;
+		clock.CumulativeSeconds += deltaSeconds;
+		if (!std::isfinite(clock.CumulativeSeconds))
+			return false;
+		if (durationSeconds <= 0.0)
+		{
+			clock.LoopTime = 0.0;
+			return true;
+		}
+		if (loop)
+		{
+			const double next = clock.LoopTime + deltaSeconds;
+			if (next >= durationSeconds)
+			{
+				const uint64_t wraps = static_cast<uint64_t>(std::floor(next / durationSeconds));
+				clock.LoopCount += wraps;
+				clock.LoopTime = std::fmod(next, durationSeconds);
+			}
+			else
+			{
+				clock.LoopTime = next;
+			}
+			return true;
+		}
+		else
+		{
+			if (clock.LoopTime + deltaSeconds >= durationSeconds)
+			{
+				clock.LoopTime = durationSeconds;
+				return false; // Reached end of non-looping clip
+			}
+			clock.LoopTime += deltaSeconds;
+			return true;
+		}
+	}
+
+	bool AnimatorCore::Tick(AnimatorGraphInstance& instance,
+		double deltaSeconds, float instanceSpeed,
+		AnimatorLoopOverride loopOverride,
+		const MotionQueryFn& query)
+	{
+		instance.LastTickTransitionCount = 0;
+		instance.TransitionLoopLimitHit = false;
+
+		if (!instance.Initialized || !instance.Playing || instance.Paused || instance.Stopped)
+			return false;
+		if (!std::isfinite(deltaSeconds) || deltaSeconds <= 0.0
+			|| !std::isfinite(instanceSpeed) || instanceSpeed <= 0.0f)
+			return false;
+
+		const double speed = static_cast<double>(instanceSpeed);
+		double remainingSim = deltaSeconds;
+		bool changed = false;
+
+		// 1. Handle non-interruptible transition blend (Skeletal).
+		if (instance.TransitionActive)
+		{
+			const double blendRemaining = std::max(0.0,
+				instance.TransitionBlendDuration - instance.TransitionBlendElapsed);
+			const double blendStep = std::min(remainingSim, blendRemaining);
+			if (blendStep > 0.0)
+			{
+				const double srcStep = blendStep * speed
+					* static_cast<double>(std::max(0.0f, instance.TransitionSourceSpeed));
+				(void)AdvanceClock(instance.TransitionSourceClock, srcStep,
+					instance.TransitionSourceDuration, instance.TransitionSourceLoop);
+
+				const float dstStateSpeed = (instance.Graph
+					&& instance.CurrentStateIndex < instance.Graph->States.size())
+					? instance.Graph->States[instance.CurrentStateIndex].Speed : 1.0f;
+				const double dstStep = blendStep * speed * static_cast<double>(std::max(0.0f, dstStateSpeed));
+				(void)AdvanceClock(instance.Clock, dstStep,
+					instance.ActiveDuration, instance.ActiveLoop);
+				instance.StateElapsedSeconds += dstStep;
+
+				instance.TransitionBlendElapsed += blendStep;
+				remainingSim -= blendStep;
+				changed = true;
+			}
+			if (instance.TransitionBlendElapsed + kBoundaryEpsilon >= instance.TransitionBlendDuration)
+			{
+				instance.TransitionActive = false;
+				instance.TransitionSourceStateIndex = CompiledAnimatorGraph::InvalidIndex;
+				instance.TransitionSourceMotion = {};
+				instance.TransitionSourceResolvedIndex = CompiledAnimatorGraph::InvalidIndex;
+				instance.TransitionBlendElapsed = 0.0;
+				instance.TransitionBlendDuration = 0.0;
+			}
+			else
+			{
+				// Still blending: non-interruptible, do not evaluate new graph transitions.
+				return changed;
+			}
+		}
+
+		// 2. Direct motion mode (no graph or not in a state).
+		if (!instance.Graph || instance.Graph->States.empty()
+			|| instance.CurrentStateIndex >= instance.Graph->States.size())
+		{
+			const double scaled = remainingSim * speed;
+			if (!std::isfinite(scaled))
+			{
+				Stop(instance);
+				return changed;
+			}
+			if (scaled > 0.0)
+			{
+				const bool stillPlaying = AdvanceClock(instance.Clock, scaled,
+					instance.ActiveDuration, instance.ActiveLoop);
+				if (!stillPlaying && !instance.ActiveLoop)
+					instance.Playing = false;
+				changed = true;
+			}
+			return changed;
+		}
+
+		// 3. Graph state-machine evaluation with exact ExitTime boundaries & bounded transitions.
+		const CompiledAnimatorGraph& graph = *instance.Graph;
+		double remaining = remainingSim * speed;
+		if (!std::isfinite(remaining))
+		{
+			Stop(instance);
+			return changed;
+		}
+
+		auto transitionBoundary = [&](const CompiledAnimatorGraph::Transition& tr) -> double
+		{
+			if (tr.ExitTime < 0.0f || instance.ActiveDuration <= 0.0)
+				return -1.0;
+			return instance.ActiveDuration * static_cast<double>(tr.ExitTime);
+		};
+
+		auto tryApplyTransition = [&](const CompiledAnimatorGraph::Transition& tr) -> bool
+		{
+			// Check playability BEFORE consuming triggers (Plan Section 4.3 rule 3).
+			const AnimatorMotionRef targetMotion = ResolveStateMotion(instance, tr.DestinationStateIndex);
+			const AnimatorMotionMetrics metrics = query ? query(targetMotion) : AnimatorMotionMetrics{};
+			if (!metrics.Playable)
+			{
+				instance.LastDiagnostic = "Skipped transition to unplayable state '"
+					+ graph.States[tr.DestinationStateIndex].Name + "'";
+				return false;
+			}
+			const bool useBlend = (graph.TargetKind == AnimatorTargetKind::Skeletal && tr.DurationSeconds > 0.0f);
+			if (!EnterStateInternal(instance, tr.DestinationStateIndex, true, loopOverride,
+				query, useBlend, static_cast<double>(tr.DurationSeconds)))
+				return false;
+			ConsumeTransitionTriggers(graph, instance, tr);
+			++instance.LastTickTransitionCount;
+			changed = true;
+			return true;
+		};
+
+		for (uint32_t transitionCount = 0;
+			remaining > 0.0 && transitionCount < CompiledAnimatorGraph::MaxTransitionsPerTick;
+			++transitionCount)
+		{
+			const uint32_t currentState = instance.CurrentStateIndex;
+			// Find first immediate ready transition (in compiled Order)
+			const CompiledAnimatorGraph::Transition* immediate = nullptr;
+			for (const auto& tr : graph.Transitions)
+			{
+				if (!TransitionSourceMatches(tr, currentState)
+					|| !EvaluateConditions(graph, instance, tr))
+					continue;
+				const double boundary = transitionBoundary(tr);
+				if (boundary < 0.0 || instance.StateElapsedSeconds + kBoundaryEpsilon >= boundary)
+				{
+					// Verify destination is playable before selecting so triggers are not dropped
+					// and an unplayable candidate doesn't block a valid fallback.
+					const AnimatorMotionRef candidateMotion = ResolveStateMotion(instance, tr.DestinationStateIndex);
+					const AnimatorMotionMetrics candidateMetrics = query ? query(candidateMotion) : AnimatorMotionMetrics{};
+					if (candidateMetrics.Playable)
+					{
+						immediate = &tr;
+						break;
+					}
+					else
+					{
+						instance.LastDiagnostic = "Transition candidate target '"
+							+ graph.States[tr.DestinationStateIndex].Name + "' is not playable";
+					}
+				}
+			}
+
+			if (immediate)
+			{
+				if (!tryApplyTransition(*immediate))
+					return changed;
+				if (instance.TransitionActive)
+				{
+					// Advance the newly started blend with remaining simulation time.
+					const double remSim = remaining / speed;
+					remaining = 0.0;
+					if (remSim > 0.0)
+					{
+						const double blendStep = std::min(remSim, instance.TransitionBlendDuration);
+						const double srcStep = blendStep * speed
+							* static_cast<double>(std::max(0.0f, instance.TransitionSourceSpeed));
+						(void)AdvanceClock(instance.TransitionSourceClock, srcStep,
+							instance.TransitionSourceDuration, instance.TransitionSourceLoop);
+						const float dstSpeed = graph.States[instance.CurrentStateIndex].Speed;
+						const double dstStep = blendStep * speed * static_cast<double>(std::max(0.0f, dstSpeed));
+						(void)AdvanceClock(instance.Clock, dstStep,
+							instance.ActiveDuration, instance.ActiveLoop);
+						instance.StateElapsedSeconds += dstStep;
+						instance.TransitionBlendElapsed += blendStep;
+						if (instance.TransitionBlendElapsed + kBoundaryEpsilon >= instance.TransitionBlendDuration)
+						{
+							instance.TransitionActive = false;
+							instance.TransitionBlendElapsed = 0.0;
+							instance.TransitionBlendDuration = 0.0;
+							remaining = (remSim - blendStep) * speed;
+							if (remaining < kBoundaryEpsilon) remaining = 0.0;
+						}
+					}
+				}
+				continue;
+			}
+
+			const auto& state = graph.States[currentState];
+			if (!std::isfinite(state.Speed) || state.Speed <= 0.0f)
+				return changed;
+
+			const double scaledRemaining = remaining * static_cast<double>(state.Speed);
+			double earliestBoundary = (std::numeric_limits<double>::infinity)();
+			const CompiledAnimatorGraph::Transition* scheduled = nullptr;
+			for (const auto& tr : graph.Transitions)
+			{
+				if (!TransitionSourceMatches(tr, currentState)
+					|| tr.ExitTime < 0.0f
+					|| !EvaluateConditions(graph, instance, tr))
+					continue;
+				const double candidate = transitionBoundary(tr);
+				if (candidate > instance.StateElapsedSeconds + kBoundaryEpsilon
+					&& candidate < earliestBoundary)
+				{
+					earliestBoundary = candidate;
+					scheduled = &tr;
+				}
+			}
+
+			if (scheduled && earliestBoundary <= instance.StateElapsedSeconds + scaledRemaining)
+			{
+				const double advance = std::max(0.0, earliestBoundary - instance.StateElapsedSeconds);
+				if (advance > 0.0)
+				{
+					(void)AdvanceClock(instance.Clock, advance,
+						instance.ActiveDuration, instance.ActiveLoop);
+					instance.StateElapsedSeconds += advance;
+					changed = true;
+				}
+				remaining -= advance / static_cast<double>(state.Speed);
+				if (remaining < kBoundaryEpsilon)
+					remaining = 0.0;
+				if (!tryApplyTransition(*scheduled))
+					return changed;
+				if (instance.TransitionActive)
+				{
+					const double remSim = remaining / speed;
+					remaining = 0.0;
+					if (remSim > 0.0)
+					{
+						const double blendStep = std::min(remSim, instance.TransitionBlendDuration);
+						const double srcStep = blendStep * speed
+							* static_cast<double>(std::max(0.0f, instance.TransitionSourceSpeed));
+						(void)AdvanceClock(instance.TransitionSourceClock, srcStep,
+							instance.TransitionSourceDuration, instance.TransitionSourceLoop);
+						const float dstSpeed = graph.States[instance.CurrentStateIndex].Speed;
+						const double dstStep = blendStep * speed * static_cast<double>(std::max(0.0f, dstSpeed));
+						(void)AdvanceClock(instance.Clock, dstStep,
+							instance.ActiveDuration, instance.ActiveLoop);
+						instance.StateElapsedSeconds += dstStep;
+						instance.TransitionBlendElapsed += blendStep;
+						if (instance.TransitionBlendElapsed + kBoundaryEpsilon >= instance.TransitionBlendDuration)
+						{
+							instance.TransitionActive = false;
+							instance.TransitionBlendElapsed = 0.0;
+							instance.TransitionBlendDuration = 0.0;
+							remaining = (remSim - blendStep) * speed;
+							if (remaining < kBoundaryEpsilon) remaining = 0.0;
+						}
+					}
+				}
+				continue;
+			}
+
+			// No transition reached within scaledRemaining: advance current state fully.
+			if (scaledRemaining > 0.0)
+			{
+				const bool stillPlaying = AdvanceClock(instance.Clock, scaledRemaining,
+					instance.ActiveDuration, instance.ActiveLoop);
+				instance.StateElapsedSeconds += scaledRemaining;
+				if (!stillPlaying && !instance.ActiveLoop && !scheduled)
+				{
+					// Non-looping clip finished. Keep StateElapsedSeconds updated so future
+					// ExitTime transitions can still fire if conditions later become true, unless
+					// no transitions exist for this state.
+					bool hasOutgoing = false;
+					for (const auto& tr : graph.Transitions)
+					{
+						if (TransitionSourceMatches(tr, currentState))
+						{
+							hasOutgoing = true;
+							break;
+						}
+					}
+					if (!hasOutgoing)
+						instance.Playing = false;
+				}
+				changed = true;
+			}
+			remaining = 0.0;
+		}
+
+		if (remaining > 0.0 && instance.LastTickTransitionCount >= CompiledAnimatorGraph::MaxTransitionsPerTick)
+		{
+			instance.TransitionLoopLimitHit = true;
+			instance.LastDiagnostic = "Animator transition loop limit (64) reached in single tick";
+		}
+
+		return changed;
+	}
+
+	Ref<const CompiledAnimatorGraph> AnimatorGraphCache::Find(const Key& key)
+	{
+		std::scoped_lock lock(g_GraphCacheMutex);
+		const auto it = g_GraphCache.find(key);
+		return it != g_GraphCache.end() ? it->second : nullptr;
+	}
+
+	void AnimatorGraphCache::Store(const Key& key, Ref<const CompiledAnimatorGraph> graph)
+	{
+		if (!graph) return;
+		std::scoped_lock lock(g_GraphCacheMutex);
+		g_GraphCache[key] = std::move(graph);
+	}
+
+	void AnimatorGraphCache::InvalidateController(uint64_t controllerHandle)
+	{
+		std::scoped_lock lock(g_GraphCacheMutex);
+		for (auto it = g_GraphCache.begin(); it != g_GraphCache.end();)
+		{
+			if (it->first.ControllerHandle == controllerHandle)
+				it = g_GraphCache.erase(it);
+			else
+				++it;
+		}
+	}
+
+	void AnimatorGraphCache::Clear()
+	{
+		std::scoped_lock lock(g_GraphCacheMutex);
+		g_GraphCache.clear();
+	}
+
+}

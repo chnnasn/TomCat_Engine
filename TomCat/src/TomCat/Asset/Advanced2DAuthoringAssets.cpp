@@ -205,6 +205,49 @@ namespace TomCat {
 				|| mode == AnimatorConditionMode::NotEqual;
 		}
 
+		bool HasAllowedKeys(const YAML::Node& node,
+			std::initializer_list<std::string_view> required,
+			std::initializer_list<std::string_view> optional,
+			std::string_view context, std::string& error)
+		{
+			if (!node || !node.IsMap())
+			{
+				error = std::string(context) + " must be a map";
+				return false;
+			}
+			std::unordered_set<std::string> seen;
+			for (const auto& pair : node)
+			{
+				if (!pair.first.IsScalar())
+				{
+					error = std::string(context) + " contains a non-scalar key";
+					return false;
+				}
+				const std::string key = pair.first.Scalar();
+				if (!seen.emplace(key).second)
+				{
+					error = std::string(context) + " contains duplicate key '" + key + "'";
+					return false;
+				}
+				const bool inReq = std::find(required.begin(), required.end(), key) != required.end();
+				const bool inOpt = std::find(optional.begin(), optional.end(), key) != optional.end();
+				if (!inReq && !inOpt)
+				{
+					error = std::string(context) + " contains unknown key '" + key + "'";
+					return false;
+				}
+			}
+			for (const std::string_view key : required)
+			{
+				if (seen.find(std::string(key)) == seen.end())
+				{
+					error = std::string(context) + " is missing key '" + std::string(key) + "'";
+					return false;
+				}
+			}
+			return true;
+		}
+
 	}
 
 	bool AnimationClipAssetCodec::Validate(const AnimationClipAsset& asset,
@@ -362,9 +405,22 @@ namespace TomCat {
 		const AnimatorControllerAsset& asset, std::string& error)
 	{
 		error.clear();
-		if (asset.Version != Advanced2DAuthoringAssetSchemaVersion)
+		if (asset.Version != Advanced2DAuthoringAssetSchemaVersion
+			&& asset.Version != AnimatorControllerAssetSchemaVersionV2)
 		{
-			error = "Animator Controller Version must be 1";
+			error = "Animator Controller Version must be 1 or 2";
+			return false;
+		}
+		if (asset.TargetKind != AnimatorTargetKind::Sprite
+			&& asset.TargetKind != AnimatorTargetKind::Skeletal)
+		{
+			error = "Animator Controller TargetKind is unsupported";
+			return false;
+		}
+		if (asset.Version == Advanced2DAuthoringAssetSchemaVersion
+			&& asset.TargetKind != AnimatorTargetKind::Sprite)
+		{
+			error = "Animator Controller Version 1 supports Sprite TargetKind only";
 			return false;
 		}
 		if (asset.Parameters.size() > kMaximumControllerItems
@@ -400,8 +456,10 @@ namespace TomCat {
 		for (size_t index = 0; index < asset.States.size(); ++index)
 		{
 			const AnimatorControllerAsset::State& state = asset.States[index];
+			const bool hasClip = static_cast<uint64_t>(state.ClipHandle) != 0
+				|| (asset.TargetKind == AnimatorTargetKind::Skeletal && !state.ClipName.empty());
 			if (!IsValidName(state.Name)
-				|| static_cast<uint64_t>(state.ClipHandle) == 0
+				|| !hasClip
 				|| !stateNames.emplace(state.Name).second
 				|| !std::isfinite(state.Speed) || state.Speed <= 0.0f)
 			{
@@ -435,6 +493,17 @@ namespace TomCat {
 				error = prefix + " has ExitTime outside [-1, 1]";
 				return false;
 			}
+			if (!std::isfinite(transition.DurationSeconds) || transition.DurationSeconds < 0.0f
+				|| transition.DurationSeconds > 3600.0f)
+			{
+				error = prefix + " has invalid DurationSeconds";
+				return false;
+			}
+			if (asset.TargetKind == AnimatorTargetKind::Sprite && transition.DurationSeconds > 0.0f)
+			{
+				error = prefix + " cannot use non-zero DurationSeconds on a Sprite controller";
+				return false;
+			}
 			if (transition.ExitTime < 0.0f && transition.Conditions.empty())
 			{
 				error = prefix + " needs an exit time or at least one condition";
@@ -466,6 +535,57 @@ namespace TomCat {
 		return true;
 	}
 
+	void AnimatorControllerAssetCodec::UpgradeToV2(AnimatorControllerAsset& asset)
+	{
+		asset.Version = AnimatorControllerAssetSchemaVersionV2;
+		for (auto& p : asset.Parameters)
+		{
+			if (p.Id == 0)
+				p.Id = MakeStableAnimatorId("param", p.Name);
+		}
+		for (auto& s : asset.States)
+		{
+			if (s.Id == 0)
+				s.Id = MakeStableAnimatorId("state", s.Name);
+			if (asset.TargetKind == AnimatorTargetKind::Sprite)
+				s.MotionKind = AnimatorMotionKind::SpriteClipAsset;
+			else if (static_cast<uint64_t>(s.ClipHandle) != 0)
+				s.MotionKind = AnimatorMotionKind::SkeletalClipAsset;
+			else
+				s.MotionKind = AnimatorMotionKind::SkeletalClipName;
+		}
+		if (asset.InitialStateId == 0 && !asset.InitialState.empty())
+		{
+			for (const auto& s : asset.States)
+				if (s.Name == asset.InitialState) { asset.InitialStateId = s.Id; break; }
+		}
+		for (size_t i = 0; i < asset.Transitions.size(); ++i)
+		{
+			auto& t = asset.Transitions[i];
+			if (t.Id == 0)
+				t.Id = MakeStableAnimatorId("transition", std::to_string(i) + ":" + t.FromState + "->" + t.ToState);
+			t.Order = static_cast<int32_t>(i);
+			if (!t.AnyState && t.SourceStateId == 0)
+			{
+				for (const auto& s : asset.States)
+					if (s.Name == t.FromState) { t.SourceStateId = s.Id; break; }
+			}
+			if (t.DestinationStateId == 0)
+			{
+				for (const auto& s : asset.States)
+					if (s.Name == t.ToState) { t.DestinationStateId = s.Id; break; }
+			}
+			for (auto& c : t.Conditions)
+			{
+				if (c.ParameterId == 0)
+				{
+					for (const auto& p : asset.Parameters)
+						if (p.Name == c.Parameter) { c.ParameterId = p.Id; break; }
+				}
+			}
+		}
+	}
+
 	bool AnimatorControllerAssetCodec::Encode(
 		const AnimatorControllerAsset& asset, std::string& document,
 		std::string& error)
@@ -473,16 +593,26 @@ namespace TomCat {
 		document.clear();
 		if (!Validate(asset, error))
 			return false;
+		const bool isV2 = asset.Version == AnimatorControllerAssetSchemaVersionV2;
 		YAML::Emitter output;
 		output << YAML::BeginMap << YAML::Key << "TomCatAnimatorController"
 			<< YAML::Value << YAML::BeginMap
-			<< YAML::Key << "Version" << YAML::Value << asset.Version
-			<< YAML::Key << "InitialState" << YAML::Value << asset.InitialState
+			<< YAML::Key << "Version" << YAML::Value << asset.Version;
+		if (isV2)
+		{
+			output << YAML::Key << "TargetKind" << YAML::Value
+				<< (asset.TargetKind == AnimatorTargetKind::Skeletal ? "Skeletal" : "Sprite")
+				<< YAML::Key << "InitialStateId" << YAML::Value << asset.InitialStateId;
+		}
+		output << YAML::Key << "InitialState" << YAML::Value << asset.InitialState
 			<< YAML::Key << "Parameters" << YAML::Value << YAML::BeginSeq;
 		for (const AnimatorParameter& parameter : asset.Parameters)
 		{
-			output << YAML::BeginMap
-				<< YAML::Key << "Name" << YAML::Value << parameter.Name
+			output << YAML::BeginMap;
+			if (isV2)
+				output << YAML::Key << "Id" << YAML::Value
+					<< (parameter.Id != 0 ? parameter.Id : MakeStableAnimatorId("param", parameter.Name));
+			output << YAML::Key << "Name" << YAML::Value << parameter.Name
 				<< YAML::Key << "Type" << YAML::Value
 				<< static_cast<uint32_t>(parameter.Type)
 				<< YAML::Key << "BoolValue" << YAML::Value << parameter.BoolValue
@@ -494,8 +624,15 @@ namespace TomCat {
 			<< YAML::BeginSeq;
 		for (const AnimatorControllerAsset::State& state : asset.States)
 		{
-			output << YAML::BeginMap
-				<< YAML::Key << "Name" << YAML::Value << state.Name
+			output << YAML::BeginMap;
+			if (isV2)
+			{
+				output << YAML::Key << "Id" << YAML::Value
+					<< (state.Id != 0 ? state.Id : MakeStableAnimatorId("state", state.Name))
+					<< YAML::Key << "MotionKind" << YAML::Value << static_cast<int32_t>(state.MotionKind)
+					<< YAML::Key << "ClipName" << YAML::Value << state.ClipName;
+			}
+			output << YAML::Key << "Name" << YAML::Value << state.Name
 				<< YAML::Key << "ClipHandle" << YAML::Value
 				<< static_cast<uint64_t>(state.ClipHandle)
 				<< YAML::Key << "Speed" << YAML::Value << state.Speed
@@ -503,18 +640,31 @@ namespace TomCat {
 		}
 		output << YAML::EndSeq << YAML::Key << "Transitions" << YAML::Value
 			<< YAML::BeginSeq;
-		for (const AnimatorTransition& transition : asset.Transitions)
+		for (size_t i = 0; i < asset.Transitions.size(); ++i)
 		{
-			output << YAML::BeginMap
-				<< YAML::Key << "FromState" << YAML::Value << transition.FromState
+			const AnimatorTransition& transition = asset.Transitions[i];
+			output << YAML::BeginMap;
+			if (isV2)
+			{
+				output << YAML::Key << "Id" << YAML::Value
+					<< (transition.Id != 0 ? transition.Id
+						: MakeStableAnimatorId("transition", std::to_string(i) + ":" + transition.FromState + "->" + transition.ToState))
+					<< YAML::Key << "SourceStateId" << YAML::Value << transition.SourceStateId
+					<< YAML::Key << "DestinationStateId" << YAML::Value << transition.DestinationStateId
+					<< YAML::Key << "DurationSeconds" << YAML::Value << transition.DurationSeconds
+					<< YAML::Key << "Order" << YAML::Value << transition.Order;
+			}
+			output << YAML::Key << "FromState" << YAML::Value << transition.FromState
 				<< YAML::Key << "ToState" << YAML::Value << transition.ToState
 				<< YAML::Key << "AnyState" << YAML::Value << transition.AnyState
 				<< YAML::Key << "ExitTime" << YAML::Value << transition.ExitTime
 				<< YAML::Key << "Conditions" << YAML::Value << YAML::BeginSeq;
 			for (const AnimatorCondition& condition : transition.Conditions)
 			{
-				output << YAML::BeginMap
-					<< YAML::Key << "Parameter" << YAML::Value << condition.Parameter
+				output << YAML::BeginMap;
+				if (isV2)
+					output << YAML::Key << "ParameterId" << YAML::Value << condition.ParameterId;
+				output << YAML::Key << "Parameter" << YAML::Value << condition.Parameter
 					<< YAML::Key << "Mode" << YAML::Value
 					<< static_cast<uint32_t>(condition.Mode)
 					<< YAML::Key << "Threshold" << YAML::Value << condition.Threshold
@@ -540,12 +690,50 @@ namespace TomCat {
 		try
 		{
 			YAML::Node node;
-			if (!ParseDocument(document, "TomCatAnimatorController", node, error)
-				|| !HasExactKeys(node, { "Version", "InitialState", "Parameters",
-					"States", "Transitions" }, "$.TomCatAnimatorController", error))
+			if (!ParseDocument(document, "TomCatAnimatorController", node, error))
 				return false;
+			if (!node["Version"] || !node["Version"].IsScalar())
+			{
+				error = "$.TomCatAnimatorController is missing Version";
+				return false;
+			}
+			const uint32_t version = node["Version"].as<uint32_t>();
+			const bool isV2 = (version == AnimatorControllerAssetSchemaVersionV2);
+			if (version == Advanced2DAuthoringAssetSchemaVersion)
+			{
+				if (!HasExactKeys(node, { "Version", "InitialState", "Parameters",
+					"States", "Transitions" }, "$.TomCatAnimatorController", error))
+					return false;
+			}
+			else if (isV2)
+			{
+				if (!HasAllowedKeys(node,
+					{ "Version", "TargetKind", "InitialState", "Parameters", "States", "Transitions" },
+					{ "InitialStateId" },
+					"$.TomCatAnimatorController", error))
+					return false;
+			}
+			else
+			{
+				error = "Animator Controller Version must be 1 or 2";
+				return false;
+			}
+
 			AnimatorControllerAsset decoded;
-			decoded.Version = node["Version"].as<uint32_t>();
+			decoded.Version = version;
+			if (isV2)
+			{
+				const std::string tk = node["TargetKind"].as<std::string>();
+				if (tk == "Sprite") decoded.TargetKind = AnimatorTargetKind::Sprite;
+				else if (tk == "Skeletal") decoded.TargetKind = AnimatorTargetKind::Skeletal;
+				else
+				{
+					error = "$.TomCatAnimatorController.TargetKind must be 'Sprite' or 'Skeletal'";
+					return false;
+				}
+				if (node["InitialStateId"])
+					decoded.InitialStateId = node["InitialStateId"].as<uint64_t>();
+			}
 			decoded.InitialState = node["InitialState"].as<std::string>();
 
 			const YAML::Node parameters = node["Parameters"];
@@ -564,8 +752,12 @@ namespace TomCat {
 			{
 				const std::string path = "$.TomCatAnimatorController.Parameters["
 					+ std::to_string(index) + "]";
-				if (!HasExactKeys(parameters[index], { "Name", "Type", "BoolValue",
-					"IntValue", "FloatValue" }, path, error))
+				const bool ok = isV2
+					? HasAllowedKeys(parameters[index],
+						{ "Name", "Type", "BoolValue", "IntValue", "FloatValue" }, { "Id" }, path, error)
+					: HasExactKeys(parameters[index],
+						{ "Name", "Type", "BoolValue", "IntValue", "FloatValue" }, path, error);
+				if (!ok)
 					return false;
 				AnimatorParameter parameter;
 				parameter.Name = parameters[index]["Name"].as<std::string>();
@@ -579,6 +771,8 @@ namespace TomCat {
 				parameter.BoolValue = parameters[index]["BoolValue"].as<bool>();
 				parameter.IntValue = parameters[index]["IntValue"].as<int32_t>();
 				parameter.FloatValue = parameters[index]["FloatValue"].as<float>();
+				if (isV2 && parameters[index]["Id"])
+					parameter.Id = parameters[index]["Id"].as<uint64_t>();
 				decoded.Parameters.push_back(std::move(parameter));
 			}
 
@@ -587,15 +781,31 @@ namespace TomCat {
 			{
 				const std::string path = "$.TomCatAnimatorController.States["
 					+ std::to_string(index) + "]";
-				if (!HasExactKeys(states[index],
-					{ "Name", "ClipHandle", "Speed" },
-					path, error))
+				const bool ok = isV2
+					? HasAllowedKeys(states[index],
+						{ "Name", "ClipHandle", "Speed" }, { "Id", "MotionKind", "ClipName" }, path, error)
+					: HasExactKeys(states[index],
+						{ "Name", "ClipHandle", "Speed" }, path, error);
+				if (!ok)
 					return false;
 				AnimatorControllerAsset::State state;
 				state.Name = states[index]["Name"].as<std::string>();
 				state.ClipHandle = AssetHandle(
 					states[index]["ClipHandle"].as<uint64_t>());
 				state.Speed = states[index]["Speed"].as<float>();
+				if (isV2)
+				{
+					if (states[index]["Id"]) state.Id = states[index]["Id"].as<uint64_t>();
+					if (states[index]["MotionKind"])
+						state.MotionKind = static_cast<AnimatorMotionKind>(states[index]["MotionKind"].as<int32_t>());
+					else
+						state.MotionKind = (decoded.TargetKind == AnimatorTargetKind::Skeletal)
+							? (static_cast<uint64_t>(state.ClipHandle) != 0
+								? AnimatorMotionKind::SkeletalClipAsset : AnimatorMotionKind::SkeletalClipName)
+							: AnimatorMotionKind::SpriteClipAsset;
+					if (states[index]["ClipName"])
+						state.ClipName = states[index]["ClipName"].as<std::string>();
+				}
 				decoded.States.push_back(std::move(state));
 			}
 
@@ -604,14 +814,28 @@ namespace TomCat {
 			{
 				const std::string path = "$.TomCatAnimatorController.Transitions["
 					+ std::to_string(index) + "]";
-				if (!HasExactKeys(transitions[index], { "FromState", "ToState",
-					"AnyState", "ExitTime", "Conditions" }, path, error))
+				const bool ok = isV2
+					? HasAllowedKeys(transitions[index],
+						{ "FromState", "ToState", "AnyState", "ExitTime", "Conditions" },
+						{ "Id", "SourceStateId", "DestinationStateId", "DurationSeconds", "Order" },
+						path, error)
+					: HasExactKeys(transitions[index],
+						{ "FromState", "ToState", "AnyState", "ExitTime", "Conditions" }, path, error);
+				if (!ok)
 					return false;
 				AnimatorTransition transition;
 				transition.FromState = transitions[index]["FromState"].as<std::string>();
 				transition.ToState = transitions[index]["ToState"].as<std::string>();
 				transition.AnyState = transitions[index]["AnyState"].as<bool>();
 				transition.ExitTime = transitions[index]["ExitTime"].as<float>();
+				if (isV2)
+				{
+					if (transitions[index]["Id"]) transition.Id = transitions[index]["Id"].as<uint64_t>();
+					if (transitions[index]["SourceStateId"]) transition.SourceStateId = transitions[index]["SourceStateId"].as<uint64_t>();
+					if (transitions[index]["DestinationStateId"]) transition.DestinationStateId = transitions[index]["DestinationStateId"].as<uint64_t>();
+					if (transitions[index]["DurationSeconds"]) transition.DurationSeconds = transitions[index]["DurationSeconds"].as<float>();
+					if (transitions[index]["Order"]) transition.Order = transitions[index]["Order"].as<int32_t>();
+				}
 				const YAML::Node conditions = transitions[index]["Conditions"];
 				if (!RequireSequence(conditions, kMaximumControllerItems,
 					path + ".Conditions", error))
@@ -622,8 +846,12 @@ namespace TomCat {
 				{
 					const std::string conditionPath = path + ".Conditions["
 						+ std::to_string(conditionIndex) + "]";
-					if (!HasExactKeys(conditions[conditionIndex],
-						{ "Parameter", "Mode", "Threshold" }, conditionPath, error))
+					const bool condOk = isV2
+						? HasAllowedKeys(conditions[conditionIndex],
+							{ "Parameter", "Mode", "Threshold" }, { "ParameterId" }, conditionPath, error)
+						: HasExactKeys(conditions[conditionIndex],
+							{ "Parameter", "Mode", "Threshold" }, conditionPath, error);
+					if (!condOk)
 						return false;
 					AnimatorCondition condition;
 					condition.Parameter = conditions[conditionIndex]["Parameter"]
@@ -638,6 +866,8 @@ namespace TomCat {
 					condition.Mode = static_cast<AnimatorConditionMode>(mode);
 					condition.Threshold = conditions[conditionIndex]["Threshold"]
 						.as<float>();
+					if (isV2 && conditions[conditionIndex]["ParameterId"])
+						condition.ParameterId = conditions[conditionIndex]["ParameterId"].as<uint64_t>();
 					transition.Conditions.push_back(std::move(condition));
 				}
 				decoded.Transitions.push_back(std::move(transition));
@@ -670,10 +900,15 @@ namespace TomCat {
 	{
 		if (!ValidateVisitor(visitor, error) || !Validate(asset, error))
 			return false;
+		const AssetType expectedType = (asset.TargetKind == AnimatorTargetKind::Skeletal)
+			? AssetType::SkeletalClip : AssetType::AnimationClip;
 		for (size_t index = 0; index < asset.States.size(); ++index)
 		{
+			if (asset.TargetKind == AnimatorTargetKind::Skeletal
+				&& static_cast<uint64_t>(asset.States[index].ClipHandle) == 0)
+				continue;
 			if (!VisitReference(asset.States[index].ClipHandle,
-				AssetType::AnimationClip,
+				expectedType,
 				AuthoringAssetReferenceKind::AnimatorStateMotion,
 				"$.TomCatAnimatorController.States[" + std::to_string(index)
 					+ "].ClipHandle", visitor, error))

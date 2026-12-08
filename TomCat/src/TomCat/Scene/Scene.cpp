@@ -619,9 +619,30 @@ namespace TomCat {
                 record(raw,mesh.MaterialSlots[slot],"SkinnedMesh.MaterialSlots["+std::to_string(slot)+"]");
         }
         for(auto raw:m_Registry.view<ID,Animator3DComponent>()) record(raw,m_Registry.get<Animator3DComponent>(raw).Clip,"Animator3D.Clip");
+        for(auto raw:m_Registry.view<ID,AnimatorComponent>()) {
+            const auto& anim = m_Registry.get<AnimatorComponent>(raw);
+            record(raw, anim.ControllerHandle, "Animator.Controller");
+            record(raw, anim.DefaultMotion.Asset, "Animator.DefaultMotion");
+            for (size_t i = 0; i < anim.ClipOverrides.size(); ++i)
+                record(raw, anim.ClipOverrides[i].Motion.Asset, "Animator.ClipOverrides[" + std::to_string(i) + "]");
+            for (size_t ci = 0; ci < anim.EmbeddedClips.size(); ++ci)
+                for (size_t fi = 0; fi < anim.EmbeddedClips[ci].Frames.size(); ++fi)
+                    record(raw, anim.EmbeddedClips[ci].Frames[fi].SpriteHandle,
+                        "Animator.EmbeddedClips[" + std::to_string(ci) + "].Frames[" + std::to_string(fi) + "]");
+        }
         for(auto raw:m_Registry.view<ID,ParticleSystem3D>()) {
             const auto& emitter=m_Registry.get<ParticleSystem3D>(raw);
             record(raw,emitter.Texture,"ParticleSystem3D.Texture");record(raw,emitter.MeshAsset,"ParticleSystem3D.Mesh");
+        }
+        for(auto raw:m_Registry.view<ID,ParticleSystemComponent>()) {
+            const auto& cfg = m_Registry.get<ParticleSystemComponent>(raw).Config;
+            if (cfg.Dimension == ParticleDimension::XY && cfg.RenderMode == ParticleRenderMode::Sprite)
+                record(raw, cfg.SpriteAsset, "ParticleSystem.SpriteAsset");
+            else if (cfg.Dimension == ParticleDimension::XYZ) {
+                record(raw, cfg.TextureAsset, "ParticleSystem.TextureAsset");
+                if (cfg.RenderMode == ParticleRenderMode::Mesh)
+                    record(raw, cfg.MeshAsset, "ParticleSystem.MeshAsset");
+            }
         }
         for(auto raw:m_Registry.view<ID,MeshCollider3D>()) {
             record(raw,m_Registry.get<MeshCollider3D>(raw).MeshHandle,"MeshCollider3D.MeshHandle");
@@ -748,6 +769,22 @@ namespace TomCat {
 				SpriteAnimatorRuntime::Initialize(component,
 					entity.GetComponent<SpriteRenderer>());
 		}
+	}
+
+	template<>
+	void Scene::OnComponentAdded<AnimatorComponent>(Entity entity, AnimatorComponent& component)
+	{
+		component.Runtime = {};
+		(void)entity;
+	}
+
+	template<>
+	void Scene::OnComponentAdded<ParticleSystemComponent>(Entity entity, ParticleSystemComponent& component)
+	{
+		component.Runtime = {};
+		ParticleCore::Reset(component.Runtime.Simulation, component.Config);
+		if (m_RuntimeRunning && entity && component.Config.PlayOnStart && IsActiveInHierarchy(entity))
+			ParticleCore::Initialize(component.Runtime.Simulation, component.Config);
 	}
 
 	template<>

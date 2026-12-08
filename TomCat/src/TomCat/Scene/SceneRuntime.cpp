@@ -321,6 +321,330 @@ namespace TomCat {
 			for (const entt::entity entity : registry.view<ParticleSystem2D>())
 				ParticleSystem2DRuntime::Reset(
 					registry.get<ParticleSystem2D>(entity));
+			for (const entt::entity entity : registry.view<ParticleSystemComponent>())
+			{
+				auto& ps = registry.get<ParticleSystemComponent>(entity);
+				ps.Runtime.EditorPreviewActive = false;
+				ParticleCore::Reset(ps.Runtime.Simulation, ps.Config);
+			}
+		}
+
+		void HydrateUnifiedAnimatorController(AnimatorComponent& animator)
+		{
+			auto& rt = animator.Runtime;
+			auto& assets = AssetManager::Get();
+			if (static_cast<uint64_t>(animator.ControllerHandle) != 0)
+			{
+				const uint64_t ctrlRev = assets.GetAssetImportRevision(animator.ControllerHandle);
+				if (rt.BoundController == animator.ControllerHandle
+					&& rt.BoundControllerRevision == ctrlRev
+					&& rt.Graph.Graph != nullptr)
+					return;
+
+				std::vector<uint8_t> controllerBytes;
+				AssetType controllerType = AssetType::None;
+				AnimatorControllerAsset controller;
+				std::string controllerError;
+				if (!assets.ReadAssetBytes(animator.ControllerHandle, controllerBytes, &controllerType)
+					|| controllerType != AssetType::AnimatorController)
+				{
+					rt.Graph.LastDiagnostic = "Animator Controller asset is missing or wrong type";
+					return;
+				}
+				if (!AnimatorControllerAssetCodec::Decode(controllerBytes, controller, controllerError))
+				{
+					rt.Graph.LastDiagnostic = controllerError;
+					return;
+				}
+				if (controller.TargetKind != animator.BindingKind)
+				{
+					rt.Graph.LastDiagnostic = "Animator Controller TargetKind does not match component BindingKind";
+					return;
+				}
+
+				uint64_t depRev = 0;
+				rt.HydratedSpriteClips.clear();
+				rt.HydratedClipHandleToIndex.clear();
+
+				AnimatorGraphBuildInput build;
+				build.TargetKind = controller.TargetKind;
+				build.SchemaVersion = controller.Version;
+				build.ContentRevision = ctrlRev;
+				build.InitialStateName = controller.InitialState;
+				build.InitialStateId = controller.InitialStateId;
+				build.Parameters = controller.Parameters;
+				build.Transitions = controller.Transitions;
+				build.States.reserve(controller.States.size());
+
+				for (const auto& srcState : controller.States)
+				{
+					AnimatorState st;
+					st.Id = srcState.Id;
+					st.Name = srcState.Name;
+					st.Speed = srcState.Speed;
+					if (controller.TargetKind == AnimatorTargetKind::Sprite)
+					{
+						const uint64_t rawClip = static_cast<uint64_t>(srcState.ClipHandle);
+						depRev ^= assets.GetAssetImportRevision(srcState.ClipHandle) + 0x9e3779b9ULL + (depRev << 6) + (depRev >> 2);
+						if (!rt.HydratedClipHandleToIndex.contains(rawClip))
+						{
+							std::vector<uint8_t> clipBytes;
+							AssetType clipType = AssetType::None;
+							AnimationClipAsset clipAsset;
+							if (!assets.ReadAssetBytes(srcState.ClipHandle, clipBytes, &clipType)
+								|| clipType != AssetType::AnimationClip
+								|| !AnimationClipAssetCodec::Decode(clipBytes, clipAsset, controllerError))
+							{
+								rt.Graph.LastDiagnostic = "Missing or invalid Animation Clip in state '" + srcState.Name + "'";
+								return;
+							}
+							const uint32_t idx = static_cast<uint32_t>(rt.HydratedSpriteClips.size());
+							rt.HydratedClipHandleToIndex.emplace(rawClip, idx);
+							rt.HydratedSpriteClips.push_back(std::move(clipAsset.Clip));
+						}
+						st.Motion.Kind = AnimatorMotionKind::SpriteClipAsset;
+						st.Motion.Asset = srcState.ClipHandle;
+						st.Motion.Name = rt.HydratedSpriteClips[rt.HydratedClipHandleToIndex[rawClip]].Name;
+						st.Clip = st.Motion.Name;
+					}
+					else
+					{
+						if (static_cast<uint64_t>(srcState.ClipHandle) != 0)
+						{
+							depRev ^= assets.GetAssetImportRevision(srcState.ClipHandle) + 0x9e3779b9ULL + (depRev << 6) + (depRev >> 2);
+							st.Motion.Kind = AnimatorMotionKind::SkeletalClipAsset;
+							st.Motion.Asset = srcState.ClipHandle;
+							st.Motion.Name = srcState.ClipName;
+						}
+						else
+						{
+							st.Motion.Kind = AnimatorMotionKind::SkeletalClipName;
+							st.Motion.Name = srcState.ClipName.empty() ? srcState.Name : srcState.ClipName;
+						}
+						st.Clip = st.Motion.Name;
+					}
+					build.States.push_back(std::move(st));
+				}
+				build.DependencyRevision = depRev;
+
+				const AnimatorGraphCache::Key cacheKey{
+					static_cast<uint64_t>(animator.ControllerHandle),
+					build.SchemaVersion, ctrlRev, depRev
+				};
+				Ref<const CompiledAnimatorGraph> compiled = AnimatorGraphCache::Find(cacheKey);
+				if (!compiled)
+				{
+					auto fresh = CreateRef<CompiledAnimatorGraph>();
+					if (!CompiledAnimatorGraph::Compile(build, *fresh, controllerError))
+					{
+						rt.Graph.LastDiagnostic = controllerError;
+						return;
+					}
+					AnimatorGraphCache::Store(cacheKey, fresh);
+					compiled = std::move(fresh);
+				}
+				AnimatorCore::BindGraph(rt.Graph, compiled);
+				rt.Graph.ClipOverrides = animator.ClipOverrides;
+				rt.BoundController = animator.ControllerHandle;
+				rt.BoundControllerRevision = ctrlRev;
+				rt.BoundDependencyRevision = depRev;
+				return;
+			}
+
+			// No external controller: compile embedded Sprite graph if present.
+			if (animator.BindingKind == AnimatorTargetKind::Sprite && !animator.EmbeddedStates.empty()
+				&& !rt.Graph.Graph)
+			{
+				AnimatorGraphBuildInput build;
+				build.TargetKind = AnimatorTargetKind::Sprite;
+				build.InitialStateName = animator.EmbeddedInitialState;
+				build.Parameters = animator.EmbeddedParameters;
+				build.States = animator.EmbeddedStates;
+				build.Transitions = animator.EmbeddedTransitions;
+				auto compiled = CreateRef<CompiledAnimatorGraph>();
+				std::string err;
+				if (CompiledAnimatorGraph::Compile(build, *compiled, err))
+				{
+					AnimatorCore::BindGraph(rt.Graph, compiled);
+					rt.Graph.ClipOverrides = animator.ClipOverrides;
+				}
+				else
+				{
+					rt.Graph.LastDiagnostic = err;
+				}
+			}
+		}
+
+		const SpriteAnimationClip* ResolveUnifiedSpriteClip(const AnimatorComponent& animator,
+			const AnimatorMotionRef& motion, uint32_t* outIndex = nullptr)
+		{
+			if (motion.IsEmpty()) return nullptr;
+			if (motion.Kind == AnimatorMotionKind::SpriteClipAsset && static_cast<uint64_t>(motion.Asset) != 0)
+			{
+				const auto it = animator.Runtime.HydratedClipHandleToIndex.find(static_cast<uint64_t>(motion.Asset));
+				if (it != animator.Runtime.HydratedClipHandleToIndex.end()
+					&& it->second < animator.Runtime.HydratedSpriteClips.size())
+				{
+					if (outIndex) *outIndex = it->second;
+					return &animator.Runtime.HydratedSpriteClips[it->second];
+				}
+			}
+			for (size_t i = 0; i < animator.EmbeddedClips.size(); ++i)
+			{
+				if ((motion.EntryId != 0 && animator.EmbeddedClips[i].EntryId == motion.EntryId)
+					|| (!motion.Name.empty() && animator.EmbeddedClips[i].Name == motion.Name))
+				{
+					if (outIndex) *outIndex = static_cast<uint32_t>(i);
+					return &animator.EmbeddedClips[i];
+				}
+			}
+			return nullptr;
+		}
+
+		AnimatorCore::MotionQueryFn MakeUnifiedSpriteMotionQuery(AnimatorComponent& animator)
+		{
+			return [&animator](const AnimatorMotionRef& motion) -> AnimatorMotionMetrics
+			{
+				AnimatorMotionMetrics metrics;
+				uint32_t idx = CompiledAnimatorGraph::InvalidIndex;
+				const SpriteAnimationClip* clip = ResolveUnifiedSpriteClip(animator, motion, &idx);
+				if (!clip && motion.Kind == AnimatorMotionKind::SpriteClipAsset && static_cast<uint64_t>(motion.Asset) != 0)
+				{
+					// Lazy-load standalone Sprite AnimationClip asset (direct motion or clip override).
+					std::vector<uint8_t> bytes;
+					AssetType type = AssetType::None;
+					AnimationClipAsset asset;
+					std::string err;
+					if (AssetManager::Get().ReadAssetBytes(motion.Asset, bytes, &type)
+						&& type == AssetType::AnimationClip
+						&& AnimationClipAssetCodec::Decode(bytes, asset, err))
+					{
+						idx = static_cast<uint32_t>(animator.Runtime.HydratedSpriteClips.size());
+						animator.Runtime.HydratedClipHandleToIndex.emplace(static_cast<uint64_t>(motion.Asset), idx);
+						animator.Runtime.HydratedSpriteClips.push_back(std::move(asset.Clip));
+						clip = &animator.Runtime.HydratedSpriteClips.back();
+					}
+				}
+				if (!clip || !SpriteAnimatorRuntime::IsPlayable(*clip))
+					return metrics;
+				metrics.Playable = true;
+				metrics.DurationSeconds = SpriteAnimatorRuntime::ClipDuration(*clip);
+				metrics.DefaultLoop = clip->Loop;
+				metrics.ResolvedIndex = idx;
+				return metrics;
+			};
+		}
+
+		void ApplyUnifiedSpriteFrame(AnimatorComponent& animator, SpriteRenderer& renderer)
+		{
+			const SpriteAnimationClip* clip = ResolveUnifiedSpriteClip(animator, animator.Runtime.Graph.ActiveMotion);
+			if (!clip) return;
+			uint32_t frameIdx = 0;
+			double frameElapsed = 0.0;
+			SpriteAnimatorRuntime::SampleSpriteFrame(*clip,
+				animator.Runtime.Graph.Clock.LoopTime,
+				animator.Runtime.Graph.ActiveLoop,
+				frameIdx, frameElapsed);
+			animator.Runtime.CurrentFrameIndex = frameIdx;
+			animator.Runtime.CurrentFrameElapsed = frameElapsed;
+			SpriteAnimatorRuntime::ApplySpriteOutput(*clip, frameIdx, renderer);
+		}
+
+		void InitializeUnifiedAnimators(Scene& scene, entt::registry& registry)
+		{
+			for (const entt::entity entity : registry.view<AnimatorComponent>())
+			{
+				auto& anim = registry.get<AnimatorComponent>(entity);
+				anim.Runtime = {};
+				HydrateUnifiedAnimatorController(anim);
+				if (!scene.IsActiveInHierarchy(Entity(entity, &scene)))
+					continue;
+				if (anim.BindingKind == AnimatorTargetKind::Sprite)
+				{
+					auto* sr = registry.try_get<SpriteRenderer>(entity);
+					if (!sr)
+					{
+						anim.Runtime.Graph.LastDiagnostic = "Sprite Animator requires a SpriteRenderer on the same Entity";
+						continue;
+					}
+					AnimatorMotionRef def = anim.DefaultMotion;
+					if (def.IsEmpty() && !anim.EmbeddedClips.empty())
+					{
+						def.Kind = AnimatorMotionKind::EmbeddedSpriteClip;
+						def.Name = anim.EmbeddedClips.front().Name;
+						def.EntryId = anim.EmbeddedClips.front().EntryId;
+					}
+					AnimatorCore::Initialize(anim.Runtime.Graph, anim.Enabled, anim.PlayOnStart,
+						def, anim.LoopOverride, MakeUnifiedSpriteMotionQuery(anim));
+					ApplyUnifiedSpriteFrame(anim, *sr);
+				}
+			}
+		}
+
+		void UpdateUnifiedSpriteAnimators(Scene& scene, entt::registry& registry, double deltaSeconds)
+		{
+			for (const entt::entity entity : registry.view<AnimatorComponent, SpriteRenderer>())
+			{
+				auto& anim = registry.get<AnimatorComponent>(entity);
+				if (anim.BindingKind != AnimatorTargetKind::Sprite || !anim.Enabled)
+					continue;
+				if (!scene.IsActiveInHierarchy(Entity(entity, &scene)))
+					continue;
+				auto& sr = registry.get<SpriteRenderer>(entity);
+				if (!anim.Runtime.Graph.Initialized)
+				{
+					HydrateUnifiedAnimatorController(anim);
+					AnimatorMotionRef def = anim.DefaultMotion;
+					if (def.IsEmpty() && !anim.EmbeddedClips.empty())
+					{
+						def.Kind = AnimatorMotionKind::EmbeddedSpriteClip;
+						def.Name = anim.EmbeddedClips.front().Name;
+						def.EntryId = anim.EmbeddedClips.front().EntryId;
+					}
+					AnimatorCore::Initialize(anim.Runtime.Graph, anim.Enabled, anim.PlayOnStart,
+						def, anim.LoopOverride, MakeUnifiedSpriteMotionQuery(anim));
+					ApplyUnifiedSpriteFrame(anim, sr);
+				}
+				if (AnimatorCore::Tick(anim.Runtime.Graph, deltaSeconds, anim.Speed,
+					anim.LoopOverride, MakeUnifiedSpriteMotionQuery(anim)))
+				{
+					ApplyUnifiedSpriteFrame(anim, sr);
+				}
+			}
+		}
+
+		void ResetUnifiedAnimators(entt::registry& registry)
+		{
+			for (const entt::entity entity : registry.view<AnimatorComponent>())
+				registry.get<AnimatorComponent>(entity).Runtime = {};
+		}
+
+		void InitializeUnifiedParticleSystems(Scene& scene, entt::registry& registry)
+		{
+			for (const entt::entity entity : registry.view<ParticleSystemComponent>())
+			{
+				auto& ps = registry.get<ParticleSystemComponent>(entity);
+				ps.Runtime.EditorPreviewActive = false;
+				ParticleCore::Reset(ps.Runtime.Simulation, ps.Config);
+				if (ps.Config.PlayOnStart && scene.IsActiveInHierarchy(Entity(entity, &scene)))
+					ParticleCore::Initialize(ps.Runtime.Simulation, ps.Config);
+			}
+		}
+
+		void UpdateUnifiedParticleSystems(Scene& scene, entt::registry& registry, float deltaSeconds)
+		{
+			for (const entt::entity entity : registry.view<ParticleSystemComponent>())
+			{
+				Entity e(entity, &scene);
+				if (!scene.IsActiveInHierarchy(e))
+					continue;
+				auto& ps = registry.get<ParticleSystemComponent>(entity);
+				const bool worldSpace = ps.Config.SimulationSpace == ParticleSimulationSpace::World;
+				const glm::mat4 world = worldSpace && e.HasComponent<Transform>()
+					? scene.GetRuntimeRenderTransform(e.GetUUID()) : glm::mat4(1.0f);
+				ParticleCore::Tick(ps.Runtime.Simulation, ps.Config, deltaSeconds,
+					worldSpace ? &world : nullptr, false);
+			}
 		}
 
 		void UpdateParticlePreviews(Scene& scene, entt::registry& registry,
@@ -334,6 +658,18 @@ namespace TomCat {
 					|| !scene.IsVisibleInEditorScene(Entity(entity, &scene)))
 					continue;
 				ParticleSystem2DRuntime::Update(system, previewDelta);
+			}
+			for (const entt::entity entity : registry.view<ParticleSystemComponent>())
+			{
+				Entity e(entity, &scene);
+				auto& ps = registry.get<ParticleSystemComponent>(entity);
+				if (!ps.Runtime.EditorPreviewActive || !scene.IsVisibleInEditorScene(e))
+					continue;
+				const bool worldSpace = ps.Config.SimulationSpace == ParticleSimulationSpace::World;
+				const glm::mat4 world = worldSpace && e.HasComponent<Transform>()
+					? scene.GetRuntimeRenderTransform(e.GetUUID()) : glm::mat4(1.0f);
+				ParticleCore::Tick(ps.Runtime.Simulation, ps.Config, previewDelta,
+					worldSpace ? &world : nullptr, true);
 			}
 		}
 
@@ -570,7 +906,9 @@ namespace TomCat {
         AudioSceneRuntime::Start(*this);
         co_yield 1;
 		InitializeSpriteAnimations(*this, m_Registry);
+		InitializeUnifiedAnimators(*this, m_Registry);
 		InitializeParticleSystems(*this, m_Registry);
+		InitializeUnifiedParticleSystems(*this, m_Registry);
 		RuntimeUISystem::Reset(m_Registry);
         co_yield 1;
 
@@ -600,6 +938,7 @@ namespace TomCat {
 		// scene-wide sweep guarantees that no callback can leave a voice playing.
 		AudioSceneRuntime::Stop(*this);
 		ResetSpriteAnimations(m_Registry);
+		ResetUnifiedAnimators(m_Registry);
 		ResetParticleSystems(m_Registry);
         for(auto raw:m_Registry.view<ParticleSystem3D>()) m_Registry.get<ParticleSystem3D>(raw).Runtime={};
         for(auto raw:m_Registry.view<TrailRenderer3D>()) m_Registry.get<TrailRenderer3D>(raw).Runtime={};
@@ -833,9 +1172,13 @@ void Scene::SynchronizeRuntimeTransforms()
 			return false;
 		UpdateSpriteAnimations(*this, m_Registry,
 			static_cast<double>(GetFixedTimestep()));
+		UpdateUnifiedSpriteAnimators(*this, m_Registry,
+			static_cast<double>(GetFixedTimestep() * GetRuntimeTimeScale()));
 		AdvanceAnimations3D(GetFixedTimestep()*GetRuntimeTimeScale(),false);
         UpdateParticles3D(GetFixedTimestep()*GetRuntimeTimeScale(),false);
 		UpdateParticleSystems(*this, m_Registry,
+			GetFixedTimestep() * GetRuntimeTimeScale());
+		UpdateUnifiedParticleSystems(*this, m_Registry,
 			GetFixedTimestep() * GetRuntimeTimeScale());
 		return m_RuntimeRunning && m_PhysicsWorld;
 	}

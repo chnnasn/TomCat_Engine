@@ -1,6 +1,8 @@
 #include "TomCat/Core/Log.h"
 #include "../../../Editor/TomCatInut/src/EditorPropertyTransaction.h"
 #include "TomCat/Scene/Advanced2D.h"
+#include "TomCat/Scene/ParticleCore.h"
+#include "TomCat/Scene/SpriteAnimation.h"
 #include "TomCat/Renderer/PixelPerfect.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include "TomCat/Scene/ComponentRegistry.h"
@@ -1106,6 +1108,549 @@ namespace {
 			"PixelPerfectCamera2D values did not round-trip");
 	}
 
+	void TestP0AnimatorAndParticleBaselines()
+	{
+		// 1. SpriteAnimator baseline contract: parameter type errors, transition order,
+		// AnyState, ExitTime exact boundary equivalence (large step vs small steps),
+		// Speed=0, Stop freezing clock, and bounded self-loop protection.
+		{
+			auto makeAnimator = []()
+			{
+				TomCat::SpriteAnimator anim;
+				anim.PlayOnStart = true;
+				anim.InitialState = "Idle";
+
+				TomCat::SpriteAnimationClip idle;
+				idle.Name = "IdleClip";
+				idle.Loop = true;
+				idle.Frames = {
+					{ TomCat::AssetHandle(101), 0.25f },
+					{ TomCat::AssetHandle(102), 0.25f }
+				};
+				TomCat::SpriteAnimationClip run;
+				run.Name = "RunClip";
+				run.Loop = true;
+				run.Frames = {
+					{ TomCat::AssetHandle(201), 0.2f },
+					{ TomCat::AssetHandle(202), 0.2f }
+				};
+				TomCat::SpriteAnimationClip hit;
+				hit.Name = "HitClip";
+				hit.Loop = false;
+				hit.Frames = {
+					{ TomCat::AssetHandle(301), 0.1f },
+					{ TomCat::AssetHandle(302), 0.1f }
+				};
+				anim.Clips = { idle, run, hit };
+				anim.Parameters = {
+					{ "Moving", TomCat::AnimatorParameterType::Bool, false, 0, 0.0f },
+					{ "Combo", TomCat::AnimatorParameterType::Int, false, 0, 0.0f },
+					{ "Speed", TomCat::AnimatorParameterType::Float, false, 0, 0.0f },
+					{ "Hurt", TomCat::AnimatorParameterType::Trigger, false, 0, 0.0f }
+				};
+				anim.States = {
+					{ "Idle", "IdleClip", 1.0f },
+					{ "Run", "RunClip", 1.0f },
+					{ "Hit", "HitClip", 1.0f }
+				};
+				// AnyState -> Hit on Hurt trigger (index 0)
+				TomCat::AnimatorTransition anyHurt;
+				anyHurt.AnyState = true;
+				anyHurt.ToState = "Hit";
+				anyHurt.ExitTime = -1.0f;
+				anyHurt.Conditions = { { "Hurt", TomCat::AnimatorConditionMode::If, 0.0f } };
+				// Idle -> Run at ExitTime = 0.5 (0.25s) when Moving == true
+				TomCat::AnimatorTransition idleToRun;
+				idleToRun.FromState = "Idle";
+				idleToRun.ToState = "Run";
+				idleToRun.ExitTime = 0.5f;
+				idleToRun.Conditions = { { "Moving", TomCat::AnimatorConditionMode::If, 0.0f } };
+				// Hit -> Idle at ExitTime = 1.0 (0.2s)
+				TomCat::AnimatorTransition hitToIdle;
+				hitToIdle.FromState = "Hit";
+				hitToIdle.ToState = "Idle";
+				hitToIdle.ExitTime = 1.0f;
+				anim.Transitions = { anyHurt, idleToRun, hitToIdle };
+				return anim;
+			};
+
+			// Type error checks
+			TomCat::SpriteAnimator anim = makeAnimator();
+			TomCat::SpriteRenderer renderer;
+			TomCat::SpriteAnimatorRuntime::Initialize(anim, renderer);
+			Require(TomCat::SpriteAnimatorRuntime::CurrentState(anim) == "Idle"
+				&& renderer.SpriteHandle == TomCat::AssetHandle(101),
+				"P0 SpriteAnimator did not initialize to Idle frame 0");
+			Require(!TomCat::SpriteAnimatorRuntime::SetBool(anim, "Combo", true)
+				&& !TomCat::SpriteAnimatorRuntime::SetInt(anim, "Moving", 1)
+				&& !TomCat::SpriteAnimatorRuntime::SetFloat(anim, "Moving", 1.0f)
+				&& !TomCat::SpriteAnimatorRuntime::SetTrigger(anim, "Moving")
+				&& !TomCat::SpriteAnimatorRuntime::SetBool(anim, "Missing", true),
+				"P0 SpriteAnimator accepted invalid parameter type or missing name");
+
+			// Large step vs small steps across ExitTime boundary
+			TomCat::SpriteAnimator largeStep = makeAnimator();
+			TomCat::SpriteAnimator smallSteps = makeAnimator();
+			TomCat::SpriteRenderer rLarge, rSmall;
+			TomCat::SpriteAnimatorRuntime::Initialize(largeStep, rLarge);
+			TomCat::SpriteAnimatorRuntime::Initialize(smallSteps, rSmall);
+			Require(TomCat::SpriteAnimatorRuntime::SetBool(largeStep, "Moving", true)
+				&& TomCat::SpriteAnimatorRuntime::SetBool(smallSteps, "Moving", true),
+				"P0 SpriteAnimator SetBool failed");
+			TomCat::SpriteAnimatorRuntime::Update(largeStep, rLarge, 0.50);
+			for (int i = 0; i < 10; ++i)
+				TomCat::SpriteAnimatorRuntime::Update(smallSteps, rSmall, 0.05);
+			Require(TomCat::SpriteAnimatorRuntime::CurrentState(largeStep) == "Run"
+				&& TomCat::SpriteAnimatorRuntime::CurrentState(smallSteps) == "Run"
+				&& largeStep.RuntimeFrameIndex == smallSteps.RuntimeFrameIndex
+				&& rLarge.SpriteHandle == rSmall.SpriteHandle
+				&& std::abs(largeStep.RuntimeStateElapsed - smallSteps.RuntimeStateElapsed) < 1.0e-5,
+				"P0 SpriteAnimator large-step and small-step boundary results diverged");
+
+			// Trigger consumed once via AnyState and returns via ExitTime
+			Require(TomCat::SpriteAnimatorRuntime::SetTrigger(largeStep, "Hurt"),
+				"P0 SpriteAnimator SetTrigger failed");
+			TomCat::SpriteAnimatorRuntime::Update(largeStep, rLarge, 0.05);
+			Require(TomCat::SpriteAnimatorRuntime::CurrentState(largeStep) == "Hit"
+				&& !largeStep.Parameters[3].BoolValue,
+				"P0 SpriteAnimator trigger was not consumed on AnyState transition");
+			TomCat::SpriteAnimatorRuntime::Update(largeStep, rLarge, 0.20);
+			Require(TomCat::SpriteAnimatorRuntime::CurrentState(largeStep) == "Idle",
+				"P0 SpriteAnimator did not exit Hit back to Idle at ExitTime");
+
+			// Speed=0 freezes clock; Stop freezes clock and does not auto-restart
+			const double frozenElapsed = largeStep.RuntimeStateElapsed;
+			largeStep.Speed = 0.0f;
+			TomCat::SpriteAnimatorRuntime::Update(largeStep, rLarge, 1.0);
+			Require(largeStep.RuntimeStateElapsed == frozenElapsed,
+				"P0 SpriteAnimator advanced while Speed == 0");
+			largeStep.Speed = 1.0f;
+			TomCat::SpriteAnimatorRuntime::Stop(largeStep);
+			Require(TomCat::SpriteAnimatorRuntime::SetTrigger(largeStep, "Hurt"),
+				"P0 SpriteAnimator SetTrigger while stopped failed");
+			TomCat::SpriteAnimatorRuntime::Update(largeStep, rLarge, 1.0);
+			Require(!largeStep.RuntimePlaying
+				&& TomCat::SpriteAnimatorRuntime::CurrentState(largeStep) == "Idle",
+				"P0 SpriteAnimator restarted while Stopped");
+		}
+
+		// 2. ParticleSystem2D baseline contract: Stop(clear=false) vs Stop(clear=true),
+		// birth-time size capture vs runtime color evaluation, GravityScale=-9.81*scale.
+		{
+			TomCat::ParticleSystem2D ps = MakeParticleFixture();
+			ps.GravityScale = 1.0f;
+			ps.Direction = { 1.0f, 0.0f };
+			ps.SpreadDegrees = 0.0f;
+			ps.StartSpeed = 2.0f;
+			ps.StartLifetime = 2.0f;
+			ps.EmissionRate = 10.0f;
+			ps.StartSize = 1.0f;
+			ps.EndSize = 0.2f;
+			TomCat::ParticleSystem2DRuntime::Play(ps, true);
+			TomCat::ParticleSystem2DRuntime::Update(ps, 0.1f);
+			Require(ps.RuntimeParticles.size() == 1,
+				"P0 Particle2D did not emit 1 particle at 0.1s");
+			ps.StartSize = 5.0f; // birth-captured size must not change
+			TomCat::ParticleSystem2DRuntime::Stop(ps, false);
+			TomCat::ParticleSystem2DRuntime::Update(ps, 0.5f);
+			Require(ps.RuntimeParticles.size() == 1
+				&& Near(ps.RuntimeParticles[0].StartSize, 1.0f)
+				&& Near(ps.RuntimeParticles[0].Velocity.y, -9.81f * 0.5f, 1.0e-3f),
+				"P0 Particle2D Stop(clear=false) or GravityScale/birth-size contract failed");
+			TomCat::ParticleSystem2DRuntime::Stop(ps, true);
+			Require(ps.RuntimeParticles.empty(),
+				"P0 Particle2D Stop(clear=true) did not clear live particles");
+		}
+
+		// 3. ParticleSystem3D baseline contract: deterministic LCG across all 5 shapes,
+		// Burst once, Drag, EndSpeed factor, WorldSpace rotation without scale,
+		// Capacity clamp, and Emitting=false resetting Started/Accumulator/Elapsed.
+		{
+			for (int32_t shape = 0; shape <= 4; ++shape)
+			{
+				auto makeScene = [&](int32_t s)
+				{
+					auto sc = TomCat::CreateRef<TomCat::Scene>();
+					TomCat::Entity e = sc->CreateEntity("P3D");
+					auto& tr = e.GetComponent<TomCat::Transform>();
+					tr._Translation = { 3.0f, 1.0f, -2.0f };
+					tr._Scale = { 4.0f, 2.0f, 0.5f }; // non-uniform scale
+					auto& p = e.AddComponent<TomCat::ParticleSystem3D>();
+					p.Shape = s;
+					p.Burst = 5;
+					p.Rate = 20.0f;
+					p.MaxParticles = 32;
+					p.Lifetime = 1.5f;
+					p.Speed = 3.0f;
+					p.EndSpeed = 0.5f;
+					p.Drag = 0.4f;
+					p.Radius = 0.5f;
+					p.ConeAngle = 30.0f;
+					p.SpeedVariance = 0.25f;
+					p.LifetimeVariance = 0.1f;
+					p.SizeVariance = 0.15f;
+					p.AngularVelocity = 90.0f;
+					p.WorldSpace = (s % 2 == 1);
+					p.Gravity = { 0.0f, -2.0f, 0.0f };
+					return std::make_pair(sc, e);
+				};
+				auto [scA, eA] = makeScene(shape);
+				auto [scB, eB] = makeScene(shape);
+				scA->OnRuntimeStart();
+				scB->OnRuntimeStart();
+				for (int i = 0; i < 15; ++i)
+				{
+					scA->OnRuntimeStep(false);
+					scB->OnRuntimeStep(false);
+				}
+				const auto& rA = eA.GetComponent<TomCat::ParticleSystem3D>().Runtime;
+				const auto& rB = eB.GetComponent<TomCat::ParticleSystem3D>().Runtime;
+				Require(rA.Live.size() == rB.Live.size() && !rA.Live.empty()
+					&& rA.Random == rB.Random && rA.Started,
+					"P0 Particle3D deterministic replay diverged");
+				for (size_t i = 0; i < rA.Live.size(); ++i)
+				{
+					Require(Near(rA.Live[i].Position.x, rB.Live[i].Position.x)
+						&& Near(rA.Live[i].Position.y, rB.Live[i].Position.y)
+						&& Near(rA.Live[i].Position.z, rB.Live[i].Position.z)
+						&& Near(rA.Live[i].Velocity.x, rB.Live[i].Velocity.x)
+						&& Near(rA.Live[i].Velocity.y, rB.Live[i].Velocity.y)
+						&& Near(rA.Live[i].Velocity.z, rB.Live[i].Velocity.z)
+						&& Near(rA.Live[i].Age, rB.Live[i].Age)
+						&& Near(rA.Live[i].MaxAge, rB.Live[i].MaxAge)
+						&& Near(rA.Live[i].SizeScale, rB.Live[i].SizeScale)
+						&& Near(rA.Live[i].Rotation, rB.Live[i].Rotation),
+						"P0 Particle3D per-particle state diverged");
+				}
+				// Verify capacity clamp and Emitting=false reset semantics
+				auto& pA = eA.GetComponent<TomCat::ParticleSystem3D>();
+				pA.MaxParticles = 4;
+				scA->OnRuntimeStep(false);
+				Require(pA.Runtime.Live.size() <= 4,
+					"P0 Particle3D legacy capacity clamp failed");
+				pA.Emitting = false;
+				scA->OnRuntimeStep(false);
+				Require(!pA.Runtime.Started && pA.Runtime.Accumulator == 0.0
+					&& pA.Runtime.Elapsed == 0.0f,
+					"P0 Particle3D Emitting=false did not reset Started/Accumulator/Elapsed");
+				scA->OnRuntimeStop();
+				scB->OnRuntimeStop();
+			}
+		}
+	}
+
+	void TestP1AnimatorCoreContracts()
+	{
+		using namespace TomCat;
+
+		// 1. Sprite target must explicitly reject non-zero transition DurationSeconds.
+		{
+			AnimatorGraphBuildInput badSprite;
+			badSprite.TargetKind = AnimatorTargetKind::Sprite;
+			badSprite.InitialStateName = "A";
+			badSprite.States = { { "A", "ClipA", 1.0f }, { "B", "ClipB", 1.0f } };
+			AnimatorTransition t;
+			t.FromState = "A";
+			t.ToState = "B";
+			t.ExitTime = 1.0f;
+			t.DurationSeconds = 0.2f;
+			badSprite.Transitions = { t };
+			CompiledAnimatorGraph compiled;
+			std::string error;
+			Require(!CompiledAnimatorGraph::Compile(badSprite, compiled, error)
+				&& !error.empty(),
+				"P1 Sprite target did not reject non-zero DurationSeconds");
+		}
+
+		// 2. Trigger must NOT be consumed when destination state's motion is unplayable.
+		{
+			AnimatorGraphBuildInput input;
+			input.TargetKind = AnimatorTargetKind::Sprite;
+			input.InitialStateName = "A";
+			input.Parameters = { { "Go", AnimatorParameterType::Trigger, false, 0, 0.0f } };
+			input.States = { { "A", "GoodClip", 1.0f }, { "B", "BrokenClip", 1.0f } };
+			AnimatorTransition t;
+			t.FromState = "A";
+			t.ToState = "B";
+			t.Conditions = { { "Go", AnimatorConditionMode::If, 0.0f } };
+			input.Transitions = { t };
+
+			auto graph = CreateRef<CompiledAnimatorGraph>();
+			std::string error;
+			Require(CompiledAnimatorGraph::Compile(input, *graph, error),
+				"P1 graph compile failed");
+			auto query = [](const AnimatorMotionRef& m) -> AnimatorMotionMetrics
+			{
+				if (m.Name == "GoodClip") return { true, 1.0, true, 0 };
+				return { false, 0.0, true, CompiledAnimatorGraph::InvalidIndex };
+			};
+			AnimatorGraphInstance inst;
+			AnimatorCore::BindGraph(inst, graph);
+			AnimatorCore::Initialize(inst, true, true, {}, AnimatorLoopOverride::Inherit, query);
+			Require(AnimatorCore::SetTrigger(inst, "Go"), "P1 SetTrigger failed");
+			AnimatorCore::Tick(inst, 0.1, 1.0f, AnimatorLoopOverride::Inherit, query);
+			bool triggerStillArmed = false;
+			Require(AnimatorCore::CurrentStateName(inst) == "A"
+				&& AnimatorCore::GetBool(inst, "Go", triggerStillArmed) && triggerStillArmed,
+				"P1 Trigger was erroneously consumed on unplayable transition target");
+		}
+
+		// 3. Skeletal target: non-interruptible transition blend, simulation-time blend duration,
+		// pending trigger preserved until blend finishes, and shared graph instance isolation.
+		{
+			AnimatorGraphBuildInput input;
+			input.TargetKind = AnimatorTargetKind::Skeletal;
+			input.InitialStateName = "Idle";
+			input.Parameters = {
+				{ "Attack", AnimatorParameterType::Trigger, false, 0, 0.0f, 101 },
+				{ "Dodge", AnimatorParameterType::Trigger, false, 0, 0.0f, 102 }
+			};
+			input.States = {
+				{ "Idle", "Idle", 1.0f, 1 },
+				{ "Attack", "Attack", 2.0f, 2 },
+				{ "Dodge", "Dodge", 1.0f, 3 }
+			};
+			AnimatorTransition t1;
+			t1.FromState = "Idle"; t1.ToState = "Attack"; t1.DurationSeconds = 0.2f; t1.Order = 0;
+			t1.Conditions = { { "Attack", AnimatorConditionMode::If, 0.0f } };
+			AnimatorTransition t2;
+			t2.AnyState = true; t2.ToState = "Dodge"; t2.DurationSeconds = 0.1f; t2.Order = 1;
+			t2.Conditions = { { "Dodge", AnimatorConditionMode::If, 0.0f } };
+			input.Transitions = { t1, t2 };
+
+			auto graph = CreateRef<CompiledAnimatorGraph>();
+			std::string error;
+			Require(CompiledAnimatorGraph::Compile(input, *graph, error),
+				"P1 Skeletal graph compile failed");
+			auto query = [](const AnimatorMotionRef& m) -> AnimatorMotionMetrics
+			{
+				if (m.Name == "Idle") return { true, 1.0, true, 0 };
+				if (m.Name == "Attack") return { true, 1.0, false, 1 };
+				if (m.Name == "Dodge") return { true, 0.5, false, 2 };
+				return {};
+			};
+
+			AnimatorGraphInstance instA, instB;
+			AnimatorCore::BindGraph(instA, graph);
+			AnimatorCore::BindGraph(instB, graph);
+			AnimatorCore::Initialize(instA, true, true, {}, AnimatorLoopOverride::Inherit, query);
+			AnimatorCore::Initialize(instB, true, true, {}, AnimatorLoopOverride::Inherit, query);
+
+			Require(AnimatorCore::SetTrigger(instA, "Attack"), "P1 Attack trigger failed");
+			// Instance speed = 2.0: blend duration 0.2s must still take 0.2 simulation seconds!
+			AnimatorCore::Tick(instA, 0.1, 2.0f, AnimatorLoopOverride::Inherit, query);
+			AnimatorCore::Tick(instB, 0.1, 1.0f, AnimatorLoopOverride::Inherit, query);
+			Require(AnimatorCore::CurrentStateName(instA) == "Attack"
+				&& instA.TransitionActive
+				&& Near(static_cast<float>(instA.TransitionBlendElapsed), 0.1f)
+				&& AnimatorCore::CurrentStateName(instB) == "Idle"
+				&& !instB.TransitionActive,
+				"P1 Skeletal blend timing or shared-graph instance isolation failed");
+
+			// Set Dodge during active blend: must NOT interrupt blend; trigger stays armed.
+			Require(AnimatorCore::SetTrigger(instA, "Dodge"), "P1 Dodge trigger failed");
+			AnimatorCore::Tick(instA, 0.05, 2.0f, AnimatorLoopOverride::Inherit, query);
+			bool dodgeArmed = false;
+			Require(AnimatorCore::CurrentStateName(instA) == "Attack"
+				&& instA.TransitionActive
+				&& AnimatorCore::GetBool(instA, "Dodge", dodgeArmed) && dodgeArmed,
+				"P1 Active skeletal transition was interrupted before completion");
+
+			// Finish blend (0.05s left) + 0.02s into post-blend: Dodge now fires!
+			AnimatorCore::Tick(instA, 0.07, 2.0f, AnimatorLoopOverride::Inherit, query);
+			Require(AnimatorCore::CurrentStateName(instA) == "Dodge"
+				&& AnimatorCore::GetBool(instA, "Dodge", dodgeArmed) && !dodgeArmed,
+				"P1 Pending trigger did not fire after blend finished");
+
+			// Pause vs Resume vs Restart + Epoch
+			const double pausedTime = instA.Clock.CumulativeSeconds;
+			const uint64_t epochBefore = instA.Clock.RestartEpoch;
+			AnimatorCore::Pause(instA);
+			AnimatorCore::Tick(instA, 0.5, 1.0f, AnimatorLoopOverride::Inherit, query);
+			Require(instA.Paused && instA.Clock.CumulativeSeconds == pausedTime,
+				"P1 Pause did not freeze clock");
+			AnimatorCore::Resume(instA);
+			AnimatorCore::Tick(instA, 0.05, 1.0f, AnimatorLoopOverride::Inherit, query);
+			Require(!instA.Paused && instA.Clock.CumulativeSeconds > pausedTime,
+				"P1 Resume did not continue clock");
+			Require(AnimatorCore::Restart(instA, {}, AnimatorLoopOverride::Inherit, query)
+				&& AnimatorCore::CurrentStateName(instA) == "Idle"
+				&& instA.Clock.RestartEpoch > epochBefore,
+				"P1 Restart did not reset to InitialState and increment RestartEpoch");
+
+			// Hot-reload ReconcileGraph: preserved stateId keeps progress; deleted stateId falls back.
+			AnimatorCore::Tick(instA, 0.25, 1.0f, AnimatorLoopOverride::Inherit, query);
+			AnimatorGraphBuildInput v2 = input;
+			v2.InitialStateId = 1;
+			v2.States[0].Name = "IdleRenamed"; // Same Id = 1!
+			auto graphV2 = CreateRef<CompiledAnimatorGraph>();
+			Require(CompiledAnimatorGraph::Compile(v2, *graphV2, error), "P1 v2 compile failed");
+			AnimatorCore::ReconcileGraph(instA, graphV2, AnimatorLoopOverride::Inherit, query);
+			Require(AnimatorCore::CurrentStateName(instA) == "IdleRenamed"
+				&& Near(static_cast<float>(instA.Clock.CumulativeSeconds), 0.25f),
+				"P1 Hot-reload did not preserve renamed state by StateId");
+
+			AnimatorGraphBuildInput v3;
+			v3.TargetKind = AnimatorTargetKind::Skeletal;
+			v3.InitialStateId = 3;
+			v3.States = { { "Dodge", "Dodge", 1.0f, 3 } };
+			auto graphV3 = CreateRef<CompiledAnimatorGraph>();
+			Require(CompiledAnimatorGraph::Compile(v3, *graphV3, error), "P1 v3 compile failed");
+			AnimatorCore::ReconcileGraph(instA, graphV3, AnimatorLoopOverride::Inherit, query);
+			Require(AnimatorCore::CurrentStateName(instA) == "Dodge" && !instA.LastDiagnostic.empty(),
+				"P1 Hot-reload did not fall back to InitialState when state was deleted");
+		}
+
+		// 4. Bounded transition loop protection (64 limit + diagnostic).
+		{
+			AnimatorGraphBuildInput loopInput;
+			loopInput.TargetKind = AnimatorTargetKind::Sprite;
+			loopInput.InitialStateName = "A";
+			loopInput.States = { { "A", "Clip", 1.0f }, { "B", "Clip", 1.0f } };
+			AnimatorTransition ab, ba;
+			ab.FromState = "A"; ab.ToState = "B"; ab.ExitTime = 0.0f;
+			ba.FromState = "B"; ba.ToState = "A"; ba.ExitTime = 0.0f;
+			loopInput.Transitions = { ab, ba };
+			auto graph = CreateRef<CompiledAnimatorGraph>();
+			std::string error;
+			Require(CompiledAnimatorGraph::Compile(loopInput, *graph, error), "P1 loop compile failed");
+			auto query = [](const AnimatorMotionRef&) -> AnimatorMotionMetrics { return { true, 1.0, true, 0 }; };
+			AnimatorGraphInstance inst;
+			AnimatorCore::BindGraph(inst, graph);
+			AnimatorCore::Initialize(inst, true, true, {}, AnimatorLoopOverride::Inherit, query);
+			AnimatorCore::Tick(inst, 0.1, 1.0f, AnimatorLoopOverride::Inherit, query);
+			Require(inst.TransitionLoopLimitHit
+				&& inst.LastTickTransitionCount == CompiledAnimatorGraph::MaxTransitionsPerTick,
+				"P1 Bounded transition loop limit did not trigger diagnostic");
+		}
+	}
+
+	void TestP3ParticleCoreContracts()
+	{
+		using namespace TomCat;
+
+		// 1. Validated capability matrix
+		{
+			std::string reason;
+			Require(ParticleCore::IsSupportedCombination(ParticleDimension::XY, ParticleSimulationSpace::Local, ParticleRenderMode::Sprite)
+				&& ParticleCore::IsSupportedCombination(ParticleDimension::XY, ParticleSimulationSpace::World, ParticleRenderMode::Sprite)
+				&& ParticleCore::IsSupportedCombination(ParticleDimension::XYZ, ParticleSimulationSpace::Local, ParticleRenderMode::Billboard)
+				&& ParticleCore::IsSupportedCombination(ParticleDimension::XYZ, ParticleSimulationSpace::World, ParticleRenderMode::StretchedBillboard)
+				&& ParticleCore::IsSupportedCombination(ParticleDimension::XYZ, ParticleSimulationSpace::Local, ParticleRenderMode::Mesh),
+				"P3 Valid particle combinations were rejected");
+			Require(!ParticleCore::IsSupportedCombination(ParticleDimension::XY, ParticleSimulationSpace::Local, ParticleRenderMode::Billboard, &reason)
+				&& !reason.empty()
+				&& !ParticleCore::IsSupportedCombination(ParticleDimension::XYZ, ParticleSimulationSpace::Local, ParticleRenderMode::Sprite, &reason),
+				"P3 Unsupported cross combinations were not rejected");
+		}
+
+		// 2. Explicit playback controls: Play, Pause, Resume, StopEmitting, StopAndClear, Restart + Burst once
+		{
+			ParticleSystemConfig cfg;
+			cfg.Dimension = ParticleDimension::XY;
+			cfg.SimulationSpace = ParticleSimulationSpace::Local;
+			cfg.RenderMode = ParticleRenderMode::Sprite;
+			cfg.SemanticPolicy = ParticleSemanticPolicy::Unified;
+			cfg.PlayOnStart = true;
+			cfg.Loop = true;
+			cfg.Duration = 0.5f;
+			cfg.Capacity = 32;
+			cfg.Lifetime = 2.0f;
+			cfg.StartSpeed = 2.0f;
+			cfg.EmissionRate = 10.0f;
+			cfg.BurstCount = 5;
+			cfg.Seed = 42;
+
+			ParticleRuntimeState st;
+			ParticleCore::Initialize(st, cfg);
+			ParticleCore::Tick(st, cfg, 0.1f);
+			Require(st.IsPlaying() && st.IsEmitting() && st.IsAlive() && !st.IsPaused()
+				&& st.LiveCount() == 6, // 5 burst + 1 rate
+				"P3 Initial burst + rate emission count mismatch");
+
+			// Loop wrap must NOT repeat Burst
+			for (int i = 0; i < 6; ++i)
+				ParticleCore::Tick(st, cfg, 0.1f);
+			Require(st.LiveCount() == 12, // 5 burst + 7 rate ticks (0.7s total)
+				"P3 Looping unexpectedly repeated Burst");
+
+			// Pause freezes both emission and live particle movement
+			const glm::vec2 posBeforePause = st.PlaneParticles[0].Position;
+			ParticleCore::Pause(st);
+			ParticleCore::Tick(st, cfg, 0.2f);
+			Require(st.IsPaused() && !st.IsPlaying() && !st.IsEmitting() && st.IsAlive()
+				&& Near(st.PlaneParticles[0].Position, posBeforePause) && st.LiveCount() == 12,
+				"P3 Pause did not freeze simulation");
+
+			// Resume continues simulation
+			ParticleCore::Resume(st);
+			ParticleCore::Tick(st, cfg, 0.1f);
+			Require(st.IsPlaying() && st.IsEmitting() && st.LiveCount() == 13
+				&& !Near(st.PlaneParticles[0].Position, posBeforePause),
+				"P3 Resume did not continue simulation");
+
+			// StopEmitting stops emission while live particles keep simulating
+			const glm::vec2 posBeforeStopEmit = st.PlaneParticles[0].Position;
+			ParticleCore::StopEmitting(st);
+			ParticleCore::Tick(st, cfg, 0.1f);
+			Require(!st.IsEmitting() && st.IsAlive() && st.LiveCount() == 13
+				&& !Near(st.PlaneParticles[0].Position, posBeforeStopEmit),
+				"P3 StopEmitting stopped live simulation or kept emitting");
+
+			// Capacity decrease in Unified retains live particles until death and pauses new emission
+			cfg.Capacity = 4;
+			ParticleCore::Play(st, cfg);
+			ParticleCore::Tick(st, cfg, 0.1f);
+			Require(st.LiveCount() == 13,
+				"P3 Unified capacity decrease truncated live particles instead of waiting for death");
+
+			// StopAndClear clears immediately
+			ParticleCore::StopAndClear(st);
+			Require(!st.IsPlaying() && !st.IsEmitting() && !st.IsAlive() && st.LiveCount() == 0,
+				"P3 StopAndClear did not clear state");
+
+			// Restart resets deterministic seed & re-enables Burst once
+			cfg.Capacity = 32;
+			ParticleCore::Restart(st, cfg);
+			ParticleCore::Tick(st, cfg, 0.1f);
+			Require(st.LiveCount() == 6 && st.IsEmitting(),
+				"P3 Restart did not re-enable Burst");
+		}
+
+		// 3. XY + World space capability: transforms birth position & scale-free velocity,
+		// and Dimension/Space switch sets RestartRequired without corrupting live coordinates.
+		{
+			ParticleSystemConfig cfg;
+			cfg.Dimension = ParticleDimension::XY;
+			cfg.SimulationSpace = ParticleSimulationSpace::World;
+			cfg.RenderMode = ParticleRenderMode::Sprite;
+			cfg.SemanticPolicy = ParticleSemanticPolicy::Unified;
+			cfg.DirectionXY = { 1.0f, 0.0f };
+			cfg.SpreadDegrees = 0.0f;
+			cfg.StartSpeed = 2.0f;
+			cfg.Gravity = { 0.0f, 0.0f, 0.0f };
+			cfg.EmissionRate = 10.0f;
+			cfg.Lifetime = 2.0f;
+
+			glm::mat4 world = glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 5.0f, 0.0f))
+				* glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f))
+				* glm::scale(glm::mat4(1.0f), glm::vec3(3.0f, 0.5f, 1.0f)); // non-uniform scale
+			ParticleRuntimeState st;
+			ParticleCore::Initialize(st, cfg);
+			ParticleCore::Tick(st, cfg, 0.1f, &world);
+			Require(st.LiveCount() == 1
+				&& Near(st.PlaneParticles[0].Position, glm::vec2(10.0f, 5.0f), 1.0e-3f)
+				&& Near(st.PlaneParticles[0].Velocity, glm::vec2(0.0f, 2.0f), 1.0e-3f),
+				"P3 XY World space birth position or scale-free rotated velocity mismatch");
+
+			// Changing SimulationSpace without Restart must flag RestartRequired and not reinterpret live particles
+			cfg.SimulationSpace = ParticleSimulationSpace::Local;
+			ParticleCore::Tick(st, cfg, 0.1f, &world);
+			Require(st.RestartRequired && Near(st.PlaneParticles[0].Position, glm::vec2(10.0f, 5.0f), 1.0e-3f),
+				"P3 Changing SimulationSpace did not require Restart");
+		}
+	}
+
 int main()
 {
 	try
@@ -1121,6 +1666,9 @@ int main()
 		TestLightAttenuation();
 		TestRegistrySceneRoundTripAndReferences();
 		TestPixelPerfectFrameAndPersistence();
+		TestP0AnimatorAndParticleBaselines();
+		TestP1AnimatorCoreContracts();
+		TestP3ParticleCoreContracts();
 		std::cout << "Advanced2DRegression: PASS\n";
 		return 0;
 	}

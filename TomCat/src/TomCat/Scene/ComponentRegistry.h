@@ -41,6 +41,8 @@ namespace TomCat {
         inline constexpr uint64_t DistanceJoint3D = 0x9f0000000000002aULL;
         inline constexpr uint64_t BallSocketJoint3D = 0x9f0000000000002bULL;
         inline constexpr uint64_t TrailRenderer3D = 0x9f0000000000002cULL;
+        inline constexpr uint64_t Animator = 0x9f0000000000002dULL;
+        inline constexpr uint64_t ParticleSystem = 0x9f0000000000002eULL;
         inline constexpr uint64_t ParticleSystem3D=0x9f0000000000001eULL;
 		inline constexpr uint64_t MeshRenderer = 0x9f00000000000016ULL;
 		// Explicit, persisted 64-bit UUID values. These constants are deliberately
@@ -305,6 +307,62 @@ namespace TomCat {
 			inline constexpr uint64_t Intensity = 1203;
 			inline constexpr uint64_t Radius = 1204;
 			inline constexpr uint64_t Falloff = 1205;
+		}
+		namespace AnimatorProperties {
+			inline constexpr uint64_t Enabled = 4000;
+			inline constexpr uint64_t BindingKind = 4001;
+			inline constexpr uint64_t Controller = 4002;
+			inline constexpr uint64_t PlayOnStart = 4003;
+			inline constexpr uint64_t Speed = 4004;
+			inline constexpr uint64_t LoopOverride = 4005;
+			inline constexpr uint64_t AlwaysUpdate = 4006;
+			inline constexpr uint64_t BlendDuration = 4007;
+			inline constexpr uint64_t DefaultMotionKind = 4008;
+			inline constexpr uint64_t DefaultMotionAsset = 4009;
+			inline constexpr uint64_t DefaultMotionName = 4010;
+			inline constexpr uint64_t DefaultMotionEntryId = 4011;
+		}
+		namespace ParticleSystemProperties {
+			inline constexpr uint64_t Enabled = 4100;
+			inline constexpr uint64_t PlayOnStart = 4101;
+			inline constexpr uint64_t Dimension = 4102;
+			inline constexpr uint64_t SimulationSpace = 4103;
+			inline constexpr uint64_t SemanticPolicy = 4104;
+			inline constexpr uint64_t Duration = 4105;
+			inline constexpr uint64_t Loop = 4106;
+			inline constexpr uint64_t Capacity = 4107;
+			inline constexpr uint64_t Lifetime = 4108;
+			inline constexpr uint64_t StartSpeed = 4109;
+			inline constexpr uint64_t StartSize = 4110;
+			inline constexpr uint64_t Seed = 4111;
+			inline constexpr uint64_t EmissionEnabled = 4112;
+			inline constexpr uint64_t EmissionRate = 4113;
+			inline constexpr uint64_t BurstCount = 4114;
+			inline constexpr uint64_t DirectionXY = 4115;
+			inline constexpr uint64_t SpreadDegrees = 4116;
+			inline constexpr uint64_t Shape3D = 4117;
+			inline constexpr uint64_t ShapeRadius = 4118;
+			inline constexpr uint64_t ConeAngle = 4119;
+			inline constexpr uint64_t Gravity = 4120;
+			inline constexpr uint64_t Drag = 4121;
+			inline constexpr uint64_t EndSpeedFactor = 4122;
+			inline constexpr uint64_t AngularVelocity = 4123;
+			inline constexpr uint64_t StartColor = 4124;
+			inline constexpr uint64_t EndColor = 4125;
+			inline constexpr uint64_t EndSize = 4126;
+			inline constexpr uint64_t SpeedVariance = 4127;
+			inline constexpr uint64_t LifetimeVariance = 4128;
+			inline constexpr uint64_t SizeVariance = 4129;
+			inline constexpr uint64_t RenderMode = 4130;
+			inline constexpr uint64_t SpriteAsset = 4131;
+			inline constexpr uint64_t SortingLayer = 4132;
+			inline constexpr uint64_t OrderInLayer = 4133;
+			inline constexpr uint64_t TextureAsset = 4134;
+			inline constexpr uint64_t MeshAsset = 4135;
+			inline constexpr uint64_t Stretch = 4136;
+			inline constexpr uint64_t Additive = 4137;
+			inline constexpr uint64_t TextureSheetColumns = 4138;
+			inline constexpr uint64_t TextureSheetRows = 4139;
 		}
 		inline constexpr uint64_t Health = 0x8d0df196efd946a1ULL;
 		namespace HealthProperties {

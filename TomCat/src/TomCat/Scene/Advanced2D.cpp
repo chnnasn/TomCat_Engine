@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "TomCat/Scene/Advanced2D.h"
+#include "TomCat/Scene/ParticleCore.h"
 
 #include <algorithm>
 #include <cmath>
@@ -248,13 +249,46 @@ namespace TomCat {
 	}
 
 	namespace ParticleSystem2DRuntime {
+		namespace {
+			ParticleSystemConfig ToLegacy2DConfig(const ParticleSystem2D& system)
+			{
+				ParticleSystemConfig cfg;
+				cfg.Enabled = system.Enabled;
+				cfg.PlayOnStart = system.PlayOnStart;
+				cfg.Dimension = ParticleDimension::XY;
+				cfg.SimulationSpace = ParticleSimulationSpace::Local;
+				cfg.SemanticPolicy = ParticleSemanticPolicy::Legacy2D;
+				cfg.Duration = system.Duration;
+				cfg.Loop = system.Loop;
+				cfg.Capacity = system.MaxParticles;
+				cfg.Lifetime = system.StartLifetime;
+				cfg.StartSpeed = system.StartSpeed;
+				cfg.StartSize = system.StartSize;
+				cfg.EndSize = system.EndSize;
+				cfg.Seed = system.Seed;
+				cfg.EmissionEnabled = true;
+				cfg.EmissionRate = system.EmissionRate;
+				cfg.BurstCount = 0;
+				cfg.DirectionXY = system.Direction;
+				cfg.SpreadDegrees = system.SpreadDegrees;
+				cfg.Gravity = { 0.0f, -9.81f * system.GravityScale, 0.0f };
+				cfg.StartColor = system.StartColor;
+				cfg.EndColor = system.EndColor;
+				cfg.RenderMode = ParticleRenderMode::Sprite;
+				cfg.SpriteAsset = system.SpriteHandle;
+				cfg.SortingLayer = system.SortingLayer;
+				cfg.OrderInLayer = system.OrderInLayer;
+				return cfg;
+			}
+		}
+
 		void Reset(ParticleSystem2D& system)
 		{
 			system.RuntimePlaying = false;
 			system.RuntimeInitialized = false;
 			system.RuntimeTime = 0.0f;
 			system.RuntimeEmissionAccumulator = 0.0f;
-			system.RuntimeRandomState = system.Seed == 0 ? 1u : system.Seed;
+			system.RuntimeRandomState = ParticleCore::CanonicalSeed(system.Seed, ParticleSemanticPolicy::Legacy2D);
 			system.RuntimeParticles.clear();
 		}
 
@@ -264,7 +298,7 @@ namespace TomCat {
 			{
 				system.RuntimeTime = 0.0f;
 				system.RuntimeEmissionAccumulator = 0.0f;
-				system.RuntimeRandomState = system.Seed == 0 ? 1u : system.Seed;
+				system.RuntimeRandomState = ParticleCore::CanonicalSeed(system.Seed, ParticleSemanticPolicy::Legacy2D);
 				system.RuntimeParticles.clear();
 			}
 			system.RuntimeInitialized = true;
@@ -282,71 +316,40 @@ namespace TomCat {
 		{
 			if (!system.Enabled || !std::isfinite(deltaSeconds) || deltaSeconds <= 0.0f)
 				return;
-			if (!system.RuntimeInitialized)
+
+			const ParticleSystemConfig cfg = ToLegacy2DConfig(system);
+			ParticleRuntimeState coreState;
+			coreState.Initialized = system.RuntimeInitialized;
+			coreState.Playing = system.RuntimePlaying || !system.RuntimeParticles.empty();
+			coreState.Emitting = system.RuntimePlaying;
+			coreState.Paused = false;
+			coreState.BoundDimension = ParticleDimension::XY;
+			coreState.BoundSpace = ParticleSimulationSpace::Local;
+			coreState.PlaybackTime = static_cast<double>(system.RuntimeTime);
+			coreState.EmissionAccumulator = static_cast<double>(system.RuntimeEmissionAccumulator);
+			coreState.RandomState = system.RuntimeRandomState;
+			coreState.PlaneParticles.resize(system.RuntimeParticles.size());
+			for (size_t i = 0; i < system.RuntimeParticles.size(); ++i)
 			{
-				system.RuntimeInitialized = true;
-				system.RuntimeRandomState = system.Seed == 0 ? 1u : system.Seed;
-				system.RuntimePlaying = system.PlayOnStart;
+				const Particle2D& src = system.RuntimeParticles[i];
+				coreState.PlaneParticles[i] = { src.Position, src.Velocity, src.Age,
+					src.Lifetime, src.StartSize, src.EndSize, 1.0f, 0.0f };
 			}
 
-			for (Particle2D& particle : system.RuntimeParticles)
-			{
-				particle.Age += deltaSeconds;
-				particle.Velocity.y += -9.81f * system.GravityScale * deltaSeconds;
-				particle.Position += particle.Velocity * deltaSeconds;
-			}
-			std::erase_if(system.RuntimeParticles, [](const Particle2D& particle)
-				{ return particle.Age >= particle.Lifetime; });
+			ParticleCore::Tick(coreState, cfg, deltaSeconds, nullptr, false);
 
-			if (!system.RuntimePlaying)
-				return;
-			float emissionDelta = deltaSeconds;
-			if (!system.Loop)
+			system.RuntimeInitialized = coreState.Initialized;
+			system.RuntimePlaying = coreState.Emitting;
+			system.RuntimeTime = static_cast<float>(coreState.PlaybackTime);
+			system.RuntimeEmissionAccumulator = static_cast<float>(coreState.EmissionAccumulator);
+			system.RuntimeRandomState = coreState.RandomState;
+			system.RuntimeParticles.resize(coreState.PlaneParticles.size());
+			for (size_t i = 0; i < coreState.PlaneParticles.size(); ++i)
 			{
-				emissionDelta = std::min(deltaSeconds,
-					std::max(system.Duration - system.RuntimeTime, 0.0f));
-				system.RuntimeTime += deltaSeconds;
-				if (emissionDelta <= 0.0f)
-				{
-					system.RuntimePlaying = false;
-					return;
-				}
+				const ParticlePlaneState& dst = coreState.PlaneParticles[i];
+				system.RuntimeParticles[i] = { dst.Position, dst.Velocity, dst.Age,
+					dst.MaxAge, dst.StartSize, dst.EndSize };
 			}
-			else
-			{
-				system.RuntimeTime += deltaSeconds;
-			}
-			if (system.Loop && system.Duration > 0.0f)
-				system.RuntimeTime = std::fmod(system.RuntimeTime, system.Duration);
-
-			const int32_t capacity = std::max(system.MaxParticles, 0);
-			const float emissionRate = std::max(system.EmissionRate, 0.0f);
-			system.RuntimeEmissionAccumulator += emissionRate * emissionDelta;
-			int32_t emitCount = static_cast<int32_t>(
-				std::floor(system.RuntimeEmissionAccumulator));
-			system.RuntimeEmissionAccumulator -= static_cast<float>(emitCount);
-			emitCount = std::min(emitCount, capacity
-				- static_cast<int32_t>(system.RuntimeParticles.size()));
-
-			glm::vec2 direction = system.Direction;
-			const float length = glm::length(direction);
-			direction = length > 0.00001f ? direction / length : glm::vec2(1.0f, 0.0f);
-			const float baseAngle = std::atan2(direction.y, direction.x);
-			const float spread = glm::radians(std::max(system.SpreadDegrees, 0.0f));
-			for (int32_t i = 0; i < emitCount; ++i)
-			{
-				const float angle = baseAngle
-					+ (RandomUnit(system.RuntimeRandomState) - 0.5f) * spread;
-				Particle2D particle;
-				particle.Velocity = glm::vec2(std::cos(angle), std::sin(angle))
-					* std::max(system.StartSpeed, 0.0f);
-				particle.Lifetime = std::max(system.StartLifetime, 0.0001f);
-				particle.StartSize = std::max(system.StartSize, 0.0f);
-				particle.EndSize = std::max(system.EndSize, 0.0f);
-				system.RuntimeParticles.push_back(particle);
-			}
-			if (!system.Loop && system.RuntimeTime >= system.Duration)
-				system.RuntimePlaying = false;
 		}
 
 		glm::vec4 EvaluateColor(const ParticleSystem2D& system,

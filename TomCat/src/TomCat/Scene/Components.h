@@ -1,6 +1,8 @@
 #pragma once
 
 #include "TomCat/Asset/Asset.h"
+#include "AnimatorCore.h"
+#include "ParticleCore.h"
 #include "SceneCamera.h"
 #include "TomCat/Core/UUID.h"
 #include "TomCat/Math/Math.h"
@@ -72,6 +74,7 @@ namespace TomCat {
         float Speed=1,BlendDuration=0;
         AssetHandle Clip{0};
         std::string ClipName;
+        AssetHandle ControllerHandle{0};
         struct OverlayLayer {
             AssetHandle Clip{0};
             std::string ClipName;
@@ -102,6 +105,11 @@ namespace TomCat {
             int Current=-1,Previous=-1;
             float Time=0,PreviousTime=0,BlendTime=0;
             uint64_t Restart=0,AppliedRestart=0;
+            uint64_t PoseRevision=1,EvaluatedPoseRevision=0;
+            uint32_t PoseEvaluations=0;
+            AnimatorGraphInstance Graph;
+            AssetHandle BoundController{0};
+            uint64_t ControllerRevision=~uint64_t(0);
             OverlayLayer Overlay;
             std::vector<BoneOverride> BoneOverrides;
         } Runtime;
@@ -271,58 +279,7 @@ namespace TomCat {
 		std::string Name = "Default";
 		bool Loop = true;
 		std::vector<SpriteAnimationFrame> Frames;
-	};
-
-	enum class AnimatorParameterType : uint8_t
-	{
-		Bool = 0,
-		Int,
-		Float,
-		Trigger
-	};
-
-	struct AnimatorParameter
-	{
-		std::string Name;
-		AnimatorParameterType Type = AnimatorParameterType::Bool;
-		bool BoolValue = false;
-		int32_t IntValue = 0;
-		float FloatValue = 0.0f;
-	};
-
-	enum class AnimatorConditionMode : uint8_t
-	{
-		If = 0,
-		IfNot,
-		Greater,
-		Less,
-		Equals,
-		NotEqual
-	};
-
-	struct AnimatorCondition
-	{
-		std::string Parameter;
-		AnimatorConditionMode Mode = AnimatorConditionMode::If;
-		float Threshold = 0.0f;
-	};
-
-	struct AnimatorState
-	{
-		std::string Name;
-		std::string Clip;
-		float Speed = 1.0f;
-	};
-
-	struct AnimatorTransition
-	{
-		// AnyState ignores FromState. Otherwise FromState must name one state.
-		std::string FromState;
-		std::string ToState;
-		bool AnyState = false;
-		// Negative disables exit time; otherwise this is normalized [0, 1].
-		float ExitTime = -1.0f;
-		std::vector<AnimatorCondition> Conditions;
+		uint64_t EntryId = 0;
 	};
 
 	struct SpriteAnimator
@@ -345,7 +302,10 @@ namespace TomCat {
 		std::vector<AnimatorState> States;
 		std::vector<AnimatorTransition> Transitions;
 
-		// Transient playback state; never serialized and reset by Scene/Prefab copy.
+		// Shared AnimatorCore runtime instance (transient, never serialized).
+		AnimatorGraphInstance RuntimeGraph;
+
+		// Transient playback state mirrored from RuntimeGraph; never serialized.
 		uint32_t RuntimeClipIndex = InvalidClipIndex;
 		uint32_t RuntimeFrameIndex = 0;
 		double RuntimeFrameElapsed = 0.0;
@@ -353,6 +313,68 @@ namespace TomCat {
 		bool RuntimeInitialized = false;
 		uint32_t RuntimeStateIndex = InvalidClipIndex;
 		double RuntimeStateElapsed = 0.0;
+	};
+
+	// Unified Animator component (Sprite or Skeletal target bound to the same Entity).
+	struct AnimatorComponent
+	{
+		bool Enabled = true;
+		AnimatorTargetKind BindingKind = AnimatorTargetKind::Sprite;
+		AssetHandle ControllerHandle = AssetHandle(0);
+		AnimatorMotionRef DefaultMotion;
+		bool PlayOnStart = true;
+		float Speed = 1.0f;
+		AnimatorLoopOverride LoopOverride = AnimatorLoopOverride::Inherit;
+		std::vector<AnimatorClipOverride> ClipOverrides;
+
+		// Skeletal-only authoring settings (retained on mode switch; ignored on Sprite).
+		bool AlwaysUpdate = false;
+		float BlendDuration = 0.0f;
+
+		// Embedded Sprite clips/graph retained when migrated from legacy embedded SpriteAnimator.
+		std::vector<SpriteAnimationClip> EmbeddedClips;
+		std::string EmbeddedInitialState;
+		std::vector<AnimatorParameter> EmbeddedParameters;
+		std::vector<AnimatorState> EmbeddedStates;
+		std::vector<AnimatorTransition> EmbeddedTransitions;
+
+		struct State
+		{
+			AnimatorGraphInstance Graph;
+			AssetHandle BoundController = AssetHandle(0);
+			uint64_t BoundControllerRevision = ~uint64_t(0);
+			uint64_t BoundDependencyRevision = ~uint64_t(0);
+			// Hydrated Sprite clips when using an external Sprite Controller asset.
+			std::vector<SpriteAnimationClip> HydratedSpriteClips;
+			std::unordered_map<uint64_t, uint32_t> HydratedClipHandleToIndex;
+			uint32_t CurrentFrameIndex = 0;
+			double CurrentFrameElapsed = 0.0;
+
+			// Skeletal adapter runtime cache (never serialized).
+			const Model* ModelIdentity = nullptr;
+			const SkeletonArtifact* CurrentRig = nullptr;
+			AssetHandle CheckedClip{ 0 };
+			AssetHandle ClipOwner{ 0 };
+			Ref<const SkeletonArtifact> ExternalSkeleton;
+			Ref<const SkeletonArtifact> PreviousSkeleton;
+			std::string ResolvedClipName;
+			uint64_t ClipRevision = ~uint64_t(0);
+			int Current = -1;
+			int Previous = -1;
+			float Time = 0.0f;
+			float PreviousTime = 0.0f;
+			float BlendTime = 0.0f;
+			uint64_t Restart = 0;
+			uint64_t AppliedRestart = 0;
+			uint64_t PoseRevision = 1;
+			uint64_t EvaluatedPoseRevision = 0;
+			uint32_t PoseEvaluations = 0;
+			bool DirectSkeletalOverrideActive = false;
+			AssetHandle DirectSkeletalClip{ 0 };
+			std::string DirectSkeletalClipName;
+			Animator3DComponent::OverlayLayer Overlay;
+			std::vector<Animator3DComponent::BoneOverride> BoneOverrides;
+		} Runtime;
 	};
 
 	// Stable scene data used by the editor to choose an Entity icon. Entity is the
@@ -599,6 +621,23 @@ namespace TomCat {
 		float RuntimeEmissionAccumulator = 0.0f;
 		uint32_t RuntimeRandomState = 1;
 		std::vector<Particle2D> RuntimeParticles;
+	};
+
+	// Unified Particle System component (XY / XYZ dimension, Local / World space,
+	// Sprite / Billboard / StretchedBillboard / Mesh render modes).
+	struct ParticleSystemComponent
+	{
+		ParticleSystemConfig Config;
+
+		struct State
+		{
+			ParticleRuntimeState Simulation;
+			bool EditorPreviewActive = false;
+			Ref<PBRMaterial3D> Material;
+			AssetHandle ResolvedTexture{ 0 };
+			uint64_t TextureCacheRevision = 0;
+			MeshComponent Geometry;
+		} Runtime;
 	};
 
 	enum class Light2DType : int32_t

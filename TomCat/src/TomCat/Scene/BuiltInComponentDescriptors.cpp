@@ -124,6 +124,15 @@ namespace TomCat {
 		{
 			ParticleSystem2DRuntime::Reset(component);
 		}
+		void ResetRuntime(AnimatorComponent& component)
+		{
+			component.Runtime = {};
+		}
+		void ResetRuntime(ParticleSystemComponent& component)
+		{
+			component.Runtime = {};
+			ParticleCore::Reset(component.Runtime.Simulation, component.Config);
+		}
 
         void ResetRuntime(SkinnedMeshComponent& component) {
             ResetRuntime(static_cast<MeshComponent&>(component));
@@ -1720,6 +1729,472 @@ namespace TomCat {
 			}
 		}
 
+		bool EncodeAnimatorComponent(const ComponentDescriptor&, Entity entity,
+			YAML::Emitter& output, std::string& error)
+		{
+			try
+			{
+				const AnimatorComponent& a = entity.GetComponent<AnimatorComponent>();
+				output << YAML::BeginMap
+					<< YAML::Key << "Enabled" << YAML::Value << a.Enabled
+					<< YAML::Key << "BindingKind" << YAML::Value << static_cast<int32_t>(a.BindingKind)
+					<< YAML::Key << "ControllerHandle" << YAML::Value << static_cast<uint64_t>(a.ControllerHandle)
+					<< YAML::Key << "PlayOnStart" << YAML::Value << a.PlayOnStart
+					<< YAML::Key << "Speed" << YAML::Value << a.Speed
+					<< YAML::Key << "LoopOverride" << YAML::Value << static_cast<int32_t>(a.LoopOverride)
+					<< YAML::Key << "AlwaysUpdate" << YAML::Value << a.AlwaysUpdate
+					<< YAML::Key << "BlendDuration" << YAML::Value << a.BlendDuration
+					<< YAML::Key << "DefaultMotion" << YAML::Value << YAML::BeginMap
+						<< YAML::Key << "Kind" << YAML::Value << static_cast<int32_t>(a.DefaultMotion.Kind)
+						<< YAML::Key << "Asset" << YAML::Value << static_cast<uint64_t>(a.DefaultMotion.Asset)
+						<< YAML::Key << "Name" << YAML::Value << a.DefaultMotion.Name
+						<< YAML::Key << "EntryId" << YAML::Value << a.DefaultMotion.EntryId
+					<< YAML::EndMap
+					<< YAML::Key << "ClipOverrides" << YAML::Value << YAML::BeginSeq;
+				for (const auto& ov : a.ClipOverrides)
+				{
+					output << YAML::BeginMap
+						<< YAML::Key << "StateId" << YAML::Value << ov.StateId
+						<< YAML::Key << "StateName" << YAML::Value << ov.StateName
+						<< YAML::Key << "Kind" << YAML::Value << static_cast<int32_t>(ov.Motion.Kind)
+						<< YAML::Key << "Asset" << YAML::Value << static_cast<uint64_t>(ov.Motion.Asset)
+						<< YAML::Key << "Name" << YAML::Value << ov.Motion.Name
+						<< YAML::Key << "EntryId" << YAML::Value << ov.Motion.EntryId
+						<< YAML::EndMap;
+				}
+				output << YAML::EndSeq
+					<< YAML::Key << "EmbeddedClips" << YAML::Value << YAML::BeginSeq;
+				for (const auto& clip : a.EmbeddedClips)
+				{
+					output << YAML::BeginMap
+						<< YAML::Key << "Name" << YAML::Value << clip.Name
+						<< YAML::Key << "Loop" << YAML::Value << clip.Loop
+						<< YAML::Key << "EntryId" << YAML::Value << clip.EntryId
+						<< YAML::Key << "Frames" << YAML::Value << YAML::BeginSeq;
+					for (const auto& f : clip.Frames)
+					{
+						output << YAML::BeginMap
+							<< YAML::Key << "SpriteHandle" << YAML::Value << static_cast<uint64_t>(f.SpriteHandle)
+							<< YAML::Key << "DurationSeconds" << YAML::Value << f.DurationSeconds
+							<< YAML::EndMap;
+					}
+					output << YAML::EndSeq << YAML::EndMap;
+				}
+				output << YAML::EndSeq
+					<< YAML::Key << "EmbeddedInitialState" << YAML::Value << a.EmbeddedInitialState
+					<< YAML::Key << "EmbeddedParameters" << YAML::Value << YAML::BeginSeq;
+				for (const auto& p : a.EmbeddedParameters)
+				{
+					output << YAML::BeginMap
+						<< YAML::Key << "Id" << YAML::Value << p.Id
+						<< YAML::Key << "Name" << YAML::Value << p.Name
+						<< YAML::Key << "Type" << YAML::Value << static_cast<uint32_t>(p.Type)
+						<< YAML::Key << "BoolValue" << YAML::Value << p.BoolValue
+						<< YAML::Key << "IntValue" << YAML::Value << p.IntValue
+						<< YAML::Key << "FloatValue" << YAML::Value << p.FloatValue
+						<< YAML::EndMap;
+				}
+				output << YAML::EndSeq
+					<< YAML::Key << "EmbeddedStates" << YAML::Value << YAML::BeginSeq;
+				for (const auto& s : a.EmbeddedStates)
+				{
+					output << YAML::BeginMap
+						<< YAML::Key << "Id" << YAML::Value << s.Id
+						<< YAML::Key << "Name" << YAML::Value << s.Name
+						<< YAML::Key << "Clip" << YAML::Value << s.Clip
+						<< YAML::Key << "Speed" << YAML::Value << s.Speed
+						<< YAML::EndMap;
+				}
+				output << YAML::EndSeq
+					<< YAML::Key << "EmbeddedTransitions" << YAML::Value << YAML::BeginSeq;
+				for (const auto& t : a.EmbeddedTransitions)
+				{
+					output << YAML::BeginMap
+						<< YAML::Key << "Id" << YAML::Value << t.Id
+						<< YAML::Key << "FromState" << YAML::Value << t.FromState
+						<< YAML::Key << "ToState" << YAML::Value << t.ToState
+						<< YAML::Key << "AnyState" << YAML::Value << t.AnyState
+						<< YAML::Key << "ExitTime" << YAML::Value << t.ExitTime
+						<< YAML::Key << "DurationSeconds" << YAML::Value << t.DurationSeconds
+						<< YAML::Key << "Order" << YAML::Value << t.Order
+						<< YAML::Key << "Conditions" << YAML::Value << YAML::BeginSeq;
+					for (const auto& c : t.Conditions)
+					{
+						output << YAML::BeginMap
+							<< YAML::Key << "Parameter" << YAML::Value << c.Parameter
+							<< YAML::Key << "Mode" << YAML::Value << static_cast<uint32_t>(c.Mode)
+							<< YAML::Key << "Threshold" << YAML::Value << c.Threshold
+							<< YAML::EndMap;
+					}
+					output << YAML::EndSeq << YAML::EndMap;
+				}
+				output << YAML::EndSeq << YAML::EndMap;
+				return output.good();
+			}
+			catch (const std::exception& e) { error = e.what(); return false; }
+		}
+
+		bool DecodeAnimatorComponent(const ComponentDescriptor&, Entity entity,
+			const YAML::Node& node, std::string& error)
+		{
+			try
+			{
+				if (!node || !node.IsMap()) { error = "Animator payload must be a map"; return false; }
+				AnimatorComponent a;
+				if (node["Enabled"]) a.Enabled = node["Enabled"].as<bool>();
+				if (node["BindingKind"])
+				{
+					const int32_t kind = node["BindingKind"].as<int32_t>();
+					if (kind != 0 && kind != 1) { error = "Animator.BindingKind is unsupported"; return false; }
+					a.BindingKind = static_cast<AnimatorTargetKind>(kind);
+				}
+				if (node["ControllerHandle"]) a.ControllerHandle = AssetHandle(node["ControllerHandle"].as<uint64_t>());
+				if (node["PlayOnStart"]) a.PlayOnStart = node["PlayOnStart"].as<bool>();
+				if (node["Speed"])
+				{
+					a.Speed = node["Speed"].as<float>();
+					if (!IsFinite(a.Speed) || a.Speed < 0.0f) { error = "Animator.Speed must be finite and >= 0"; return false; }
+				}
+				if (node["LoopOverride"])
+				{
+					const int32_t lo = node["LoopOverride"].as<int32_t>();
+					if (lo < 0 || lo > 2) { error = "Animator.LoopOverride is unsupported"; return false; }
+					a.LoopOverride = static_cast<AnimatorLoopOverride>(lo);
+				}
+				if (node["AlwaysUpdate"]) a.AlwaysUpdate = node["AlwaysUpdate"].as<bool>();
+				if (node["BlendDuration"])
+				{
+					a.BlendDuration = node["BlendDuration"].as<float>();
+					if (!IsFinite(a.BlendDuration) || a.BlendDuration < 0.0f) { error = "Animator.BlendDuration is invalid"; return false; }
+				}
+				if (const YAML::Node dm = node["DefaultMotion"]; dm && dm.IsMap())
+				{
+					if (dm["Kind"]) a.DefaultMotion.Kind = static_cast<AnimatorMotionKind>(dm["Kind"].as<int32_t>());
+					if (dm["Asset"]) a.DefaultMotion.Asset = AssetHandle(dm["Asset"].as<uint64_t>());
+					if (dm["Name"]) a.DefaultMotion.Name = dm["Name"].as<std::string>();
+					if (dm["EntryId"]) a.DefaultMotion.EntryId = dm["EntryId"].as<uint64_t>();
+				}
+				if (const YAML::Node ovs = node["ClipOverrides"]; ovs && ovs.IsSequence())
+				{
+					for (const auto& ovNode : ovs)
+					{
+						AnimatorClipOverride ov;
+						if (ovNode["StateId"]) ov.StateId = ovNode["StateId"].as<uint64_t>();
+						if (ovNode["StateName"]) ov.StateName = ovNode["StateName"].as<std::string>();
+						if (ovNode["Kind"]) ov.Motion.Kind = static_cast<AnimatorMotionKind>(ovNode["Kind"].as<int32_t>());
+						if (ovNode["Asset"]) ov.Motion.Asset = AssetHandle(ovNode["Asset"].as<uint64_t>());
+						if (ovNode["Name"]) ov.Motion.Name = ovNode["Name"].as<std::string>();
+						if (ovNode["EntryId"]) ov.Motion.EntryId = ovNode["EntryId"].as<uint64_t>();
+						a.ClipOverrides.push_back(std::move(ov));
+					}
+				}
+				if (const YAML::Node clips = node["EmbeddedClips"]; clips && clips.IsSequence())
+				{
+					for (const auto& clipNode : clips)
+					{
+						SpriteAnimationClip clip;
+						if (clipNode["Name"]) clip.Name = clipNode["Name"].as<std::string>();
+						if (clipNode["Loop"]) clip.Loop = clipNode["Loop"].as<bool>();
+						if (clipNode["EntryId"]) clip.EntryId = clipNode["EntryId"].as<uint64_t>();
+						if (const YAML::Node frames = clipNode["Frames"]; frames && frames.IsSequence())
+						{
+							for (const auto& fNode : frames)
+							{
+								SpriteAnimationFrame f;
+								f.SpriteHandle = AssetHandle(fNode["SpriteHandle"].as<uint64_t>());
+								f.DurationSeconds = fNode["DurationSeconds"].as<float>();
+								if (!IsFinite(f.DurationSeconds) || f.DurationSeconds <= 0.0f)
+								{ error = "Animator embedded frame duration is invalid"; return false; }
+								clip.Frames.push_back(f);
+							}
+						}
+						a.EmbeddedClips.push_back(std::move(clip));
+					}
+				}
+				if (node["EmbeddedInitialState"]) a.EmbeddedInitialState = node["EmbeddedInitialState"].as<std::string>();
+				if (const YAML::Node params = node["EmbeddedParameters"]; params && params.IsSequence())
+				{
+					for (const auto& pNode : params)
+					{
+						AnimatorParameter p;
+						if (pNode["Id"]) p.Id = pNode["Id"].as<uint64_t>();
+						p.Name = pNode["Name"].as<std::string>();
+						p.Type = static_cast<AnimatorParameterType>(pNode["Type"].as<uint32_t>());
+						p.BoolValue = pNode["BoolValue"].as<bool>();
+						p.IntValue = pNode["IntValue"].as<int32_t>();
+						p.FloatValue = pNode["FloatValue"].as<float>();
+						a.EmbeddedParameters.push_back(std::move(p));
+					}
+				}
+				if (const YAML::Node states = node["EmbeddedStates"]; states && states.IsSequence())
+				{
+					for (const auto& sNode : states)
+					{
+						AnimatorState s;
+						if (sNode["Id"]) s.Id = sNode["Id"].as<uint64_t>();
+						s.Name = sNode["Name"].as<std::string>();
+						s.Clip = sNode["Clip"].as<std::string>();
+						s.Speed = sNode["Speed"].as<float>();
+						a.EmbeddedStates.push_back(std::move(s));
+					}
+				}
+				if (const YAML::Node trs = node["EmbeddedTransitions"]; trs && trs.IsSequence())
+				{
+					for (const auto& tNode : trs)
+					{
+						AnimatorTransition t;
+						if (tNode["Id"]) t.Id = tNode["Id"].as<uint64_t>();
+						t.FromState = tNode["FromState"].as<std::string>();
+						t.ToState = tNode["ToState"].as<std::string>();
+						t.AnyState = tNode["AnyState"].as<bool>();
+						t.ExitTime = tNode["ExitTime"].as<float>();
+						if (tNode["DurationSeconds"]) t.DurationSeconds = tNode["DurationSeconds"].as<float>();
+						if (tNode["Order"]) t.Order = tNode["Order"].as<int32_t>();
+						if (a.BindingKind == AnimatorTargetKind::Sprite && t.DurationSeconds > 0.0f)
+						{ error = "Sprite Animator cannot have non-zero transition duration"; return false; }
+						if (const YAML::Node conds = tNode["Conditions"]; conds && conds.IsSequence())
+						{
+							for (const auto& cNode : conds)
+							{
+								AnimatorCondition c;
+								c.Parameter = cNode["Parameter"].as<std::string>();
+								c.Mode = static_cast<AnimatorConditionMode>(cNode["Mode"].as<uint32_t>());
+								c.Threshold = cNode["Threshold"].as<float>();
+								t.Conditions.push_back(std::move(c));
+							}
+						}
+						a.EmbeddedTransitions.push_back(std::move(t));
+					}
+				}
+				ResetRuntime(a);
+				entity.AddOrReplaceComponent<AnimatorComponent>(std::move(a));
+				return true;
+			}
+			catch (const std::exception& e) { error = e.what(); return false; }
+		}
+
+		ComponentDescriptor MakeAnimatorDescriptor()
+		{
+			using C = AnimatorComponent;
+			namespace P = ComponentIds::AnimatorProperties;
+			auto d = BaseDescriptor<C>(ComponentIds::Animator, "TomCat.Animator", "Animator");
+			d.ScriptAccessible = true;
+			d.UseGenericInspector = true;
+			d.Encode = &EncodeAnimatorComponent;
+			d.Decode = &DecodeAnimatorComponent;
+			d.Properties = {
+				BoolProperty<C>(P::Enabled, "Enabled", &C::Enabled),
+				Property(P::BindingKind, "BindingKind", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.ReadComponent<C>().BindingKind); },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t k = std::get<int32_t>(v);
+						if (k != 0 && k != 1) { err = "BindingKind must be Sprite (0) or Skeletal (1)"; return false; }
+						auto& c = e.GetComponent<C>();
+						c.BindingKind = static_cast<AnimatorTargetKind>(k);
+						c.Runtime = {};
+						return true;
+					}, false, int32_t(0)),
+				AssetProperty(P::Controller, "Controller", AssetType::AnimatorController,
+					[](Entity e) -> AssetHandle& { return e.GetComponent<C>().ControllerHandle; }),
+				BoolProperty<C>(P::PlayOnStart, "PlayOnStart", &C::PlayOnStart),
+				FloatProperty<C>(P::Speed, "Speed", &C::Speed, 0.0f, 100.0f),
+				Property(P::LoopOverride, "LoopOverride", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.ReadComponent<C>().LoopOverride); },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t lo = std::get<int32_t>(v);
+						if (lo < 0 || lo > 2) { err = "LoopOverride must be Inherit (0), Loop (1), or Once (2)"; return false; }
+						e.GetComponent<C>().LoopOverride = static_cast<AnimatorLoopOverride>(lo);
+						return true;
+					}, false, int32_t(0)),
+				BoolProperty<C>(P::AlwaysUpdate, "AlwaysUpdate", &C::AlwaysUpdate),
+				FloatProperty<C>(P::BlendDuration, "BlendDuration", &C::BlendDuration, 0.0f, 3600.0f),
+				Property(P::DefaultMotionKind, "DefaultMotionKind", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.ReadComponent<C>().DefaultMotion.Kind); },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t k = std::get<int32_t>(v);
+						if (k < 0 || k > 4) { err = "DefaultMotionKind out of range"; return false; }
+						e.GetComponent<C>().DefaultMotion.Kind = static_cast<AnimatorMotionKind>(k);
+						return true;
+					}, false, int32_t(0)),
+				Property(P::DefaultMotionAsset, "DefaultMotionAsset", PropertyKind::UInt64,
+					[](Entity e) -> PropertyValue { return static_cast<uint64_t>(e.ReadComponent<C>().DefaultMotion.Asset); },
+					[](Entity e, const PropertyValue& v, std::string&) {
+						e.GetComponent<C>().DefaultMotion.Asset = AssetHandle(std::get<uint64_t>(v));
+						return true;
+					}, false, uint64_t(0)),
+				Property(P::DefaultMotionName, "DefaultMotionName", PropertyKind::String,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().DefaultMotion.Name; },
+					[](Entity e, const PropertyValue& v, std::string&) {
+						e.GetComponent<C>().DefaultMotion.Name = std::get<std::string>(v);
+						return true;
+					}, false, std::string{}),
+				Property(P::DefaultMotionEntryId, "DefaultMotionEntryId", PropertyKind::UInt64,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().DefaultMotion.EntryId; },
+					[](Entity e, const PropertyValue& v, std::string&) {
+						e.GetComponent<C>().DefaultMotion.EntryId = std::get<uint64_t>(v);
+						return true;
+					}, false, uint64_t(0))
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeParticleSystemDescriptor()
+		{
+			using C = ParticleSystemComponent;
+			namespace P = ComponentIds::ParticleSystemProperties;
+			auto d = BaseDescriptor<C>(ComponentIds::ParticleSystem, "TomCat.ParticleSystem", "Particle System");
+			d.ScriptAccessible = true;
+			d.UseGenericInspector = true;
+			auto boolCfg = [](uint64_t id, const char* name, bool ParticleSystemConfig::* field, bool def)
+			{
+				return Property(id, name, PropertyKind::Bool,
+					[field](Entity e) -> PropertyValue { return e.ReadComponent<C>().Config.*field; },
+					[field](Entity e, const PropertyValue& v, std::string&) { e.GetComponent<C>().Config.*field = std::get<bool>(v); return true; },
+					false, def);
+			};
+			auto intCfg = [](uint64_t id, const char* name, int32_t ParticleSystemConfig::* field, int32_t def, int32_t lo, int32_t hi)
+			{
+				return Property(id, name, PropertyKind::Int32,
+					[field](Entity e) -> PropertyValue { return e.ReadComponent<C>().Config.*field; },
+					[field, lo, hi, name](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val < lo || val > hi) { err = std::string(name) + " out of range"; return false; }
+						e.GetComponent<C>().Config.*field = val;
+						return true;
+					}, false, def);
+			};
+			auto floatCfg = [](uint64_t id, const char* name, float ParticleSystemConfig::* field, float def, float lo, float hi)
+			{
+				return Property(id, name, PropertyKind::Float,
+					[field](Entity e) -> PropertyValue { return e.ReadComponent<C>().Config.*field; },
+					[field, lo, hi, name](Entity e, const PropertyValue& v, std::string& err) {
+						const float val = std::get<float>(v);
+						if (!IsFinite(val) || val < lo || val > hi) { err = std::string(name) + " out of range"; return false; }
+						e.GetComponent<C>().Config.*field = val;
+						return true;
+					}, false, def);
+			};
+			d.Properties = {
+				boolCfg(P::Enabled, "Enabled", &ParticleSystemConfig::Enabled, true),
+				boolCfg(P::PlayOnStart, "PlayOnStart", &ParticleSystemConfig::PlayOnStart, true),
+				Property(P::Dimension, "Dimension", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.ReadComponent<C>().Config.Dimension); },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val != 0 && val != 1) { err = "Dimension must be XY (0) or XYZ (1)"; return false; }
+						auto& cfg = e.GetComponent<C>().Config;
+						cfg.Dimension = static_cast<ParticleDimension>(val);
+						if (!ParticleCore::IsSupportedCombination(cfg.Dimension, cfg.SimulationSpace, cfg.RenderMode))
+							cfg.RenderMode = (cfg.Dimension == ParticleDimension::XY) ? ParticleRenderMode::Sprite : ParticleRenderMode::Billboard;
+						return true;
+					}, false, int32_t(1)),
+				Property(P::SimulationSpace, "SimulationSpace", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.ReadComponent<C>().Config.SimulationSpace); },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val != 0 && val != 1) { err = "SimulationSpace must be Local (0) or World (1)"; return false; }
+						e.GetComponent<C>().Config.SimulationSpace = static_cast<ParticleSimulationSpace>(val);
+						return true;
+					}, false, int32_t(0)),
+				Property(P::SemanticPolicy, "SemanticPolicy", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.ReadComponent<C>().Config.SemanticPolicy); },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val < 0 || val > 2) { err = "SemanticPolicy out of range"; return false; }
+						e.GetComponent<C>().Config.SemanticPolicy = static_cast<ParticleSemanticPolicy>(val);
+						return true;
+					}, false, int32_t(0)),
+				floatCfg(P::Duration, "Duration", &ParticleSystemConfig::Duration, 5.0f, 0.001f, 3600.0f),
+				boolCfg(P::Loop, "Loop", &ParticleSystemConfig::Loop, true),
+				intCfg(P::Capacity, "Capacity", &ParticleSystemConfig::Capacity, 256, 0, ParticleCore::MaxCapacity),
+				floatCfg(P::Lifetime, "Lifetime", &ParticleSystemConfig::Lifetime, 1.0f, 0.001f, 3600.0f),
+				floatCfg(P::StartSpeed, "StartSpeed", &ParticleSystemConfig::StartSpeed, 1.0f, -10000.0f, 10000.0f),
+				floatCfg(P::StartSize, "StartSize", &ParticleSystemConfig::StartSize, 0.2f, 0.0f, 10000.0f),
+				Property(P::Seed, "Seed", PropertyKind::UInt32,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().Config.Seed; },
+					[](Entity e, const PropertyValue& v, std::string&) { e.GetComponent<C>().Config.Seed = std::get<uint32_t>(v); return true; },
+					false, uint32_t(1)),
+				boolCfg(P::EmissionEnabled, "EmissionEnabled", &ParticleSystemConfig::EmissionEnabled, true),
+				floatCfg(P::EmissionRate, "EmissionRate", &ParticleSystemConfig::EmissionRate, 10.0f, 0.0f, 1e6f),
+				intCfg(P::BurstCount, "BurstCount", &ParticleSystemConfig::BurstCount, 0, 0, ParticleCore::MaxCapacity),
+				Property(P::DirectionXY, "DirectionXY", PropertyKind::Vector2,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().Config.DirectionXY; },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const glm::vec2 val = std::get<glm::vec2>(v);
+						if (!IsFinite(val.x) || !IsFinite(val.y)) { err = "DirectionXY must be finite"; return false; }
+						e.GetComponent<C>().Config.DirectionXY = val;
+						return true;
+					}, false, glm::vec2(1.0f, 0.0f)),
+				floatCfg(P::SpreadDegrees, "SpreadDegrees", &ParticleSystemConfig::SpreadDegrees, 25.0f, 0.0f, 360.0f),
+				Property(P::Shape3D, "Shape3D", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.ReadComponent<C>().Config.Shape3D); },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val < 0 || val > 4) { err = "Shape3D out of range"; return false; }
+						e.GetComponent<C>().Config.Shape3D = static_cast<ParticleShape3D>(val);
+						return true;
+					}, false, int32_t(0)),
+				floatCfg(P::ShapeRadius, "ShapeRadius", &ParticleSystemConfig::ShapeRadius, 0.1f, 0.0f, 10000.0f),
+				floatCfg(P::ConeAngle, "ConeAngle", &ParticleSystemConfig::ConeAngle, 25.0f, 0.0f, 179.0f),
+				Property(P::Gravity, "Gravity", PropertyKind::Vector3,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().Config.Gravity; },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const glm::vec3 val = std::get<glm::vec3>(v);
+						if (!IsFinite(val.x) || !IsFinite(val.y) || !IsFinite(val.z)) { err = "Gravity must be finite"; return false; }
+						e.GetComponent<C>().Config.Gravity = val;
+						return true;
+					}, false, glm::vec3(0.0f, -1.0f, 0.0f)),
+				floatCfg(P::Drag, "Drag", &ParticleSystemConfig::Drag, 0.0f, 0.0f, 1000.0f),
+				floatCfg(P::EndSpeedFactor, "EndSpeedFactor", &ParticleSystemConfig::EndSpeedFactor, 1.0f, -100.0f, 100.0f),
+				floatCfg(P::AngularVelocity, "AngularVelocity", &ParticleSystemConfig::AngularVelocity, 0.0f, -7200.0f, 7200.0f),
+				Property(P::StartColor, "StartColor", PropertyKind::Vector4,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().Config.StartColor; },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const glm::vec4 val = std::get<glm::vec4>(v);
+						if (!IsUnitColor(val)) { err = "StartColor must contain RGBA values in [0, 1]"; return false; }
+						e.GetComponent<C>().Config.StartColor = val;
+						return true;
+					}, false, glm::vec4(1.0f)),
+				Property(P::EndColor, "EndColor", PropertyKind::Vector4,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().Config.EndColor; },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const glm::vec4 val = std::get<glm::vec4>(v);
+						if (!IsUnitColor(val)) { err = "EndColor must contain RGBA values in [0, 1]"; return false; }
+						e.GetComponent<C>().Config.EndColor = val;
+						return true;
+					}, false, glm::vec4(1.0f, 1.0f, 1.0f, 0.0f)),
+				floatCfg(P::EndSize, "EndSize", &ParticleSystemConfig::EndSize, 0.0f, 0.0f, 10000.0f),
+				floatCfg(P::SpeedVariance, "SpeedVariance", &ParticleSystemConfig::SpeedVariance, 0.0f, 0.0f, 1000.0f),
+				floatCfg(P::LifetimeVariance, "LifetimeVariance", &ParticleSystemConfig::LifetimeVariance, 0.0f, 0.0f, 3600.0f),
+				floatCfg(P::SizeVariance, "SizeVariance", &ParticleSystemConfig::SizeVariance, 0.0f, 0.0f, 100.0f),
+				Property(P::RenderMode, "RenderMode", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.ReadComponent<C>().Config.RenderMode); },
+					[](Entity e, const PropertyValue& v, std::string& err) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val < 0 || val > 3) { err = "RenderMode out of range"; return false; }
+						auto& cfg = e.GetComponent<C>().Config;
+						const auto candidate = static_cast<ParticleRenderMode>(val);
+						if (!ParticleCore::IsSupportedCombination(cfg.Dimension, cfg.SimulationSpace, candidate, &err))
+							return false;
+						cfg.RenderMode = candidate;
+						return true;
+					}, false, int32_t(1)),
+				AssetProperty(P::SpriteAsset, "SpriteAsset", AssetType::Texture2D,
+					[](Entity e) -> AssetHandle& { return e.GetComponent<C>().Config.SpriteAsset; }),
+				intCfg(P::SortingLayer, "SortingLayer", &ParticleSystemConfig::SortingLayer, 0, -10000, 10000),
+				intCfg(P::OrderInLayer, "OrderInLayer", &ParticleSystemConfig::OrderInLayer, 0, -10000, 10000),
+				AssetProperty(P::TextureAsset, "TextureAsset", AssetType::Texture2D,
+					[](Entity e) -> AssetHandle& { return e.GetComponent<C>().Config.TextureAsset; }),
+				AssetProperty(P::MeshAsset, "MeshAsset", AssetType::Mesh,
+					[](Entity e) -> AssetHandle& { return e.GetComponent<C>().Config.MeshAsset; }),
+				floatCfg(P::Stretch, "Stretch", &ParticleSystemConfig::Stretch, 1.0f, 0.0f, 1000.0f),
+				boolCfg(P::Additive, "Additive", &ParticleSystemConfig::Additive, false),
+				intCfg(P::TextureSheetColumns, "TextureSheetColumns", &ParticleSystemConfig::TextureSheetColumns, 1, 1, 256),
+				intCfg(P::TextureSheetRows, "TextureSheetRows", &ParticleSystemConfig::TextureSheetRows, 1, 1, 256)
+			};
+			return d;
+		}
+
 		ComponentDescriptor MakeSpriteAnimatorDescriptor()
 		{
 			auto descriptor = BaseDescriptor<SpriteAnimator>(ComponentIds::SpriteAnimator,
@@ -3160,6 +3635,8 @@ namespace TomCat {
         result.emplace_back(MakeTrailRenderer3DDescriptor());
         result.emplace_back(MakeSkinnedDescriptor());result.emplace_back(MakeAnimator3DDescriptor());result.emplace_back(MakeBoneAttachmentDescriptor());
         result.emplace_back(MakeEnvironment3DDescriptor());
+		result.emplace_back(MakeAnimatorDescriptor());
+		result.emplace_back(MakeParticleSystemDescriptor());
 		result.emplace_back(MakeSpriteAnimatorDescriptor());
 		result.emplace_back(MakeLineRendererDescriptor());
 		result.emplace_back(MakeCSharpScriptsDescriptor());

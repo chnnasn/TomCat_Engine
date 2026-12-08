@@ -164,6 +164,8 @@ namespace TomCat {
 	template<> void Scene::OnComponentAdded<C_Camera>(Entity, C_Camera&);
 	template<> void Scene::OnComponentAdded<SpriteRenderer>(Entity, SpriteRenderer&);
 	template<> void Scene::OnComponentAdded<SpriteAnimator>(Entity, SpriteAnimator&);
+	template<> void Scene::OnComponentAdded<AnimatorComponent>(Entity, AnimatorComponent&);
+	template<> void Scene::OnComponentAdded<ParticleSystemComponent>(Entity, ParticleSystemComponent&);
 	template<> void Scene::OnComponentAdded<LineRenderer>(Entity, LineRenderer&);
 	template<> void Scene::OnComponentAdded<Tag>(Entity, Tag&);
 	template<> void Scene::OnComponentAdded<EntityMetadata>(Entity, EntityMetadata&);
