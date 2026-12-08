@@ -26,6 +26,9 @@
 #include "TomCat/Project/ProjectSettings.h"
 
 #include <array>
+#include <atomic>
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -198,7 +201,11 @@ namespace TomCat {
 		void ResetScriptCompileTracking();
 
 		bool OpenProject();
-		bool OpenProject(const std::filesystem::path& path);
+		bool OpenProject(const std::filesystem::path& path, bool synchronous = false);
+		void CancelProjectOpen();
+		void TickProjectOpen();
+		void DrawProjectOpenOverlay();
+		[[nodiscard]] bool IsProjectOpenInProgress() const noexcept;
 		void SaveProject();
 	private:
 		Ref<Framebuffer> m_Framebuffer;
@@ -379,7 +386,57 @@ namespace TomCat {
 		int m_EditorPanelCycleIndex = 5;
 		bool m_OpenUnsavedChangesModal = false;
 		std::function<bool()> m_PendingUnsavedAction;
+		enum class ProjectOpenStage : uint8_t
+		{
+			Idle = 0,
+			PreparingProject,
+			PreparingAssetIndex,
+			CommittingProject,
+			LoadingStartupScene,
+			Editable,
+			Failed
+		};
+
+		struct PreparedOpenWorkerResult
+		{
+			uint64_t Generation = 0;
+			bool Succeeded = false;
+			bool Cancelled = false;
+			std::string ErrorMessage;
+			PreparedProjectAssets PreparedAssets;
+			double ConfigLoadMs = 0.0;
+			double SdkCheckMs = 0.0;
+			bool SdkValid = false;
+			std::string SdkError;
+		};
+
+		struct ProjectOpenTaskState
+		{
+			uint64_t Generation = 0;
+			ProjectOpenStage Stage = ProjectOpenStage::Idle;
+			std::filesystem::path TargetPath;
+			std::string ProjectLabel;
+			std::shared_ptr<std::atomic<bool>> Cancelled;
+			std::shared_ptr<std::atomic<uint64_t>> ProcessedItems;
+			std::shared_ptr<std::atomic<uint64_t>> TotalItems;
+			std::shared_ptr<std::atomic<int>> WorkerStage;
+			std::future<std::unique_ptr<PreparedOpenWorkerResult>> WorkerFuture;
+			EditorProjectLock CandidateLock;
+			bool AlreadyOwnsLock = false;
+			bool Committing = false;
+			bool BackgroundVerifyTimed = false;
+			std::optional<std::filesystem::path> QueuedProjectPath;
+			bool QueuedSynchronous = false;
+			std::string ErrorMessage;
+			std::chrono::steady_clock::time_point StartedAt{};
+			double LongestMainThreadPauseMs = 0.0;
+			ProjectOpenMetrics Metrics{};
+		} m_ProjectOpen;
+
 		std::function<void()> m_PendingProjectOpen;
+		ProjectOpenMetrics m_LastProjectOpenMetrics;
+		double m_LastSceneParseMs = 0.0;
+		double m_LastPrefabRefreshMs = 0.0;
 	};
 
 }

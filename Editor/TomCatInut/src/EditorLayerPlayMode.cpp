@@ -454,6 +454,13 @@ namespace TomCat {
 			if (!coordinator.IsRunning()
 				|| assets.GetCompletedAssetScanSequence() >= m_PlayPrep.TargetScanSequence)
 			{
+				if (coordinator.IsRunning()
+					&& assets.GetSucceededAssetScanSequence() < m_PlayPrep.TargetScanSequence)
+				{
+					// Scan completed with I/O failure; force direct on-demand verification
+					// of required startup assets before entering Play.
+					(void)assets.VerifyAssetDependenciesOnDemand(m_PlayPrep.RequiredAssets);
+				}
 				m_PlayPrep.ScanCompleted = true;
 				m_PlayPrep.ScanMs = std::chrono::duration<double, std::milli>(
 					std::chrono::steady_clock::now() - m_PlayPrep.StartedAt).count();
@@ -467,6 +474,7 @@ namespace TomCat {
 
 		if (coordinator.HasPendingImportsFor(m_PlayPrep.RequiredAssets))
 			return;
+		(void)assets.VerifyAssetDependenciesOnDemand(m_PlayPrep.RequiredAssets);
 
 		for (AssetHandle handle : m_PlayPrep.RequiredAssets)
 		{

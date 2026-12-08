@@ -47,6 +47,7 @@ namespace TomCat {
 			const std::string& templateName);
 		Ref<Project> InspectProject(const std::filesystem::path& projectPath) const;
 		Ref<Project> LoadProject(const std::filesystem::path& projectPath);
+		Ref<Project> ActivateLoadedProject(Ref<Project> project);
 		Ref<Project> AddProject(const std::filesystem::path& projectPath);
 		[[nodiscard]] bool RemoveProject(const std::filesystem::path& projectPath);
 
@@ -66,7 +67,6 @@ namespace TomCat {
 		ProjectManager& operator=(const ProjectManager&) = delete;
 
 		bool IsProjectFile(const std::filesystem::path& path) const;
-		Ref<Project> ActivateLoadedProject(Ref<Project> project);
 		std::optional<std::filesystem::path> GetHubSettingsPath() const;
 		bool ScanProjectsInternal();
 		bool ScanEditorInstallations();

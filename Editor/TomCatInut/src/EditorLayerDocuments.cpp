@@ -498,10 +498,13 @@ namespace TomCat {
 			}
 		}
 
+		const auto sceneParseStart = std::chrono::steady_clock::now();
 		Ref<Scene> newScene = CreateRef<Scene>();
 		SceneSerializer serializer(newScene);
 		if (!serializer.Deserialize(path))
 			return false;
+		m_LastSceneParseMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - sceneParseStart).count();
 
 		if (IsSceneRunning())
 			OnSceneStop();
@@ -515,7 +518,10 @@ namespace TomCat {
 		m_ContentBrowserPanel.SetActiveScenePath(m_EditorScenePath);
 		ResetSceneInteractionState();
 		InitializeSceneHistory(true);
+		const auto prefabStart = std::chrono::steady_clock::now();
 		RefreshLinkedPrefabs();
+		m_LastPrefabRefreshMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - prefabStart).count();
 		return true;
 	}
 
@@ -890,17 +896,47 @@ namespace TomCat {
 		return OpenProject(projectPath);
 	}
 
-	bool EditorLayer::OpenProject(const std::filesystem::path& path)
+	bool EditorLayer::IsProjectOpenInProgress() const noexcept
 	{
+		return m_ProjectOpen.Stage == ProjectOpenStage::PreparingProject
+			|| m_ProjectOpen.Stage == ProjectOpenStage::PreparingAssetIndex
+			|| m_ProjectOpen.Stage == ProjectOpenStage::CommittingProject
+			|| m_ProjectOpen.Stage == ProjectOpenStage::LoadingStartupScene;
+	}
+
+	void EditorLayer::CancelProjectOpen()
+	{
+		if (m_ProjectOpen.Committing)
+			return;
+		if (m_ProjectOpen.Cancelled)
+			m_ProjectOpen.Cancelled->store(true, std::memory_order_release);
+		++m_ProjectOpen.Generation;
+		if (!m_ProjectOpen.AlreadyOwnsLock)
+			m_ProjectOpen.CandidateLock.Release();
+		m_ProjectOpen.Stage = ProjectOpenStage::Idle;
+		m_ProjectOpen.ErrorMessage.clear();
+		m_ProjectOpen.QueuedProjectPath.reset();
+	}
+
+	bool EditorLayer::OpenProject(const std::filesystem::path& path, bool synchronous)
+	{
+		// Forbid re-entry while main-thread commit is mutating shared singletons.
+		if (m_ProjectOpen.Committing)
+		{
+			m_ProjectOpen.QueuedProjectPath = path;
+			m_ProjectOpen.QueuedSynchronous = synchronous;
+			return true;
+		}
+
 		// Project switching reloads the dock tree. A menu or unsaved-changes
 		// popup still has live ImGui window pointers until EndFrame, so perform
 		// the switch on the next update before NewFrame instead.
-		if (ImGui::GetCurrentContext() && GImGui->WithinFrameScope)
+		if (!synchronous && ImGui::GetCurrentContext() && GImGui->WithinFrameScope)
 		{
 			const bool bypass = m_BypassUnsavedCheck;
-			m_PendingProjectOpen = [this, path, bypass]() {
+			m_PendingProjectOpen = [this, path, bypass, synchronous]() {
 				const bool previous = std::exchange(m_BypassUnsavedCheck, bypass);
-				OpenProject(path);
+				OpenProject(path, synchronous);
 				m_BypassUnsavedCheck = previous;
 			};
 			return true;
@@ -910,7 +946,7 @@ namespace TomCat {
 			CommitSceneTransaction();
 		if (IsSceneDirty() && !m_BypassUnsavedCheck)
 		{
-			RequestDestructiveAction([this, path]() { return OpenProject(path); });
+			RequestDestructiveAction([this, path, synchronous]() { return OpenProject(path, synchronous); });
 			return false;
 		}
 
@@ -919,89 +955,363 @@ namespace TomCat {
 		EditorProjectLock candidateLock;
 		if (!alreadyOwns)
 		{
+			std::string lockError;
+			const ProjectLockAcquireResult lockResult =
+				candidateLock.Acquire(normalizedPath, lockError);
+			if (lockResult != ProjectLockAcquireResult::Acquired)
 			{
-				std::string lockError;
-				const ProjectLockAcquireResult lockResult =
-					candidateLock.Acquire(normalizedPath, lockError);
-				if (lockResult != ProjectLockAcquireResult::Acquired)
+				const std::string message =
+					lockResult == ProjectLockAcquireResult::LiveOwner
+					? "Project open rejected: another Editor instance owns "
+						"the write lock. " + lockError
+					: "Project open rejected: a safe write lock could not be "
+						"created. " + lockError;
+				m_ShowConsolePanel = true;
+				m_PendingPanelFocus = "Console";
+				m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+					message, "Project Lock");
+				TC_Core_Error("{0}", message);
+				return false;
+			}
+		}
+
+		// Cancel any superseded in-flight open task before starting a new generation.
+		if (m_ProjectOpen.Cancelled)
+			m_ProjectOpen.Cancelled->store(true, std::memory_order_release);
+		if (!m_ProjectOpen.AlreadyOwnsLock)
+			m_ProjectOpen.CandidateLock.Release();
+
+		const uint64_t generation = ++m_ProjectOpen.Generation;
+		auto cancelled = std::make_shared<std::atomic<bool>>(false);
+		auto processed = std::make_shared<std::atomic<uint64_t>>(0);
+		auto total = std::make_shared<std::atomic<uint64_t>>(0);
+		auto workerStage = std::make_shared<std::atomic<int>>(
+			static_cast<int>(ProjectOpenStage::PreparingProject));
+
+		m_ProjectOpen.Stage = ProjectOpenStage::PreparingProject;
+		m_ProjectOpen.TargetPath = normalizedPath;
+		m_ProjectOpen.ProjectLabel = PathToUTF8(normalizedPath.parent_path().filename());
+		if (m_ProjectOpen.ProjectLabel.empty())
+			m_ProjectOpen.ProjectLabel = PathToUTF8(normalizedPath.filename());
+		m_ProjectOpen.Cancelled = cancelled;
+		m_ProjectOpen.ProcessedItems = processed;
+		m_ProjectOpen.TotalItems = total;
+		m_ProjectOpen.WorkerStage = workerStage;
+		m_ProjectOpen.CandidateLock = std::move(candidateLock);
+		m_ProjectOpen.AlreadyOwnsLock = alreadyOwns;
+		m_ProjectOpen.BackgroundVerifyTimed = false;
+		m_ProjectOpen.ErrorMessage.clear();
+		m_ProjectOpen.StartedAt = std::chrono::steady_clock::now();
+		m_ProjectOpen.LongestMainThreadPauseMs = 0.0;
+		m_ProjectOpen.Metrics = {};
+
+		auto backgroundWork = [normalizedPath, generation, cancelled, processed, total, workerStage]() -> std::unique_ptr<PreparedOpenWorkerResult>
+		{
+			auto resultPtr = std::make_unique<PreparedOpenWorkerResult>();
+			PreparedOpenWorkerResult& result = *resultPtr;
+			result.Generation = generation;
+			auto isCancelled = [&]() { return cancelled->load(std::memory_order_acquire); };
+			if (isCancelled()) { result.Cancelled = true; return resultPtr; }
+
+			// Launch process-cached .NET SDK check in parallel with project & asset prep.
+			auto sdkFuture = std::async(std::launch::async, []()
+			{
+				struct SdkRes { bool ok = false; double ms = 0.0; std::string err; };
+				SdkRes r;
+				std::filesystem::path exe;
+				r.ok = ScriptProjectCompiler::PrecheckDotNet10Sdk(exe, r.ms, r.err);
+				return r;
+			});
+
+			const auto cfgStart = std::chrono::steady_clock::now();
+			Ref<Project> loadedProject = Project::Load(normalizedPath);
+			result.ConfigLoadMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - cfgStart).count();
+			if (isCancelled()) { result.Cancelled = true; return resultPtr; }
+			if (!loadedProject)
+			{
+				result.ErrorMessage = "Failed to load project configuration: " + PathToUTF8(normalizedPath);
+				return resultPtr;
+			}
+
+			workerStage->store(static_cast<int>(ProjectOpenStage::PreparingAssetIndex),
+				std::memory_order_release);
+
+			const std::filesystem::path assetRoot = loadedProject->GetAssetPath();
+			const std::filesystem::path libraryRoot = loadedProject->GetLibraryPath();
+
+			AssetScanManifest& manifest = result.PreparedAssets.SharedManifest;
+			if (!AssetScanSnapshotCodec::BuildSharedManifest(
+				assetRoot, libraryRoot, manifest, isCancelled,
+				[processed](uint64_t count) { processed->store(count, std::memory_order_relaxed); }))
+			{
+				if (isCancelled()) { result.Cancelled = true; return resultPtr; }
+				result.ErrorMessage = "Failed to scan project Assets directory: " + PathToUTF8(assetRoot);
+				return resultPtr;
+			}
+			total->store(manifest.TotalFiles, std::memory_order_release);
+			processed->store(manifest.TotalFiles, std::memory_order_release);
+
+			if (isCancelled()) { result.Cancelled = true; return resultPtr; }
+			if (!result.PreparedAssets.StagedRegistry.Initialize(assetRoot, libraryRoot, &manifest))
+			{
+				result.ErrorMessage = "Failed to initialize staged asset registry for: " + PathToUTF8(assetRoot);
+				return resultPtr;
+			}
+
+			if (isCancelled()) { result.Cancelled = true; return resultPtr; }
+			{
+				AssetDatabase stagedDb;
+				if (!stagedDb.Initialize(result.PreparedAssets.StagedRegistry, libraryRoot, &manifest))
 				{
-					const std::string message =
-						lockResult == ProjectLockAcquireResult::LiveOwner
-						? "Project open rejected: another Editor instance owns "
-							"the write lock. " + lockError
-						: "Project open rejected: a safe write lock could not be "
-							"created. " + lockError;
-					m_ShowConsolePanel = true;
-					m_PendingPanelFocus = "Console";
+					result.ErrorMessage = "Failed to initialize staged asset dependency database.";
+					return resultPtr;
+				}
+				// Verify startup scene dependencies on-demand before marking Editable.
+				const AssetHandle entryHandle = loadedProject->GetBuildSettings().EntrySceneHandle;
+				if (static_cast<uint64_t>(entryHandle) != 0 && !isCancelled())
+					(void)stagedDb.VerifyDependenciesOnDemand({ entryHandle });
+				result.PreparedAssets.BackgroundDatabaseMetrics = stagedDb.GetLastMetrics();
+				stagedDb.Shutdown();
+			}
+
+			const auto sdkRes = sdkFuture.get();
+			result.SdkValid = sdkRes.ok;
+			result.SdkCheckMs = sdkRes.ms;
+			result.SdkError = sdkRes.err;
+
+			if (isCancelled()) { result.Cancelled = true; return resultPtr; }
+			result.PreparedAssets.Project = std::move(loadedProject);
+			result.PreparedAssets.Prepared = true;
+			result.Succeeded = true;
+			return resultPtr;
+		};
+
+		m_ProjectOpen.WorkerFuture = std::async(std::launch::async, std::move(backgroundWork));
+
+		if (synchronous)
+		{
+			while (IsProjectOpenInProgress())
+			{
+				TickProjectOpen();
+				if (IsProjectOpenInProgress())
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			return m_ProjectOpen.Stage == ProjectOpenStage::Editable;
+		}
+		return true;
+	}
+
+	void EditorLayer::TickProjectOpen()
+	{
+		// Track background verification completion after Editable.
+		if (m_ProjectOpen.Stage == ProjectOpenStage::Editable
+			&& !m_ProjectOpen.BackgroundVerifyTimed
+			&& m_CurrentProject)
+		{
+			const auto bgProg = AssetManager::Get().GetBackgroundVerificationProgress();
+			if (bgProg.AllVerified && bgProg.TotalFiles > 0)
+			{
+				m_ProjectOpen.BackgroundVerifyTimed = true;
+				m_LastProjectOpenMetrics.TotalToBackgroundVerifiedMs =
+					std::chrono::duration<double, std::milli>(
+						std::chrono::steady_clock::now() - m_ProjectOpen.StartedAt).count();
+				TC_Core_Info("[OpenProject] Background content verification complete: {0}/{1} files in {2:.1f} ms (maxMainThreadPause={3:.1f} ms)",
+					bgProg.VerifiedFiles, bgProg.TotalFiles,
+					m_LastProjectOpenMetrics.TotalToBackgroundVerifiedMs,
+					m_LastProjectOpenMetrics.LongestMainThreadPauseMs);
+			}
+		}
+
+		if (m_ProjectOpen.Stage == ProjectOpenStage::PreparingProject
+			|| m_ProjectOpen.Stage == ProjectOpenStage::PreparingAssetIndex)
+		{
+			if (m_ProjectOpen.WorkerStage)
+			{
+				const auto reported = static_cast<ProjectOpenStage>(
+					m_ProjectOpen.WorkerStage->load(std::memory_order_acquire));
+				if (reported == ProjectOpenStage::PreparingAssetIndex)
+					m_ProjectOpen.Stage = ProjectOpenStage::PreparingAssetIndex;
+			}
+
+			if (!m_ProjectOpen.WorkerFuture.valid())
+				return;
+			if (m_ProjectOpen.WorkerFuture.wait_for(std::chrono::milliseconds(0))
+				!= std::future_status::ready)
+				return;
+
+			std::unique_ptr<PreparedOpenWorkerResult> resultPtr = m_ProjectOpen.WorkerFuture.get();
+			if (!resultPtr)
+				return;
+			PreparedOpenWorkerResult& result = *resultPtr;
+			// Discard stale results from superseded or cancelled project opens.
+			if (result.Generation != m_ProjectOpen.Generation
+				|| result.Cancelled
+				|| (m_ProjectOpen.Cancelled && m_ProjectOpen.Cancelled->load(std::memory_order_acquire)))
+			{
+				if (!m_ProjectOpen.AlreadyOwnsLock)
+					m_ProjectOpen.CandidateLock.Release();
+				return;
+			}
+
+			if (!result.Succeeded)
+			{
+				if (!m_ProjectOpen.AlreadyOwnsLock)
+					m_ProjectOpen.CandidateLock.Release();
+				m_ProjectOpen.Stage = ProjectOpenStage::Failed;
+				m_ProjectOpen.ErrorMessage = result.ErrorMessage.empty()
+					? "Project open failed before commit; previous project was preserved."
+					: result.ErrorMessage;
+				m_ShowConsolePanel = true;
+				m_PendingPanelFocus = "Console";
+				m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+					m_ProjectOpen.ErrorMessage, "Project Open");
+				TC_Core_Error("{0}", m_ProjectOpen.ErrorMessage);
+				return;
+			}
+
+			// Non-reentrant main-thread commit slice.
+			const auto commitSliceStart = std::chrono::steady_clock::now();
+			m_ProjectOpen.Stage = ProjectOpenStage::CommittingProject;
+			m_ProjectOpen.Committing = true;
+
+			ProjectOpenMetrics& metrics = m_ProjectOpen.Metrics;
+			const auto closeOldStart = std::chrono::steady_clock::now();
+			RestorePanelLayoutBeforePersistence();
+			SaveImGuiSettingsPreservingCustomSections(GetEditorLayoutPath(m_CurrentProject));
+			SaveEditorPanelLayout();
+			m_ContentBrowserPanel.SaveLayoutSetting();
+			SaveSceneToolbarLayout();
+			if (m_CurrentProject)
+				m_ContentBrowserPanel.Serialize();
+			if (IsSceneRunning())
+				OnSceneStop();
+			const double closeLayoutMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - closeOldStart).count();
+
+			auto project = ProjectManager::Get().ActivateLoadedProject(result.PreparedAssets.Project);
+			if (!m_ProjectOpen.AlreadyOwnsLock)
+				m_ProjectLock = std::move(m_ProjectOpen.CandidateLock);
+			m_CurrentProject = project;
+
+			const auto modStart = std::chrono::steady_clock::now();
+			{
+				std::string moduleError;
+				if (!ModuleSystem::Get().LoadProjectModules(
+					project->GetProjectDirectory(), moduleError))
+				{
 					m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
-						message, "Project Lock");
-					TC_Core_Error("{0}", message);
-					return false;
+						"Module discovery failed: " + moduleError, "Modules");
+					m_ShowConsolePanel = true;
+				}
+				metrics.ModuleCount = ModuleSystem::Get().GetLoadedModules().size();
+			}
+			metrics.ProjectConfigAndModulesMs = result.ConfigLoadMs
+				+ std::chrono::duration<double, std::milli>(
+					std::chrono::steady_clock::now() - modStart).count();
+
+			if (!AssetManager::Get().CommitPreparedProject(result.PreparedAssets))
+				TC_Core_Warn("Asset manager commit completed with warnings for '{0}'",
+					PathToUTF8(project->GetProjectPath()));
+
+			metrics.WaitBackgroundTasksMs = AssetManager::Get().GetLastShutdownWaitMs();
+			metrics.CloseOldProjectMs = closeLayoutMs + metrics.WaitBackgroundTasksMs;
+			metrics.Registry = AssetManager::Get().GetLastRegistryMetrics();
+			metrics.Database = result.PreparedAssets.BackgroundDatabaseMetrics;
+			metrics.Watcher = AssetManager::Get().GetLastWatcherMetrics();
+
+			m_BuildState.BuildSettingsStatus.clear();
+			m_BuildState.BuildSettingsSucceeded = false;
+			m_BuildState.PlayerBuildStatus.clear();
+			m_BuildState.PlayerBuildSucceeded = false;
+			m_SceneHierarchyPanel.SetProject(m_CurrentProject);
+			if (m_ShowProjectSettingsPanel)
+				m_ProjectSettings.LoadProjectSettingsDraft();
+			m_Is2DMode = project->GetConfig().Template == "2D";
+			m_EditorCamera.Set2DMode(m_Is2DMode);
+
+			LoadImGuiSettings(GetDefaultEditorLayoutPath());
+			if (!LoadImGuiSettings(GetEditorLayoutPath(m_CurrentProject))) m_LayoutRequest = 1;
+			LoadSceneToolbarLayout();
+			LoadEditorPanelLayout();
+
+			m_ContentBrowserPanel.SetProject(m_CurrentProject, true);
+			std::string recoveryError;
+			if (!m_RecoveryService.Configure(
+				m_CurrentProject->GetProjectPath(), recoveryError))
+				TC_Core_Warn("Editor recovery is unavailable: {0}", recoveryError);
+
+			const auto scriptStart = std::chrono::steady_clock::now();
+			m_ScriptMetadata.Clear();
+			Scripting::ScriptEngine::Get().SetRuntime({});
+			if (m_ScriptCompiler.Configure(m_CurrentProject))
+			{
+				metrics.ScriptSdkCheckMs = result.SdkCheckMs;
+				metrics.ScriptSourceCheckMs = m_ScriptCompiler.GetLastSourceCheckMs();
+				ResetScriptCompileTracking();
+				if (m_ScriptCompiler.IsCurrentSourceBuilt())
+				{
+					const auto rtStart = std::chrono::steady_clock::now();
+					PrepareManagedRuntime();
+					metrics.ScriptRuntimeInitMs = std::chrono::duration<double, std::milli>(
+						std::chrono::steady_clock::now() - rtStart).count();
 				}
 			}
+			metrics.ScriptConfigMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - scriptStart).count();
+
+			m_ProjectOpen.Committing = false;
+			const double commitSliceMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - commitSliceStart).count();
+			m_ProjectOpen.LongestMainThreadPauseMs =
+				(std::max)(m_ProjectOpen.LongestMainThreadPauseMs, commitSliceMs);
+			m_ProjectOpen.Stage = ProjectOpenStage::LoadingStartupScene;
+			return;
 		}
 
-		// Persist the current layout before ProjectManager changes the active
-		// project. No-project mode writes to the global LocalAppData layout.
-		RestorePanelLayoutBeforePersistence();
-		SaveImGuiSettingsPreservingCustomSections(GetEditorLayoutPath(m_CurrentProject));
-		SaveEditorPanelLayout();
-		m_ContentBrowserPanel.SaveLayoutSetting();
-		SaveSceneToolbarLayout();
-		if (m_CurrentProject)
-			m_ContentBrowserPanel.Serialize();
-		auto project = ProjectManager::Get().LoadProject(normalizedPath);
-		if (!project)
-			return false;
-		if (!alreadyOwns)
-			m_ProjectLock = std::move(candidateLock);
-
-		if (IsSceneRunning())
-			OnSceneStop();
-		m_CurrentProject = project;
+		if (m_ProjectOpen.Stage == ProjectOpenStage::LoadingStartupScene)
 		{
-			std::string moduleError;
-			if (!ModuleSystem::Get().LoadProjectModules(
-				project->GetProjectDirectory(), moduleError))
+			const auto sceneSliceStart = std::chrono::steady_clock::now();
+			m_LastSceneParseMs = 0.0;
+			m_LastPrefabRefreshMs = 0.0;
+			OpenProjectStartScene();
+			const double sceneSliceMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - sceneSliceStart).count();
+
+			ProjectOpenMetrics& metrics = m_ProjectOpen.Metrics;
+			metrics.StartupSceneParseMs = m_LastSceneParseMs;
+			metrics.StartupPrefabRefreshMs = m_LastPrefabRefreshMs;
+			metrics.StartupSceneMs = sceneSliceMs;
+			m_ProjectOpen.LongestMainThreadPauseMs =
+				(std::max)(m_ProjectOpen.LongestMainThreadPauseMs, sceneSliceMs);
+			metrics.LongestMainThreadPauseMs = m_ProjectOpen.LongestMainThreadPauseMs;
+			metrics.TotalToEditableMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - m_ProjectOpen.StartedAt).count();
+			m_LastProjectOpenMetrics = metrics;
+			m_ProjectOpen.Stage = ProjectOpenStage::Editable;
+
+			TC_Core_Info(
+				"[OpenProject] totalToEditable={0:.1f}ms (maxMainThreadPause={1:.1f}ms) | closeOld={2:.1f}ms(waitBg={3:.1f}ms) | "
+				"cfg+mod={4:.1f}ms(mods={5}) | registry={6:.1f}ms(files={7},metaParsed={8},metaHits={9}) | "
+				"deps={10:.1f}ms(read={11}B,parsed={12},hits={13}) | watcher={14:.1f}ms(hashed={15},bytes={16}B,reused={17}) | "
+				"script={18:.1f}ms(sdk={19:.1f}ms,src={20:.1f}ms,rt={21:.1f}ms) | scene={22:.1f}ms(parse={23:.1f}ms,prefab={24:.1f}ms)",
+				metrics.TotalToEditableMs, metrics.LongestMainThreadPauseMs,
+				metrics.CloseOldProjectMs, metrics.WaitBackgroundTasksMs,
+				metrics.ProjectConfigAndModulesMs, metrics.ModuleCount,
+				metrics.Registry.ScanMs, metrics.Registry.TotalFiles, metrics.Registry.MetaFilesParsed, metrics.Registry.MetaCacheHits,
+				metrics.Database.LoadCacheMs + metrics.Database.DependencySyncMs, metrics.Database.BytesRead, metrics.Database.AssetsParsed, metrics.Database.CacheHits,
+				metrics.Watcher.InitMs, metrics.Watcher.FilesHashed, metrics.Watcher.BytesHashed, metrics.Watcher.SnapshotReusedFiles,
+				metrics.ScriptConfigMs, metrics.ScriptSdkCheckMs, metrics.ScriptSourceCheckMs, metrics.ScriptRuntimeInitMs,
+				metrics.StartupSceneMs, metrics.StartupSceneParseMs, metrics.StartupPrefabRefreshMs);
+
+			if (m_ProjectOpen.QueuedProjectPath)
 			{
-				m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
-					"Module discovery failed: " + moduleError, "Modules");
-				m_ShowConsolePanel = true;
+				const auto nextPath = *m_ProjectOpen.QueuedProjectPath;
+				const bool nextSync = m_ProjectOpen.QueuedSynchronous;
+				m_ProjectOpen.QueuedProjectPath.reset();
+				OpenProject(nextPath, nextSync);
 			}
 		}
-		m_BuildState.BuildSettingsStatus.clear();
-		m_BuildState.BuildSettingsSucceeded = false;
-		m_BuildState.PlayerBuildStatus.clear();
-		m_BuildState.PlayerBuildSucceeded = false;
-		m_SceneHierarchyPanel.SetProject(m_CurrentProject);
-		if (m_ShowProjectSettingsPanel)
-			m_ProjectSettings.LoadProjectSettingsDraft();
-		m_Is2DMode = project->GetConfig().Template == "2D";
-		m_EditorCamera.Set2DMode(m_Is2DMode);
-
-		// Reapply the packaged baseline before the new project's override so UI
-		// state never carries over from the project that was just closed.
-		LoadImGuiSettings(GetDefaultEditorLayoutPath());
-        if(!LoadImGuiSettings(GetEditorLayoutPath(m_CurrentProject))) m_LayoutRequest=1;
-		LoadSceneToolbarLayout();
-		LoadEditorPanelLayout();
-
-		m_ContentBrowserPanel.SetProject(m_CurrentProject);
-		std::string recoveryError;
-		if (!m_RecoveryService.Configure(
-			m_CurrentProject->GetProjectPath(), recoveryError))
-			TC_Core_Warn("Editor recovery is unavailable: {0}",
-				recoveryError);
-		m_ScriptMetadata.Clear();
-		Scripting::ScriptEngine::Get().SetRuntime({});
-		if (m_ScriptCompiler.Configure(m_CurrentProject))
-		{
-			ResetScriptCompileTracking();
-			if (m_ScriptCompiler.IsCurrentSourceBuilt())
-				PrepareManagedRuntime();
-		}
-		OpenProjectStartScene();
-		return true;
 	}
 
 	void EditorLayer::SaveProject()

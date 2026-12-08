@@ -127,6 +127,7 @@ namespace TomCat {
 		void SetPrefabActionCallback(std::function<void(Entity, int, UUID, UUID, UUID)> callback)
 		{ m_Shared.PrefabAction = std::move(callback); }
 		void SetScriptMetadataRevisionProvider(std::function<uint64_t()> provider) { m_Shared.ScriptMetadataRevision = std::move(provider); }
+		void SetScriptMetadataPending(bool pending) { m_Shared.ScriptMetadataPending = pending; }
         void SetScriptMetadataProvider(ScriptMetadataProvider provider)
 		{
 			m_Shared.ScriptMetadata = std::move(provider);

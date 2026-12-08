@@ -621,10 +621,58 @@ namespace TomCat {
 		}
 #endif
 
+		struct SdkCheckCacheEntry
+		{
+			std::filesystem::path CanonicalExecutable;
+			uint64_t FileSize = 0;
+			std::filesystem::file_time_type WriteTime{};
+			bool Valid = false;
+			std::string ErrorMessage;
+		};
+
+		std::mutex& GetSdkCheckCacheMutex()
+		{
+			static std::mutex mutex;
+			return mutex;
+		}
+
+		std::optional<SdkCheckCacheEntry>& GetSdkCheckCache()
+		{
+			static std::optional<SdkCheckCacheEntry> entry;
+			return entry;
+		}
+
 		bool CheckDotNet10Sdk(const std::filesystem::path& dotnetExecutable,
 			std::string& errorMessage)
 		{
 #if defined(TC_PLATFORM_WINDOWS) || defined(TC_PLATFORM_LINUX)
+			std::error_code statEc;
+			const std::filesystem::path canonical = std::filesystem::weakly_canonical(dotnetExecutable, statEc);
+			const uint64_t fileSize = !statEc ? static_cast<uint64_t>(std::filesystem::file_size(canonical, statEc)) : 0;
+			const auto writeTime = !statEc ? std::filesystem::last_write_time(canonical, statEc) : std::filesystem::file_time_type{};
+			if (!statEc)
+			{
+				std::scoped_lock lock(GetSdkCheckCacheMutex());
+				const auto& cached = GetSdkCheckCache();
+				if (cached && cached->CanonicalExecutable == canonical
+					&& cached->FileSize == fileSize
+					&& cached->WriteTime == writeTime)
+				{
+					if (!cached->Valid)
+						errorMessage = cached->ErrorMessage;
+					return cached->Valid;
+				}
+			}
+
+			auto storeCache = [&](bool valid, const std::string& err)
+			{
+				if (!statEc)
+				{
+					std::scoped_lock lock(GetSdkCheckCacheMutex());
+					GetSdkCheckCache() = SdkCheckCacheEntry{ canonical, fileSize, writeTime, valid, err };
+				}
+			};
+
 			std::string output;
 			std::string launchError;
 			int exitCode = -1;
@@ -638,6 +686,7 @@ namespace TomCat {
 			{
 				errorMessage = "TomCat's .NET 10 SDK could not be started. " +
 					launchError + ". Reinstall or repair the Editor runtime.";
+				storeCache(false, errorMessage);
 				return false;
 			}
 			if (exitCode != 0)
@@ -647,6 +696,7 @@ namespace TomCat {
 				const std::string details = Trim(output);
 				if (!details.empty())
 					errorMessage += " " + details.substr(0, 4000);
+				storeCache(false, errorMessage);
 				return false;
 			}
 
@@ -656,10 +706,14 @@ namespace TomCat {
 			while (std::getline(lines, line))
 			{
 				if (std::regex_search(line, sdk10Pattern))
+				{
+					storeCache(true, {});
 					return true;
+				}
 			}
 			errorMessage = "The TomCat compiler environment does not contain its "
 				"pinned .NET 10 SDK. Reinstall or repair the Editor runtime.";
+			storeCache(false, errorMessage);
 			return false;
 #else
 			errorMessage = ".NET 10 SDK detection is only supported on Windows x64.";
@@ -712,6 +766,17 @@ namespace TomCat {
 
 	}
 
+	bool ScriptProjectCompiler::PrecheckDotNet10Sdk(
+		std::filesystem::path& outExecutable, double& outMs, std::string& outError)
+	{
+		const auto t0 = std::chrono::steady_clock::now();
+		outExecutable = ResolveDotNetExecutable();
+		const bool ok = CheckDotNet10Sdk(outExecutable, outError);
+		outMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - t0).count();
+		return ok;
+	}
+
 	bool ScriptProjectCompiler::Configure(const Ref<Project>& project,
 		std::filesystem::path managedApiReference,
 		std::filesystem::path generatorReference, ScriptBuildProfile profile)
@@ -733,8 +798,7 @@ namespace TomCat {
 		m_GeneratorIsProject = m_GeneratorReference.extension() == ".csproj";
 
 		std::string sdkError;
-		m_DotNetExecutable = ResolveDotNetExecutable();
-		if (!CheckDotNet10Sdk(m_DotNetExecutable, sdkError))
+		if (!PrecheckDotNet10Sdk(m_DotNetExecutable, m_LastSdkCheckMs, sdkError))
 		{
 			ScriptCompilerDiagnostic diagnostic;
 			diagnostic.Level = ScriptCompilerDiagnostic::Severity::Error;
@@ -751,7 +815,11 @@ namespace TomCat {
 			return false;
 		}
 		LoadLastGood();
-		return RefreshSourceState();
+		const auto sourceStart = std::chrono::steady_clock::now();
+		const bool refreshed = RefreshSourceState(false);
+		m_LastSourceCheckMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - sourceStart).count();
+		return refreshed;
 	}
 
 	void ScriptProjectCompiler::Reset()

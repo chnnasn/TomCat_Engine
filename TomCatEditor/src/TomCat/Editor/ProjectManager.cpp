@@ -1211,6 +1211,7 @@ namespace TomCat {
 	{
 		if (!project)
 			return;
+		const auto launchStart = std::chrono::steady_clock::now();
 
 		if (!ScanEditorInstallations())
 			return;
@@ -1239,7 +1240,9 @@ namespace TomCat {
 		if (CreateProcessW(applicationPath.c_str(), command.data(), nullptr, nullptr,
 			FALSE, 0, nullptr, workingDirectory.c_str(), &si, &pi))
 		{
-			TC_Core_Info("Editor launched successfully");
+			const double launchMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - launchStart).count();
+			TC_Core_Info("[Hub] Editor process launched in {0:.2f} ms", launchMs);
 			CloseHandle(pi.hProcess);
 			CloseHandle(pi.hThread);
 			if (!RecordProjectOpened(project))

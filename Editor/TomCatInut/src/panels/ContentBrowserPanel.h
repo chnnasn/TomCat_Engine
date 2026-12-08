@@ -31,7 +31,7 @@ namespace TomCat {
 
 		ContentBrowserPanel();
 		~ContentBrowserPanel();
-		void SetProject(Ref<Project> project);
+		void SetProject(Ref<Project> project, bool assetManagerAlreadyCommitted = false);
 		// Embedded hosts may own persistence/import and expose browsing only.
 		void SetAssetsChangedCallback(std::function<void()> callback) { m_AssetsChangedCallback = std::move(callback); }
 		void SetAssetMutationsEnabled(bool enabled) { m_AssetMutationsEnabled = enabled; }

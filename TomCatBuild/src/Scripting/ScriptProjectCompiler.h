@@ -105,6 +105,11 @@ namespace TomCat {
 		{
 			return m_DotNetExecutable;
 		}
+		[[nodiscard]] double GetLastSdkCheckMs() const noexcept { return m_LastSdkCheckMs; }
+		[[nodiscard]] double GetLastSourceCheckMs() const noexcept { return m_LastSourceCheckMs; }
+		// Thread-safe, process-cached .NET 10 SDK probe suitable for background prechecks.
+		[[nodiscard]] static bool PrecheckDotNet10Sdk(
+			std::filesystem::path& outExecutable, double& outMs, std::string& outError);
 
 	private:
 		struct ScriptSource
@@ -157,6 +162,8 @@ namespace TomCat {
 		std::string m_LastGoodSourceHash;
 		std::string m_LastGoodBuildID;
 		std::filesystem::path m_LastGoodAssemblyPath;
+		double m_LastSdkCheckMs = 0.0;
+		double m_LastSourceCheckMs = 0.0;
 		DiagnosticCallback m_DiagnosticCallback;
 		std::shared_ptr<AsyncCompileJob> m_AsyncJob;
 		uint64_t m_ConfigurationGeneration = 0;

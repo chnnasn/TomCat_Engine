@@ -70,6 +70,7 @@ namespace TomCat {
 		// Editing capabilities
 		bool ColliderGizmosEnabled = true;
 		bool ScriptEditingEnabled = true;
+		bool ScriptMetadataPending = false;
 		bool ColliderEditingAllowed = true;
 		bool PrefabCreationAllowed = true;
 

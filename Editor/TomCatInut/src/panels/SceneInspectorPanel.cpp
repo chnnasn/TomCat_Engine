@@ -2272,9 +2272,12 @@ namespace TomCat {
 
 			const AssetMetadata* assetMetadata =
 				AssetManager::Get().GetRegistry().GetMetadata(entry.ScriptAsset);
-			const bool missing = static_cast<uint64_t>(entry.ScriptAsset) == 0 ||
+			const bool assetMissing = static_cast<uint64_t>(entry.ScriptAsset) == 0 ||
 				!assetMetadata || assetMetadata->IsMissing ||
 				assetMetadata->Type != AssetType::CSharpScript;
+			const bool pendingMetadata = m_Shared.ScriptMetadataPending
+				&& static_cast<uint64_t>(entry.ScriptAsset) != 0;
+			const bool missing = assetMissing && !pendingMetadata;
 			auto [cached, inserted] = m_MetadataCache.try_emplace(static_cast<uint64_t>(entry.ScriptAsset));
             if (inserted && !missing && m_Shared.ScriptMetadata) cached->second = m_Shared.ScriptMetadata(entry.ScriptAsset);
             const auto& metadata = cached->second;
@@ -2388,6 +2391,8 @@ namespace TomCat {
 				ImGui::BeginDisabled(!m_Shared.ColliderEditingAllowed);
 				if (missing)
 					ImGui::TextWrapped("The script asset is missing or no longer resolves to a C# script. Stored values are preserved.");
+				else if (!metadata && pendingMetadata)
+					ImGui::TextDisabled("Loading script metadata... Stored fields are preserved.");
 				else if (!metadata)
 					ImGui::TextDisabled("Managed metadata is unavailable; stored fields are shown as orphans.");
 

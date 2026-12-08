@@ -433,7 +433,7 @@ namespace TomCat {
 			const std::filesystem::path startup =
 				std::move(m_StartupProjectPath);
 			m_StartupProjectPath.clear();
-			if (!OpenProject(startup))
+			if (!OpenProject(startup, true))
 			{
 				std::string reason = "Could not open project: " + PathToUTF8(startup);
                 const auto messages = m_ConsolePanel.Snapshot();
@@ -478,6 +478,12 @@ namespace TomCat {
 		Scripting::ScriptEngine::Get().SetInputEnabled(true);
 		TC_PROFILE_FUNCTION();
 		RestorePanelLayoutBeforePersistence();
+		CancelProjectOpen();
+		if (m_ProjectOpen.WorkerFuture.valid())
+		{
+			try { (void)m_ProjectOpen.WorkerFuture.get(); }
+			catch (...) {}
+		}
 		if (IsSceneRunning())
 			OnSceneStop();
 		CancelPlayPreparation();
@@ -514,6 +520,9 @@ namespace TomCat {
 			auto open = std::exchange(m_PendingProjectOpen, {});
 			open();
 		}
+		TickProjectOpen();
+		m_SceneHierarchyPanel.SetScriptMetadataPending(
+			IsProjectOpenInProgress() || m_ScriptCompiler.IsCompileInProgress());
 		if (m_PlayPrep.Active)
 			TickPlayPreparation();
 		if (m_SceneState == SceneState::Edit && !m_SceneHistory.HasActiveTransaction()

@@ -2,6 +2,7 @@
 #include "EditorStartupWindow.h"
 #include "EditorPlayToolbar.h"
 #include "SceneToolbarDrawing.h"
+#include "InspectorControls.h"
 #include <ImGui/imgui.h>
 #include <ImGui/imgui_internal.h>
 
@@ -1097,7 +1098,140 @@ namespace TomCat {
 			}
 		}
 		ImGui::End();
+		DrawProjectOpenOverlay();
 		SaveEditorLayoutIfNeeded();
+	}
+
+	void EditorLayer::DrawProjectOpenOverlay()
+	{
+		const ImGuiViewport* vp = ImGui::GetMainViewport();
+		if (!vp)
+			return;
+
+		// Non-blocking compact background verification indicator after Editable.
+		if (m_ProjectOpen.Stage == ProjectOpenStage::Editable && m_CurrentProject)
+		{
+			const auto bgProg = AssetManager::Get().GetBackgroundVerificationProgress();
+			if (!bgProg.AllVerified && bgProg.TotalFiles > 0)
+			{
+				const float scale = InspectorUI::Scale();
+				const ImVec2 pos(vp->WorkPos.x + vp->WorkSize.x - 12.0f * scale,
+					vp->WorkPos.y + vp->WorkSize.y - 12.0f * scale);
+				ImGui::SetNextWindowPos(pos, ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+				ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);
+				ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+				ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * scale, 6.0f * scale));
+				ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.22f, 0.22f, 0.22f, 0.94f)); // #383838
+				ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.14f, 0.14f, 0.14f, 1.0f));   // #232323
+				if (ImGui::Begin("##ProjectBgVerify", nullptr,
+					ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
+					| ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing
+					| ImGuiWindowFlags_NoSavedSettings))
+				{
+					ImGui::TextColored(ImVec4(0.67f, 0.67f, 0.67f, 1.0f),
+						"Verifying project assets: %llu / %llu",
+						static_cast<unsigned long long>(bgProg.VerifiedFiles),
+						static_cast<unsigned long long>(bgProg.TotalFiles));
+				}
+				ImGui::End();
+				ImGui::PopStyleColor(2);
+				ImGui::PopStyleVar(3);
+			}
+			return;
+		}
+
+		const bool active = IsProjectOpenInProgress()
+			|| m_ProjectOpen.Stage == ProjectOpenStage::Failed;
+		if (!active)
+			return;
+
+		const ImVec2 center(vp->WorkPos.x + vp->WorkSize.x * 0.5f,
+			vp->WorkPos.y + vp->WorkSize.y * 0.5f);
+		ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+		const float uiScale = InspectorUI::Scale();
+		ImGui::SetNextWindowSize(ImVec2(std::min(420.0f * uiScale, vp->WorkSize.x), 0.0f), ImGuiCond_Always);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * uiScale);
+		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f * uiScale);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * uiScale, 12.0f * uiScale));
+		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.22f, 0.22f, 0.22f, 0.98f)); // #383838
+		ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.14f, 0.14f, 0.14f, 1.0f));   // #232323
+		ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.16f, 0.16f, 0.16f, 1.0f));  // #292929
+		ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.19f, 0.31f, 0.42f, 1.0f)); // #304F6B
+
+		if (ImGui::Begin("##ProjectOpenOverlay", nullptr,
+			ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
+			| ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove))
+		{
+			const char* stageLabel = "Preparing Project";
+			switch (m_ProjectOpen.Stage)
+			{
+				case ProjectOpenStage::PreparingProject: stageLabel = "Preparing Project..."; break;
+				case ProjectOpenStage::PreparingAssetIndex: stageLabel = "Preparing Asset Index..."; break;
+				case ProjectOpenStage::CommittingProject: stageLabel = "Activating Project..."; break;
+				case ProjectOpenStage::LoadingStartupScene: stageLabel = "Loading Startup Scene..."; break;
+				case ProjectOpenStage::Failed: stageLabel = "Project Open Failed"; break;
+				default: break;
+			}
+
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.87f, 0.87f, 0.87f, 1.0f));
+			ImGui::TextWrapped("Opening %s", m_ProjectOpen.ProjectLabel.c_str());
+			ImGui::PopStyleColor();
+			ImGui::TextColored(ImVec4(0.67f, 0.67f, 0.67f, 1.0f), "%s", stageLabel);
+			ImGui::Spacing();
+
+			if (m_ProjectOpen.Stage == ProjectOpenStage::Failed)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.40f, 1.0f));
+				ImGui::TextWrapped("%s", m_ProjectOpen.ErrorMessage.c_str());
+				ImGui::PopStyleColor();
+				ImGui::Spacing();
+				if (ImGui::Button("Close"))
+					m_ProjectOpen.Stage = ProjectOpenStage::Idle;
+			}
+			else
+			{
+				const uint64_t processed = m_ProjectOpen.ProcessedItems
+					? m_ProjectOpen.ProcessedItems->load(std::memory_order_relaxed) : 0;
+				const uint64_t total = m_ProjectOpen.TotalItems
+					? m_ProjectOpen.TotalItems->load(std::memory_order_relaxed) : 0;
+
+				// Never fabricate a percentage when the total item count is unknown.
+				if (total > 0)
+				{
+					const float frac = static_cast<float>(
+						(std::min)(processed, total)) / static_cast<float>(total);
+					char overlayBuf[64];
+					std::snprintf(overlayBuf, sizeof(overlayBuf), "%llu / %llu",
+						static_cast<unsigned long long>(processed),
+						static_cast<unsigned long long>(total));
+					ImGui::ProgressBar(frac, ImVec2(-1.0f, ImGui::GetFrameHeight()), overlayBuf);
+				}
+				else
+				{
+					char overlayBuf[64];
+					if (processed > 0)
+						std::snprintf(overlayBuf, sizeof(overlayBuf), "Processed %llu items...",
+							static_cast<unsigned long long>(processed));
+					else
+						std::snprintf(overlayBuf, sizeof(overlayBuf), "Scanning...");
+					ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()),
+						ImVec2(-1.0f, ImGui::GetFrameHeight()), overlayBuf);
+				}
+
+				const bool canCancel = !m_ProjectOpen.Committing
+					&& m_ProjectOpen.Stage != ProjectOpenStage::LoadingStartupScene;
+				if (canCancel)
+				{
+					ImGui::Spacing();
+					if (ImGui::Button("Cancel"))
+						CancelProjectOpen();
+				}
+			}
+		}
+		ImGui::End();
+		ImGui::PopStyleColor(4);
+		ImGui::PopStyleVar(4);
 	}
 
 	void EditorLayer::UI_GameNoCameraOverlay()

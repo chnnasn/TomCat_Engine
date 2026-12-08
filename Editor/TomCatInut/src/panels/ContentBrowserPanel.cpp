@@ -701,7 +701,7 @@ namespace TomCat {
 		}
 	}
 
-	void ContentBrowserPanel::SetProject(Ref<Project> project)
+	void ContentBrowserPanel::SetProject(Ref<Project> project, bool assetManagerAlreadyCommitted)
 	{
 		m_Previews.clear();
         m_InspectedPath.clear(); m_ImportDrafts.clear(); m_InspectorPreview.reset();
@@ -713,14 +713,17 @@ namespace TomCat {
         m_CachedAssetRoot = CanonicalPath(m_Project ? m_Project->GetAssetPath() : g_AssetPath);
         m_CachedPackagesRoot = CanonicalPath("Packages");
         m_BrowserCache.SetReadOnlyRoot(m_CachedPackagesRoot);
-		if (m_Project)
+		if (!assetManagerAlreadyCommitted)
 		{
-			if (!AssetManager::Get().SetProject(m_Project))
-				TC_Core_Warn("Asset registry scan completed with errors for '{0}'",
-					PathToUTF8(m_Project->GetProjectPath()));
+			if (m_Project)
+			{
+				if (!AssetManager::Get().SetProject(m_Project))
+					TC_Core_Warn("Asset registry scan completed with errors for '{0}'",
+						PathToUTF8(m_Project->GetProjectPath()));
+			}
+			else
+				AssetManager::Get().Shutdown();
 		}
-		else
-			AssetManager::Get().Shutdown();
 		m_ProjectStateWritable = true;
 		m_ExternalScriptEditor.clear();
 		m_CurrentDirectory.clear();

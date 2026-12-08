@@ -1622,8 +1622,13 @@ namespace TomCat {
 			errorMessage = "the LocalAppData Editor runtime cache is unavailable";
 			return false;
 		}
+		const auto bundleStart = std::chrono::steady_clock::now();
 		if (!EnsureEditorRuntimeBundle(payloadRoot, *cacheRoot, result, errorMessage, progress))
 			return false;
+		const double bundleMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - bundleStart).count();
+		TC_Core_Info("[RuntimeBundle] Prepared Editor runtime in {0:.2f} ms (reused={1})",
+			bundleMs, result.ReusedExisting ? "true" : "false");
 		ApplicationPaths::SetRuntimeEditorRoot(result.Root);
 		return true;
 	}
