@@ -2278,9 +2278,10 @@ namespace {
 			"missing Sprite slice discarded its persisted atlas-owner invalidation edge");
 		const std::filesystem::path cachePath =
 			project.Library / "AssetDependencies.yaml";
-		Require(ReadText(cachePath).find("SchemaVersion: 2") != std::string::npos
+		Require(ReadText(cachePath).find("SchemaVersion: 3") != std::string::npos
+			&& ReadText(cachePath).find("ParserVersion: 1") != std::string::npos
 			&& ReadText(cachePath).find("ArtifactDependencies") != std::string::npos,
-			"dependency cache did not persist artifact-owner handles in schema v2");
+			"dependency cache did not persist artifact-owner handles and metadata in schema v3");
 
 		database.Shutdown();
 		registry.Shutdown();
@@ -3963,6 +3964,338 @@ namespace {
 		std::cout << "PASS precision cache invalidation, scan sequence, and identity replacement\n";
 	}
 
+	void TestBatch1ScanSnapshotAndDependencyCache()
+	{
+		TemporaryProject project;
+		const std::filesystem::path shaderPath = project.Assets / "batch1.glsl";
+		const std::filesystem::path texA = project.Assets / "texA.bmp";
+		const std::filesystem::path texB = project.Assets / "texB.bmp";
+		WriteBytes(shaderPath, MakeDependencyShader("batch1-shader"));
+		WriteBinary(texA, MakeFourByFourBMP());
+		WriteBinary(texB, MakeFourByFourBMP());
+
+		// Seed 24 materials & 16 scenes to measure cold vs warm vs 1-modified reopen.
+		{
+			TomCat::AssetRegistry seedReg;
+			Require(seedReg.Initialize(project.Assets, project.Library), "seed reg failed");
+			const auto shaderHandle = RequireHandle(seedReg, shaderPath, TomCat::AssetType::Shader);
+			const auto texAHandle = RequireHandle(seedReg, texA, TomCat::AssetType::Texture2D);
+			const auto texBHandle = RequireHandle(seedReg, texB, TomCat::AssetType::Texture2D);
+			for (int i = 0; i < 24; ++i)
+			{
+				const std::filesystem::path matPath = project.Assets / ("mat_" + std::to_string(i) + ".tcmat");
+				WriteBytes(matPath, "SchemaVersion: 1\nShader: "
+					+ std::to_string(static_cast<uint64_t>(shaderHandle))
+					+ "\nTextures:\n  Albedo: "
+					+ std::to_string(static_cast<uint64_t>(i % 2 == 0 ? texAHandle : texBHandle))
+					+ "\nParameters: {}\n");
+			}
+			for (int i = 0; i < 16; ++i)
+			{
+				auto s = TomCat::CreateRef<TomCat::Scene>();
+				auto e = s->CreateEntity("Obj_" + std::to_string(i));
+				e.AddComponent<TomCat::SpriteRenderer>().SpriteHandle = texAHandle;
+				std::string doc, err;
+				Require(TomCat::SceneSerializer(s).SerializeDocument(doc, err), err.c_str());
+				WriteBytes(project.Assets / ("scene_" + std::to_string(i) + ".tomcat"), doc);
+			}
+			seedReg.Shutdown();
+		}
+		std::error_code rmEc;
+		std::filesystem::remove_all(project.Library, rmEc);
+
+		auto& assets = TomCat::AssetManager::Get();
+		auto waitForBgVerify = [&]()
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				(void)assets.PumpImportCoordinator();
+				const auto prog = assets.GetBackgroundVerificationProgress();
+				if (prog.AllVerified && prog.TotalFiles > 0)
+					return;
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			}
+			throw std::runtime_error("background content verification did not finish in time");
+		};
+
+		// 1. Cold open (no Library caches yet)
+		const auto tCold0 = std::chrono::steady_clock::now();
+		Require(assets.Initialize(project.Assets, project.Library), "Batch1 cold init failed");
+		const double coldMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tCold0).count();
+		const auto coldReg = assets.GetLastRegistryMetrics();
+		const auto coldDb = assets.GetLastDatabaseMetrics();
+		const auto coldWatch = assets.GetLastWatcherMetrics();
+		Require(coldDb.AssetsParsed == 40 && coldDb.CacheHits == 0 && coldDb.BytesRead > 0,
+			"Cold open must parse all 40 discoverable assets");
+		Require(coldWatch.FilesHashed == 0,
+			"Cold open watcher init must not synchronously hash all files on main thread");
+		waitForBgVerify();
+		assets.Shutdown();
+		Require(std::filesystem::is_regular_file(project.Library / "AssetScanSnapshot.yaml"),
+			"AssetScanSnapshot.yaml was not persisted after verification");
+
+		// 2. Warm reopen (caches intact)
+		const auto tWarm0 = std::chrono::steady_clock::now();
+		Require(assets.Initialize(project.Assets, project.Library), "Batch1 warm init failed");
+		const double warmMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tWarm0).count();
+		const auto warmReg = assets.GetLastRegistryMetrics();
+		const auto warmDb = assets.GetLastDatabaseMetrics();
+		const auto warmWatch = assets.GetLastWatcherMetrics();
+		Require(warmReg.ReusedSharedManifest && warmReg.MetaFilesParsed == 0 && warmReg.MetaCacheHits > 0,
+			"Warm reopen must reuse shared manifest and skip .tcmeta parsing");
+		Require(warmDb.AssetsParsed == 0 && warmDb.CacheHits == 40 && warmDb.BytesRead == 0,
+			"Warm reopen must hit dependency cache for all 40 discoverable assets with 0 bytes read");
+		Require(warmWatch.FilesHashed == 0 && warmWatch.SnapshotReusedFiles >= 43,
+			"Warm reopen watcher must reuse persisted snapshot without hashing on main thread");
+		assets.Shutdown();
+
+		// 3. Single-file-modified reopen (modify mat_0.tcmat)
+		const std::filesystem::path mat0 = project.Assets / "mat_0.tcmat";
+		{
+			std::string content = ReadText(mat0);
+			content += "\n# touch\n";
+			WriteBytes(mat0, content);
+		}
+		const auto tMod0 = std::chrono::steady_clock::now();
+		Require(assets.Initialize(project.Assets, project.Library), "Batch1 1-modified init failed");
+		const double modMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tMod0).count();
+		const auto modDb = assets.GetLastDatabaseMetrics();
+		Require(modDb.AssetsParsed == 1 && modDb.CacheHits == 39,
+			"Single-file modified reopen must parse ONLY the 1 modified asset");
+		waitForBgVerify();
+		assets.Shutdown();
+
+		// 4. Content changed with IDENTICAL size and write time (same-stat content tampering!)
+		{
+			const std::string original = ReadText(mat0);
+			const auto savedTime = std::filesystem::last_write_time(mat0);
+			// Replace texA handle with texB handle (or flip comment char keeping exact byte length!)
+			std::string tampered = original;
+			const size_t pos = tampered.find("# touch");
+			Require(pos != std::string::npos, "missing touch comment in mat_0");
+			tampered[pos + 2] = 'T'; // exact same byte size!
+			WriteBytes(mat0, tampered);
+			std::filesystem::last_write_time(mat0, savedTime);
+			Require(std::filesystem::file_size(mat0) == original.size(), "same-size setup failed");
+		}
+		Require(assets.Initialize(project.Assets, project.Library), "Batch1 same-stat init failed");
+		const TomCat::AssetMetadata* mat0Meta = assets.GetRegistry().GetMetadata(mat0);
+		Require(mat0Meta != nullptr, "mat_0 missing from registry");
+		// On-demand load MUST detect stale hash and refresh cleanly!
+		const auto loadRes = assets.LoadImportedArtifact(mat0Meta->Handle);
+		Require(loadRes.Succeeded(), "On-demand load failed to recover from same-stat content change");
+		// And background verification must also detect same-stat tampering on another asset (texB)!
+		{
+			std::vector<uint8_t> rawTex;
+			std::string texReadErr;
+			Require(TomCat::ReadFileForImport(texB, rawTex, texReadErr), texReadErr.c_str());
+			const auto savedTexTime = std::filesystem::last_write_time(texB);
+			rawTex.back() ^= 0xFF; // same size!
+			WriteBinary(texB, rawTex);
+			std::filesystem::last_write_time(texB, savedTexTime);
+		}
+		bool sawTexBChange = false;
+		const auto bgDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (std::chrono::steady_clock::now() < bgDeadline && !sawTexBChange)
+		{
+			(void)assets.PumpImportCoordinator([&](const TomCat::AssetImportEvent& ev)
+			{
+				if (ev.FilePath.filename() == "texB.bmp" && ev.Change == TomCat::AssetFileChangeKind::Modified)
+					sawTexBChange = true;
+			});
+			std::this_thread::sleep_for(std::chrono::milliseconds(15));
+		}
+		Require(sawTexBChange, "Budgeted background verifier did not catch same-size/same-mtime content change");
+		assets.Shutdown();
+
+		// 5. Corrupt caches (AssetScanSnapshot.yaml + AssetDependencies.yaml + AssetRegistry.yaml) auto-rebuild!
+		WriteBytes(project.Library / "AssetScanSnapshot.yaml", "not: [valid: yaml");
+		WriteBytes(project.Library / "AssetDependencies.yaml", "SchemaVersion: 999\nBroken");
+		WriteBytes(project.Library / "AssetRegistry.yaml", "SchemaVersion: 1\nCorrupt");
+		Require(assets.Initialize(project.Assets, project.Library), "Corrupt caches failed auto-rebuild");
+		const auto rebuildDb = assets.GetLastDatabaseMetrics();
+		Require(rebuildDb.AssetsParsed == 40, "Corrupt dependency cache did not trigger full rebuild");
+		assets.Shutdown();
+
+		std::cout << "PASS Batch1 scan snapshot & dependency cache v3 (cold=" << coldMs
+			<< "ms, warm=" << warmMs << "ms, 1-mod=" << modMs
+			<< "ms, warmParsed=" << warmDb.AssetsParsed
+			<< ", warmBytesRead=" << warmDb.BytesRead << ")\n";
+	}
+
+	void TestBatch3IncrementalRefreshAndVerification()
+	{
+		TemporaryProject projA;
+		TemporaryProject projB;
+		const std::filesystem::path shaderPath = projA.Assets / "inc.glsl";
+		const std::filesystem::path texA = projA.Assets / "incA.bmp";
+		const std::filesystem::path texB = projA.Assets / "incB.bmp";
+		WriteBytes(shaderPath, MakeDependencyShader("inc-shader"));
+		WriteBinary(texA, MakeFourByFourBMP());
+		WriteBinary(texB, MakeFourByFourBMP());
+
+		TomCat::AssetHandle shaderHandle(0), texAHandle(0), texBHandle(0);
+		{
+			TomCat::AssetRegistry seed;
+			Require(seed.Initialize(projA.Assets, projA.Library), "Batch3 seed failed");
+			shaderHandle = RequireHandle(seed, shaderPath, TomCat::AssetType::Shader);
+			texAHandle = RequireHandle(seed, texA, TomCat::AssetType::Texture2D);
+			texBHandle = RequireHandle(seed, texB, TomCat::AssetType::Texture2D);
+			for (int i = 0; i < 20; ++i)
+			{
+				WriteBytes(projA.Assets / ("m_" + std::to_string(i) + ".tcmat"),
+					"SchemaVersion: 1\nShader: " + std::to_string(static_cast<uint64_t>(shaderHandle))
+					+ "\nTextures:\n  Albedo: " + std::to_string(static_cast<uint64_t>(texAHandle))
+					+ "\nParameters: {}\n");
+			}
+			for (int i = 0; i < 10; ++i)
+			{
+				auto s = TomCat::CreateRef<TomCat::Scene>();
+				s->CreateEntity("E").AddComponent<TomCat::SpriteRenderer>().SpriteHandle = texAHandle;
+				std::string doc, err;
+				Require(TomCat::SceneSerializer(s).SerializeDocument(doc, err), err.c_str());
+				WriteBytes(projA.Assets / ("s_" + std::to_string(i) + ".tomcat"), doc);
+			}
+			seed.Shutdown();
+		}
+
+		// Seed Project B for project-switch isolation test
+		WriteBytes(projB.Assets / "onlyB.glsl", MakeDependencyShader("projB-shader"));
+		{
+			TomCat::AssetRegistry seedB;
+			Require(seedB.Initialize(projB.Assets, projB.Library), "Batch3 seedB failed");
+			seedB.Shutdown();
+		}
+
+		auto& assets = TomCat::AssetManager::Get();
+		Require(assets.Initialize(projA.Assets, projA.Library), "Batch3 init A failed");
+
+		auto waitEvents = [&](const std::function<bool()>& pred, const char* msg)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				(void)assets.PumpImportCoordinator();
+				if (pred()) return;
+				std::this_thread::sleep_for(std::chrono::milliseconds(15));
+			}
+			throw std::runtime_error(msg);
+		};
+
+		// 1. Modify 1 material -> must trigger INCREMENTAL refresh (AssetsParsed == 1, NOT 30!)
+		const std::filesystem::path m0 = projA.Assets / "m_0.tcmat";
+		const TomCat::AssetHandle m0Handle = assets.GetRegistry().GetMetadata(m0)->Handle;
+		WriteBytes(m0, "SchemaVersion: 1\nShader: " + std::to_string(static_cast<uint64_t>(shaderHandle))
+			+ "\nTextures:\n  Albedo: " + std::to_string(static_cast<uint64_t>(texBHandle))
+			+ "\nParameters: {}\n");
+		const uint64_t seq1 = assets.RequestAssetScan(true);
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq1; }, "scan 1 timed out");
+		(void)assets.PumpImportCoordinator();
+		const auto incReg = assets.GetLastRegistryMetrics();
+		const auto incDb = assets.GetLastDatabaseMetrics();
+		Require(incReg.TotalFiles == 1 && incDb.AssetsParsed == 1,
+			"Modifying 1 material triggered a full scan/reparse instead of incremental refresh");
+		const auto m0Deps = assets.GetDatabase().GetDependencies(m0Handle);
+		Require(std::find(m0Deps.begin(), m0Deps.end(), texBHandle) != m0Deps.end(),
+			"Incremental refresh did not update m_0 dependencies to texB");
+
+		// 2. Add a new material + missing dependency material
+		const std::filesystem::path addedMat = projA.Assets / "added.tcmat";
+		WriteBytes(addedMat, "SchemaVersion: 1\nShader: " + std::to_string(static_cast<uint64_t>(shaderHandle))
+			+ "\nTextures:\n  Albedo: " + std::to_string(static_cast<uint64_t>(texBHandle))
+			+ "\nParameters: {}\n");
+		const std::filesystem::path missingDepMat = projA.Assets / "missing_dep.tcmat";
+		WriteBytes(missingDepMat, "SchemaVersion: 1\nShader: " + std::to_string(static_cast<uint64_t>(shaderHandle))
+			+ "\nTextures:\n  Albedo: 9999999999999\nParameters: {}\n");
+		const uint64_t seq2 = assets.RequestAssetScan(true);
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq2; }, "scan 2 timed out");
+		(void)assets.PumpImportCoordinator();
+		Require(assets.GetRegistry().GetMetadata(addedMat) != nullptr, "Added material not registered incrementally");
+		Require(assets.GetRegistry().GetMetadata(missingDepMat) != nullptr, "Missing-dep material not registered");
+		Require(assets.GetLastDatabaseMetrics().AssetsParsed <= 2,
+			"Adding 2 materials reparsed unrelated assets");
+
+		// 3. Rename m_1.tcmat (+ .tcmeta) -> m_1_renamed.tcmat (+ .tcmeta)
+		const std::filesystem::path m1Old = projA.Assets / "m_1.tcmat";
+		const std::filesystem::path m1New = projA.Assets / "m_1_renamed.tcmat";
+		const TomCat::AssetHandle m1Handle = assets.GetRegistry().GetMetadata(m1Old)->Handle;
+		std::filesystem::rename(m1Old, m1New);
+		std::filesystem::rename(TomCat::AssetRegistry::GetMetadataPath(m1Old),
+			TomCat::AssetRegistry::GetMetadataPath(m1New));
+		const uint64_t seq3 = assets.RequestAssetScan(true);
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq3; }, "scan 3 timed out");
+		(void)assets.PumpImportCoordinator();
+		const auto* m1After = assets.GetRegistry().GetMetadata(m1Handle);
+		Require(m1After && m1After->FilePath.filename() == "m_1_renamed.tcmat",
+			"Incremental rename did not preserve handle or update path");
+
+		// 4. Modify file mid-scan (back-to-back writes during active scan)
+		WriteBytes(m0, "SchemaVersion: 1\nShader: " + std::to_string(static_cast<uint64_t>(shaderHandle))
+			+ "\nTextures:\n  Albedo: " + std::to_string(static_cast<uint64_t>(texAHandle))
+			+ "\nParameters: {}\n");
+		(void)assets.RequestAssetScan(false);
+		WriteBytes(m0, "SchemaVersion: 1\nShader: " + std::to_string(static_cast<uint64_t>(shaderHandle))
+			+ "\nTextures:\n  Albedo: " + std::to_string(static_cast<uint64_t>(texBHandle))
+			+ "\nParameters: {}\n# mid-scan-edit\n");
+		const uint64_t seq4 = assets.RequestAssetScan(true);
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq4; }, "scan 4 timed out");
+		(void)assets.PumpImportCoordinator();
+		const auto m0MidDeps = assets.GetDatabase().GetDependencies(m0Handle);
+		Require(std::find(m0MidDeps.begin(), m0MidDeps.end(), texBHandle) != m0MidDeps.end(),
+			"Mid-scan edit was lost");
+
+		// 5. Delete added.tcmat (+ .tcmeta)
+		const TomCat::AssetHandle addedHandle = assets.GetRegistry().GetMetadata(addedMat)->Handle;
+		std::filesystem::remove(addedMat);
+		std::filesystem::remove(TomCat::AssetRegistry::GetMetadataPath(addedMat));
+		const uint64_t seq5 = assets.RequestAssetScan(true);
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq5; }, "scan 5 timed out");
+		(void)assets.PumpImportCoordinator();
+		Require(assets.GetRegistry().GetMetadata(addedHandle) == nullptr,
+			"Deleted asset remained in registry after incremental refresh");
+
+		// 6. Staged background project switch A -> B (verify zero cross-project leakage & fast commit)
+		auto prepFuture = std::async(std::launch::async, [&]() -> std::unique_ptr<TomCat::PreparedProjectAssets>
+		{
+			auto prepared = std::make_unique<TomCat::PreparedProjectAssets>();
+			TomCat::ProjectConfig cfg;
+			cfg.Name = "ProjB";
+			cfg.Template = "3D";
+			prepared->Project = TomCat::Project::CreateNew(projB.Root / "ProjBProject" / "Project.tcproj", cfg);
+			if (!prepared->Project) return prepared;
+			WriteBytes(prepared->Project->GetAssetPath() / "b_shader.glsl", MakeDependencyShader("b"));
+			const auto aRoot = prepared->Project->GetAssetPath();
+			const auto lRoot = prepared->Project->GetLibraryPath();
+			if (!TomCat::AssetScanSnapshotCodec::BuildSharedManifest(aRoot, lRoot, prepared->SharedManifest))
+				return prepared;
+			if (!prepared->StagedRegistry.Initialize(aRoot, lRoot, &prepared->SharedManifest))
+				return prepared;
+			{
+				TomCat::AssetDatabase db;
+				if (!db.Initialize(prepared->StagedRegistry, lRoot, &prepared->SharedManifest))
+					return prepared;
+				db.Shutdown();
+			}
+			prepared->Prepared = true;
+			return prepared;
+		});
+		auto preparedB = prepFuture.get();
+		Require(preparedB && preparedB->Prepared, "Background staged project B prep failed");
+		const auto commitStart = std::chrono::steady_clock::now();
+		Require(assets.CommitPreparedProject(*preparedB), "Main-thread CommitPreparedProject failed");
+		const double commitMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - commitStart).count();
+		Require(assets.GetRegistry().GetMetadata(m0Handle) == nullptr,
+			"Project A handle leaked into Project B after switch");
+		Require(assets.GetRegistry().GetMetadata(preparedB->Project->GetAssetPath() / "b_shader.glsl") != nullptr,
+			"Project B asset missing after CommitPreparedProject");
+		assets.Shutdown();
+
+		std::cout << "PASS Batch3 incremental refresh, add/rename/delete/mid-scan, and staged project switch (commit="
+			<< commitMs << "ms)\n";
+	}
+
 }
 
 int main()
@@ -4004,6 +4337,8 @@ int main()
 		TestAuthoringDependencyValidationRejectsInvalidEdges();
 		TestBoundedAssetJobSystem();
 		TestPrecisionCacheInvalidationAndScanSequence();
+		TestBatch1ScanSnapshotAndDependencyCache();
+		TestBatch3IncrementalRefreshAndVerification();
 		std::cout << "PASS production artifacts, bounded jobs, DDC, tcmeta v2, and monitored reimport\n";
 		return 0;
 	}

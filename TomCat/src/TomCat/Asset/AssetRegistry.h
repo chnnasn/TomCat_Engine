@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Asset.h"
+#include "AssetScanSnapshot.h"
 
 #include <filesystem>
 #include <string>
@@ -17,9 +18,19 @@ namespace TomCat {
 		using AssetMap = std::unordered_map<AssetHandle, AssetMetadata>;
 
 		[[nodiscard]] bool Initialize(const std::filesystem::path& assetDirectory,
-			const std::filesystem::path& libraryDirectory = {});
+			const std::filesystem::path& libraryDirectory = {},
+			const AssetScanManifest* sharedManifest = nullptr);
 		void Shutdown();
-		[[nodiscard]] bool Refresh();
+		void Swap(AssetRegistry& other) noexcept;
+		[[nodiscard]] bool Refresh(const AssetScanManifest* sharedManifest = nullptr);
+		// Incremental path-scoped refresh used by the file monitor. Sets
+		// requiresFullRefresh=true whenever a conflict, damaged sidecar,
+		// interrupted transaction, or bulk change requires a full scan fallback.
+		[[nodiscard]] bool RefreshPaths(
+			const std::vector<std::filesystem::path>& changedRelativePaths,
+			bool& requiresFullRefresh,
+			std::vector<AssetHandle>* outAffectedHandles = nullptr);
+		[[nodiscard]] AssetRegistryMetrics GetLastMetrics() const noexcept { return m_LastMetrics; }
 
 		[[nodiscard]] AssetHandle ImportAsset(const std::filesystem::path& path);
 		[[nodiscard]] bool IsManagedPath(const std::filesystem::path& path,
@@ -102,11 +113,20 @@ namespace TomCat {
 			bool& complete) const;
 
 	private:
+		struct MetaStatEntry
+		{
+			uint64_t FileSize = 0;
+			int64_t WriteTimeTicks = 0;
+			bool operator==(const MetaStatEntry&) const = default;
+		};
+
 		std::filesystem::path m_AssetDirectory;
 		std::filesystem::path m_LibraryDirectory;
 		std::filesystem::path m_CanonicalAssetDirectory;
 		AssetMap m_Assets;
 		std::unordered_map<std::string, AssetHandle> m_PathIndex;
+		mutable std::unordered_map<AssetHandle, MetaStatEntry> m_MetaStats;
+		AssetRegistryMetrics m_LastMetrics;
 		bool m_Initialized = false;
 	};
 

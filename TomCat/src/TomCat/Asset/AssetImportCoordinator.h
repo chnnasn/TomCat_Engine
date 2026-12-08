@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AssetDatabase.h"
+#include "AssetScanSnapshot.h"
 
 #include <atomic>
 #include <chrono>
@@ -33,11 +34,24 @@ namespace TomCat {
 	{
 		std::chrono::milliseconds PollInterval{ 250 };
 		std::chrono::milliseconds Debounce{ 120 };
-		// Normal polls hash only timestamp/size candidates. This bounded full pass
-		// also catches tools that preserve both fields while replacing content.
+		// Normal polls hash only timestamp/size candidates. Budgeted background
+		// verification continuously confirms content hashes without periodic spikes.
 		std::chrono::milliseconds ContentVerificationInterval{ 30000 };
+		size_t ContentVerificationBatchFiles = 32;
+		uint64_t ContentVerificationBatchBytes = 8ULL * 1024ULL * 1024ULL;
+		std::chrono::milliseconds MainThreadPublishBudget{ 4 };
 		std::string Platform = "editor";
 		std::string Backend = "opengl";
+	};
+
+	struct BackgroundVerificationProgress
+	{
+		uint64_t TotalFiles = 0;
+		uint64_t VerifiedFiles = 0;
+		bool AllVerified = true;
+		bool LastScanSucceeded = true;
+		uint64_t CompletedScanSequence = 0;
+		uint64_t SucceededScanSequence = 0;
 	};
 
 	// Delivered only by PumpMainThread. Heavy file hashing and importing remain off
@@ -65,7 +79,9 @@ namespace TomCat {
 
 		[[nodiscard]] bool Initialize(AssetRegistry& registry,
 			AssetDatabase& database, const std::filesystem::path& assetRoot,
-			AssetImportCoordinatorOptions options = {});
+			AssetImportCoordinatorOptions options = {},
+			AssetScanManifest* sharedManifest = nullptr,
+			const std::filesystem::path& libraryDirectory = {});
 		[[nodiscard]] bool Start();
 		// Stop/Shutdown and PumpMainThread belong to the Initialize owner thread.
 		// RequestScan and GetPendingImportCount are safe for observer threads.
@@ -80,6 +96,16 @@ namespace TomCat {
 		{
 			return m_CompletedScanSequence.load(std::memory_order_acquire);
 		}
+		[[nodiscard]] uint64_t GetSucceededScanSequence() const noexcept
+		{
+			return m_SucceededScanSequence.load(std::memory_order_acquire);
+		}
+		[[nodiscard]] bool GetLastScanSucceeded() const noexcept
+		{
+			return m_LastScanSucceeded.load(std::memory_order_acquire);
+		}
+		[[nodiscard]] BackgroundVerificationProgress GetBackgroundVerificationProgress() const;
+		[[nodiscard]] AssetWatcherMetrics GetLastMetrics() const;
 		[[nodiscard]] bool RequestReimport(AssetHandle handle);
 		[[nodiscard]] size_t PumpMainThread(const Callback& callback = {});
 		void CancelPendingImports();
@@ -108,6 +134,7 @@ namespace TomCat {
 			std::string ContentHash;
 			uintmax_t FileSize = 0;
 			std::filesystem::file_time_type WriteTime{};
+			bool ContentVerified = false;
 		};
 
 		struct PendingChange
@@ -150,7 +177,11 @@ namespace TomCat {
 
 		[[nodiscard]] bool BuildSnapshot(FileSnapshot& snapshot,
 			const FileSnapshot* baseline = nullptr,
-			bool verifyAllContent = true) const;
+			bool verifyAllContent = true,
+			size_t* verifyBatchFilesBudget = nullptr,
+			uint64_t* verifyBatchBytesBudget = nullptr,
+			std::string* verificationCursor = nullptr) const;
+		void PersistScanSnapshotLocked() const;
 		void WatcherMain();
 		void ObserveSnapshot(FileSnapshot snapshot, Clock::time_point now,
 			bool flushImmediately = false);
@@ -168,6 +199,7 @@ namespace TomCat {
 		AssetRegistry* m_Registry = nullptr;
 		AssetDatabase* m_Database = nullptr;
 		std::filesystem::path m_AssetRoot;
+		std::filesystem::path m_LibraryDirectory;
 		AssetImportCoordinatorOptions m_Options;
 		std::thread::id m_MainThread;
 
@@ -179,6 +211,12 @@ namespace TomCat {
 		uint64_t m_ScanRequest = 0;
 		bool m_FlushRequested = false;
 		std::atomic_uint64_t m_CompletedScanSequence = 0;
+		std::atomic_uint64_t m_SucceededScanSequence = 0;
+		std::atomic_bool m_LastScanSucceeded = true;
+		std::atomic_uint64_t m_VerifiedFilesCount = 0;
+		std::atomic_uint64_t m_TotalFilesCount = 0;
+		AssetWatcherMetrics m_LastMetrics;
+		bool m_SnapshotDirty = false;
 		std::atomic_bool m_StopRequested = false;
 		std::atomic_bool m_Initialized = false;
 		std::thread m_Watcher;

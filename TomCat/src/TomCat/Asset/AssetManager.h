@@ -2,6 +2,7 @@
 
 #include "AssetRegistry.h"
 #include "AssetDatabase.h"
+#include "AssetScanSnapshot.h"
 #include "SpriteAsset.h"
 #include "AssetImportCoordinator.h"
 #include "MaterialArtifact.h"
@@ -156,6 +157,15 @@ namespace TomCat {
         uint64_t PublishOverruns = 0, OversizedUploads = 0;
 	};
 
+	struct PreparedProjectAssets
+	{
+		Ref<Project> Project;
+		AssetScanManifest SharedManifest;
+		AssetRegistry StagedRegistry;
+		AssetDatabaseMetrics BackgroundDatabaseMetrics;
+		bool Prepared = false;
+	};
+
 	// Owns loaded project assets. Authoring builds resolve handles through the
 	// registry; a mounted cooked package is deliberately path-free and takes
 	// precedence over the registry.
@@ -165,9 +175,21 @@ namespace TomCat {
 		static AssetManager& Get();
 
 		bool Initialize(const std::filesystem::path& assetRoot,
-			const std::filesystem::path& libraryRoot);
-		bool SetProject(const Ref<Project>& project);
+			const std::filesystem::path& libraryRoot,
+			AssetScanManifest* prebuiltManifest = nullptr);
+		bool SetProject(const Ref<Project>& project,
+			AssetScanManifest* prebuiltManifest = nullptr);
+		// Main-thread O(1) commit of background-prepared project registry/manifest/cache.
+		bool CommitPreparedProject(PreparedProjectAssets& prepared);
 		void Shutdown();
+		[[nodiscard]] AssetRegistryMetrics GetLastRegistryMetrics() const { return m_Registry.GetLastMetrics(); }
+		[[nodiscard]] AssetDatabaseMetrics GetLastDatabaseMetrics() const { return m_Database.GetLastMetrics(); }
+		[[nodiscard]] AssetWatcherMetrics GetLastWatcherMetrics() const { return m_ImportCoordinator.GetLastMetrics(); }
+		[[nodiscard]] BackgroundVerificationProgress GetBackgroundVerificationProgress() const
+		{
+			return m_ImportCoordinator.GetBackgroundVerificationProgress();
+		}
+		[[nodiscard]] double GetLastShutdownWaitMs() const noexcept { return m_LastShutdownWaitMs; }
         bool ResolveRigChild(AssetHandle handle,AssetType expected,AssetHandle& owner,std::string& name) const;
 		bool IsInitialized() const { return m_RegistryInitialized || IsCookedPackageMounted(); }
 
@@ -264,6 +286,18 @@ namespace TomCat {
 		uint64_t GetCompletedAssetScanSequence() const
 		{
 			return m_ImportCoordinator.GetCompletedScanSequence();
+		}
+		uint64_t GetSucceededAssetScanSequence() const
+		{
+			return m_ImportCoordinator.GetSucceededScanSequence();
+		}
+		bool VerifyAssetDependenciesOnDemand(const std::unordered_set<AssetHandle>& handles)
+		{
+			return m_Database.VerifyDependenciesOnDemand(handles);
+		}
+		bool EnsureAllDependenciesVerified()
+		{
+			return m_Database.EnsureAllDependenciesVerified();
 		}
 		uint64_t GetProjectGeneration() const { return m_ProjectGeneration; }
 		uint64_t GetGraphicsDeviceGeneration() const { return m_GraphicsDeviceGeneration; }
@@ -546,6 +580,7 @@ namespace TomCat {
 		// cooked package serializes its entry and ordered enabled-scene handles.
 		std::weak_ptr<Project> m_AuthoringProject;
 		bool m_UsesProjectConfiguration = false;
+		double m_LastShutdownWaitMs = 0.0;
 		uint64_t m_MaterialOverrideRevision=0;
 		std::optional<ManagedPackagePayload> m_ManagedCookPayloadOverride;
 	};

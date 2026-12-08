@@ -81,14 +81,19 @@ namespace TomCat {
 
 	bool AssetImportCoordinator::Initialize(AssetRegistry& registry,
 		AssetDatabase& database, const std::filesystem::path& assetRoot,
-		AssetImportCoordinatorOptions options)
+		AssetImportCoordinatorOptions options,
+		AssetScanManifest* sharedManifest,
+		const std::filesystem::path& libraryDirectory)
 	{
 		Shutdown();
 		if (!registry.IsInitialized() || !database.IsInitialized() || assetRoot.empty())
 			return false;
+		const auto initStart = std::chrono::steady_clock::now();
 		m_Registry = &registry;
 		m_Database = &database;
 		m_AssetRoot = assetRoot.lexically_normal();
+		m_LibraryDirectory = libraryDirectory.empty()
+			? registry.GetLibraryDirectory() : libraryDirectory.lexically_normal();
 		m_Options = std::move(options);
 		m_Options.PollInterval = (std::max)(m_Options.PollInterval,
 			std::chrono::milliseconds(10));
@@ -97,21 +102,116 @@ namespace TomCat {
 		m_Options.ContentVerificationInterval = (std::max)(
 			m_Options.ContentVerificationInterval, m_Options.PollInterval);
 		m_MainThread = std::this_thread::get_id();
+		m_LastMetrics = {};
 
 		FileSnapshot initial;
-		if (!BuildSnapshot(initial, nullptr, true))
+		uint64_t verifiedCount = 0;
+		if (sharedManifest && sharedManifest->Complete)
 		{
-			m_Registry = nullptr;
-			m_Database = nullptr;
-			m_AssetRoot.clear();
-			return false;
+			initial.reserve(sharedManifest->Entries.size());
+			std::scoped_lock manifestLock(sharedManifest->HashMutex);
+			for (const auto& [key, entry] : sharedManifest->Entries)
+			{
+				FileState state;
+				state.RelativePath = entry.RelativePath;
+				state.FileSize = entry.FileSize;
+				state.WriteTime = entry.WriteTime;
+				if (entry.ContentVerified && AssetScanManifest::IsValidSHA256Hex(entry.ContentSHA256))
+				{
+					state.ContentHash = entry.ContentSHA256;
+					state.ContentVerified = true;
+					++verifiedCount;
+					++m_LastMetrics.SnapshotReusedFiles;
+				}
+				else if (!entry.StatChanged && AssetScanManifest::IsValidSHA256Hex(entry.ContentSHA256))
+				{
+					state.ContentHash = entry.ContentSHA256;
+					state.ContentVerified = false;
+					++m_LastMetrics.SnapshotReusedFiles;
+				}
+				else
+				{
+					state.ContentVerified = false;
+				}
+				initial.insert_or_assign(key, std::move(state));
+			}
 		}
+		else
+		{
+			if (!BuildSnapshot(initial, nullptr, true))
+			{
+				m_Registry = nullptr;
+				m_Database = nullptr;
+				m_AssetRoot.clear();
+				m_LibraryDirectory.clear();
+				return false;
+			}
+			verifiedCount = initial.size();
+			for (const auto& [key, state] : initial)
+			{
+				(void)key;
+				++m_LastMetrics.FilesHashed;
+				m_LastMetrics.BytesHashed += state.FileSize;
+			}
+		}
+
+		m_LastMetrics.InitMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - initStart).count();
+		m_LastMetrics.BackgroundTotalFiles = initial.size();
+		m_LastMetrics.BackgroundVerifiedFiles = verifiedCount;
+		m_TotalFilesCount.store(initial.size(), std::memory_order_release);
+		m_VerifiedFilesCount.store(verifiedCount, std::memory_order_release);
+		m_LastScanSucceeded.store(true, std::memory_order_release);
 		{
 			std::scoped_lock lock(m_WatcherMutex);
 			m_Snapshot = std::move(initial);
+			m_SnapshotDirty = (verifiedCount > 0 && sharedManifest == nullptr);
 		}
 		m_Initialized.store(true, std::memory_order_release);
 		return true;
+	}
+
+	BackgroundVerificationProgress AssetImportCoordinator::GetBackgroundVerificationProgress() const
+	{
+		BackgroundVerificationProgress progress;
+		progress.TotalFiles = m_TotalFilesCount.load(std::memory_order_acquire);
+		progress.VerifiedFiles = m_VerifiedFilesCount.load(std::memory_order_acquire);
+		progress.AllVerified = progress.VerifiedFiles >= progress.TotalFiles;
+		progress.LastScanSucceeded = m_LastScanSucceeded.load(std::memory_order_acquire);
+		progress.CompletedScanSequence = m_CompletedScanSequence.load(std::memory_order_acquire);
+		progress.SucceededScanSequence = m_SucceededScanSequence.load(std::memory_order_acquire);
+		return progress;
+	}
+
+	AssetWatcherMetrics AssetImportCoordinator::GetLastMetrics() const
+	{
+		std::scoped_lock lock(m_WatcherMutex);
+		AssetWatcherMetrics copy = m_LastMetrics;
+		copy.BackgroundTotalFiles = m_TotalFilesCount.load(std::memory_order_acquire);
+		copy.BackgroundVerifiedFiles = m_VerifiedFilesCount.load(std::memory_order_acquire);
+		return copy;
+	}
+
+	void AssetImportCoordinator::PersistScanSnapshotLocked() const
+	{
+		if (m_LibraryDirectory.empty() || m_Snapshot.empty())
+			return;
+		AssetScanSnapshotCodec::PersistedMap map;
+		map.reserve(m_Snapshot.size());
+		for (const auto& [key, state] : m_Snapshot)
+		{
+			if (!AssetScanManifest::IsValidSHA256Hex(state.ContentHash))
+				continue;
+			AssetScanSnapshotCodec::PersistedFileState entry;
+			entry.RelativePath = PathToUTF8(state.RelativePath.lexically_normal());
+			std::replace(entry.RelativePath.begin(), entry.RelativePath.end(), '\\', '/');
+			entry.FileSize = static_cast<uint64_t>(state.FileSize);
+			entry.WriteTimeTicks = AssetScanManifest::FileWriteTimeToTicks(state.WriteTime);
+			entry.ContentSHA256 = state.ContentHash;
+			map.insert_or_assign(key, std::move(entry));
+		}
+		if (!map.empty())
+			(void)AssetScanSnapshotCodec::SavePersisted(m_LibraryDirectory, map);
 	}
 
 	bool AssetImportCoordinator::Start()
@@ -167,10 +267,17 @@ namespace TomCat {
 		m_Initialized.store(false, std::memory_order_release);
 		{
 			std::scoped_lock lock(m_WatcherMutex);
+			if (m_SnapshotDirty)
+				PersistScanSnapshotLocked();
 			m_Snapshot.clear();
+			m_SnapshotDirty = false;
 			m_ScanRequest = 0;
 			m_FlushRequested = false;
 			m_CompletedScanSequence.store(0, std::memory_order_release);
+			m_SucceededScanSequence.store(0, std::memory_order_release);
+			m_LastScanSucceeded.store(true, std::memory_order_release);
+			m_VerifiedFilesCount.store(0, std::memory_order_release);
+			m_TotalFilesCount.store(0, std::memory_order_release);
 			m_StopRequested = false;
 		}
 		m_LastPublishedArtifactKeys.clear();
@@ -178,6 +285,7 @@ namespace TomCat {
 		m_Revision = 0;
 		m_MainThread = {};
 		m_AssetRoot.clear();
+		m_LibraryDirectory.clear();
 		m_Database = nullptr;
 		m_Registry = nullptr;
 	}
@@ -216,7 +324,10 @@ namespace TomCat {
 	}
 
 	bool AssetImportCoordinator::BuildSnapshot(FileSnapshot& snapshot,
-		const FileSnapshot* baseline, bool verifyAllContent) const
+		const FileSnapshot* baseline, bool verifyAllContent,
+		size_t* verifyBatchFilesBudget,
+		uint64_t* verifyBatchBytesBudget,
+		std::string* verificationCursor) const
 	{
 		snapshot.clear();
 		std::error_code error;
@@ -228,8 +339,12 @@ namespace TomCat {
 		const std::filesystem::recursive_directory_iterator end;
 		if (error)
 			return false;
+
+		std::vector<std::pair<std::string, std::filesystem::path>> candidatesToVerify;
 		while (iterator != end)
 		{
+			if (m_StopRequested.load(std::memory_order_acquire))
+				return false;
 			const std::filesystem::path path = iterator->path();
 			const std::filesystem::file_status status = iterator->symlink_status(error);
 			if (error)
@@ -253,10 +368,25 @@ namespace TomCat {
 				const std::string key = FileKey(state.RelativePath);
 				const auto previous = baseline ? baseline->find(key) :
 					FileSnapshot::const_iterator{};
-				if (!verifyAllContent && baseline && previous != baseline->end() &&
-					previous->second.FileSize == state.FileSize &&
-					previous->second.WriteTime == state.WriteTime)
+				const bool statMatched = baseline && previous != baseline->end()
+					&& previous->second.FileSize == state.FileSize
+					&& previous->second.WriteTime == state.WriteTime;
+
+				if (!verifyAllContent && statMatched && !previous->second.ContentHash.empty())
+				{
 					state.ContentHash = previous->second.ContentHash;
+					state.ContentVerified = previous->second.ContentVerified;
+					if (verifyBatchFilesBudget && verifyBatchBytesBudget)
+						candidatesToVerify.emplace_back(key, path);
+				}
+				else if (!verifyAllContent && statMatched && previous->second.ContentHash.empty()
+					&& verifyBatchFilesBudget && verifyBatchBytesBudget)
+				{
+					// Cold-open deferred baseline hash: queue for budgeted background hashing.
+					state.ContentHash.clear();
+					state.ContentVerified = false;
+					candidatesToVerify.emplace_back(key, path);
+				}
 				else
 				{
 					std::string readError;
@@ -266,6 +396,7 @@ namespace TomCat {
 							return m_StopRequested.load(std::memory_order_acquire);
 						}))
 						return false;
+					state.ContentVerified = true;
 				}
 				snapshot.insert_or_assign(key, std::move(state));
 			}
@@ -273,22 +404,102 @@ namespace TomCat {
 			if (error)
 				return false;
 		}
+
+		// Budgeted background verification: prioritize unverified files first (cold/warm startup),
+		// then continuously cycle across verified files using verificationCursor so same-size/same-mtime
+		// content edits are caught without a periodic full-disk I/O spike.
+		if (!verifyAllContent && verifyBatchFilesBudget && verifyBatchBytesBudget
+			&& !candidatesToVerify.empty() && *verifyBatchFilesBudget > 0)
+		{
+			std::sort(candidatesToVerify.begin(), candidatesToVerify.end(),
+				[](const auto& a, const auto& b) { return a.first < b.first; });
+
+			std::vector<size_t> order;
+			order.reserve(candidatesToVerify.size());
+			// First pass: files not yet verified in this session (empty hash or stat-matched).
+			for (size_t i = 0; i < candidatesToVerify.size(); ++i)
+			{
+				const auto it = snapshot.find(candidatesToVerify[i].first);
+				if (it != snapshot.end() && !it->second.ContentVerified)
+					order.push_back(i);
+			}
+			// Second pass: continuous round-robin starting after verificationCursor.
+			if (order.empty() && verificationCursor)
+			{
+				size_t startIdx = 0;
+				if (!verificationCursor->empty())
+				{
+					for (size_t i = 0; i < candidatesToVerify.size(); ++i)
+					{
+						if (candidatesToVerify[i].first > *verificationCursor)
+						{
+							startIdx = i;
+							break;
+						}
+					}
+				}
+				for (size_t offset = 0; offset < candidatesToVerify.size(); ++offset)
+					order.push_back((startIdx + offset) % candidatesToVerify.size());
+			}
+
+			size_t filesRemaining = *verifyBatchFilesBudget;
+			uint64_t bytesRemaining = *verifyBatchBytesBudget;
+			size_t verifiedThisBatch = 0;
+			for (size_t idx : order)
+			{
+				if (m_StopRequested.load(std::memory_order_acquire))
+					return false;
+				if (filesRemaining == 0 || (verifiedThisBatch > 0 && bytesRemaining == 0))
+					break;
+				const auto& [key, path] = candidatesToVerify[idx];
+				auto it = snapshot.find(key);
+				if (it == snapshot.end())
+					continue;
+				std::string readError;
+				std::string hash;
+				if (!ComputeFileContentSHA256(path, hash, readError, [this]()
+				{
+					return m_StopRequested.load(std::memory_order_acquire);
+				}))
+					return false;
+				it->second.ContentHash = std::move(hash);
+				it->second.ContentVerified = true;
+				++verifiedThisBatch;
+				if (filesRemaining > 0) --filesRemaining;
+				bytesRemaining = (it->second.FileSize >= bytesRemaining)
+					? 0 : (bytesRemaining - it->second.FileSize);
+				if (verificationCursor)
+					*verificationCursor = key;
+			}
+			*verifyBatchFilesBudget = filesRemaining;
+			*verifyBatchBytesBudget = bytesRemaining;
+		}
+
 		return true;
 	}
 
 	void AssetImportCoordinator::WatcherMain()
 	{
 		uint64_t observedRequest = 0;
-		Clock::time_point nextContentVerification =
-			Clock::now() + m_Options.ContentVerificationInterval;
+		std::string verificationCursor;
+		bool snapshotSavedAfterFullVerify = false;
 		for (;;)
 		{
 			bool explicitScan = false;
 			bool flushDebounce = false;
 			FileSnapshot baseline;
+			bool hasUnverified = false;
 			{
 				std::unique_lock lock(m_WatcherMutex);
-				m_WatcherWake.wait_for(lock, m_Options.PollInterval, [&]()
+				for (const auto& [k, s] : m_Snapshot)
+				{
+					(void)k;
+					if (!s.ContentVerified) { hasUnverified = true; break; }
+				}
+				const auto waitDuration = hasUnverified
+					? (std::min)(m_Options.PollInterval, std::chrono::milliseconds(25))
+					: m_Options.PollInterval;
+				m_WatcherWake.wait_for(lock, waitDuration, [&]()
 				{
 					return m_StopRequested || m_ScanRequest != observedRequest;
 				});
@@ -306,20 +517,45 @@ namespace TomCat {
 
 			FileSnapshot snapshot;
 			const Clock::time_point now = Clock::now();
-			const bool verifyAllContent =
-				explicitScan || now >= nextContentVerification;
-			if (verifyAllContent)
-				nextContentVerification =
-					now + m_Options.ContentVerificationInterval;
-			if (BuildSnapshot(snapshot, &baseline, verifyAllContent))
+			const bool verifyAllContent = explicitScan;
+			size_t batchFiles = m_Options.ContentVerificationBatchFiles;
+			uint64_t batchBytes = m_Options.ContentVerificationBatchBytes;
+			const bool scanSucceeded = BuildSnapshot(snapshot, &baseline, verifyAllContent,
+				verifyAllContent ? nullptr : &batchFiles,
+				verifyAllContent ? nullptr : &batchBytes,
+				verifyAllContent ? nullptr : &verificationCursor);
+			m_LastScanSucceeded.store(scanSucceeded, std::memory_order_release);
+			if (scanSucceeded)
+			{
+				uint64_t verifiedCount = 0;
+				for (const auto& [k, s] : snapshot)
+				{
+					(void)k;
+					if (s.ContentVerified) ++verifiedCount;
+				}
+				const uint64_t totalCount = snapshot.size();
 				ObserveSnapshot(std::move(snapshot), now, flushDebounce);
+				m_TotalFilesCount.store(totalCount, std::memory_order_release);
+				m_VerifiedFilesCount.store(verifiedCount, std::memory_order_release);
+				if (verifiedCount == totalCount && totalCount > 0 && !snapshotSavedAfterFullVerify)
+				{
+					std::scoped_lock lock(m_WatcherMutex);
+					PersistScanSnapshotLocked();
+					m_SnapshotDirty = false;
+					snapshotSavedAfterFullVerify = true;
+				}
+			}
 			else
 			{
 				std::scoped_lock lock(m_WatcherMutex);
 				PublishDebounced(now, flushDebounce);
 			}
 			if (explicitScan)
+			{
+				if (scanSucceeded)
+					m_SucceededScanSequence.store(observedRequest, std::memory_order_release);
 				m_CompletedScanSequence.store(observedRequest, std::memory_order_release);
+			}
 		}
 	}
 
@@ -327,19 +563,42 @@ namespace TomCat {
 		Clock::time_point now, bool flushImmediately)
 	{
 		std::scoped_lock lock(m_WatcherMutex);
+		bool anyChange = false;
 		for (const auto& [key, state] : snapshot)
 		{
 			const auto previous = m_Snapshot.find(key);
 			if (previous == m_Snapshot.end())
+			{
 				QueueChange(key, state, AssetFileChangeKind::Added, now);
-			else if (previous->second.ContentHash != state.ContentHash)
+				anyChange = true;
+			}
+			else if (previous->second.ContentHash.empty())
+			{
+				// Deferred initial hash completion: only report Modified if file stat changed.
+				if (previous->second.FileSize != state.FileSize
+					|| previous->second.WriteTime != state.WriteTime)
+				{
+					QueueChange(key, state, AssetFileChangeKind::Modified, now);
+					anyChange = true;
+				}
+			}
+			else if (!state.ContentHash.empty()
+				&& previous->second.ContentHash != state.ContentHash)
+			{
 				QueueChange(key, state, AssetFileChangeKind::Modified, now);
+				anyChange = true;
+			}
 		}
 		for (const auto& [key, state] : m_Snapshot)
 		{
 			if (snapshot.find(key) == snapshot.end())
+			{
 				QueueChange(key, state, AssetFileChangeKind::Removed, now);
+				anyChange = true;
+			}
 		}
+		if (anyChange)
+			m_SnapshotDirty = true;
 		m_Snapshot = std::move(snapshot);
 		PublishDebounced(now, flushImmediately);
 	}
@@ -445,12 +704,18 @@ namespace TomCat {
 			}
 		}
 
+		std::vector<std::filesystem::path> changedPaths;
+		changedPaths.reserve(changes.size());
+		for (const ReadyChange& change : changes)
+			changedPaths.push_back(change.RelativePath);
+
 		for (auto& [key, logical] : logicalChanges)
 		{
 			(void)key;
 			logical.Before = m_Database->GetMetadataSnapshot(logical.SourcePath);
 		}
-		const bool registryComplete = m_Database->RefreshRegistry();
+		const bool forceFullFallback = !m_LastScanSucceeded.load(std::memory_order_acquire);
+		const bool registryComplete = m_Database->RefreshChangedPaths(changedPaths, forceFullFallback);
 		if (!registryComplete)
 			TC_Core_Warn("Asset monitor applied a partial registry refresh; damaged sidecars remain quarantined");
 		for (auto& [key, logical] : logicalChanges)
@@ -672,9 +937,15 @@ namespace TomCat {
 
 	size_t AssetImportCoordinator::PublishCompletedJobs(const Callback& callback)
 	{
+		const auto pumpStart = Clock::now();
 		size_t published = 0;
 		for (auto iterator = m_Jobs.begin(); iterator != m_Jobs.end();)
 		{
+			// Enforce per-frame main-thread publish budget after processing at least one
+			// completed job so burst background imports never cause long UI stalls.
+			if (published > 0 && m_Options.MainThreadPublishBudget.count() > 0
+				&& (Clock::now() - pumpStart) >= m_Options.MainThreadPublishBudget)
+				break;
 			if (iterator->Future.wait_for(std::chrono::milliseconds(0)) !=
 				std::future_status::ready)
 			{
@@ -759,10 +1030,8 @@ namespace TomCat {
 				try
 				{
 					// Deferred workers never mutate registry or dependency state. Refresh
-					// from the coordinator's owner thread before starting a fresh attempt.
-					// A failed rebuild retains invalid provenance, so this bounded retry
-					// remains stale rather than publishing old dependency keys.
-					(void)m_Database->RefreshRegistry();
+					// the targeted handle closure from the owner thread before retrying.
+					(void)m_Database->VerifyDependenciesOnDemand({ iterator->Handle });
 					iterator->Future = m_Database->LoadArtifactAsync(iterator->Handle,
 						std::move(options));
 					// Never consume an immediately completed retry in this pump. This

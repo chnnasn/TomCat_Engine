@@ -490,8 +490,57 @@ namespace TomCat {
 		return true;
 	}
 
+	namespace {
+
+		constexpr uint32_t kDependencyCacheSchemaVersion = 3;
+		constexpr uint32_t kDependencyParserVersion = 1;
+
+		const char* VerificationStateToString(DependencyVerificationState state) noexcept
+		{
+			switch (state)
+			{
+				case DependencyVerificationState::Verified: return "Verified";
+				case DependencyVerificationState::StatMatched: return "StatMatched";
+				default: return "Unverified";
+			}
+		}
+
+		DependencyVerificationState VerificationStateFromString(std::string_view value) noexcept
+		{
+			if (value == "Verified") return DependencyVerificationState::Verified;
+			if (value == "StatMatched") return DependencyVerificationState::StatMatched;
+			return DependencyVerificationState::Unverified;
+		}
+
+		bool AreDependenciesValidForFastCache(AssetRegistry* registry, AssetType ownerType,
+			const std::vector<AssetHandle>& logicalDeps)
+		{
+			if (!registry)
+				return false;
+			// Material and authoring assets validate target existence & types on load;
+			// if any referenced target is missing in the registry, force a re-parse so
+			// diagnostics and missing-alias preservation stay identical.
+			if (ownerType == AssetType::Material || ownerType == AssetType::AnimationClip
+				|| ownerType == AssetType::AnimatorController || ownerType == AssetType::TilePalette)
+			{
+				for (AssetHandle dep : logicalDeps)
+				{
+					const AssetSubAsset* child = nullptr;
+					const AssetMetadata* depMeta = registry->GetMetadata(dep);
+					if (!depMeta)
+						depMeta = registry->GetSubAssetOwner(dep, &child);
+					if (!depMeta || depMeta->IsMissing)
+						return false;
+				}
+			}
+			return true;
+		}
+
+	}
+
 	bool AssetDatabase::Initialize(AssetRegistry& registry,
-		const std::filesystem::path& libraryDirectory)
+		const std::filesystem::path& libraryDirectory,
+		AssetScanManifest* sharedManifest)
 	{
 		if (AssetJobSystem::Get().IsWorkerThread())
 		{
@@ -504,15 +553,73 @@ namespace TomCat {
 			return false;
 		m_Registry = &registry;
 		m_Importers.RegisterBuiltInImporters();
+		m_LastMetrics = {};
+		const auto cacheStart = std::chrono::steady_clock::now();
 		if (!LoadDependencyCache())
 			TC_Core_Warn("Could not load the rebuildable asset dependency cache");
+		m_LastMetrics.LoadCacheMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - cacheStart).count();
 		{
 			std::scoped_lock lock(m_MetadataCommitMutex);
-			if (!RebuildDiscoveredDependenciesLocked())
+			if (!RebuildDiscoveredDependenciesLocked(sharedManifest, nullptr, false))
 				TC_Core_Warn("Some source asset dependencies could not be discovered during initialization");
 		}
 		EnableAsyncTasks();
 		return true;
+	}
+
+	AssetDatabaseMetrics AssetDatabase::GetLastMetrics() const
+	{
+		std::shared_lock lock(m_GraphMutex);
+		return m_LastMetrics;
+	}
+
+	bool AssetDatabase::HasUnverifiedDependencies() const
+	{
+		std::shared_lock lock(m_GraphMutex);
+		for (const auto& [handle, meta] : m_DependencyCacheMeta)
+		{
+			(void)handle;
+			if (meta.State != DependencyVerificationState::Verified)
+				return true;
+		}
+		return false;
+	}
+
+	bool AssetDatabase::VerifyDependenciesOnDemand(
+		const std::unordered_set<AssetHandle>& handles)
+	{
+		if (handles.empty())
+			return true;
+		std::scoped_lock lock(m_MetadataCommitMutex);
+		if (!m_Registry)
+			return false;
+		return RebuildDiscoveredDependenciesLocked(nullptr, &handles, true);
+	}
+
+	bool AssetDatabase::EnsureAllDependenciesVerified()
+	{
+		std::scoped_lock lock(m_MetadataCommitMutex);
+		if (!m_Registry)
+			return false;
+		std::unordered_set<AssetHandle> unverified;
+		{
+			std::shared_lock graphLock(m_GraphMutex);
+			for (const auto& [handle, meta] : m_DependencyCacheMeta)
+			{
+				if (meta.State != DependencyVerificationState::Verified)
+					unverified.emplace(handle);
+			}
+			for (const auto& [handle, metadata] : m_Registry->GetAssets())
+			{
+				if (!metadata.IsMissing && HasDiscoverableDependencies(metadata.Type)
+					&& !m_DependencyCacheMeta.contains(handle))
+					unverified.emplace(handle);
+			}
+		}
+		if (unverified.empty())
+			return true;
+		return RebuildDiscoveredDependenciesLocked(nullptr, &unverified, true);
 	}
 
 	void AssetDatabase::Shutdown()
@@ -541,6 +648,8 @@ namespace TomCat {
 			m_ArtifactDependencies.clear();
 			m_Dependents.clear();
 			m_DependencySourceSHA256.clear();
+			m_DependencyCacheMeta.clear();
+			m_LastMetrics = {};
 			if (changed && ++m_DependencyGraphRevision == 0)
 				++m_DependencyGraphRevision;
 		}
@@ -730,7 +839,7 @@ namespace TomCat {
 			// discoverable closure before retrying. Deferred workers remain read-only;
 			// their owner thread refreshes the registry before it reschedules them.
 			if (!options.DeferMetadataCommit)
-				(void)RefreshRegistry();
+				(void)RefreshRegistry(true);
 		}
 		return Failure(options.DeferMetadataCommit
 			? AssetLoadStatus::StaleSnapshot : AssetLoadStatus::ImportFailed,
@@ -860,14 +969,77 @@ namespace TomCat {
 		return reservation;
 	}
 
-	bool AssetDatabase::RefreshRegistry()
+	bool AssetDatabase::RefreshRegistry(bool forceContentVerify)
 	{
 		std::scoped_lock lock(m_MetadataCommitMutex);
 		if (!m_Registry)
 			return false;
 		const bool registryComplete = m_Registry->Refresh();
-		const bool dependenciesComplete = RebuildDiscoveredDependenciesLocked();
+		const bool dependenciesComplete = RebuildDiscoveredDependenciesLocked(
+			nullptr, nullptr, forceContentVerify);
 		return registryComplete && dependenciesComplete;
+	}
+
+	bool AssetDatabase::RefreshChangedPaths(
+		const std::vector<std::filesystem::path>& changedRelativePaths,
+		bool forceFullFallback)
+	{
+		if (forceFullFallback || changedRelativePaths.empty())
+			return RefreshRegistry(false);
+
+		std::scoped_lock lock(m_MetadataCommitMutex);
+		if (!m_Registry)
+			return false;
+
+		// Capture pre-refresh metadata for changed paths so we know whether any
+		// handle was removed, changed type, or changed sub-assets.
+		std::unordered_map<AssetHandle, AssetMetadata> beforeMeta;
+		for (const auto& rel : changedRelativePaths)
+		{
+			const std::filesystem::path srcRel = AssetRegistry::IsMetaFile(rel)
+				? rel.parent_path() / rel.stem() : rel;
+			if (const AssetMetadata* m = m_Registry->GetMetadata(srcRel))
+				beforeMeta.try_emplace(m->Handle, *m);
+		}
+
+		bool requiresFullRefresh = false;
+		std::vector<AssetHandle> affectedHandles;
+		if (!m_Registry->RefreshPaths(changedRelativePaths, requiresFullRefresh, &affectedHandles)
+			|| requiresFullRefresh)
+		{
+			const bool registryComplete = m_Registry->Refresh();
+			const bool dependenciesComplete = RebuildDiscoveredDependenciesLocked(nullptr, nullptr, false);
+			return registryComplete && dependenciesComplete;
+		}
+
+		std::unordered_set<AssetHandle> handlesToReparse;
+		bool anyIdentityOrSubAssetChanged = false;
+		for (AssetHandle handle : affectedHandles)
+		{
+			const AssetMetadata* after = m_Registry->GetMetadata(handle);
+			const auto beforeIt = beforeMeta.find(handle);
+			const bool removedOrMissing = !after || after->IsMissing;
+			const bool typeOrSubChanged = beforeIt != beforeMeta.end() && after
+				&& (beforeIt->second.Type != after->Type
+					|| !SameSubAssets(beforeIt->second.SubAssets, after->SubAssets));
+			if (after && !after->IsMissing && HasDiscoverableDependencies(after->Type))
+				handlesToReparse.emplace(handle);
+			if (removedOrMissing || typeOrSubChanged || beforeIt == beforeMeta.end())
+			{
+				anyIdentityOrSubAssetChanged = true;
+				for (AssetHandle depOwner : GetDependents(handle, false))
+				{
+					if (const AssetMetadata* depMeta = m_Registry->GetMetadata(depOwner);
+						depMeta && !depMeta->IsMissing && HasDiscoverableDependencies(depMeta->Type))
+						handlesToReparse.emplace(depOwner);
+				}
+			}
+		}
+
+		if (handlesToReparse.empty() && !anyIdentityOrSubAssetChanged)
+			return true;
+
+		return RebuildDiscoveredDependenciesLocked(nullptr, &handlesToReparse, true);
 	}
 
 	std::optional<AssetMetadata> AssetDatabase::GetMetadataSnapshot(
@@ -1490,7 +1662,10 @@ namespace TomCat {
 			if (!root.IsMap() || !root["SchemaVersion"])
 				return false;
 			const uint32_t schemaVersion = root["SchemaVersion"].as<uint32_t>();
-			if (schemaVersion != 2)
+			if (schemaVersion != kDependencyCacheSchemaVersion)
+				return false;
+			if (!root["ParserVersion"]
+				|| root["ParserVersion"].as<uint32_t>() != kDependencyParserVersion)
 				return false;
 			const YAML::Node assets = root["Assets"];
 			if (!assets || !assets.IsSequence())
@@ -1499,6 +1674,8 @@ namespace TomCat {
 			std::unordered_map<AssetHandle, std::vector<AssetHandle>> dependencies;
 			std::unordered_map<AssetHandle, std::vector<AssetHandle>>
 				artifactDependencies;
+			std::unordered_map<AssetHandle, std::string> sourceHashes;
+			std::unordered_map<AssetHandle, DependencyCacheMeta> cacheMeta;
 			const auto readHandles = [](const YAML::Node& sequence,
 				AssetHandle owner, std::vector<AssetHandle>& values)
 			{
@@ -1529,8 +1706,32 @@ namespace TomCat {
 				if (!readHandles(entry["Dependencies"], owner, logicalValues))
 					return false;
 				auto& artifactValues = artifactDependencies[owner];
-                if (!readHandles(entry["ArtifactDependencies"], owner, artifactValues))
-                    return false;
+				if (!readHandles(entry["ArtifactDependencies"], owner, artifactValues))
+					return false;
+				if (entry["SourceSHA256"] && entry["SourceSize"] && entry["SourceWriteTime"])
+				{
+					const std::string sha = entry["SourceSHA256"].as<std::string>();
+					const uint32_t pver = entry["ParserVersion"]
+						? entry["ParserVersion"].as<uint32_t>() : 0u;
+					if (AssetScanManifest::IsValidSHA256Hex(sha)
+						&& pver == kDependencyParserVersion)
+					{
+						DependencyCacheMeta meta;
+						meta.SourceSize = entry["SourceSize"].as<uint64_t>();
+						meta.SourceWriteTime = entry["SourceWriteTime"].as<int64_t>();
+						meta.ParserVersion = pver;
+						const DependencyVerificationState persistedState = entry["VerificationState"]
+							? VerificationStateFromString(entry["VerificationState"].as<std::string>())
+							: DependencyVerificationState::Unverified;
+						// Restored entries require stat/content validation in this session;
+						// never trust them blindly as Verified without stat/hash check.
+						meta.State = persistedState == DependencyVerificationState::Unverified
+							? DependencyVerificationState::Unverified
+							: DependencyVerificationState::StatMatched;
+						sourceHashes[owner] = sha;
+						cacheMeta[owner] = meta;
+					}
+				}
 			}
 
 			auto dependents = BuildDependents(dependencies, artifactDependencies);
@@ -1538,11 +1739,12 @@ namespace TomCat {
 			const bool changed = dependencies != m_Dependencies
 				|| artifactDependencies != m_ArtifactDependencies
 				|| dependents != m_Dependents
-				|| !m_DependencySourceSHA256.empty();
+				|| sourceHashes != m_DependencySourceSHA256;
 			m_Dependencies = std::move(dependencies);
 			m_ArtifactDependencies = std::move(artifactDependencies);
 			m_Dependents = std::move(dependents);
-			m_DependencySourceSHA256.clear();
+			m_DependencySourceSHA256 = std::move(sourceHashes);
+			m_DependencyCacheMeta = std::move(cacheMeta);
 			if (changed && ++m_DependencyGraphRevision == 0)
 				++m_DependencyGraphRevision;
 			return true;
@@ -1553,27 +1755,34 @@ namespace TomCat {
 		}
 	}
 
-	bool AssetDatabase::RebuildDiscoveredDependenciesLocked()
+	bool AssetDatabase::RebuildDiscoveredDependenciesLocked(
+		AssetScanManifest* sharedManifest,
+		const std::unordered_set<AssetHandle>* onlyHandles,
+		bool forceContentVerify)
 	{
 		if (!m_Registry)
 			return false;
+		const auto syncStart = std::chrono::steady_clock::now();
 		std::scoped_lock mutationLock(m_DependencyMutationMutex);
 
 		std::unordered_map<AssetHandle, std::vector<AssetHandle>> dependencies;
 		std::unordered_map<AssetHandle, std::vector<AssetHandle>>
 			artifactDependencies;
 		std::unordered_map<AssetHandle, std::string> dependencySourceHashes;
+		std::unordered_map<AssetHandle, DependencyCacheMeta> dependencyCacheMeta;
 		{
 			std::shared_lock graphLock(m_GraphMutex);
 			dependencies = m_Dependencies;
 			artifactDependencies = m_ArtifactDependencies;
 			dependencySourceHashes = m_DependencySourceSHA256;
+			dependencyCacheMeta = m_DependencyCacheMeta;
 		}
 		for (auto iterator = dependencies.begin(); iterator != dependencies.end();)
 		{
 			if (!IsLiveDependencyGraphOwner(m_Registry, iterator->first))
 			{
 				artifactDependencies.erase(iterator->first);
+				dependencyCacheMeta.erase(iterator->first);
 				iterator = dependencies.erase(iterator);
 			}
 			else
@@ -1603,7 +1812,10 @@ namespace TomCat {
 			iterator != dependencySourceHashes.end();)
 		{
 			if (!discoverableHandles.contains(iterator->first))
+			{
+				dependencyCacheMeta.erase(iterator->first);
 				iterator = dependencySourceHashes.erase(iterator);
+			}
 			else
 				++iterator;
 		}
@@ -1614,25 +1826,116 @@ namespace TomCat {
 					< static_cast<uint64_t>(right.Handle);
 			});
 
+		uint64_t bytesRead = 0;
+		uint64_t assetsParsed = 0;
+		uint64_t cacheHits = 0;
+		uint64_t cacheMisses = 0;
 		bool complete = true;
 		for (const AssetMetadata& metadata : discoverable)
 		{
+			if (onlyHandles && !onlyHandles->contains(metadata.Handle))
+				continue;
+
+			const std::filesystem::path source =
+				m_Registry->GetFileSystemPath(metadata.Handle);
+
+			bool hasCurrentStat = false;
+			uint64_t currentSize = 0;
+			int64_t currentWriteTime = 0;
+			AssetScanFileEntry manifestEntry;
+			const bool hasManifestEntry = sharedManifest
+				&& sharedManifest->TryGetEntry(metadata.FilePath, manifestEntry);
+			if (hasManifestEntry)
+			{
+				hasCurrentStat = true;
+				currentSize = manifestEntry.FileSize;
+				currentWriteTime = manifestEntry.WriteTimeTicks;
+			}
+			else
+			{
+				std::error_code statEc;
+				currentSize = static_cast<uint64_t>(std::filesystem::file_size(source, statEc));
+				const auto wt = !statEc ? std::filesystem::last_write_time(source, statEc)
+					: std::filesystem::file_time_type{};
+				if (!statEc)
+				{
+					currentWriteTime = AssetScanManifest::FileWriteTimeToTicks(wt);
+					hasCurrentStat = true;
+				}
+			}
+
+			// Fast-path cache check: skip reading & YAML-parsing when source fingerprint,
+			// parser version, and stat match, and referenced targets remain live.
+			const auto hashIt = dependencySourceHashes.find(metadata.Handle);
+			const auto metaIt = dependencyCacheMeta.find(metadata.Handle);
+			if (!forceContentVerify && hasCurrentStat
+				&& hashIt != dependencySourceHashes.end()
+				&& metaIt != dependencyCacheMeta.end()
+				&& AssetScanManifest::IsValidSHA256Hex(hashIt->second)
+				&& metaIt->second.ParserVersion == kDependencyParserVersion
+				&& metaIt->second.State != DependencyVerificationState::Unverified
+				&& metaIt->second.SourceSize == currentSize
+				&& metaIt->second.SourceWriteTime == currentWriteTime)
+			{
+				const bool manifestMatches = !hasManifestEntry
+					|| (manifestEntry.ContentVerified && manifestEntry.ContentSHA256 == hashIt->second)
+					|| (!manifestEntry.StatChanged && (manifestEntry.ContentSHA256.empty() || manifestEntry.ContentSHA256 == hashIt->second));
+				const auto depIt = dependencies.find(metadata.Handle);
+				const bool depsValid = (depIt == dependencies.end())
+					|| AreDependenciesValidForFastCache(m_Registry, metadata.Type, depIt->second);
+				if (manifestMatches && depsValid)
+				{
+					if (hasManifestEntry && manifestEntry.ContentVerified)
+						metaIt->second.State = DependencyVerificationState::Verified;
+					++cacheHits;
+					continue;
+				}
+			}
+
+			++cacheMisses;
 			// A failed visitor must never turn discovered edges into an explicit,
 			// source-independent graph. Preserve the last verified hash, or install
 			// a non-SHA marker on a cold rebuild so loads stay stale until parsing
 			// succeeds.
 			dependencySourceHashes.try_emplace(metadata.Handle, "<unverified>");
-			const std::filesystem::path source =
-				m_Registry->GetFileSystemPath(metadata.Handle);
 			std::vector<uint8_t> bytes;
 			std::string readError;
 			if (!ReadFileForImport(source, bytes, readError))
 			{
 				TC_Core_Warn("Could not inspect dependencies for '{0}': {1}",
 					PathToUTF8(metadata.FilePath), readError);
+				dependencyCacheMeta[metadata.Handle].State = DependencyVerificationState::Unverified;
 				complete = false;
 				continue;
 			}
+			bytesRead += bytes.size();
+			const std::string computedHash = ComputeContentSHA256(bytes);
+			if (sharedManifest && hasCurrentStat)
+				sharedManifest->RecordVerifiedHash(metadata.FilePath, currentSize, currentWriteTime, computedHash, bytes.size());
+
+			// If content verification was forced (e.g. on-demand check or stat mismatch),
+			// and the real SHA-256 STILL matches the cached valid hash & live deps, we
+			// can mark Verified without re-running YAML parsing!
+			if (hashIt != dependencySourceHashes.end()
+				&& metaIt != dependencyCacheMeta.end()
+				&& hashIt->second == computedHash
+				&& metaIt->second.ParserVersion == kDependencyParserVersion
+				&& metaIt->second.State != DependencyVerificationState::Unverified)
+			{
+				const auto depIt = dependencies.find(metadata.Handle);
+				if ((depIt == dependencies.end())
+					|| AreDependenciesValidForFastCache(m_Registry, metadata.Type, depIt->second))
+				{
+					metaIt->second.SourceSize = currentSize;
+					metaIt->second.SourceWriteTime = currentWriteTime;
+					metaIt->second.State = DependencyVerificationState::Verified;
+					++cacheHits;
+					--cacheMisses;
+					continue;
+				}
+			}
+
+			++assetsParsed;
 
 			try
 			{
@@ -1768,11 +2071,15 @@ namespace TomCat {
 				{
 					TC_Core_Warn("Could not inspect dependencies for '{0}': {1}",
 						PathToUTF8(metadata.FilePath), visitorError);
+					dependencyCacheMeta[metadata.Handle].State = DependencyVerificationState::Unverified;
 					complete = false;
 					continue;
 				}
-				dependencySourceHashes.insert_or_assign(metadata.Handle,
-					ComputeContentSHA256(bytes));
+				dependencySourceHashes.insert_or_assign(metadata.Handle, computedHash);
+				dependencyCacheMeta.insert_or_assign(metadata.Handle, DependencyCacheMeta{
+					currentSize, currentWriteTime, kDependencyParserVersion,
+					DependencyVerificationState::Verified
+				});
 				std::sort(found.begin(), found.end(), [](AssetHandle left,
 					AssetHandle right)
 					{
@@ -1797,6 +2104,7 @@ namespace TomCat {
 			{
 				TC_Core_Warn("Could not inspect dependencies for '{0}': {1}",
 					PathToUTF8(metadata.FilePath), exception.what());
+				dependencyCacheMeta[metadata.Handle].State = DependencyVerificationState::Unverified;
 				complete = false;
 			}
 		}
@@ -1832,20 +2140,39 @@ namespace TomCat {
 		}
 
 		auto dependents = BuildDependents(dependencies, artifactDependencies);
+		uint64_t unverifiedCount = 0;
+		for (const auto& [h, meta] : dependencyCacheMeta)
+		{
+			(void)h;
+			if (meta.State != DependencyVerificationState::Verified)
+				++unverifiedCount;
+		}
+		bool graphChanged = false;
 		{
 			std::unique_lock graphLock(m_GraphMutex);
 			const bool changed = dependencies != m_Dependencies
 				|| artifactDependencies != m_ArtifactDependencies
 				|| dependents != m_Dependents
 				|| dependencySourceHashes != m_DependencySourceSHA256;
+			graphChanged = changed || (dependencyCacheMeta != m_DependencyCacheMeta);
 			m_Dependencies = std::move(dependencies);
 			m_ArtifactDependencies = std::move(artifactDependencies);
 			m_Dependents = std::move(dependents);
 			m_DependencySourceSHA256 = std::move(dependencySourceHashes);
+			m_DependencyCacheMeta = std::move(dependencyCacheMeta);
+			m_LastMetrics.DependencySyncMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - syncStart).count();
+			m_LastMetrics.BytesRead = bytesRead;
+			m_LastMetrics.AssetsParsed = assetsParsed;
+			m_LastMetrics.CacheHits = cacheHits;
+			m_LastMetrics.CacheMisses = cacheMisses;
+			m_LastMetrics.UnverifiedEntries = unverifiedCount;
 			if (changed && ++m_DependencyGraphRevision == 0)
 				++m_DependencyGraphRevision;
 		}
-		if (!PersistDependencyGraph())
+		if ((graphChanged || assetsParsed > 0 || !std::filesystem::exists(
+				m_Registry->GetLibraryDirectory() / "AssetDependencies.yaml"))
+			&& !PersistDependencyGraph())
 		{
 			TC_Core_Warn("Could not persist the rebuildable asset dependency cache");
 			complete = false;
@@ -1865,17 +2192,33 @@ namespace TomCat {
 			AssetHandle Owner;
 			std::vector<AssetHandle> Dependencies;
 			std::vector<AssetHandle> ArtifactDependencies;
+			std::string SourceSHA256;
+			DependencyCacheMeta Meta;
+			bool HasMeta = false;
 		};
 		std::vector<DependencyCacheEntry> entries;
 		{
 			std::shared_lock graphLock(m_GraphMutex);
-			entries.reserve(m_Dependencies.size());
-			for (const auto& [owner, values] : m_Dependencies)
+			std::unordered_set<AssetHandle> owners;
+			owners.reserve(m_Dependencies.size() + m_DependencyCacheMeta.size());
+			for (const auto& [owner, values] : m_Dependencies) { (void)values; owners.emplace(owner); }
+			for (const auto& [owner, meta] : m_DependencyCacheMeta) { (void)meta; owners.emplace(owner); }
+			entries.reserve(owners.size());
+			for (AssetHandle owner : owners)
 			{
-				DependencyCacheEntry entry{ owner, values, {} };
-				if (const auto found = m_ArtifactDependencies.find(owner);
-					found != m_ArtifactDependencies.end())
+				DependencyCacheEntry entry;
+				entry.Owner = owner;
+				if (const auto found = m_Dependencies.find(owner); found != m_Dependencies.end())
+					entry.Dependencies = found->second;
+				if (const auto found = m_ArtifactDependencies.find(owner); found != m_ArtifactDependencies.end())
 					entry.ArtifactDependencies = found->second;
+				if (const auto found = m_DependencySourceSHA256.find(owner); found != m_DependencySourceSHA256.end())
+					entry.SourceSHA256 = found->second;
+				if (const auto found = m_DependencyCacheMeta.find(owner); found != m_DependencyCacheMeta.end())
+				{
+					entry.Meta = found->second;
+					entry.HasMeta = true;
+				}
 				entries.push_back(std::move(entry));
 			}
 		}
@@ -1888,7 +2231,8 @@ namespace TomCat {
 
 		YAML::Emitter output;
 		output << YAML::BeginMap
-			<< YAML::Key << "SchemaVersion" << YAML::Value << 2
+			<< YAML::Key << "SchemaVersion" << YAML::Value << kDependencyCacheSchemaVersion
+			<< YAML::Key << "ParserVersion" << YAML::Value << kDependencyParserVersion
 			<< YAML::Key << "Assets" << YAML::Value << YAML::BeginSeq;
 		for (const DependencyCacheEntry& entry : entries)
 		{
@@ -1904,7 +2248,17 @@ namespace TomCat {
 				<< YAML::BeginSeq;
 			for (AssetHandle dependency : entry.ArtifactDependencies)
 				output << static_cast<uint64_t>(dependency);
-			output << YAML::EndSeq << YAML::EndMap;
+			output << YAML::EndSeq;
+			if (entry.HasMeta && AssetScanManifest::IsValidSHA256Hex(entry.SourceSHA256))
+			{
+				output << YAML::Key << "SourceSHA256" << YAML::Value << entry.SourceSHA256
+					<< YAML::Key << "SourceSize" << YAML::Value << entry.Meta.SourceSize
+					<< YAML::Key << "SourceWriteTime" << YAML::Value << entry.Meta.SourceWriteTime
+					<< YAML::Key << "ParserVersion" << YAML::Value << entry.Meta.ParserVersion
+					<< YAML::Key << "VerificationState" << YAML::Value
+					<< VerificationStateToString(entry.Meta.State);
+			}
+			output << YAML::EndMap;
 		}
 		output << YAML::EndSeq << YAML::EndMap;
 		if (!output.good())

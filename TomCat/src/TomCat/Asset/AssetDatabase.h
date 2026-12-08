@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AssetJobSystem.h"
+#include "AssetScanSnapshot.h"
 
 #include "DerivedDataCache.h"
 #include "ImporterRegistry.h"
@@ -49,6 +50,13 @@ namespace TomCat {
 		// ImportCoordinator performs this publication from PumpMainThread so the
 		// registry and consumers never observe background-thread mutation.
 		bool DeferMetadataCommit = false;
+	};
+
+	enum class DependencyVerificationState : uint8_t
+	{
+		Unverified = 0,
+		StatMatched,
+		Verified
 	};
 
 	struct AssetDependencySnapshot
@@ -112,9 +120,15 @@ namespace TomCat {
 	{
 	public:
 		[[nodiscard]] bool Initialize(AssetRegistry& registry,
-			const std::filesystem::path& libraryDirectory);
+			const std::filesystem::path& libraryDirectory,
+			AssetScanManifest* sharedManifest = nullptr);
 		void Shutdown();
 		[[nodiscard]] bool IsInitialized() const noexcept { return m_Registry != nullptr; }
+		[[nodiscard]] AssetDatabaseMetrics GetLastMetrics() const;
+		[[nodiscard]] bool HasUnverifiedDependencies() const;
+		[[nodiscard]] bool VerifyDependenciesOnDemand(
+			const std::unordered_set<AssetHandle>& handles);
+		[[nodiscard]] bool EnsureAllDependenciesVerified();
 
 		ImporterRegistry& GetImporters() noexcept { return m_Importers; }
 		const ImporterRegistry& GetImporters() const noexcept { return m_Importers; }
@@ -143,7 +157,10 @@ namespace TomCat {
 
 		// Registry operations used by the file monitor share the same gate as
 		// metadata reads and sub-asset publication performed by imports.
-		[[nodiscard]] bool RefreshRegistry();
+		[[nodiscard]] bool RefreshRegistry(bool forceContentVerify = false);
+		[[nodiscard]] bool RefreshChangedPaths(
+			const std::vector<std::filesystem::path>& changedRelativePaths,
+			bool forceFullFallback = false);
 		[[nodiscard]] std::optional<AssetMetadata> GetMetadataSnapshot(
 			AssetHandle handle);
 		[[nodiscard]] std::optional<AssetMetadata> GetMetadataSnapshot(
@@ -247,8 +264,20 @@ namespace TomCat {
 			const AssetLoadOptions& options);
 		bool AcquireHandleFlight(AssetHandle handle, const AssetLoadOptions& options);
 		void ReleaseHandleFlight(AssetHandle handle);
+		struct DependencyCacheMeta
+		{
+			uint64_t SourceSize = 0;
+			int64_t SourceWriteTime = 0;
+			uint32_t ParserVersion = 0;
+			DependencyVerificationState State = DependencyVerificationState::Unverified;
+			bool operator==(const DependencyCacheMeta&) const = default;
+		};
+
 		bool LoadDependencyCache();
-		bool RebuildDiscoveredDependenciesLocked();
+		bool RebuildDiscoveredDependenciesLocked(
+			AssetScanManifest* sharedManifest = nullptr,
+			const std::unordered_set<AssetHandle>* onlyHandles = nullptr,
+			bool forceContentVerify = false);
 		bool PersistDependencyGraph() const;
 		uint64_t EstimateJobReservation(AssetHandle handle);
 		uint64_t EstimateSingleJobReservation(AssetHandle handle);
@@ -267,7 +296,9 @@ namespace TomCat {
 			m_ArtifactDependencies;
 		std::unordered_map<AssetHandle, std::vector<AssetHandle>> m_Dependents;
 		std::unordered_map<AssetHandle, std::string> m_DependencySourceSHA256;
+		std::unordered_map<AssetHandle, DependencyCacheMeta> m_DependencyCacheMeta;
 		uint64_t m_DependencyGraphRevision = 1;
+		AssetDatabaseMetrics m_LastMetrics;
 		mutable std::mutex m_DependencyMutationMutex;
 		mutable std::mutex m_DependencyCacheMutex;
 		std::mutex m_FlightMutex;

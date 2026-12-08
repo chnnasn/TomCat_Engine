@@ -68,7 +68,8 @@ namespace TomCat {
 	}
 
 	bool AssetManager::Initialize(const std::filesystem::path& assetRoot,
-		const std::filesystem::path& libraryRoot)
+		const std::filesystem::path& libraryRoot,
+		AssetScanManifest* prebuiltManifest)
 	{
 		if (AssetJobSystem::Get().IsWorkerThread())
 		{
@@ -82,22 +83,62 @@ namespace TomCat {
 			return false;
 		}
 
+		AssetScanManifest localManifest;
+		AssetScanManifest* sharedManifest = prebuiltManifest;
+		if (!sharedManifest)
+		{
+			if (AssetScanSnapshotCodec::BuildSharedManifest(assetRoot, libraryRoot, localManifest))
+				sharedManifest = &localManifest;
+		}
+
 		AssetImportCoordinatorOptions importOptions;
 		importOptions.Backend = RendererAPI::GetAPI() == RendererAPI::API::Vulkan ? "vulkan" : "opengl";
-		m_RegistryInitialized = m_Registry.Initialize(assetRoot, libraryRoot);
+		m_RegistryInitialized = m_Registry.Initialize(assetRoot, libraryRoot, sharedManifest);
+		if (m_RegistryInitialized && sharedManifest && m_Registry.GetLastMetrics().MetaFilesWritten > 0)
+		{
+			// Newly generated .tcmeta files were written after the initial directory walk;
+			// register them in sharedManifest so the watcher does not treat them as external adds.
+			for (const auto& [h, meta] : m_Registry.GetAssets())
+			{
+				(void)h;
+				const std::filesystem::path metaAbs = AssetRegistry::GetMetadataPath(m_Registry.GetFileSystemPath(meta.Handle));
+				const std::filesystem::path metaRel = AssetRegistry::GetMetadataPath(meta.FilePath).lexically_normal();
+				const std::string key = AssetScanManifest::MakeFileKey(metaRel);
+				if (!sharedManifest->Entries.contains(key))
+				{
+					std::error_code ec;
+					const uint64_t sz = static_cast<uint64_t>(std::filesystem::file_size(metaAbs, ec));
+					const auto wt = !ec ? std::filesystem::last_write_time(metaAbs, ec) : std::filesystem::file_time_type{};
+					if (!ec)
+					{
+						AssetScanFileEntry e;
+						e.AbsolutePath = metaAbs;
+						e.RelativePath = metaRel;
+						e.FileSize = sz;
+						e.WriteTime = wt;
+						e.WriteTimeTicks = AssetScanManifest::FileWriteTimeToTicks(wt);
+						e.IsMetaFile = true;
+						e.StatChanged = true;
+						sharedManifest->Entries.insert_or_assign(key, std::move(e));
+						++sharedManifest->TotalFiles;
+						++sharedManifest->MetaFiles;
+					}
+				}
+			}
+		}
 		if (!m_RegistryInitialized)
 		{
 			m_Registry.Shutdown();
 			TC_Core_Error("Failed to initialize the asset registry for '{0}'", PathToUTF8(assetRoot));
 		}
-		else if (!m_Database.Initialize(m_Registry, libraryRoot))
+		else if (!m_Database.Initialize(m_Registry, libraryRoot, sharedManifest))
 		{
 			m_Registry.Shutdown();
 			m_RegistryInitialized = false;
 			TC_Core_Error("Failed to initialize the asset database for '{0}'",
 				PathToUTF8(assetRoot));
 		}
-		else if (!m_ImportCoordinator.Initialize(m_Registry, m_Database, assetRoot, importOptions) ||
+		else if (!m_ImportCoordinator.Initialize(m_Registry, m_Database, assetRoot, importOptions, sharedManifest, libraryRoot) ||
 			!m_ImportCoordinator.Start())
 		{
 			// Import remains usable through explicit calls if the authoring-only
@@ -114,7 +155,95 @@ namespace TomCat {
 		return m_RegistryInitialized;
 	}
 
-	bool AssetManager::SetProject(const Ref<Project>& project)
+	bool AssetManager::CommitPreparedProject(PreparedProjectAssets& prepared)
+	{
+		if (AssetJobSystem::Get().IsWorkerThread())
+		{
+			TC_Core_Error("AssetManager project commit is not allowed from an asset worker thread");
+			return false;
+		}
+		if (!prepared.Prepared || !prepared.Project || !prepared.StagedRegistry.IsInitialized())
+			return false;
+
+		Shutdown();
+		m_Registry.Swap(prepared.StagedRegistry);
+		m_RegistryInitialized = m_Registry.IsInitialized();
+		if (m_RegistryInitialized && m_Registry.GetLastMetrics().MetaFilesWritten > 0)
+		{
+			for (const auto& [h, meta] : m_Registry.GetAssets())
+			{
+				(void)h;
+				const std::filesystem::path metaAbs = AssetRegistry::GetMetadataPath(m_Registry.GetFileSystemPath(meta.Handle));
+				const std::filesystem::path metaRel = AssetRegistry::GetMetadataPath(meta.FilePath).lexically_normal();
+				const std::string key = AssetScanManifest::MakeFileKey(metaRel);
+				if (!prepared.SharedManifest.Entries.contains(key))
+				{
+					std::error_code ec;
+					const uint64_t sz = static_cast<uint64_t>(std::filesystem::file_size(metaAbs, ec));
+					const auto wt = !ec ? std::filesystem::last_write_time(metaAbs, ec) : std::filesystem::file_time_type{};
+					if (!ec)
+					{
+						AssetScanFileEntry e;
+						e.AbsolutePath = metaAbs;
+						e.RelativePath = metaRel;
+						e.FileSize = sz;
+						e.WriteTime = wt;
+						e.WriteTimeTicks = AssetScanManifest::FileWriteTimeToTicks(wt);
+						e.IsMetaFile = true;
+						e.StatChanged = true;
+						prepared.SharedManifest.Entries.insert_or_assign(key, std::move(e));
+						++prepared.SharedManifest.TotalFiles;
+						++prepared.SharedManifest.MetaFiles;
+					}
+				}
+			}
+		}
+
+		const std::filesystem::path assetRoot = prepared.Project->GetAssetPath();
+		const std::filesystem::path libraryRoot = prepared.Project->GetLibraryPath();
+		AssetImportCoordinatorOptions importOptions;
+		importOptions.Backend = RendererAPI::GetAPI() == RendererAPI::API::Vulkan ? "vulkan" : "opengl";
+
+		if (!m_Database.Initialize(m_Registry, libraryRoot, &prepared.SharedManifest))
+		{
+			m_Registry.Shutdown();
+			m_RegistryInitialized = false;
+			TC_Core_Error("Failed to commit asset database for '{0}'", PathToUTF8(assetRoot));
+			return false;
+		}
+		if (!m_ImportCoordinator.Initialize(m_Registry, m_Database, assetRoot, importOptions,
+				&prepared.SharedManifest, libraryRoot) ||
+			!m_ImportCoordinator.Start())
+		{
+			m_ImportCoordinator.Shutdown();
+			TC_Core_Warn("Asset file monitoring is unavailable for '{0}'", PathToUTF8(assetRoot));
+		}
+
+		++m_ProjectGeneration;
+		EnableAsyncLoads();
+		m_AuthoringProject = prepared.Project;
+		m_UsesProjectConfiguration = true;
+
+		BuildSettings repaired = prepared.Project->GetBuildSettings();
+		bool changed = false;
+		for (BuildSceneSettings& scene : repaired.Scenes)
+		{
+			const std::optional<AssetMetadata> metadata =
+				m_Database.GetMetadataSnapshot(scene.Handle);
+			if (metadata && IsCurrentAsset(m_Database, *metadata, AssetType::Scene)
+				&& metadata->FilePath != scene.PathHint)
+			{
+				scene.PathHint = metadata->FilePath;
+				changed = true;
+			}
+		}
+		if (changed && !prepared.Project->SetBuildSettings(repaired))
+			TC_Core_Warn("Build scene paths were resolved by Handle, but BuildSettings.json could not be repaired");
+		return true;
+	}
+
+	bool AssetManager::SetProject(const Ref<Project>& project,
+		AssetScanManifest* prebuiltManifest)
 	{
 		if (AssetJobSystem::Get().IsWorkerThread())
 		{
@@ -126,7 +255,7 @@ namespace TomCat {
 			Shutdown();
 			return project == nullptr;
 		}
-		if (!Initialize(project->GetAssetPath(), project->GetLibraryPath()))
+		if (!Initialize(project->GetAssetPath(), project->GetLibraryPath(), prebuiltManifest))
 			return false;
 		m_AuthoringProject = project;
 		m_UsesProjectConfiguration = true;
@@ -194,12 +323,15 @@ namespace TomCat {
 
 	void AssetManager::Shutdown()
 	{
+		const auto waitStart = std::chrono::steady_clock::now();
 		if (!StopAndWaitForAsyncLoads())
 		{
 			TC_Core_Error("AssetManager shutdown was rejected on an asset worker thread");
 			return;
 		}
 		m_ImportCoordinator.Shutdown();
+		m_LastShutdownWaitMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - waitStart).count();
 		++m_ProjectGeneration;
 		InvalidateAllRuntimeResources("AssetManager::Shutdown");
 		{
@@ -908,6 +1040,7 @@ namespace TomCat {
 		if (!m_RegistryInitialized || IsCookedPackageMounted() ||
 			static_cast<uint64_t>(handle) == 0)
 			return {};
+		(void)const_cast<AssetDatabase&>(m_Database).EnsureAllDependenciesVerified();
 		std::vector<AssetReference> references = m_Registry.FindReferences(handle);
 		if (const Ref<Project> project = m_AuthoringProject.lock(); project)
 		{

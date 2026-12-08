@@ -378,7 +378,8 @@ namespace TomCat {
 	}
 
 	bool AssetRegistry::Initialize(const std::filesystem::path& assetDirectory,
-		const std::filesystem::path& libraryDirectory)
+		const std::filesystem::path& libraryDirectory,
+		const AssetScanManifest* sharedManifest)
 	{
 		Shutdown();
 		m_AssetDirectory = AbsoluteLexicalPath(assetDirectory);
@@ -449,7 +450,7 @@ namespace TomCat {
 		if (!LoadCache())
 			TC_Core_Warn("Ignoring invalid rebuildable asset registry cache");
 		// A damaged individual sidecar is non-fatal to the rest of the project.
-		(void)Refresh();
+		(void)Refresh(sharedManifest);
 		return true;
 	}
 
@@ -457,10 +458,24 @@ namespace TomCat {
 	{
 		m_Assets.clear();
 		m_PathIndex.clear();
+		m_MetaStats.clear();
+		m_LastMetrics = {};
 		m_AssetDirectory.clear();
 		m_LibraryDirectory.clear();
 		m_CanonicalAssetDirectory.clear();
 		m_Initialized = false;
+	}
+
+	void AssetRegistry::Swap(AssetRegistry& other) noexcept
+	{
+		std::swap(m_AssetDirectory, other.m_AssetDirectory);
+		std::swap(m_LibraryDirectory, other.m_LibraryDirectory);
+		std::swap(m_CanonicalAssetDirectory, other.m_CanonicalAssetDirectory);
+		std::swap(m_Assets, other.m_Assets);
+		std::swap(m_PathIndex, other.m_PathIndex);
+		std::swap(m_MetaStats, other.m_MetaStats);
+		std::swap(m_LastMetrics, other.m_LastMetrics);
+		std::swap(m_Initialized, other.m_Initialized);
 	}
 
 	bool AssetRegistry::NormalizeManagedPath(const std::filesystem::path& path,
@@ -847,6 +862,23 @@ namespace TomCat {
 			return false;
 		}
 
+		auto recordWrittenMetaStat = [&]()
+		{
+			if (transaction)
+			{
+				m_MetaStats.erase(metadata.Handle);
+				return;
+			}
+			std::error_code statEc;
+			const uint64_t sz = static_cast<uint64_t>(std::filesystem::file_size(metadataPath, statEc));
+			const auto wt = !statEc ? std::filesystem::last_write_time(metadataPath, statEc)
+				: std::filesystem::file_time_type{};
+			if (!statEc)
+				m_MetaStats[metadata.Handle] = MetaStatEntry{ sz, AssetScanManifest::FileWriteTimeToTicks(wt) };
+			else
+				m_MetaStats.erase(metadata.Handle);
+		};
+
 		std::string writeError;
 		if (replaceExisting)
 		{
@@ -856,6 +888,7 @@ namespace TomCat {
 					PathToUTF8(metadataPath), writeError);
 				return false;
 			}
+			recordWrittenMetaStat();
 			return true;
 		}
 
@@ -902,6 +935,7 @@ namespace TomCat {
 			TC_Core_Warn("New metadata was committed, but its staging link remains: {0}",
 				PathToUTF8(temporary));
 #endif
+		recordWrittenMetaStat();
 		return true;
 	}
 
@@ -1087,11 +1121,16 @@ namespace TomCat {
 		return handle;
 	}
 
-	bool AssetRegistry::Refresh()
+	bool AssetRegistry::Refresh(const AssetScanManifest* sharedManifest)
 	{
 		if (!m_Initialized)
 			return false;
 
+		const auto refreshStart = std::chrono::steady_clock::now();
+		m_LastMetrics = {};
+
+		bool assetsChanged = false;
+		const size_t previousAssetCount = m_Assets.size();
 		for (auto& [handle, metadata] : m_Assets)
 			metadata.IsMissing = true;
 
@@ -1102,6 +1141,9 @@ namespace TomCat {
 			std::filesystem::path RelativePath;
 			AssetMetadata ParsedMetadata;
 			MetadataTransaction Transaction;
+			uint64_t MetaFileSize = 0;
+			int64_t MetaWriteTimeTicks = 0;
+			bool HasMetaStat = false;
 			bool HasSource = false;
 			bool HasMetadata = false;
 			bool AmbiguousMetadata = false;
@@ -1113,106 +1155,179 @@ namespace TomCat {
 
 		std::map<std::string, ScanRecord> records;
 		bool complete = true;
-		std::error_code error;
-		std::filesystem::recursive_directory_iterator iterator(m_AssetDirectory,
-			std::filesystem::directory_options::none, error), end;
-		if (error)
-		{
-			TC_Core_Error("Could not scan asset directory '{0}': {1}",
-				PathToUTF8(m_AssetDirectory), error.message());
-			return false;
-		}
 
-		while (iterator != end)
+		auto ingestFileEntry = [&](const std::filesystem::path& entryPath,
+			bool hasStat, uint64_t fileSize, int64_t writeTimeTicks)
 		{
-			const std::filesystem::path entryPath = iterator->path();
-			if (IsReparsePoint(entryPath))
+			++m_LastMetrics.TotalFiles;
+			std::filesystem::path absoluteEntry, relativeEntry;
+			if (!NormalizeManagedPath(entryPath, absoluteEntry, relativeEntry, false, false))
 			{
-				TC_Core_Error("Skipping symbolic/reparse entry in Assets: {0}", PathToUTF8(entryPath));
-				complete = false;
-				std::error_code directoryError;
-				if (iterator->is_directory(directoryError) && iterator.recursion_pending())
-					iterator.disable_recursion_pending();
-				iterator.increment(error);
-				if (error)
-					break;
-				continue;
-			}
-
-			std::error_code statusError;
-			const std::filesystem::file_status status =
-				std::filesystem::symlink_status(entryPath, statusError);
-			if (statusError)
-			{
-				TC_Core_Error("Could not inspect asset entry '{0}': {1}",
-					PathToUTF8(entryPath), statusError.message());
+				TC_Core_Error("Asset entry escapes the managed root: {0}", PathToUTF8(entryPath));
 				complete = false;
 			}
-			else if (std::filesystem::is_regular_file(status) &&
-				!IsMetadataTemporaryFile(entryPath))
+			else if (IsMetaFile(entryPath))
 			{
-				std::filesystem::path absoluteEntry, relativeEntry;
-				if (!NormalizeManagedPath(entryPath, absoluteEntry, relativeEntry, false, false))
+				const std::filesystem::path sourcePath = SourcePathFromMetadata(entryPath);
+				if (!sourcePath.filename().empty() && !IsMetaFile(sourcePath))
 				{
-					TC_Core_Error("Asset entry escapes the managed root: {0}", PathToUTF8(entryPath));
-					complete = false;
-				}
-				else if (IsMetaFile(entryPath))
-				{
-					const std::filesystem::path sourcePath = SourcePathFromMetadata(entryPath);
-					if (!sourcePath.filename().empty() && !IsMetaFile(sourcePath))
+					std::filesystem::path absoluteSource, relativeSource;
+					if (NormalizeManagedPath(sourcePath, absoluteSource, relativeSource, true, false))
 					{
-						std::filesystem::path absoluteSource, relativeSource;
-						if (NormalizeManagedPath(sourcePath, absoluteSource, relativeSource, true, false))
+						ScanRecord& record = records[PathKey(relativeSource)];
+						if (record.HasMetadata && record.MetadataPath != absoluteEntry)
+							record.AmbiguousMetadata = true;
+						else
 						{
-							ScanRecord& record = records[PathKey(relativeSource)];
-							if (record.HasMetadata && record.MetadataPath != absoluteEntry)
-								record.AmbiguousMetadata = true;
-							else
-							{
-								record.MetadataPath = absoluteEntry;
-								record.HasMetadata = true;
-								record.RelativePath = relativeSource;
-								if (!record.HasSource)
-									record.SourcePath = absoluteSource;
-							}
+							record.MetadataPath = absoluteEntry;
+							record.HasMetadata = true;
+							record.RelativePath = relativeSource;
+							record.HasMetaStat = hasStat;
+							record.MetaFileSize = fileSize;
+							record.MetaWriteTimeTicks = writeTimeTicks;
+							if (!record.HasSource)
+								record.SourcePath = absoluteSource;
 						}
 					}
 				}
-				else
-				{
-					ScanRecord& record = records[PathKey(relativeEntry)];
-					record.SourcePath = absoluteEntry;
-					record.RelativePath = relativeEntry;
-					record.HasSource = true;
-				}
+			}
+			else
+			{
+				ScanRecord& record = records[PathKey(relativeEntry)];
+				record.SourcePath = absoluteEntry;
+				record.RelativePath = relativeEntry;
+				record.HasSource = true;
+			}
+		};
+
+		if (sharedManifest && sharedManifest->Complete && !sharedManifest->Entries.empty())
+		{
+			m_LastMetrics.ReusedSharedManifest = true;
+			for (const auto& [key, entry] : sharedManifest->Entries)
+			{
+				(void)key;
+				ingestFileEntry(entry.AbsolutePath, true, entry.FileSize, entry.WriteTimeTicks);
+			}
+		}
+		else
+		{
+			std::error_code error;
+			std::filesystem::recursive_directory_iterator iterator(m_AssetDirectory,
+				std::filesystem::directory_options::none, error), end;
+			if (error)
+			{
+				TC_Core_Error("Could not scan asset directory '{0}': {1}",
+					PathToUTF8(m_AssetDirectory), error.message());
+				return false;
 			}
 
-			iterator.increment(error);
+			while (iterator != end)
+			{
+				const std::filesystem::path entryPath = iterator->path();
+				if (IsReparsePoint(entryPath))
+				{
+					TC_Core_Error("Skipping symbolic/reparse entry in Assets: {0}", PathToUTF8(entryPath));
+					complete = false;
+					std::error_code directoryError;
+					if (iterator->is_directory(directoryError) && iterator.recursion_pending())
+						iterator.disable_recursion_pending();
+					iterator.increment(error);
+					if (error)
+						break;
+					continue;
+				}
+
+				std::error_code statusError;
+				const std::filesystem::file_status status =
+					std::filesystem::symlink_status(entryPath, statusError);
+				if (statusError)
+				{
+					TC_Core_Error("Could not inspect asset entry '{0}': {1}",
+						PathToUTF8(entryPath), statusError.message());
+					complete = false;
+				}
+				else if (std::filesystem::is_regular_file(status) &&
+					!IsMetadataTemporaryFile(entryPath))
+				{
+					bool hasStat = false;
+					uint64_t fSize = 0;
+					int64_t fTicks = 0;
+					if (IsMetaFile(entryPath))
+					{
+						std::error_code statEc;
+						fSize = static_cast<uint64_t>(std::filesystem::file_size(entryPath, statEc));
+						const auto wt = !statEc ? std::filesystem::last_write_time(entryPath, statEc)
+							: std::filesystem::file_time_type{};
+						if (!statEc)
+						{
+							fTicks = AssetScanManifest::FileWriteTimeToTicks(wt);
+							hasStat = true;
+						}
+					}
+					ingestFileEntry(entryPath, hasStat, fSize, fTicks);
+				}
+
+				iterator.increment(error);
+				if (error)
+					break;
+			}
 			if (error)
-				break;
-		}
-		if (error)
-		{
-			TC_Core_Error("Asset directory scan stopped early: {0}", error.message());
-			complete = false;
+			{
+				TC_Core_Error("Asset directory scan stopped early: {0}", error.message());
+				complete = false;
+			}
 		}
 
+		const auto metaStart = std::chrono::steady_clock::now();
 		std::unordered_map<AssetHandle, std::filesystem::path> declaredClaims;
 		std::unordered_set<AssetHandle> conflictingHandles;
 		std::unordered_set<std::string> conflictingRecords;
+		std::unordered_map<AssetHandle, MetaStatEntry> updatedMetaStats;
 		for (auto& [key, record] : records)
 		{
 			if (!record.HasMetadata || record.AmbiguousMetadata)
 				continue;
-			record.MetadataParsed = ReadMetadata(record.MetadataPath,
-				record.ParsedMetadata, &record.Transaction,
-				&record.MetadataSchemaVersion);
-			record.MetadataDamaged = !record.MetadataParsed;
+
+			bool reusedCachedMeta = false;
+			if (record.HasMetaStat)
+			{
+				if (const auto pathIt = m_PathIndex.find(key); pathIt != m_PathIndex.end())
+				{
+					const auto metaIt = m_Assets.find(pathIt->second);
+					const auto statIt = m_MetaStats.find(pathIt->second);
+					if (metaIt != m_Assets.end() && statIt != m_MetaStats.end()
+						&& statIt->second.FileSize == record.MetaFileSize
+						&& statIt->second.WriteTimeTicks == record.MetaWriteTimeTicks
+						&& PathKey(metaIt->second.FilePath) == key
+						&& static_cast<uint64_t>(metaIt->second.Handle) != 0
+						&& !IsBuiltInAssetHandleValue(static_cast<uint64_t>(metaIt->second.Handle)))
+					{
+						record.ParsedMetadata = metaIt->second;
+						record.MetadataParsed = true;
+						record.MetadataDamaged = false;
+						reusedCachedMeta = true;
+						++m_LastMetrics.MetaCacheHits;
+					}
+				}
+			}
+
+			if (!reusedCachedMeta)
+			{
+				++m_LastMetrics.MetaFilesParsed;
+				record.MetadataParsed = ReadMetadata(record.MetadataPath,
+					record.ParsedMetadata, &record.Transaction,
+					&record.MetadataSchemaVersion);
+				record.MetadataDamaged = !record.MetadataParsed;
+			}
 			if (!record.MetadataParsed)
 			{
 				complete = false;
 				continue;
+			}
+			if (record.HasMetaStat && record.Transaction.Type == MetadataTransactionType::None)
+			{
+				updatedMetaStats[record.ParsedMetadata.Handle] =
+					MetaStatEntry{ record.MetaFileSize, record.MetaWriteTimeTicks };
 			}
 			auto declareHandle = [&](AssetHandle handle)
 			{
@@ -1339,11 +1454,16 @@ namespace TomCat {
 				continue;
 			}
 
-			if (metadataNeedsWrite &&
-				!WriteMetadata(record.MetadataPath, metadata, !metadataMustBeNew))
+			if (metadataNeedsWrite)
 			{
-				complete = false;
-				continue;
+				if (!WriteMetadata(record.MetadataPath, metadata, !metadataMustBeNew))
+				{
+					complete = false;
+					continue;
+				}
+				++m_LastMetrics.MetaFilesWritten;
+				if (const auto stIt = m_MetaStats.find(metadata.Handle); stIt != m_MetaStats.end())
+					updatedMetaStats[metadata.Handle] = stIt->second;
 			}
 			claimed.emplace(metadata.Handle, metadata.FilePath);
 			for (const AssetSubAsset& child : metadata.SubAssets)
@@ -1357,15 +1477,243 @@ namespace TomCat {
 		for (auto iterator = m_Assets.begin(); iterator != m_Assets.end();)
 		{
 			if (claimed.find(iterator->first) == claimed.end())
+			{
 				iterator = m_Assets.erase(iterator);
+				assetsChanged = true;
+			}
 			else
 				++iterator;
 		}
+		if (m_Assets.size() != previousAssetCount
+			|| m_LastMetrics.MetaFilesParsed > 0
+			|| m_LastMetrics.MetaFilesWritten > 0
+			|| m_MetaStats != updatedMetaStats)
+			assetsChanged = true;
+		m_MetaStats = std::move(updatedMetaStats);
 
 		RebuildPathIndex();
-		if (!SaveCache())
+		const auto refreshEnd = std::chrono::steady_clock::now();
+		m_LastMetrics.MetaReadMs = std::chrono::duration<double, std::milli>(refreshEnd - metaStart).count();
+		m_LastMetrics.ScanMs = std::chrono::duration<double, std::milli>(refreshEnd - refreshStart).count();
+		if ((assetsChanged || !EntryExists(m_LibraryDirectory / "AssetRegistry.yaml")) && !SaveCache())
 			TC_Core_Warn("Asset registry is usable, but its rebuildable Library cache was not saved");
 		return complete;
+	}
+
+	bool AssetRegistry::RefreshPaths(
+		const std::vector<std::filesystem::path>& changedRelativePaths,
+		bool& requiresFullRefresh,
+		std::vector<AssetHandle>* outAffectedHandles)
+	{
+		requiresFullRefresh = false;
+		if (outAffectedHandles)
+			outAffectedHandles->clear();
+		if (!m_Initialized)
+		{
+			requiresFullRefresh = true;
+			return false;
+		}
+		if (changedRelativePaths.empty())
+			return true;
+
+		std::map<std::string, std::filesystem::path> uniqueSources;
+		for (const std::filesystem::path& rel : changedRelativePaths)
+		{
+			if (rel.empty())
+				continue;
+			std::filesystem::path sourceRel = IsMetaFile(rel) ? SourcePathFromMetadata(rel) : rel;
+			sourceRel = sourceRel.lexically_normal();
+			if (sourceRel.filename().empty() || IsMetaFile(sourceRel))
+			{
+				requiresFullRefresh = true;
+				return false;
+			}
+			uniqueSources.try_emplace(PathKey(sourceRel), std::move(sourceRel));
+		}
+
+		// Fall back to a full scan for large batches to avoid O(K*N) sub-asset scans.
+		if (uniqueSources.size() > 64)
+		{
+			requiresFullRefresh = true;
+			return false;
+		}
+
+		const auto start = std::chrono::steady_clock::now();
+		AssetRegistryMetrics incMetrics{};
+		std::unordered_set<AssetHandle> affectedSet;
+		bool anyChanged = false;
+
+		auto isSubAssetOwnedByOther = [&](AssetHandle subHandle, AssetHandle expectedOwner) -> bool
+		{
+			if (m_Assets.contains(subHandle) && subHandle != expectedOwner)
+				return true;
+			for (const auto& [ownerHandle, ownerMeta] : m_Assets)
+			{
+				if (ownerHandle == expectedOwner)
+					continue;
+				for (const AssetSubAsset& child : ownerMeta.SubAssets)
+				{
+					if (child.Handle == subHandle)
+						return true;
+				}
+			}
+			return false;
+		};
+
+		for (const auto& [key, sourceRel] : uniqueSources)
+		{
+			std::filesystem::path absSource, normRel;
+			if (!NormalizeManagedPath(m_AssetDirectory / sourceRel, absSource, normRel, true, false))
+			{
+				requiresFullRefresh = true;
+				return false;
+			}
+			const std::filesystem::path metaPath = GetMetadataPath(absSource);
+			if (IsReparsePoint(absSource) || IsReparsePoint(metaPath))
+			{
+				requiresFullRefresh = true;
+				return false;
+			}
+
+			std::error_code srcEc, metaEc;
+			const auto srcStatus = std::filesystem::symlink_status(absSource, srcEc);
+			const bool sourceExists = !srcEc && std::filesystem::is_regular_file(srcStatus)
+				&& !std::filesystem::is_symlink(srcStatus);
+			const auto metaStatus = std::filesystem::symlink_status(metaPath, metaEc);
+			const bool metaExists = !metaEc && std::filesystem::is_regular_file(metaStatus)
+				&& !std::filesystem::is_symlink(metaStatus);
+
+			AssetHandle existingHandle = AssetHandle(0);
+			if (const auto pit = m_PathIndex.find(key); pit != m_PathIndex.end())
+				existingHandle = pit->second;
+
+			if (!sourceExists && !metaExists)
+			{
+				if (static_cast<uint64_t>(existingHandle) != 0)
+				{
+					m_Assets.erase(existingHandle);
+					m_MetaStats.erase(existingHandle);
+					affectedSet.emplace(existingHandle);
+					anyChanged = true;
+				}
+				continue;
+			}
+
+			AssetMetadata metadata;
+			bool metadataNeedsWrite = false;
+			bool metadataMustBeNew = false;
+
+			if (metaExists)
+			{
+				MetadataTransaction tx;
+				uint32_t schemaVersion = 0;
+				++incMetrics.MetaFilesParsed;
+				if (!ReadMetadata(metaPath, metadata, &tx, &schemaVersion)
+					|| tx.Type != MetadataTransactionType::None)
+				{
+					requiresFullRefresh = true;
+					return false;
+				}
+				if (const auto existingByHandle = m_Assets.find(metadata.Handle);
+					existingByHandle != m_Assets.end()
+					&& PathKey(existingByHandle->second.FilePath) != key)
+				{
+					// Rename check: only allow incremental move if old path is completely gone.
+					const std::filesystem::path oldAbs = m_AssetDirectory / existingByHandle->second.FilePath;
+					const std::filesystem::path oldMeta = GetMetadataPath(oldAbs);
+					if (EntryExists(oldAbs) || EntryExists(oldMeta))
+					{
+						requiresFullRefresh = true;
+						return false;
+					}
+				}
+				for (const AssetSubAsset& child : metadata.SubAssets)
+				{
+					if (isSubAssetOwnedByOther(child.Handle, metadata.Handle))
+					{
+						requiresFullRefresh = true;
+						return false;
+					}
+				}
+			}
+			else
+			{
+				// New source file without .tcmeta: generate unique handle.
+				std::unordered_map<AssetHandle, std::filesystem::path> claimed;
+				claimed.reserve(m_Assets.size() * 2);
+				for (const auto& [h, m] : m_Assets)
+				{
+					claimed.emplace(h, m.FilePath);
+					for (const AssetSubAsset& child : m.SubAssets)
+						claimed.emplace(child.Handle, m.FilePath);
+				}
+				metadata.Handle = GenerateUniqueHandle(claimed);
+				metadata.Type = AssetTypeFromPath(absSource);
+				if (metadata.Type == AssetType::Texture2D)
+				{
+					metadata.ImportSettings.emplace(SpriteSizeSettingKey, SpriteSizePixelsPerUnit);
+					metadata.ImportSettings.emplace("PixelsPerUnit", "100");
+				}
+				metadataNeedsWrite = true;
+				metadataMustBeNew = true;
+			}
+
+			metadata.FilePath = normRel.lexically_normal();
+			metadata.IsMissing = !sourceExists;
+			const AssetType detectedType = AssetTypeFromPath(absSource);
+			if (metadata.Type != detectedType)
+			{
+				metadata.Type = detectedType;
+				metadataNeedsWrite = true;
+			}
+
+			if (metadataNeedsWrite)
+			{
+				if (!WriteMetadata(metaPath, metadata, !metadataMustBeNew))
+				{
+					requiresFullRefresh = true;
+					return false;
+				}
+				++incMetrics.MetaFilesWritten;
+			}
+			else
+			{
+				std::error_code statEc;
+				const uint64_t sz = static_cast<uint64_t>(std::filesystem::file_size(metaPath, statEc));
+				const auto wt = !statEc ? std::filesystem::last_write_time(metaPath, statEc)
+					: std::filesystem::file_time_type{};
+				if (!statEc)
+					m_MetaStats[metadata.Handle] = MetaStatEntry{ sz, AssetScanManifest::FileWriteTimeToTicks(wt) };
+			}
+
+			if (static_cast<uint64_t>(existingHandle) != 0 && existingHandle != metadata.Handle)
+			{
+				m_Assets.erase(existingHandle);
+				m_MetaStats.erase(existingHandle);
+				affectedSet.emplace(existingHandle);
+			}
+			m_Assets.insert_or_assign(metadata.Handle, metadata);
+			affectedSet.emplace(metadata.Handle);
+			anyChanged = true;
+		}
+
+		if (anyChanged)
+		{
+			RebuildPathIndex();
+			(void)SaveCache();
+		}
+		incMetrics.TotalFiles = uniqueSources.size();
+		incMetrics.ScanMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - start).count();
+		m_LastMetrics = incMetrics;
+
+		if (outAffectedHandles)
+		{
+			outAffectedHandles->assign(affectedSet.begin(), affectedSet.end());
+			std::sort(outAffectedHandles->begin(), outAffectedHandles->end(),
+				[](AssetHandle a, AssetHandle b) { return static_cast<uint64_t>(a) < static_cast<uint64_t>(b); });
+		}
+		return true;
 	}
 
 	void AssetRegistry::RebuildPathIndex()
@@ -2285,6 +2633,7 @@ namespace TomCat {
 	{
 		m_Assets.clear();
 		m_PathIndex.clear();
+		m_MetaStats.clear();
 		const std::filesystem::path cachePath = m_LibraryDirectory / "AssetRegistry.yaml";
 		if (!EntryExists(cachePath))
 			return true;
@@ -2368,6 +2717,13 @@ namespace TomCat {
 				}
 				if (m_Assets.find(metadata.Handle) != m_Assets.end())
 					throw std::runtime_error("cache contains a duplicate handle");
+				if (entry["MetaSize"] && entry["MetaWriteTime"])
+				{
+					m_MetaStats[metadata.Handle] = MetaStatEntry{
+						entry["MetaSize"].as<uint64_t>(),
+						entry["MetaWriteTime"].as<int64_t>()
+					};
+				}
 				m_Assets.emplace(metadata.Handle, std::move(metadata));
 			}
 			RebuildPathIndex();
@@ -2379,6 +2735,7 @@ namespace TomCat {
 				PathToUTF8(cachePath), exception.what());
 			m_Assets.clear();
 			m_PathIndex.clear();
+			m_MetaStats.clear();
 			return false;
 		}
 	}
@@ -2413,6 +2770,11 @@ namespace TomCat {
 				static_cast<uint64_t>(metadata->Handle);
 			output << YAML::Key << "Type" << YAML::Value << AssetTypeToString(metadata->Type);
 			output << YAML::Key << "FilePath" << YAML::Value << PathToUTF8(metadata->FilePath);
+			if (const auto statIt = m_MetaStats.find(metadata->Handle); statIt != m_MetaStats.end())
+			{
+				output << YAML::Key << "MetaSize" << YAML::Value << statIt->second.FileSize;
+				output << YAML::Key << "MetaWriteTime" << YAML::Value << statIt->second.WriteTimeTicks;
+			}
 			output << YAML::Key << "ImportSettings" << YAML::Value << YAML::BeginMap;
 			for (const auto& [key, value] : metadata->ImportSettings)
 				output << YAML::Key << key << YAML::Value << value;

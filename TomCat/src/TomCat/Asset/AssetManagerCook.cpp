@@ -851,7 +851,7 @@ namespace TomCat {
 			TC_Core_Error("Cooked package must be written outside Assets: {0}", PathToUTF8(packagePath));
 			return false;
 		}
-		if (!Refresh())
+		if (!Refresh() || !m_Database.EnsureAllDependenciesVerified())
 			return false;
 		Physics2DSettings packagePhysicsSettings;
 		Physics3DProjectSettings packagePhysics3DSettings;
