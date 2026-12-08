@@ -6,6 +6,7 @@
 // SceneAuthoringEditorsPanel. Private to Editor/TomCatInut/src/panels.
 
 #include "SceneHierarchyPanel.h"
+#include "../InspectorControls.h"
 
 #include <ImGui/imgui.h>
 #include <yaml-cpp/yaml.h>
@@ -107,13 +108,7 @@ namespace HierarchyDetail {
 	inline bool DrawColorField(const char* label, float* color,
 		ImGuiColorEditFlags extraFlags = ImGuiColorEditFlags_None)
 	{
-		// Keep the first inspector level compact. Clicking the swatch opens the
-		// full hue-wheel picker with RGB/HSV/hex and alpha controls in its popup.
-		return ImGui::ColorEdit4(label, color, extraFlags
-			| ImGuiColorEditFlags_NoInputs
-			| ImGuiColorEditFlags_AlphaBar
-			| ImGuiColorEditFlags_AlphaPreviewHalf
-			| ImGuiColorEditFlags_PickerHueWheel);
+		return InspectorUI::Color(label, color, extraFlags);
 	}
 
 	inline constexpr size_t MaximumInspectorTextBytes = 65536;
@@ -124,7 +119,8 @@ namespace HierarchyDetail {
 		std::vector<char> buffer(MaximumInspectorTextBytes + 1, '\0');
 		const size_t count = std::min(value.size(), MaximumInspectorTextBytes);
 		std::copy_n(value.data(), count, buffer.data());
-		if (!ImGui::InputTextMultiline(label, buffer.data(), buffer.size(), size))
+        InspectorUI::Field row(label);
+		if (!ImGui::InputTextMultiline(row.id, buffer.data(), buffer.size(), size))
 			return false;
 
 		std::string edited(buffer.data());
@@ -314,7 +310,7 @@ namespace HierarchyDetail {
 				? target.GetName()
 				: (static_cast<uint64_t>(listener.TargetEntity) == 0
 					? "No Target" : "Missing");
-			if (ImGui::BeginCombo("##EventTarget", targetLabel.c_str()))
+			if (InspectorUI::BeginCombo("##EventTarget", targetLabel.c_str()))
 			{
 				if (ImGui::Selectable("No Target",
 					static_cast<uint64_t>(listener.TargetEntity) == 0))
@@ -347,7 +343,7 @@ namespace HierarchyDetail {
 				ImGui::EndCombo();
 			}
 			ImGui::SameLine();
-			if (ImGui::Checkbox("##EventListenerEnabled", &listener.Enabled))
+			if (InspectorUI::Checkbox("##EventListenerEnabled", &listener.Enabled))
 				changed = true;
 			if (ImGui::IsItemHovered())
 				ImGui::SetTooltip("Enabled");
@@ -377,7 +373,7 @@ namespace HierarchyDetail {
 				}
 			}
 			ImGui::BeginDisabled(!target);
-			if (ImGui::BeginCombo("##EventMethod", selectedMethod.c_str()))
+			if (InspectorUI::BeginCombo("##EventMethod", selectedMethod.c_str()))
 			{
 				if (target && target.HasComponent<CSharpScripts>())
 				{
@@ -503,7 +499,7 @@ namespace HierarchyDetail {
 		switch (field.Type)
 		{
 			case ScriptFieldType::Bool:
-				changed = ImGui::Checkbox("##Value", &std::get<bool>(field.Value));
+				changed = InspectorUI::Checkbox("##Value", &std::get<bool>(field.Value));
 				break;
 			case ScriptFieldType::Int32:
 			{
@@ -531,7 +527,7 @@ namespace HierarchyDetail {
 						}
 						if (count > 1) preview = "Mixed (" + std::to_string(count) + " layers)";
 					}
-					if (ImGui::BeginCombo("##LayerMask", preview.c_str()))
+					if (InspectorUI::BeginCombo("##LayerMask", preview.c_str()))
 					{
 						if (ImGui::Selectable("Nothing", mask == 0)) { value = 0; changed = true; }
 						if (ImGui::Selectable("Everything", mask == 0xFFFFu)) { value = 0xFFFF; changed = true; }
@@ -548,7 +544,7 @@ namespace HierarchyDetail {
 							safeLabel += "##Bit";
 							bool bitSet = (mask & (1u << layer)) != 0;
 							ImGui::PushID(layer);
-							if (ImGui::Checkbox(safeLabel.c_str(), &bitSet))
+							if (InspectorUI::Checkbox(safeLabel.c_str(), &bitSet))
 							{
 								uint32_t next = mask;
 								if (bitSet) next |= (1u << layer);
@@ -569,7 +565,7 @@ namespace HierarchyDetail {
 						&minimum, &maximum);
 				}
 				else
-					changed = ImGui::InputScalar("##Value", ImGuiDataType_S32, &value);
+					changed = InspectorUI::InputScalar("##Value", ImGuiDataType_S32, &value);
 				break;
 			}
 			case ScriptFieldType::Int64:
@@ -584,7 +580,7 @@ namespace HierarchyDetail {
 						&minimum, &maximum);
 				}
 				else
-					changed = ImGui::InputScalar("##Value", ImGuiDataType_S64, &value);
+					changed = InspectorUI::InputScalar("##Value", ImGuiDataType_S64, &value);
 				break;
 			}
 			case ScriptFieldType::Float:
@@ -594,10 +590,10 @@ namespace HierarchyDetail {
 				{
 					const float minimum = static_cast<float>(*metadata->RangeMinimum);
 					const float maximum = static_cast<float>(*metadata->RangeMaximum);
-					changed = ImGui::SliderFloat("##Value", &value, minimum, maximum);
+					changed = InspectorUI::SliderFloat("##Value", &value, minimum, maximum);
 				}
 				else
-					changed = ImGui::DragFloat("##Value", &value, 0.01f);
+					changed = InspectorUI::DragFloat("##Value", &value, 0.01f);
 				break;
 			}
 			case ScriptFieldType::Double:
@@ -745,7 +741,7 @@ namespace HierarchyDetail {
 				{
 					std::vector<char> buffer(std::max<size_t>(1024, value.size() + 256), '\0');
 					std::copy(value.begin(), value.end(), buffer.begin());
-					if (ImGui::InputText("##Value", buffer.data(), buffer.size()))
+					if (InspectorUI::InputText("##Value", buffer.data(), buffer.size()))
 					{
 						value = buffer.data();
 						changed = true;
@@ -760,7 +756,7 @@ namespace HierarchyDetail {
 					? ImGui::SliderFloat2("##Value", glm::value_ptr(value),
 						static_cast<float>(*metadata->RangeMinimum),
 						static_cast<float>(*metadata->RangeMaximum))
-					: ImGui::DragFloat2("##Value", glm::value_ptr(value), 0.01f);
+					: InspectorUI::DragFloat2("##Value", glm::value_ptr(value), 0.01f);
 				break;
 			}
 			case ScriptFieldType::Vector3:
@@ -770,7 +766,7 @@ namespace HierarchyDetail {
 					? ImGui::SliderFloat3("##Value", glm::value_ptr(value),
 						static_cast<float>(*metadata->RangeMinimum),
 						static_cast<float>(*metadata->RangeMaximum))
-					: ImGui::DragFloat3("##Value", glm::value_ptr(value), 0.01f);
+					: InspectorUI::DragFloat3("##Value", glm::value_ptr(value), 0.01f);
 				break;
 			}
 			case ScriptFieldType::Vector4:
@@ -795,7 +791,7 @@ namespace HierarchyDetail {
 						else
 							s_QuatEulerCache.erase(it);
 					}
-					if (ImGui::DragFloat3("##QuatEuler", glm::value_ptr(eulerDeg), 0.5f, -360.0f, 360.0f, "%.1f"))
+					if (InspectorUI::DragFloat3("##QuatEuler", glm::value_ptr(eulerDeg), 0.5f, -360.0f, 360.0f, "%.1f"))
 					{
 						if (std::isfinite(eulerDeg.x) && std::isfinite(eulerDeg.y) && std::isfinite(eulerDeg.z))
 						{
@@ -815,7 +811,7 @@ namespace HierarchyDetail {
 						? ImGui::SliderFloat4("##Value", glm::value_ptr(value),
 							static_cast<float>(*metadata->RangeMinimum),
 							static_cast<float>(*metadata->RangeMaximum))
-						: ImGui::DragFloat4("##Value", glm::value_ptr(value), 0.01f);
+						: InspectorUI::DragFloat4("##Value", glm::value_ptr(value), 0.01f);
 				}
 				break;
 			}
@@ -967,7 +963,8 @@ namespace HierarchyDetail {
 		bool changed = false;
 		const std::string label = AnimatorSpriteLabel(handle);
 		const std::string buttonLabel = label + "###" + id;
-		if (ImGui::Button(buttonLabel.c_str(), ImVec2(-1.0f, 0.0f)))
+		const float pickerWidth = ImGui::GetFrameHeight();
+		if (InspectorUI::ReferenceButton(buttonLabel.c_str(), ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x-pickerWidth), 0.0f)))
 			ImGui::OpenPopup("Select Sprite");
 		if (ImGui::BeginDragDropTarget())
 		{
@@ -1001,6 +998,8 @@ namespace HierarchyDetail {
 			ImGui::EndPopup();
 		}
 
+		ImGui::SameLine(0, 0);
+		if (InspectorUI::PickerButton("##SpritePicker")) ImGui::OpenPopup("Select Sprite");
 		PrepareEditorPopup("Select Sprite",440);
         if (ImGui::BeginPopup("Select Sprite"))
 		{
@@ -1100,16 +1099,18 @@ namespace HierarchyDetail {
 	inline bool DrawTypedAuthoringAssetField(const char* id, AssetType expectedType,
 		AssetHandle& handle)
 	{
+		ImGui::PushID(id);
 		bool changed = false;
 		const AssetMetadata* current = static_cast<uint64_t>(handle) == 0 ? nullptr
 			: AssetManager::Get().GetRegistry().GetMetadata(handle);
 		std::string label = current && !current->IsMissing
 			? PathToUTF8(current->FilePath.filename()) : "None";
-		if (static_cast<uint64_t>(handle) != 0 && !current)
+		if (static_cast<uint64_t>(handle) != 0 && (!current || current->IsMissing))
 			label = "Missing #" + std::to_string(static_cast<uint64_t>(handle));
 		label += "###";
 		label += id;
-		if (ImGui::Button(label.c_str(), ImVec2(-1.0f, 0.0f)))
+		const float pickerWidth = ImGui::GetFrameHeight();
+		if (InspectorUI::ReferenceButton(label.c_str(), ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x-pickerWidth), 0.0f)))
 			ImGui::OpenPopup("Select Authoring Asset");
 		if (ImGui::BeginDragDropTarget())
 		{
@@ -1142,6 +1143,8 @@ namespace HierarchyDetail {
 			}
 			ImGui::EndPopup();
 		}
+		ImGui::SameLine(0, 0);
+		if (InspectorUI::PickerButton("##AuthoringPicker")) ImGui::OpenPopup("Select Authoring Asset");
 		PrepareEditorPopup("Select Authoring Asset",480);
         if (ImGui::BeginPopup("Select Authoring Asset"))
 		{
@@ -1179,6 +1182,7 @@ namespace HierarchyDetail {
 			}
 			ImGui::EndPopup();
 		}
+		ImGui::PopID();
 		return changed;
 	}
 
@@ -1293,7 +1297,7 @@ namespace HierarchyDetail {
 		const std::function<void(AssetHandle)>* revealAsset = nullptr)
 	{
 		const AssetPropertyMetadata& semantics = *property.AssetReference;
-		ImGui::TextUnformatted(property.DisplayName.c_str());
+		InspectorUI::Label(InspectorUI::DisplayName(property.DisplayName).c_str());
 		if (semantics.AllowSubAssets && semantics.AcceptedTypes.size() == 1
 			&& semantics.AcceptedTypes.front() == AssetType::Texture2D)
 			return DrawAnimatorSpriteField("RegisteredSpriteReference", handle);
@@ -1309,7 +1313,7 @@ namespace HierarchyDetail {
 		const float pickerWidth = ImGui::GetFrameHeight();
 		const float fieldWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x
 			- pickerWidth - ImGui::GetStyle().ItemInnerSpacing.x);
-		ImGui::Button(label.c_str(), ImVec2(fieldWidth, 0.0f));
+		InspectorUI::ReferenceButton(label.c_str(), ImVec2(fieldWidth, 0.0f));
 		if (ImGui::IsItemClicked(ImGuiMouseButton_Left)
 			&& static_cast<uint64_t>(handle) != 0 && revealAsset && *revealAsset)
 			(*revealAsset)(handle);
@@ -1358,7 +1362,7 @@ namespace HierarchyDetail {
 			ImGui::EndPopup();
 		}
 		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-		if (ImGui::Button("o##RegisteredAssetPicker", ImVec2(pickerWidth, 0.0f)))
+		if (InspectorUI::PickerButton("##RegisteredAssetPicker"))
 			ImGui::OpenPopup("RegisteredAssetPicker");
 		if (ImGui::IsItemHovered())
 			ImGui::SetTooltip("Select %s", property.DisplayName.c_str());
@@ -1665,7 +1669,7 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
             const char* labels[] = { "X", "Y", "Z" };
             ImGui::TextDisabled("%s", labels[axis]); ImGui::SameLine(0, 2);
             ImGui::SetNextItemWidth(width);
-            changed |= ImGui::DragFloat("##Value", &values[axis], 0.1f, 0, 0, "%.2f");
+            changed |= InspectorUI::DragFloat("##Value", &values[axis], 0.1f, 0, 0, "%.2f");
             if(ImGui::BeginPopupContextItem("AxisValue"))
             {
                 if(ImGui::MenuItem("Reset axis")) { values[axis]=resetValue; changed=true; }
@@ -1681,10 +1685,8 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
 	// 通用的两列布局绘制函数（标签在左侧，控件右对齐）
 	inline void DrawProperty(const std::string& label, float columnWidth)
 	{
-		ImGui::Columns(2);
-		ImGui::SetColumnWidth(0, columnWidth + 40.0f);
-
-        const float width = std::clamp(ImGui::GetWindowWidth() * 0.43f, 92.0f, columnWidth + 100.0f);
+        const float width = InspectorUI::LabelWidth(ImGui::GetContentRegionAvail().x);
+        ImGui::Columns(2, nullptr, false);
         ImGui::SetColumnWidth(0, width);
         ImGui::AlignTextToFramePadding();
         const ImVec2 min = ImGui::GetCursorScreenPos();
@@ -1726,9 +1728,9 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
 		float editedDensity = density;
 		float editedFriction = friction;
 		float editedRestitution = restitution;
-		bool edited = ImGui::DragFloat("Density", &editedDensity, 0.01f, 0.0f, 0.0f);
-		edited |= ImGui::DragFloat("Friction", &editedFriction, 0.01f, 0.0f, 0.0f);
-		edited |= ImGui::DragFloat("Restitution", &editedRestitution, 0.01f, 0.0f, 1.0f,
+		bool edited = InspectorUI::DragFloat("Density", &editedDensity, 0.01f, 0.0f, 0.0f);
+		edited |= InspectorUI::DragFloat("Friction", &editedFriction, 0.01f, 0.0f, 0.0f);
+		edited |= InspectorUI::DragFloat("Restitution", &editedRestitution, 0.01f, 0.0f, 1.0f,
 			"%.3f", ImGuiSliderFlags_AlwaysClamp);
 		if (!edited)
 			return false;
@@ -1757,7 +1759,7 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
 	inline bool DrawCollisionFilterProperties(bool& isTrigger,
 		uint16_t& collisionLayer, uint16_t& collisionMask)
 	{
-		bool changed = ImGui::Checkbox("Is Trigger", &isTrigger);
+		bool changed = InspectorUI::Checkbox("Is Trigger", &isTrigger);
 		if (ImGui::TreeNodeEx("Advanced Filter", ImGuiTreeNodeFlags_SpanAvailWidth))
 		{
 			ImGui::TextDisabled("Category Bits: 0x%04X", static_cast<unsigned int>(collisionLayer));
@@ -1978,6 +1980,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 			ImGui::TreePush("RegisteredComponentBody");
 			ImGui::BeginDisabled(!editable);
 			const uint64_t componentType = static_cast<uint64_t>(descriptor.TypeId);
+            ImGui::PushTextWrapPos(0);
 			if (componentType == ComponentIds::Canvas)
 				ImGui::TextDisabled("Screen Space - Overlay");
 			else if (componentType == ComponentIds::TextRenderer)
@@ -1986,40 +1989,119 @@ inline void DrawComponent(const std::string& name, Entity entity,
                 ImGui::TextDisabled("Local +Z direction. Four directional cascades and up to two spot shadows.");
             else if (componentType == ComponentIds::Environment3D)
                 ImGui::TextDisabled("Panorama: equirectangular image / HDR. Rotation: degrees.");
+            ImGui::PopTextWrapPos();
             if(descriptor.AssetList && !targets) {
                 const auto& list=*descriptor.AssetList;
                 auto slots=list.Get(entity);
+                const std::string title="Materials ("+std::to_string(slots.size())+")###MaterialSlots";
+                if(ImGui::CollapsingHeader(title.c_str())) {
                 bool changed=false;
-                for(size_t i=0;i<slots.size();++i) {
+                const bool bounded=slots.size()>6;
+                if(bounded) ImGui::BeginChild("MaterialSlotList",ImVec2(0,6*ImGui::GetFrameHeightWithSpacing()),false);
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(slots.size()),ImGui::GetFrameHeightWithSpacing());
+                while(clipper.Step())
+                for(int visible=clipper.DisplayStart;visible<clipper.DisplayEnd;++visible) {
+                    const size_t i=static_cast<size_t>(visible);
                     ImGui::PushID(int(i));
                     PropertyDescriptor field;
-                    field.DisplayName="Material slot "+std::to_string(i);
+                    field.DisplayName="Element "+std::to_string(i);
                     field.StableName=list.Name;
                     field.AssetReference=AssetPropertyMetadata{{list.Type},false};
                     changed|=DrawRegisteredAssetReference(field,slots[i]);
                     ImGui::PopID();
                 }
-                if(ImGui::SmallButton("Add material slot") && slots.size()<4096) { slots.emplace_back(0);changed=true; }
-                if(!slots.empty()) { ImGui::SameLine(); if(ImGui::SmallButton("Remove last slot")) {slots.pop_back();changed=true;} }
+                if(bounded) ImGui::EndChild();
+                if(ImGui::SmallButton("+ Add slot") && slots.size()<4096) { slots.emplace_back(0);changed=true; }
+                if(!slots.empty()) { ImGui::SameLine(); if(ImGui::SmallButton("- Last slot")) {slots.pop_back();changed=true;} }
                 if(changed) {list.Set(entity,std::move(slots));onModified();}
+                }
             }
+            bool sectionOpen=true;
 			for (const PropertyDescriptor& property : descriptor.Properties)
 			{
 				if (&property == enabledProperty) continue;
+                const char* section=nullptr;
+                if(componentType==ComponentIds::Environment3D) {
+                    if(property.StableName=="ShowSky") section="Sky";
+                    else if(property.StableName=="Intensity") section="Lighting";
+                    else if(property.StableName=="Exposure") section="Post Processing";
+                    else if(property.StableName=="FogEnabled") section="Fog";
+                    else if(property.StableName=="OutlineEnabled") section="Outline";
+                }
+                if(componentType==ComponentIds::UISlider) {
+                    if(property.StableName=="Minimum") section="Range";
+                    else if(property.StableName=="TrackColor") section="Appearance";
+                }
+                if(componentType==ComponentIds::BoxCollider3D || componentType==ComponentIds::SphereCollider3D
+                    || componentType==ComponentIds::CapsuleCollider3D || componentType==ComponentIds::MeshCollider3D) {
+                    if(property.StableName=="Offset") section="Shape";
+                    else if(property.StableName=="Density") section="Surface";
+                }
+                if(componentType==ComponentIds::Light3D && property.StableName=="CastShadows") section="Shadows";
+                if(section) sectionOpen=ImGui::CollapsingHeader(section,ImGuiTreeNodeFlags_DefaultOpen);
+                if(!sectionOpen) continue;
+                if(componentType==ComponentIds::Canvas) {
+                    const auto& canvas=entity.GetComponent<Canvas>();
+                    const bool screen=canvas.ScaleMode==CanvasScaleMode::ScaleWithScreenSize;
+                    if(!screen && (property.StableName=="ReferenceResolution" || property.StableName=="MatchWidthOrHeight")) continue;
+                    if(screen && property.StableName=="ScaleFactor") continue;
+                    if(!canvas.ScaleWithDPI && property.StableName=="ReferenceDPI") continue;
+                }
+                if(componentType==ComponentIds::Light3D) {
+                    const auto& light=entity.GetComponent<Light3D>();
+                    if(light.Type==0 && property.StableName=="Range") continue;
+                    if(light.Type!=2 && (property.StableName=="InnerAngle" || property.StableName=="OuterAngle")) continue;
+                    if((!light.CastShadows || light.Type==1) && property.StableName.find("Shadow")==0) continue;
+                    if(light.Type!=0 && property.StableName=="ShadowExtent") continue;
+                }
+                if(componentType==ComponentIds::Rigidbody3D && property.StableName.find("Freeze")==0) {
+                    if(property.StableName!="FreezePositionX") continue;
+                    if(ImGui::TreeNode("Constraints")) {
+                        for(const char* group:{"Position","Rotation"}) {
+                            DrawProperty(std::string("Freeze ")+group);
+                            for(int axis=0;axis<3;++axis) {
+                                const char* axes[]={"X","Y","Z"};
+                                const std::string name=std::string("Freeze")+group+axes[axis];
+                                const auto* axisProperty=FindRegisteredProperty(componentType,name.c_str());
+                                if(!axisProperty) continue;
+                                if(axis) ImGui::SameLine(0,12*InspectorUI::Scale());
+                                ImGui::PushID(name.c_str());
+                                bool flag=std::get<bool>(axisProperty->Get(entity));
+                                bool mixed=false;
+                                if(targets) for(Entity target:*targets) if(axisProperty->Get(target)!=PropertyValue(flag)) mixed=true;
+                                if(mixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
+                                const bool changed=InspectorUI::Checkbox("##Axis",&flag);
+                                if(mixed) ImGui::PopItemFlag();
+                                ImGui::SameLine(0,3); ImGui::TextUnformatted(axes[axis]);
+                                if(changed) {
+                                    const std::vector<Entity> single{entity}; std::string error;
+                                    if(EditorProperties::SetAll(*axisProperty,targets?*targets:single,PropertyValue(flag),error)) onModified();
+                                    else TC_Core_Warn("Could not set constraint: {0}",error);
+                                }
+                                ImGui::PopID();
+                            }
+                            ImGui::Columns(1);
+                        }
+                        ImGui::TreePop();
+                    }
+                    continue;
+                }
 				ImGui::PushID(property.StableName.c_str());
                 PropertyValue value = property.Get(entity);
                 bool mixed=false;
                 if(targets) for(Entity target:*targets) if(property.Get(target)!=value) { mixed=true; break; }
                 if(mixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
                 const bool inlineField = !property.AssetReference;
-                if (inlineField) DrawProperty(property.DisplayName);
+                if (inlineField) DrawProperty(componentType==ComponentIds::BoxCollider3D && property.StableName=="Size"
+                    ? "Half Size" : InspectorUI::DisplayName(property.DisplayName));
                 bool changed = false;
 				switch (property.Kind)
 				{
 					case PropertyKind::Bool:
 					{
 						bool item = std::get<bool>(value);
-						changed = ImGui::Checkbox("##Value", &item);
+						changed = InspectorUI::Checkbox("##Value", &item);
 						value = item;
 						break;
 					}
@@ -2067,7 +2149,19 @@ inline void DrawComponent(const std::string& name, Entity entity,
 							labels = imageFillMethodLabels;
 							labelCount = static_cast<int>(std::size(imageFillMethodLabels));
 						}
-                        if (componentType == ComponentIds::Light3D && property.StableName == "Type")
+                        if (componentType == ComponentIds::Rigidbody3D && property.StableName == "Type") {
+                            static const char* bodyTypes[]={"Static","Dynamic","Kinematic"};
+                            labels=bodyTypes; labelCount=3;
+                        }
+                        else if (componentType == ComponentIds::Rigidbody3D && property.StableName == "CollisionDetection") {
+                            static const char* modes[]={"Discrete","Continuous"};
+                            labels=modes; labelCount=2;
+                        }
+                        else if (componentType == ComponentIds::CapsuleCollider3D && property.StableName == "Direction") {
+                            static const char* axes[]={"X Axis","Y Axis","Z Axis"};
+                            labels=axes; labelCount=3;
+                        }
+                        else if (componentType == ComponentIds::Light3D && property.StableName == "Type")
                         {
                             static const char* lightTypes[] = {"Directional", "Point", "Spot"};
                             labels = lightTypes;
@@ -2080,17 +2174,17 @@ inline void DrawComponent(const std::string& name, Entity entity,
                             labelCount = static_cast<int>(std::size(primitives));
                         }
 						if (labels && item >= 0 && item < labelCount)
-							changed = ImGui::Combo("##Value", &item,
+							changed = InspectorUI::Combo("##Value", &item,
 								labels, labelCount);
 						else
-							changed = ImGui::DragInt("##Value", &item, 1.0f);
+							changed = InspectorUI::DragInt("##Value", &item, 1.0f);
 						value = item;
 						break;
 					}
 					case PropertyKind::Int64:
 					{
 						int64_t item = std::get<int64_t>(value);
-						changed = ImGui::InputScalar("##Value",
+						changed = InspectorUI::InputScalar("##Value",
 							ImGuiDataType_S64, &item);
 						value = item;
 						break;
@@ -2098,7 +2192,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					case PropertyKind::UInt32:
 					{
 						uint32_t item = std::get<uint32_t>(value);
-						changed = ImGui::InputScalar("##Value",
+						changed = InspectorUI::InputScalar("##Value",
 							ImGuiDataType_U32, &item);
 						value = item;
 						break;
@@ -2113,7 +2207,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 							item = static_cast<uint64_t>(handle);
 						}
 						else
-							changed = ImGui::InputScalar("##Value",
+							changed = InspectorUI::InputScalar("##Value",
 								ImGuiDataType_U64, &item);
 						value = item;
 						break;
@@ -2121,19 +2215,23 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					case PropertyKind::Float:
 					{
 						float item = std::get<float>(value);
-						if (componentType == ComponentIds::Canvas
+						if (componentType == ComponentIds::UISlider && property.StableName == "Value") {
+                            const auto& slider=entity.GetComponent<UISlider>();
+                            changed=InspectorUI::SliderFloat("##Value",&item,slider.Minimum,slider.Maximum);
+                        }
+                        else if (componentType == ComponentIds::Canvas
 							&& property.StableName == "MatchWidthOrHeight")
-							changed = ImGui::SliderFloat("##Value",
+							changed = InspectorUI::SliderFloat("##Value",
 								&item, 0.0f, 1.0f, "%.2f");
 						else
-							changed = ImGui::DragFloat("##Value", &item, 0.1f);
+							changed = InspectorUI::DragFloat("##Value", &item, 0.1f);
 						value = item;
 						break;
 					}
 					case PropertyKind::Double:
 					{
 						double item = std::get<double>(value);
-						changed = ImGui::InputDouble("##Value", &item);
+						changed = InspectorUI::InputDouble("##Value", &item);
 						value = item;
 						break;
 					}
@@ -2152,7 +2250,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 							std::array<char, 4096> buffer{};
 							const size_t count = std::min(item.size(), buffer.size() - 1);
 							std::copy_n(item.data(), count, buffer.data());
-							changed = ImGui::InputText("##Value",
+							changed = InspectorUI::InputText("##Value",
 								buffer.data(), buffer.size());
 							item = std::string(buffer.data());
 						}
@@ -2162,7 +2260,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					case PropertyKind::Vector2:
 					{
 						auto item = std::get<glm::vec2>(value);
-						changed = ImGui::DragFloat2("##Value",
+						changed = InspectorUI::DragFloat2("##Value",
 							glm::value_ptr(item), 0.1f);
 						value = item;
 						break;
@@ -2170,7 +2268,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					case PropertyKind::Vector3:
 					{
 						auto item = std::get<glm::vec3>(value);
-						changed = ImGui::DragFloat3("##Value",
+						changed = InspectorUI::DragFloat3("##Value",
 							glm::value_ptr(item), 0.1f);
 						value = item;
 						break;
@@ -2179,12 +2277,12 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					{
 						auto item = std::get<glm::vec4>(value);
 						const bool isColor = property.StableName.find("Color")
-							!= std::string::npos;
+							!= std::string::npos || property.StableName=="Emission" || property.StableName=="Tint";
 						if (isColor)
 							changed = DrawColorField("##Value",
 								glm::value_ptr(item));
 						else
-							changed = ImGui::DragFloat4("##Value",
+							changed = InspectorUI::DragFloat4("##Value",
 								glm::value_ptr(item), 0.1f);
 						value = item;
 						break;

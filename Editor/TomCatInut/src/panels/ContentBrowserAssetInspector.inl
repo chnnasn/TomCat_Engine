@@ -282,7 +282,7 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
             if (keyName == "sRGB")
                 if (const auto space = m_AssetSettingsDraft.find("colorSpace"); space != m_AssetSettingsDraft.end())
                     value = ToLower(space->second) == "srgb";
-            if (ImGui::Checkbox(label, &value))
+            if (InspectorUI::Checkbox(label, &value))
             {
                 m_AssetSettingsDraft.erase(alias);
                 if (keyName == "sRGB") m_AssetSettingsDraft.erase("colorSpace");
@@ -299,7 +299,7 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
                 int selected = setting != m_AssetSettingsDraft.end() && ToLower(setting->second) == secondValue ? 1 : 0;
                 const char* choices[] = { first, second };
                 ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x * 0.6f));
-                if (ImGui::Combo(label, &selected, choices, 2))
+                if (InspectorUI::Combo(label, &selected, choices, 2))
                     m_AssetSettingsDraft[key] = selected ? secondValue : firstValue;
             };
             samplingChoice("Filter", "filterMode", "Linear", "Nearest (Point)", "linear", "nearest");
@@ -310,7 +310,7 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
             const auto compression = it == m_AssetSettingsDraft.end() ? "auto" : ToLower(it->second);
             int selected = compression == "none" || compression == "rgba8" ? 1 : compression == "bc3" || compression == "dxt5" ? 2 : 0;
             ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x * 0.6f));
-            if (ImGui::Combo("Compression", &selected, choices, 3))
+            if (InspectorUI::Combo("Compression", &selected, choices, 3))
                 m_AssetSettingsDraft["compression"] = selected == 1 ? "none" : selected == 2 ? "bc3" : "auto";
             const auto mode = m_AssetSettingsDraft.find("SpriteMode");
             AssetProperty("Sprite Mode", mode == m_AssetSettingsDraft.end() ? "Single" : mode->second);
@@ -321,7 +321,7 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
             int spriteSizeSelected = spriteSize != m_AssetSettingsDraft.end()
                 && ToLower(spriteSize->second) == "pixelsperunit" ? 0 : 1;
             ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x * 0.6f));
-            if (ImGui::Combo("Sprite Size", &spriteSizeSelected, spriteSizeChoices, 2))
+            if (InspectorUI::Combo("Sprite Size", &spriteSizeSelected, spriteSizeChoices, 2))
                 m_AssetSettingsDraft["SpriteSize"] =
                     spriteSizeSelected == 0 ? "PixelsPerUnit" : "Unit";
             if (spriteSizeSelected == 0)
@@ -336,7 +336,7 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
                         pixelsPerUnit = parsed;
                 }
                 ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x * 0.6f));
-                if (ImGui::DragFloat("Pixels Per Unit", &pixelsPerUnit, 0.5f, 1.0f,
+                if (InspectorUI::DragFloat("Pixels Per Unit", &pixelsPerUnit, 0.5f, 1.0f,
                         8192.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp))
                     m_AssetSettingsDraft["PixelsPerUnit"] = AtlasFloat(pixelsPerUnit);
             }

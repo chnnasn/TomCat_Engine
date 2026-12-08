@@ -1,4 +1,5 @@
 #pragma once
+#include "../AnimatorGraphView.h"
 
 // Animator Graph, Animation timeline and Tile Palette authoring editors,
 // extracted from SceneHierarchyPanel. Owns all standalone authoring window
@@ -105,6 +106,7 @@ namespace TomCat {
 			SpriteAnimatorAuthoring::AnimatorGraphLayout Layout;
 			float PanX = 0.0f;
 			float PanY = 0.0f;
+			float Zoom = 1.0f;
 			std::string SelectedState;
 			std::string TransitionSource;
 			size_t SelectedTransition = static_cast<size_t>(-1);
@@ -162,6 +164,7 @@ namespace TomCat {
 
 		struct AnimatorControllerAssetEditorState
 		{
+			AnimatorGraphView Graph;
 			AssetHandle Handle = AssetHandle(0);
 			std::filesystem::path Path;
 			AnimatorControllerAsset Asset;

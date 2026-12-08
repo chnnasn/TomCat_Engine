@@ -373,7 +373,7 @@ namespace TomCat {
 		}
 		const char* targetKinds[] = { "Sprite", "Skeletal" };
 		int targetKind = static_cast<int>(asset.TargetKind);
-		if (ImGui::Combo("Target Kind", &targetKind, targetKinds, 2))
+		if (InspectorUI::Combo("Target Kind", &targetKind, targetKinds, 2))
 		{
 			AnimatorControllerAssetCodec::UpgradeToV2(asset);
 			asset.TargetKind = static_cast<AnimatorTargetKind>(targetKind);
@@ -394,7 +394,23 @@ namespace TomCat {
 			editor.Dirty = true;
 		}
 		const bool isSkeletalController = asset.TargetKind == AnimatorTargetKind::Skeletal;
-		DrawAnimatorSectionLabel("Parameters");
+        std::vector<std::string> graphStates;
+        std::vector<AnimatorGraphEdge> graphEdges;
+        for(const auto& state:asset.States) graphStates.push_back(state.Name);
+        for(const auto& edge:asset.Transitions) graphEdges.push_back({edge.FromState,edge.ToState,edge.AnyState});
+        if(editor.Graph.SelectedState.empty() && editor.Graph.SelectedTransition==static_cast<size_t>(-1) && !asset.States.empty())
+            editor.Graph.SelectedState=asset.States.front().Name;
+        const bool split=ImGui::GetContentRegionAvail().x>760*InspectorUI::Scale();
+        const bool workspace=split && ImGui::BeginTable("ControllerWorkspace",2,ImGuiTableFlags_Resizable|ImGuiTableFlags_SizingStretchProp);
+        if(workspace) {
+            ImGui::TableSetupColumn("Graph",ImGuiTableColumnFlags_WidthStretch,0.65f);
+            ImGui::TableSetupColumn("Properties",ImGuiTableColumnFlags_WidthStretch,0.35f);
+            ImGui::TableNextColumn();
+        }
+        DrawAnimatorGraphView(editor.Graph,graphStates,graphEdges,asset.InitialState,workspace);
+        if(workspace) { ImGui::TableNextColumn(); ImGui::BeginChild("ControllerProperties",ImVec2(0,0)); }
+        if(ImGui::CollapsingHeader("Parameters")) {
+
 		std::optional<size_t> removeParameter;
 		for (size_t index = 0; index < asset.Parameters.size(); ++index)
 		{
@@ -412,7 +428,7 @@ namespace TomCat {
 						{ return condition.Parameter == parameter.Name; });
 				});
 			ImGui::BeginDisabled(used);
-			if (ImGui::Combo("Type", &type, types, 4))
+			if (InspectorUI::Combo("Type", &type, types, 4))
 			{
 				parameter.Type = static_cast<AnimatorParameterType>(type);
 				editor.Dirty = true;
@@ -422,13 +438,13 @@ namespace TomCat {
 			{
 				case AnimatorParameterType::Bool:
 				case AnimatorParameterType::Trigger:
-					if (ImGui::Checkbox("Default", &parameter.BoolValue)) editor.Dirty = true;
+					if (InspectorUI::Checkbox("Default", &parameter.BoolValue)) editor.Dirty = true;
 					break;
 				case AnimatorParameterType::Int:
-					if (ImGui::InputInt("Default", &parameter.IntValue)) editor.Dirty = true;
+					if (InspectorUI::InputInt("Default", &parameter.IntValue)) editor.Dirty = true;
 					break;
 				case AnimatorParameterType::Float:
-					if (ImGui::DragFloat("Default", &parameter.FloatValue, 0.05f)) editor.Dirty = true;
+					if (InspectorUI::DragFloat("Default", &parameter.FloatValue, 0.05f)) editor.Dirty = true;
 					break;
 			}
 			if (ImGui::SmallButton("Remove Parameter")) removeParameter = index;
@@ -455,11 +471,12 @@ namespace TomCat {
 			editor.Dirty = true;
 		}
 
-		DrawAnimatorSectionLabel("States");
+        }
+		DrawAnimatorSectionLabel("Selected State");
 		if (!asset.States.empty())
 		{
 			const char* initial = asset.InitialState.c_str();
-			if (ImGui::BeginCombo("Initial State", initial))
+			if (InspectorUI::BeginCombo("Initial State", initial))
 			{
 				for (const auto& state : asset.States)
 					if (ImGui::Selectable(state.Name.c_str(), state.Name == asset.InitialState))
@@ -474,6 +491,7 @@ namespace TomCat {
 		for (size_t index = 0; index < asset.States.size(); ++index)
 		{
 			auto& state = asset.States[index];
+            if(state.Name!=editor.Graph.SelectedState) continue;
 			ImGui::PushID(static_cast<int>(index));
 			ImGui::Text("%s", state.Name.c_str());
 			if (isSkeletalController)
@@ -489,7 +507,7 @@ namespace TomCat {
 				std::array<char, 256> clipNameBuf{};
 				std::snprintf(clipNameBuf.data(), clipNameBuf.size(), "%s",
 					state.ClipName.c_str());
-				if (ImGui::InputText("Clip Name", clipNameBuf.data(), clipNameBuf.size()))
+				if (InspectorUI::InputText("Clip Name", clipNameBuf.data(), clipNameBuf.size()))
 				{
 					state.ClipName = clipNameBuf.data();
 					if (static_cast<uint64_t>(state.ClipHandle) == 0)
@@ -506,7 +524,7 @@ namespace TomCat {
 					editor.Dirty = true;
 				}
 			}
-			if (ImGui::DragFloat("Speed", &state.Speed, 0.05f, 0.001f, 100.0f,
+			if (InspectorUI::DragFloat("Speed", &state.Speed, 0.05f, 0.001f, 100.0f,
 				"%.2f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
 			if (!isSkeletalController)
 			{
@@ -559,25 +577,42 @@ namespace TomCat {
 				state.MotionKind = AnimatorMotionKind::SpriteClipAsset;
 			}
 			asset.States.push_back(std::move(state));
+            editor.Graph.SelectedState=asset.States.back().Name;
+            editor.Graph.SelectedTransition=static_cast<size_t>(-1);
 			if (asset.InitialState.empty()) asset.InitialState = asset.States.back().Name;
 			editor.DraftClip = AssetHandle(0);
 			editor.Dirty = true;
 		}
 		ImGui::EndDisabled();
 
-		DrawAnimatorSectionLabel("Transitions");
+        DrawAnimatorSectionLabel("Transitions");
+        if(!asset.Transitions.empty()) {
+            const size_t selected=editor.Graph.SelectedTransition;
+            const std::string preview=selected<asset.Transitions.size()
+                ? (asset.Transitions[selected].AnyState?std::string("Any State"):asset.Transitions[selected].FromState)+" -> "+asset.Transitions[selected].ToState : "Select transition";
+            if(InspectorUI::BeginCombo("Transition",preview.c_str())) {
+                for(size_t i=0;i<asset.Transitions.size();++i) {
+                    const auto& transition=asset.Transitions[i];
+                    const std::string label=(transition.AnyState?std::string("Any State"):transition.FromState)+" -> "+transition.ToState+"##"+std::to_string(i);
+                    if(ImGui::Selectable(label.c_str(),selected==i)) editor.Graph.SelectedTransition=i;
+                }
+                ImGui::EndCombo();
+            }
+        }
+
 		std::optional<size_t> removeTransition;
 		for (size_t index = 0; index < asset.Transitions.size(); ++index)
 		{
 			AnimatorTransition& transition = asset.Transitions[index];
+            if(index!=editor.Graph.SelectedTransition) continue;
 			ImGui::PushID(static_cast<int>(index));
-			if (ImGui::Checkbox("Any State", &transition.AnyState))
+			if (InspectorUI::Checkbox("Any State", &transition.AnyState))
 			{
 				if (!transition.AnyState && transition.FromState.empty()
 					&& !asset.States.empty()) transition.FromState = asset.States.front().Name;
 				editor.Dirty = true;
 			}
-			if (!transition.AnyState && ImGui::BeginCombo("From", transition.FromState.c_str()))
+			if (!transition.AnyState && InspectorUI::BeginCombo("From", transition.FromState.c_str()))
 			{
 				for (const auto& state : asset.States)
 					if (ImGui::Selectable(state.Name.c_str(), state.Name == transition.FromState))
@@ -587,7 +622,7 @@ namespace TomCat {
 					}
 				ImGui::EndCombo();
 			}
-			if (ImGui::BeginCombo("To", transition.ToState.c_str()))
+			if (InspectorUI::BeginCombo("To", transition.ToState.c_str()))
 			{
 				for (const auto& state : asset.States)
 					if (ImGui::Selectable(state.Name.c_str(), state.Name == transition.ToState))
@@ -597,12 +632,12 @@ namespace TomCat {
 					}
 				ImGui::EndCombo();
 			}
-			if (ImGui::DragFloat("Exit Time", &transition.ExitTime, 0.01f, -1.0f,
+			if (InspectorUI::DragFloat("Exit Time", &transition.ExitTime, 0.01f, -1.0f,
 				1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
 			if (isSkeletalController)
 			{
 				float duration = transition.DurationSeconds;
-				if (ImGui::DragFloat("Blend Duration", &duration, 0.01f, 0.0f, 10.0f,
+				if (InspectorUI::DragFloat("Blend Duration", &duration, 0.01f, 0.0f, 10.0f,
 					"%.2f s", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(duration))
 				{
 					AnimatorControllerAssetCodec::UpgradeToV2(asset);
@@ -617,7 +652,7 @@ namespace TomCat {
 			{
 				AnimatorCondition& condition = transition.Conditions[conditionIndex];
 				ImGui::PushID(static_cast<int>(conditionIndex));
-				if (ImGui::BeginCombo("Parameter", condition.Parameter.c_str()))
+				if (InspectorUI::BeginCombo("Parameter", condition.Parameter.c_str()))
 				{
 					for (const AnimatorParameter& parameter : asset.Parameters)
 					{
@@ -660,7 +695,7 @@ namespace TomCat {
 						{ return option.Mode == condition.Mode; });
 					const char* modeLabel = currentMode == modes.end()
 						? "Choose" : currentMode->Label;
-					if (ImGui::BeginCombo("Mode", modeLabel))
+					if (InspectorUI::BeginCombo("Mode", modeLabel))
 					{
 						for (const ModeOption& option : modes)
 							if (ImGui::Selectable(option.Label,
@@ -673,13 +708,13 @@ namespace TomCat {
 					}
 					if (parameter->Type == AnimatorParameterType::Float)
 					{
-						if (ImGui::DragFloat("Threshold", &condition.Threshold, 0.05f))
+						if (InspectorUI::DragFloat("Threshold", &condition.Threshold, 0.05f))
 							editor.Dirty = true;
 					}
 					else if (parameter->Type == AnimatorParameterType::Int)
 					{
 						int threshold = static_cast<int>(condition.Threshold);
-						if (ImGui::InputInt("Threshold", &threshold))
+						if (InspectorUI::InputInt("Threshold", &threshold))
 						{
 							condition.Threshold = static_cast<float>(threshold);
 							editor.Dirty = true;
@@ -729,9 +764,11 @@ namespace TomCat {
 			transition.ToState = asset.States.front().Name;
 			transition.ExitTime = 1.0f;
 			asset.Transitions.push_back(std::move(transition));
+            editor.Graph.SelectedTransition=asset.Transitions.size()-1;
 			editor.Dirty = true;
 		}
 		ImGui::EndDisabled();
+        if(workspace) { ImGui::EndChild(); ImGui::EndTable(); }
 	}
 
 	void SceneAuthoringEditorsPanel::DrawTilePaletteAssetEditor()
@@ -1607,8 +1644,7 @@ namespace TomCat {
 	{
 		using namespace SpriteAnimatorAuthoring;
 		constexpr size_t noTransition = static_cast<size_t>(-1);
-		constexpr float nodeWidth = 160.0f;
-		constexpr float nodeHeight = 62.0f;
+
 		const uint64_t entityID = static_cast<uint64_t>(entity.GetUUID());
 		AnimatorGraphEditorState& graph = m_AnimatorGraphStates[entityID];
 		SynchronizeGraphLayout(animator, graph.Layout);
@@ -1648,10 +1684,10 @@ namespace TomCat {
 		{
 			ResetGraphLayout(animator, graph.Layout);
 			graph.PanX = 0.0f;
-			graph.PanY = 0.0f;
+			graph.PanY = 0.0f; graph.Zoom=1.0f;
 		}
 		ImGui::SameLine();
-		ImGui::TextDisabled("Drag nodes | middle-drag pans | right-click connects");
+		ImGui::TextDisabled("Wheel zoom | middle-drag pan | right-click connect");
 
 		if (ImGui::BeginChild("AnimatorGraphCanvas", ImVec2(0.0f, 360.0f), true,
 			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
@@ -1662,7 +1698,7 @@ namespace TomCat {
 			canvasSize.x = std::max(canvasSize.x, 260.0f);
 			canvasSize.y = std::max(canvasSize.y, 120.0f);
 			ImGui::InvisibleButton("##AnimatorGraphBackground", canvasSize,
-				ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
+				ImGuiButtonFlags_MouseButtonMiddle);
 			const bool canvasHovered = ImGui::IsItemHovered();
 			if (ImGui::BeginPopupContextItem("Animator Canvas Menu"))
 			{
@@ -1691,7 +1727,7 @@ namespace TomCat {
 				{
 					ResetGraphLayout(animator, graph.Layout);
 					graph.PanX = 0.0f;
-					graph.PanY = 0.0f;
+					graph.PanY = 0.0f; graph.Zoom=1.0f;
 				}
 				ImGui::EndPopup();
 			}
@@ -1709,10 +1745,18 @@ namespace TomCat {
 				graph.PanY += ImGui::GetIO().MouseDelta.y;
 			}
 
+            if(ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel!=0) {
+                const auto mouse=ImGui::GetIO().MousePos;
+                const float old=graph.Zoom;
+                graph.Zoom=std::clamp(old*std::pow(1.15f,ImGui::GetIO().MouseWheel),0.35f,2.0f);
+                graph.PanX=mouse.x-origin.x-(mouse.x-origin.x-graph.PanX)*graph.Zoom/old;
+                graph.PanY=mouse.y-origin.y-(mouse.y-origin.y-graph.PanY)*graph.Zoom/old;
+            }
+            const float nodeWidth=160*graph.Zoom,nodeHeight=62*graph.Zoom;
 			const auto screenPosition = [&](const AnimatorGraphPosition& position)
 			{
-				return ImVec2(origin.x + graph.PanX + position.X,
-					origin.y + graph.PanY + position.Y);
+				return ImVec2(origin.x + graph.PanX + position.X*graph.Zoom,
+					origin.y + graph.PanY + position.Y*graph.Zoom);
 			};
 			const auto add = [](const ImVec2& left, const ImVec2& right)
 			{
@@ -1739,7 +1783,7 @@ namespace TomCat {
 			drawList->PushClipRect(origin,
 				ImVec2(origin.x + canvasSize.x, origin.y + canvasSize.y), true);
 			const ImU32 gridColor = ImGui::GetColorU32(ImVec4(0.38f, 0.40f, 0.44f, 0.22f));
-			constexpr float gridSize = 32.0f;
+			const float gridSize = 32.0f*graph.Zoom;
 			float gridX = std::fmod(graph.PanX, gridSize);
 			float gridY = std::fmod(graph.PanY, gridSize);
 			if (gridX < 0.0f) gridX += gridSize;
@@ -1909,9 +1953,9 @@ namespace TomCat {
 				ImVec2(anyTopLeft.x + nodeWidth, anyTopLeft.y + nodeHeight),
 				anyHovered ? ImGui::GetColorU32(ImGuiCol_ButtonHovered)
 					: ImGui::GetColorU32(ImGuiCol_Border), 7.0f, 0, anyHovered ? 2.0f : 1.0f);
-			drawList->AddText(ImVec2(anyTopLeft.x + 12.0f, anyTopLeft.y + 12.0f),
+			drawList->AddText(ImGui::GetFont(),ImGui::GetFontSize()*graph.Zoom,ImVec2(anyTopLeft.x + 12.0f*graph.Zoom, anyTopLeft.y + 12.0f*graph.Zoom),
 				ImGui::GetColorU32(ImGuiCol_Text), "Any State");
-			drawList->AddText(ImVec2(anyTopLeft.x + 12.0f, anyTopLeft.y + 34.0f),
+			drawList->AddText(ImGui::GetFont(),ImGui::GetFontSize()*graph.Zoom,ImVec2(anyTopLeft.x + 12.0f*graph.Zoom, anyTopLeft.y + 34.0f*graph.Zoom),
 				ImGui::GetColorU32(ImGuiCol_TextDisabled), "global source");
 
 			for (size_t stateIndex = 0; stateIndex < animator.States.size(); ++stateIndex)
@@ -1930,8 +1974,8 @@ namespace TomCat {
 				if (ImGui::IsItemActive()
 					&& ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f))
 				{
-					position->second.X += ImGui::GetIO().MouseDelta.x;
-					position->second.Y += ImGui::GetIO().MouseDelta.y;
+					position->second.X += ImGui::GetIO().MouseDelta.x/graph.Zoom;
+					position->second.Y += ImGui::GetIO().MouseDelta.y/graph.Zoom;
 					topLeft = screenPosition(position->second);
 					graph.SelectedState = state.Name;
 					graph.SelectedAnyState = false;
@@ -2025,10 +2069,10 @@ namespace TomCat {
 				drawList->AddRect(topLeft,
 					ImVec2(topLeft.x + nodeWidth, topLeft.y + nodeHeight), outline,
 					7.0f, 0, selected || hovered ? 2.0f : 1.0f);
-				drawList->AddText(ImVec2(topLeft.x + 12.0f, topLeft.y + 10.0f),
+				drawList->AddText(ImGui::GetFont(),ImGui::GetFontSize()*graph.Zoom,ImVec2(topLeft.x + 12.0f*graph.Zoom, topLeft.y + 10.0f*graph.Zoom),
 					ImGui::GetColorU32(ImGuiCol_Text), state.Name.c_str());
 				const std::string clipLabel = std::string("Clip: ") + state.Clip;
-				drawList->AddText(ImVec2(topLeft.x + 12.0f, topLeft.y + 34.0f),
+				drawList->AddText(ImGui::GetFont(),ImGui::GetFontSize()*graph.Zoom,ImVec2(topLeft.x + 12.0f*graph.Zoom, topLeft.y + 34.0f*graph.Zoom),
 					ImGui::GetColorU32(ImGuiCol_TextDisabled), clipLabel.c_str());
 				if (initial)
 					drawList->AddCircleFilled(ImVec2(topLeft.x + nodeWidth - 12.0f,

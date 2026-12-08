@@ -239,7 +239,7 @@ namespace TomCat {
 
 		const char* bindingKinds[] = { "Sprite", "Skeletal" };
 		int bindingKind = static_cast<int>(animator.BindingKind);
-		if (ImGui::Combo("Binding", &bindingKind, bindingKinds, 2))
+		if (InspectorUI::Combo("Binding", &bindingKind, bindingKinds, 2))
 		{
 			animator.BindingKind = static_cast<AnimatorTargetKind>(bindingKind);
 			changed = true;
@@ -298,9 +298,9 @@ namespace TomCat {
 			}
 		}
 
-		changed |= ImGui::Checkbox("Play On Start", &animator.PlayOnStart);
+		changed |= InspectorUI::Checkbox("Play On Start", &animator.PlayOnStart);
 		float speed = animator.Speed;
-		if (ImGui::DragFloat("Speed", &speed, 0.05f, 0.0f, 100.0f,
+		if (InspectorUI::DragFloat("Speed", &speed, 0.05f, 0.0f, 100.0f,
 			"%.2f", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(speed))
 		{
 			speed = std::clamp(speed, 0.0f, 100.0f);
@@ -318,7 +318,7 @@ namespace TomCat {
 			if (isSprite)
 			{
 				AssetHandle clipHandle = animator.DefaultMotion.Asset;
-				ImGui::TextUnformatted("Default Clip");
+				InspectorUI::Label("Default Clip");
 				if (DrawTypedAuthoringAssetField("UnifiedAnimatorSpriteClip",
 					AssetType::AnimationClip, clipHandle))
 				{
@@ -337,7 +337,7 @@ namespace TomCat {
 			else
 			{
 				AssetHandle clipHandle = animator.DefaultMotion.Asset;
-				ImGui::TextUnformatted("Skeletal Clip Asset");
+				InspectorUI::Label("Skeletal Clip");
 				if (DrawTypedAuthoringAssetField("UnifiedAnimatorSkeletalClip",
 					AssetType::SkeletalClip, clipHandle))
 				{
@@ -352,7 +352,7 @@ namespace TomCat {
 				std::array<char, 256> clipNameBuf{};
 				std::snprintf(clipNameBuf.data(), clipNameBuf.size(), "%s",
 					animator.DefaultMotion.Name.c_str());
-				if (ImGui::InputText("Clip Name", clipNameBuf.data(), clipNameBuf.size()))
+				if (InspectorUI::InputText("Clip Name", clipNameBuf.data(), clipNameBuf.size()))
 				{
 					animator.DefaultMotion.Name = clipNameBuf.data();
 					if (static_cast<uint64_t>(animator.DefaultMotion.Asset) == 0)
@@ -367,7 +367,7 @@ namespace TomCat {
 
 			const char* loopModes[] = { "Inherit", "Force Loop", "Force Once" };
 			int loopMode = static_cast<int>(animator.LoopOverride);
-			if (ImGui::Combo("Loop Mode", &loopMode, loopModes, 3))
+			if (InspectorUI::Combo("Loop Mode", &loopMode, loopModes, 3))
 			{
 				animator.LoopOverride = static_cast<AnimatorLoopOverride>(loopMode);
 				changed = true;
@@ -378,9 +378,9 @@ namespace TomCat {
 		{
 			ImGui::Separator();
 			ImGui::TextDisabled("SKELETAL SETTINGS");
-			changed |= ImGui::Checkbox("Always Update", &animator.AlwaysUpdate);
+			changed |= InspectorUI::Checkbox("Always Update", &animator.AlwaysUpdate);
 			float blendDuration = animator.BlendDuration;
-			if (ImGui::DragFloat("Blend Duration", &blendDuration, 0.01f, 0.0f, 10.0f,
+			if (InspectorUI::DragFloat("Blend Duration", &blendDuration, 0.01f, 0.0f, 10.0f,
 				"%.2f s", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(blendDuration))
 			{
 				animator.BlendDuration = std::max(blendDuration, 0.0f);
@@ -522,10 +522,10 @@ namespace TomCat {
 			ImGui::SameLine();
 			if (ImGui::Button("Open Animator")) m_Authors.m_AnimatorGraphOpenRequested = true;
 		}
-		if (ImGui::Checkbox("Play On Start", &animator.PlayOnStart))
+		if (InspectorUI::Checkbox("Play On Start", &animator.PlayOnStart))
 			m_Shared.MarkModified();
 		float animatorSpeed = animator.Speed;
-		if (ImGui::DragFloat("Speed", &animatorSpeed, 0.05f, 0.0f, 100.0f,
+		if (InspectorUI::DragFloat("Speed", &animatorSpeed, 0.05f, 0.0f, 100.0f,
 			"%.2f", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(animatorSpeed))
 		{
 			animatorSpeed = std::clamp(animatorSpeed, 0.0f, 100.0f);
@@ -544,7 +544,7 @@ namespace TomCat {
 
 		const char* initialClip = animator.InitialClip.empty()
 			? "First clip" : animator.InitialClip.c_str();
-		if (ImGui::BeginCombo("Initial Clip", initialClip))
+		if (InspectorUI::BeginCombo("Initial Clip", initialClip))
 		{
 			if (ImGui::Selectable("First clip", animator.InitialClip.empty()))
 			{
@@ -566,7 +566,7 @@ namespace TomCat {
 		{
 			const char* initialState = animator.InitialState.empty()
 				? "First state" : animator.InitialState.c_str();
-			if (ImGui::BeginCombo("Initial State", initialState))
+			if (InspectorUI::BeginCombo("Initial State", initialState))
 			{
 				if (ImGui::Selectable("First state", animator.InitialState.empty()))
 				{
@@ -605,7 +605,7 @@ namespace TomCat {
 					clipIndex + 1, clip.Name.c_str());
 				if (clipOpen)
 				{
-					if (ImGui::Checkbox("Loop", &clip.Loop))
+					if (InspectorUI::Checkbox("Loop", &clip.Loop))
 						m_Shared.MarkModified();
 					if (ImGui::Button("Rename"))
 						requestRename(SceneAuthoringEditorsPanel::AnimatorRenameTarget::Clip, clipIndex, clip.Name);
@@ -696,7 +696,7 @@ namespace TomCat {
 						if (DrawAnimatorSpriteField("Sprite", frame.SpriteHandle))
 							m_Shared.MarkModified(true);
 						float duration = frame.DurationSeconds;
-						if (ImGui::DragFloat("Duration (s)", &duration, 0.005f,
+						if (InspectorUI::DragFloat("Duration (s)", &duration, 0.005f,
 							0.001f, 60.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)
 							&& std::isfinite(duration))
 						{
@@ -772,7 +772,7 @@ namespace TomCat {
 					};
 				}
 				int type = std::clamp(static_cast<int>(parameter.Type), 0, 3);
-				if (ImGui::BeginCombo("Type", typeNames[type]))
+				if (InspectorUI::BeginCombo("Type", typeNames[type]))
 				{
 					for (int candidate = 0; candidate < 4; ++candidate)
 					{
@@ -786,17 +786,17 @@ namespace TomCat {
 				switch (parameter.Type)
 				{
 					case AnimatorParameterType::Bool:
-						if (ImGui::Checkbox("Default", &parameter.BoolValue))
+						if (InspectorUI::Checkbox("Default", &parameter.BoolValue))
 							m_Shared.MarkModified();
 						break;
 					case AnimatorParameterType::Int:
-						if (ImGui::InputInt("Default", &parameter.IntValue))
+						if (InspectorUI::InputInt("Default", &parameter.IntValue))
 							m_Shared.MarkModified();
 						break;
 					case AnimatorParameterType::Float:
 					{
 						float value = parameter.FloatValue;
-						if (ImGui::DragFloat("Default", &value, 0.05f)
+						if (InspectorUI::DragFloat("Default", &value, 0.05f)
 							&& std::isfinite(value) && value != parameter.FloatValue)
 						{
 							parameter.FloatValue = value;
@@ -846,7 +846,7 @@ namespace TomCat {
 							TC_Core_Warn("Could not remove Animator state: {0}", error);
 					};
 				}
-				if (ImGui::BeginCombo("Clip", state.Clip.c_str()))
+				if (InspectorUI::BeginCombo("Clip", state.Clip.c_str()))
 				{
 					for (const SpriteAnimationClip& clip : animator.Clips)
 					{
@@ -859,7 +859,7 @@ namespace TomCat {
 					ImGui::EndCombo();
 				}
 				float stateSpeed = state.Speed;
-				if (ImGui::DragFloat("Speed", &stateSpeed, 0.05f, 0.01f, 100.0f,
+				if (InspectorUI::DragFloat("Speed", &stateSpeed, 0.05f, 0.01f, 100.0f,
 					"%.2f", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(stateSpeed))
 				{
 					stateSpeed = std::clamp(stateSpeed, 0.01f, 100.0f);
@@ -938,7 +938,7 @@ namespace TomCat {
 					}
 
 					bool anyState = transition.AnyState;
-					if (ImGui::Checkbox("Any State", &anyState))
+					if (InspectorUI::Checkbox("Any State", &anyState))
 					{
 						transition.AnyState = anyState;
 						transition.FromState = anyState || animator.States.empty()
@@ -947,7 +947,7 @@ namespace TomCat {
 					}
 					if (!transition.AnyState)
 					{
-						if (ImGui::BeginCombo("From", transition.FromState.c_str()))
+						if (InspectorUI::BeginCombo("From", transition.FromState.c_str()))
 						{
 							for (const AnimatorState& state : animator.States)
 							{
@@ -961,7 +961,7 @@ namespace TomCat {
 							ImGui::EndCombo();
 						}
 					}
-					if (ImGui::BeginCombo("To", transition.ToState.c_str()))
+					if (InspectorUI::BeginCombo("To", transition.ToState.c_str()))
 					{
 						for (const AnimatorState& state : animator.States)
 						{
@@ -977,7 +977,7 @@ namespace TomCat {
 
 					bool hasExitTime = transition.ExitTime >= 0.0f;
 					ImGui::BeginDisabled(hasExitTime && transition.Conditions.empty());
-					if (ImGui::Checkbox("Has Exit Time", &hasExitTime))
+					if (InspectorUI::Checkbox("Has Exit Time", &hasExitTime))
 					{
 						transition.ExitTime = hasExitTime ? 1.0f : -1.0f;
 						m_Shared.MarkModified(true);
@@ -986,7 +986,7 @@ namespace TomCat {
 					if (transition.ExitTime >= 0.0f)
 					{
 						float exitTime = transition.ExitTime;
-						if (ImGui::SliderFloat("Exit Time", &exitTime, 0.0f, 1.0f,
+						if (InspectorUI::SliderFloat("Exit Time", &exitTime, 0.0f, 1.0f,
 							"%.3f", ImGuiSliderFlags_AlwaysClamp)
 							&& std::isfinite(exitTime) && exitTime != transition.ExitTime)
 						{
@@ -1007,7 +1007,7 @@ namespace TomCat {
 								selectedParameter = &parameter;
 						const char* parameterPreview = selectedParameter
 							? selectedParameter->Name.c_str() : "<Missing>";
-						if (ImGui::BeginCombo("Parameter", parameterPreview))
+						if (InspectorUI::BeginCombo("Parameter", parameterPreview))
 						{
 							for (const AnimatorParameter& parameter : animator.Parameters)
 							{
@@ -1035,7 +1035,7 @@ namespace TomCat {
 								static constexpr const char* names[] = { "If", "If Not" };
 								const int current = condition.Mode == AnimatorConditionMode::IfNot
 									? 1 : 0;
-								if (ImGui::BeginCombo("Mode", names[current]))
+								if (InspectorUI::BeginCombo("Mode", names[current]))
 								{
 									for (int modeIndex = 0; modeIndex < 2; ++modeIndex)
 										if (ImGui::Selectable(names[modeIndex], current == modeIndex))
@@ -1055,7 +1055,7 @@ namespace TomCat {
 									{ "Greater", "Less", "Equals", "Not Equal" };
 								int current = std::clamp(static_cast<int>(condition.Mode)
 									- static_cast<int>(AnimatorConditionMode::Greater), 0, 3);
-								if (ImGui::BeginCombo("Mode", names[current]))
+								if (InspectorUI::BeginCombo("Mode", names[current]))
 								{
 									for (int modeIndex = 0; modeIndex < 4; ++modeIndex)
 										if (ImGui::Selectable(names[modeIndex], current == modeIndex))
@@ -1068,7 +1068,7 @@ namespace TomCat {
 								if (selectedParameter->Type == AnimatorParameterType::Int)
 								{
 									int threshold = static_cast<int>(condition.Threshold);
-									if (ImGui::InputInt("Threshold", &threshold))
+									if (InspectorUI::InputInt("Threshold", &threshold))
 									{
 										condition.Threshold = static_cast<float>(threshold);
 										m_Shared.MarkModified();
@@ -1077,7 +1077,7 @@ namespace TomCat {
 								else
 								{
 									float threshold = condition.Threshold;
-									if (ImGui::DragFloat("Threshold", &threshold, 0.05f)
+									if (InspectorUI::DragFloat("Threshold", &threshold, 0.05f)
 										&& std::isfinite(threshold)
 										&& threshold != condition.Threshold)
 									{
@@ -1146,7 +1146,7 @@ namespace TomCat {
 	{
 		bool changed = false;
 		glm::vec2 cellSize = grid.CellSize;
-		if (ImGui::DragFloat2("Cell Size", glm::value_ptr(cellSize), 0.05f,
+		if (InspectorUI::DragFloat2("Cell Size", glm::value_ptr(cellSize), 0.05f,
 			0.0001f, 0.0f, "%.3f"))
 		{
 			cellSize.x = std::max(0.0001f, std::isfinite(cellSize.x)
@@ -1157,7 +1157,7 @@ namespace TomCat {
 			changed = true;
 		}
 		glm::vec2 cellGap = grid.CellGap;
-		if (ImGui::DragFloat2("Cell Gap", glm::value_ptr(cellGap), 0.01f)
+		if (InspectorUI::DragFloat2("Cell Gap", glm::value_ptr(cellGap), 0.01f)
 			&& std::isfinite(cellGap.x) && std::isfinite(cellGap.y))
 		{
 			grid.CellGap = cellGap;
@@ -1167,7 +1167,7 @@ namespace TomCat {
 			"Rectangle", "Isometric", "Isometric Z As Y", "Hexagon"
 		};
 		int layoutIndex = std::clamp(static_cast<int>(grid.Layout), 0, 3);
-		if (ImGui::Combo("Cell Layout", &layoutIndex, layouts,
+		if (InspectorUI::Combo("Cell Layout", &layoutIndex, layouts,
 			static_cast<int>(std::size(layouts))))
 		{
 			grid.Layout = static_cast<GridCellLayout2D>(layoutIndex);
@@ -1175,7 +1175,7 @@ namespace TomCat {
 		}
 		const char* swizzles[] = { "XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX" };
 		int swizzle = std::clamp(static_cast<int>(grid.Swizzle), 0, 5);
-		if (ImGui::Combo("Cell Swizzle", &swizzle, swizzles,
+		if (InspectorUI::Combo("Cell Swizzle", &swizzle, swizzles,
 			static_cast<int>(std::size(swizzles))))
 		{
 			grid.Swizzle = static_cast<GridCellSwizzle2D>(swizzle);
@@ -1203,7 +1203,7 @@ namespace TomCat {
 			m_Authors.m_TilePaletteOpenRequested = true;
 		bool gridChanged = false;
 		glm::vec2 cellSize = tilemap.CellSize;
-		if (ImGui::DragFloat2("Cell Size", glm::value_ptr(cellSize), 0.05f,
+		if (InspectorUI::DragFloat2("Cell Size", glm::value_ptr(cellSize), 0.05f,
 			0.0001f, 0.0f, "%.3f"))
 		{
 			if (!std::isfinite(cellSize.x) || !std::isfinite(cellSize.y))
@@ -1217,7 +1217,7 @@ namespace TomCat {
 			}
 		}
 		glm::vec2 cellGap = tilemap.CellGap;
-		if (ImGui::DragFloat2("Cell Gap", glm::value_ptr(cellGap), 0.01f))
+		if (InspectorUI::DragFloat2("Cell Gap", glm::value_ptr(cellGap), 0.01f))
 		{
 			if (std::isfinite(cellGap.x) && std::isfinite(cellGap.y)
 				&& cellGap != tilemap.CellGap)
@@ -1230,8 +1230,8 @@ namespace TomCat {
 			ImGui::TextDisabled("Sorting is configured by Tilemap Renderer 2D.");
 		else
 		{
-			gridChanged |= ImGui::InputInt("Sorting Layer", &tilemap.SortingLayer);
-			gridChanged |= ImGui::InputInt("Order In Layer", &tilemap.OrderInLayer);
+			gridChanged |= InspectorUI::InputInt("Sorting Layer", &tilemap.SortingLayer);
+			gridChanged |= InspectorUI::InputInt("Order In Layer", &tilemap.OrderInLayer);
 		}
 		if (gridChanged)
 			m_Shared.MarkModified();
@@ -1241,21 +1241,23 @@ namespace TomCat {
 		ImGui::TextDisabled("PAINT BRUSH");
 		TilemapBrushState& brush = m_TilemapBrushStates[
 			static_cast<uint64_t>(entity.GetUUID())];
-		ImGui::InputInt2("Coordinate", &brush.Coordinate.x);
+        DrawProperty("Coordinate");
+		ImGui::InputInt2("##Coordinate", &brush.Coordinate.x);
+        ImGui::Columns(1);
 		ImGui::TextUnformatted("Palette Sprite");
 		ImGui::SetNextItemWidth(-1.0f);
 		DrawAnimatorSpriteField("TilemapBrushSprite", brush.SpriteHandle);
 		DrawColorField("Tint", glm::value_ptr(brush.Tint));
-		ImGui::Checkbox("Flip X", &brush.FlipX);
+		InspectorUI::Checkbox("Flip X", &brush.FlipX);
 		ImGui::SameLine();
-		ImGui::Checkbox("Flip Y", &brush.FlipY);
+		InspectorUI::Checkbox("Flip Y", &brush.FlipY);
 		const char* rotations[] = { "0 deg", "90 deg", "180 deg", "270 deg" };
 		int brushRotation = std::clamp(brush.RotationQuarterTurns, 0, 3);
-		if (ImGui::Combo("Rotation", &brushRotation, rotations, 4))
+		if (InspectorUI::Combo("Rotation", &brushRotation, rotations, 4))
 			brush.RotationQuarterTurns = brushRotation;
 		const char* collisionModes[] = { "None", "Solid", "One Way" };
 		int brushCollision = std::clamp(static_cast<int>(brush.Collision), 0, 2);
-		if (ImGui::Combo("Collision", &brushCollision, collisionModes, 3))
+		if (InspectorUI::Combo("Collision", &brushCollision, collisionModes, 3))
 			brush.Collision = static_cast<TilemapCollisionMode2D>(brushCollision);
 
 		const TilemapCell* occupied = Tilemap2DRuntime::FindCell(tilemap,
@@ -1344,13 +1346,13 @@ namespace TomCat {
 				changed |= DrawColorField("##CellTint", glm::value_ptr(candidate.Tint),
 					ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar);
 				ImGui::TableSetColumnIndex(3);
-				changed |= ImGui::Checkbox("##FlipX", &candidate.FlipX);
+				changed |= InspectorUI::Checkbox("##FlipX", &candidate.FlipX);
 				ImGui::TableSetColumnIndex(4);
-				changed |= ImGui::Checkbox("##FlipY", &candidate.FlipY);
+				changed |= InspectorUI::Checkbox("##FlipY", &candidate.FlipY);
 				ImGui::TableSetColumnIndex(5);
 				int rotation = std::clamp(candidate.RotationQuarterTurns, 0, 3);
 				ImGui::SetNextItemWidth(-1.0f);
-				if (ImGui::Combo("##Rotation", &rotation, rotations, 4))
+				if (InspectorUI::Combo("##Rotation", &rotation, rotations, 4))
 				{
 					candidate.RotationQuarterTurns = rotation;
 					changed = true;
@@ -1386,22 +1388,22 @@ namespace TomCat {
 			"Bottom Left", "Bottom Right", "Top Left", "Top Right"
 		};
 		int sortOrder = std::clamp(static_cast<int>(renderer.SortOrder), 0, 3);
-		if (ImGui::Combo("Sort Order", &sortOrder, sortOrders,
+		if (InspectorUI::Combo("Sort Order", &sortOrder, sortOrders,
 			static_cast<int>(std::size(sortOrders))))
 		{
 			renderer.SortOrder = static_cast<TilemapSortOrder2D>(sortOrder);
 			changed = true;
 		}
-		changed |= ImGui::InputInt("Sorting Layer", &renderer.SortingLayer);
-		changed |= ImGui::InputInt("Order In Layer", &renderer.OrderInLayer);
+		changed |= InspectorUI::InputInt("Sorting Layer", &renderer.SortingLayer);
+		changed |= InspectorUI::InputInt("Order In Layer", &renderer.OrderInLayer);
 
 		ImGui::BeginDisabled();
 		int mode = static_cast<int>(renderer.Mode);
 		const char* modes[] = { "Chunk", "Individual" };
-		ImGui::Combo("Mode", &mode, modes, static_cast<int>(std::size(modes)));
+		InspectorUI::Combo("Mode", &mode, modes, static_cast<int>(std::size(modes)));
 		int culling = static_cast<int>(renderer.DetectChunkCulling);
 		const char* cullingModes[] = { "Auto", "Manual" };
-		ImGui::Combo("Detect Chunk Culling", &culling, cullingModes,
+		InspectorUI::Combo("Detect Chunk Culling", &culling, cullingModes,
 			static_cast<int>(std::size(cullingModes)));
 		const std::string material = static_cast<uint64_t>(renderer.MaterialHandle) == 0
 			? "None" : "Material #" + std::to_string(
@@ -1421,47 +1423,27 @@ namespace TomCat {
 		auto& cfg = system.Config;
 		auto& sim = system.Runtime.Simulation;
 
-		ImGui::TextDisabled("PREVIEW");
-		if (sim.IsPaused())
-		{
-			if (ImGui::Button("Resume##UnifiedPS"))
-			{
-				ParticleCore::Resume(sim);
-				system.Runtime.EditorPreviewActive = true;
-			}
-		}
-		else
-		{
-			if (ImGui::Button("Play##UnifiedPS"))
-			{
-				ParticleCore::Play(sim, cfg);
-				system.Runtime.EditorPreviewActive = true;
-			}
-		}
-		ImGui::SameLine();
-		ImGui::BeginDisabled(!sim.IsPlaying());
-		if (ImGui::Button("Pause##UnifiedPS"))
-			ParticleCore::Pause(sim);
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		ImGui::BeginDisabled(!sim.IsEmitting());
-		if (ImGui::Button("Stop Emit##UnifiedPS"))
-			ParticleCore::StopEmitting(sim);
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		ImGui::BeginDisabled(!sim.IsAlive() && !sim.Playing && !sim.Paused);
-		if (ImGui::Button("Clear##UnifiedPS"))
-		{
-			ParticleCore::StopAndClear(sim);
-			system.Runtime.EditorPreviewActive = false;
-		}
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		if (ImGui::Button("Restart##UnifiedPS"))
-		{
-			ParticleCore::Restart(sim, cfg);
-			system.Runtime.EditorPreviewActive = true;
-		}
+        if(ImGui::BeginTable("ParticlePreview",2,ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            if(ImGui::Button(sim.IsPaused()?"Resume##UnifiedPS":"Play##UnifiedPS",ImVec2(-1,0))) {
+                if(sim.IsPaused()) ParticleCore::Resume(sim); else ParticleCore::Play(sim,cfg);
+                system.Runtime.EditorPreviewActive=true;
+            }
+            ImGui::TableNextColumn(); ImGui::BeginDisabled(!sim.IsPlaying());
+            if(ImGui::Button("Pause##UnifiedPS",ImVec2(-1,0))) ParticleCore::Pause(sim);
+            ImGui::EndDisabled();
+            ImGui::TableNextColumn(); ImGui::BeginDisabled(!sim.IsEmitting());
+            if(ImGui::Button("Stop Emission##UnifiedPS",ImVec2(-1,0))) ParticleCore::StopEmitting(sim);
+            ImGui::EndDisabled();
+            ImGui::TableNextColumn(); ImGui::BeginDisabled(!sim.IsAlive()&&!sim.Playing&&!sim.Paused);
+            if(ImGui::Button("Clear##UnifiedPS",ImVec2(-1,0))) {
+                ParticleCore::StopAndClear(sim);system.Runtime.EditorPreviewActive=false;
+            }
+            ImGui::EndDisabled(); ImGui::EndTable();
+        }
+        if(ImGui::Button("Restart##UnifiedPS",ImVec2(-1,0))) {
+            ParticleCore::Restart(sim,cfg);system.Runtime.EditorPreviewActive=true;
+        }
 
 		const char* statusLabel = sim.IsEmitting() ? "Emitting"
 			: (sim.IsPaused() ? "Paused"
@@ -1502,7 +1484,7 @@ namespace TomCat {
 		{
 			const char* dimensions[] = { "XY Plane", "XYZ Space" };
 			int dim = static_cast<int>(cfg.Dimension);
-			if (ImGui::Combo("Dimension", &dim, dimensions, 2))
+			if (InspectorUI::Combo("Dimension", &dim, dimensions, 2))
 			{
 				const auto newDim = static_cast<ParticleDimension>(dim);
 				if (newDim != cfg.Dimension)
@@ -1520,7 +1502,7 @@ namespace TomCat {
 
 			const char* spaces[] = { "Local", "World" };
 			int space = static_cast<int>(cfg.SimulationSpace);
-			if (ImGui::Combo("Simulation Space", &space, spaces, 2))
+			if (InspectorUI::Combo("Simulation Space", &space, spaces, 2))
 			{
 				const auto newSpace = static_cast<ParticleSimulationSpace>(space);
 				if (newSpace != cfg.SimulationSpace)
@@ -1532,46 +1514,45 @@ namespace TomCat {
 				}
 			}
 
-			changed |= ImGui::Checkbox("Play On Start", &cfg.PlayOnStart);
-			ImGui::SameLine();
-			changed |= ImGui::Checkbox("Loop", &cfg.Loop);
+			changed |= InspectorUI::Checkbox("Play On Start", &cfg.PlayOnStart);
+			changed |= InspectorUI::Checkbox("Loop", &cfg.Loop);
 
 			float duration = cfg.Duration;
-			if (ImGui::DragFloat("Duration", &duration, 0.05f, 0.0f, 0.0f, "%.2f s")
+			if (InspectorUI::DragFloat("Duration", &duration, 0.05f, 0.0f, 0.0f, "%.2f s")
 				&& std::isfinite(duration))
 			{
 				cfg.Duration = std::max(duration, 0.0f);
 				changed = true;
 			}
 			int capacity = cfg.Capacity;
-			if (ImGui::DragInt("Capacity", &capacity, 1.0f, 0, ParticleCore::MaxCapacity))
+			if (InspectorUI::DragInt("Capacity", &capacity, 1.0f, 0, ParticleCore::MaxCapacity))
 			{
 				cfg.Capacity = std::clamp(capacity, 0, ParticleCore::MaxCapacity);
 				changed = true;
 			}
 			float lifetime = cfg.Lifetime;
-			if (ImGui::DragFloat("Lifetime", &lifetime, 0.02f, 0.0001f, 0.0f, "%.2f s")
+			if (InspectorUI::DragFloat("Lifetime", &lifetime, 0.02f, 0.0001f, 0.0f, "%.2f s")
 				&& std::isfinite(lifetime))
 			{
 				cfg.Lifetime = std::max(lifetime, 0.0001f);
 				changed = true;
 			}
 			float speed = cfg.StartSpeed;
-			if (ImGui::DragFloat("Start Speed", &speed, 0.02f, 0.0f, 0.0f)
+			if (InspectorUI::DragFloat("Start Speed", &speed, 0.02f, 0.0f, 0.0f)
 				&& std::isfinite(speed))
 			{
 				cfg.StartSpeed = std::max(speed, 0.0f);
 				changed = true;
 			}
 			float startSize = cfg.StartSize;
-			if (ImGui::DragFloat("Start Size", &startSize, 0.01f, 0.0f, 0.0f)
+			if (InspectorUI::DragFloat("Start Size", &startSize, 0.01f, 0.0f, 0.0f)
 				&& std::isfinite(startSize))
 			{
 				cfg.StartSize = std::max(startSize, 0.0f);
 				changed = true;
 			}
 			uint32_t seed = cfg.Seed;
-			if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed))
+			if (InspectorUI::InputScalar("Seed", ImGuiDataType_U32, &seed))
 			{
 				cfg.Seed = seed;
 				changed = true;
@@ -1580,16 +1561,16 @@ namespace TomCat {
 
 		if (ImGui::CollapsingHeader("Emission##UnifiedPS", ImGuiTreeNodeFlags_DefaultOpen))
 		{
-			changed |= ImGui::Checkbox("Emitting", &cfg.EmissionEnabled);
+			changed |= InspectorUI::Checkbox("Emitting", &cfg.EmissionEnabled);
 			float rate = cfg.EmissionRate;
-			if (ImGui::DragFloat("Rate", &rate, 0.1f, 0.0f, 0.0f, "%.1f / s")
+			if (InspectorUI::DragFloat("Rate", &rate, 0.1f, 0.0f, 0.0f, "%.1f / s")
 				&& std::isfinite(rate))
 			{
 				cfg.EmissionRate = std::max(rate, 0.0f);
 				changed = true;
 			}
 			int burst = cfg.BurstCount;
-			if (ImGui::DragInt("Burst Count", &burst, 1.0f, 0, ParticleCore::MaxCapacity))
+			if (InspectorUI::DragInt("Burst Count", &burst, 1.0f, 0, ParticleCore::MaxCapacity))
 			{
 				cfg.BurstCount = std::max(burst, 0);
 				changed = true;
@@ -1601,14 +1582,14 @@ namespace TomCat {
 			if (cfg.Dimension == ParticleDimension::XY)
 			{
 				glm::vec2 direction = cfg.DirectionXY;
-				if (ImGui::DragFloat2("Direction", glm::value_ptr(direction), 0.02f)
+				if (InspectorUI::DragFloat2("Direction", glm::value_ptr(direction), 0.02f)
 					&& std::isfinite(direction.x) && std::isfinite(direction.y))
 				{
 					cfg.DirectionXY = direction;
 					changed = true;
 				}
 				float spread = cfg.SpreadDegrees;
-				if (ImGui::SliderFloat("Spread", &spread, 0.0f, 360.0f, "%.0f deg"))
+				if (InspectorUI::SliderFloat("Spread", &spread, 0.0f, 360.0f, "%.0f deg"))
 				{
 					cfg.SpreadDegrees = spread;
 					changed = true;
@@ -1618,7 +1599,7 @@ namespace TomCat {
 			{
 				const char* shapes[] = { "Point", "Sphere", "Hemisphere", "Cone", "Box" };
 				int shape = static_cast<int>(cfg.Shape3D);
-				if (ImGui::Combo("Shape", &shape, shapes, 5))
+				if (InspectorUI::Combo("Shape", &shape, shapes, 5))
 				{
 					cfg.Shape3D = static_cast<ParticleShape3D>(shape);
 					changed = true;
@@ -1628,7 +1609,7 @@ namespace TomCat {
 					const char* extentLabel = cfg.Shape3D == ParticleShape3D::Box
 						? "Half Extent" : "Radius";
 					float radius = cfg.ShapeRadius;
-					if (ImGui::DragFloat(extentLabel, &radius, 0.02f, 0.0f, 0.0f)
+					if (InspectorUI::DragFloat(extentLabel, &radius, 0.02f, 0.0f, 0.0f)
 						&& std::isfinite(radius))
 					{
 						cfg.ShapeRadius = std::max(radius, 0.0f);
@@ -1638,7 +1619,7 @@ namespace TomCat {
 				if (cfg.Shape3D == ParticleShape3D::Cone)
 				{
 					float angle = cfg.ConeAngle;
-					if (ImGui::SliderFloat("Cone Angle", &angle, 0.0f, 89.0f, "%.0f deg"))
+					if (InspectorUI::SliderFloat("Cone Angle", &angle, 0.0f, 89.0f, "%.0f deg"))
 					{
 						cfg.ConeAngle = angle;
 						changed = true;
@@ -1652,7 +1633,7 @@ namespace TomCat {
 			if (cfg.Dimension == ParticleDimension::XY)
 			{
 				glm::vec2 gravityXY(cfg.Gravity.x, cfg.Gravity.y);
-				if (ImGui::DragFloat2("Gravity", glm::value_ptr(gravityXY), 0.05f)
+				if (InspectorUI::DragFloat2("Gravity", glm::value_ptr(gravityXY), 0.05f)
 					&& std::isfinite(gravityXY.x) && std::isfinite(gravityXY.y))
 				{
 					cfg.Gravity.x = gravityXY.x;
@@ -1663,7 +1644,7 @@ namespace TomCat {
 			else
 			{
 				glm::vec3 gravity = cfg.Gravity;
-				if (ImGui::DragFloat3("Gravity", glm::value_ptr(gravity), 0.05f)
+				if (InspectorUI::DragFloat3("Gravity", glm::value_ptr(gravity), 0.05f)
 					&& std::isfinite(gravity.x) && std::isfinite(gravity.y) && std::isfinite(gravity.z))
 				{
 					cfg.Gravity = gravity;
@@ -1671,20 +1652,20 @@ namespace TomCat {
 				}
 			}
 			float drag = cfg.Drag;
-			if (ImGui::DragFloat("Drag", &drag, 0.02f, 0.0f, 100.0f) && std::isfinite(drag))
+			if (InspectorUI::DragFloat("Drag", &drag, 0.02f, 0.0f, 100.0f) && std::isfinite(drag))
 			{
 				cfg.Drag = std::max(drag, 0.0f);
 				changed = true;
 			}
 			float endSpeedFactor = cfg.EndSpeedFactor;
-			if (ImGui::DragFloat("End Speed Factor", &endSpeedFactor, 0.02f, 0.0f, 10.0f)
+			if (InspectorUI::DragFloat("End Speed Factor", &endSpeedFactor, 0.02f, 0.0f, 10.0f)
 				&& std::isfinite(endSpeedFactor))
 			{
 				cfg.EndSpeedFactor = std::max(endSpeedFactor, 0.0f);
 				changed = true;
 			}
 			float angularVel = cfg.AngularVelocity;
-			if (ImGui::DragFloat("Angular Velocity", &angularVel, 1.0f, -3600.0f, 3600.0f, "%.0f deg/s")
+			if (InspectorUI::DragFloat("Angular Velocity", &angularVel, 1.0f, -3600.0f, 3600.0f, "%.0f deg/s")
 				&& std::isfinite(angularVel))
 			{
 				cfg.AngularVelocity = angularVel;
@@ -1697,7 +1678,7 @@ namespace TomCat {
 			changed |= DrawColorField("Start Color", glm::value_ptr(cfg.StartColor));
 			changed |= DrawColorField("End Color", glm::value_ptr(cfg.EndColor));
 			float endSize = cfg.EndSize;
-			if (ImGui::DragFloat("End Size", &endSize, 0.01f, 0.0f, 0.0f)
+			if (InspectorUI::DragFloat("End Size", &endSize, 0.01f, 0.0f, 0.0f)
 				&& std::isfinite(endSize))
 			{
 				cfg.EndSize = std::max(endSize, 0.0f);
@@ -1708,19 +1689,19 @@ namespace TomCat {
 		if (ImGui::CollapsingHeader("Variation##UnifiedPS"))
 		{
 			float speedVar = cfg.SpeedVariance;
-			if (ImGui::SliderFloat("Speed Variance", &speedVar, 0.0f, 1.0f, "%.2f"))
+			if (InspectorUI::SliderFloat("Speed Variance", &speedVar, 0.0f, 1.0f, "%.2f"))
 			{
 				cfg.SpeedVariance = speedVar;
 				changed = true;
 			}
 			float lifeVar = cfg.LifetimeVariance;
-			if (ImGui::SliderFloat("Lifetime Variance", &lifeVar, 0.0f, 1.0f, "%.2f"))
+			if (InspectorUI::SliderFloat("Lifetime Variance", &lifeVar, 0.0f, 1.0f, "%.2f"))
 			{
 				cfg.LifetimeVariance = lifeVar;
 				changed = true;
 			}
 			float sizeVar = cfg.SizeVariance;
-			if (ImGui::SliderFloat("Size Variance", &sizeVar, 0.0f, 1.0f, "%.2f"))
+			if (InspectorUI::SliderFloat("Size Variance", &sizeVar, 0.0f, 1.0f, "%.2f"))
 			{
 				cfg.SizeVariance = sizeVar;
 				changed = true;
@@ -1734,59 +1715,59 @@ namespace TomCat {
 				int modeIdx = 0;
 				const char* xyModes[] = { "Sprite" };
 				ImGui::BeginDisabled();
-				ImGui::Combo("Render Mode", &modeIdx, xyModes, 1);
+				InspectorUI::Combo("Render Mode", &modeIdx, xyModes, 1);
 				ImGui::EndDisabled();
 
-				ImGui::TextUnformatted("Sprite");
+				InspectorUI::Label("Sprite");
 				ImGui::SetNextItemWidth(-1.0f);
 				changed |= DrawAnimatorSpriteField("UnifiedParticleSprite", cfg.SpriteAsset);
-				changed |= ImGui::InputInt("Sorting Layer", &cfg.SortingLayer);
-				changed |= ImGui::InputInt("Order In Layer", &cfg.OrderInLayer);
+				changed |= InspectorUI::InputInt("Sorting Layer", &cfg.SortingLayer);
+				changed |= InspectorUI::InputInt("Order In Layer", &cfg.OrderInLayer);
 			}
 			else
 			{
 				const char* xyzModes[] = { "Billboard", "Stretched Billboard", "Mesh" };
 				int modeIdx = cfg.RenderMode == ParticleRenderMode::StretchedBillboard ? 1
 					: (cfg.RenderMode == ParticleRenderMode::Mesh ? 2 : 0);
-				if (ImGui::Combo("Render Mode", &modeIdx, xyzModes, 3))
+				if (InspectorUI::Combo("Render Mode", &modeIdx, xyzModes, 3))
 				{
 					cfg.RenderMode = modeIdx == 1 ? ParticleRenderMode::StretchedBillboard
 						: (modeIdx == 2 ? ParticleRenderMode::Mesh : ParticleRenderMode::Billboard);
 					changed = true;
 				}
-				ImGui::TextUnformatted("Texture");
+				InspectorUI::Label("Texture");
 				changed |= DrawTypedAuthoringAssetField("UnifiedParticleTexture",
 					AssetType::Texture2D, cfg.TextureAsset);
 				if (cfg.RenderMode == ParticleRenderMode::Mesh)
 				{
-					ImGui::TextUnformatted("Mesh");
+					InspectorUI::Label("Mesh");
 					changed |= DrawTypedAuthoringAssetField("UnifiedParticleMesh",
 						AssetType::Mesh, cfg.MeshAsset);
 				}
 				if (cfg.RenderMode == ParticleRenderMode::StretchedBillboard)
 				{
 					float stretch = cfg.Stretch;
-					if (ImGui::DragFloat("Stretch", &stretch, 0.05f, 0.05f, 20.0f)
+					if (InspectorUI::DragFloat("Stretch", &stretch, 0.05f, 0.05f, 20.0f)
 						&& std::isfinite(stretch))
 					{
 						cfg.Stretch = std::max(stretch, 0.05f);
 						changed = true;
 					}
 				}
-				changed |= ImGui::Checkbox("Additive", &cfg.Additive);
+				changed |= InspectorUI::Checkbox("Additive", &cfg.Additive);
 			}
 		}
 
 		if (!isXY && ImGui::CollapsingHeader("Texture Sheet##UnifiedPS"))
 		{
 			int cols = cfg.TextureSheetColumns;
-			if (ImGui::DragInt("Columns", &cols, 1.0f, 1, 64))
+			if (InspectorUI::DragInt("Columns", &cols, 1.0f, 1, 64))
 			{
 				cfg.TextureSheetColumns = std::clamp(cols, 1, 64);
 				changed = true;
 			}
 			int rows = cfg.TextureSheetRows;
-			if (ImGui::DragInt("Rows", &rows, 1.0f, 1, 64))
+			if (InspectorUI::DragInt("Rows", &rows, 1.0f, 1, 64))
 			{
 				cfg.TextureSheetRows = std::clamp(rows, 1, 64);
 				changed = true;
@@ -1826,11 +1807,11 @@ namespace TomCat {
 			std::max(system.MaxParticles, 0));
 
 		bool changed = false;
-		changed |= ImGui::Checkbox("Play On Start", &system.PlayOnStart);
+		changed |= InspectorUI::Checkbox("Play On Start", &system.PlayOnStart);
 		ImGui::SameLine();
-		changed |= ImGui::Checkbox("Loop", &system.Loop);
+		changed |= InspectorUI::Checkbox("Loop", &system.Loop);
 		float duration = system.Duration;
-		if (ImGui::DragFloat("Duration", &duration, 0.05f, 0.0f, 0.0f, "%.2f s"))
+		if (InspectorUI::DragFloat("Duration", &duration, 0.05f, 0.0f, 0.0f, "%.2f s"))
 		{
 			if (std::isfinite(duration))
 			{
@@ -1842,7 +1823,7 @@ namespace TomCat {
 		ImGui::Separator();
 		ImGui::TextDisabled("EMISSION");
 		float emissionRate = system.EmissionRate;
-		if (ImGui::DragFloat("Rate", &emissionRate, 0.1f, 0.0f, 0.0f, "%.1f / s"))
+		if (InspectorUI::DragFloat("Rate", &emissionRate, 0.1f, 0.0f, 0.0f, "%.1f / s"))
 		{
 			if (std::isfinite(emissionRate))
 			{
@@ -1851,7 +1832,7 @@ namespace TomCat {
 			}
 		}
 		int maxParticles = system.MaxParticles;
-		if (ImGui::DragInt("Max Particles", &maxParticles, 1.0f, 0, 100000))
+		if (InspectorUI::DragInt("Max Particles", &maxParticles, 1.0f, 0, 100000))
 		{
 			system.MaxParticles = std::clamp(maxParticles, 0, 100000);
 			if (system.RuntimeParticles.size()
@@ -1860,7 +1841,7 @@ namespace TomCat {
 			changed = true;
 		}
 		float lifetime = system.StartLifetime;
-		if (ImGui::DragFloat("Lifetime", &lifetime, 0.02f, 0.0001f, 0.0f, "%.2f s"))
+		if (InspectorUI::DragFloat("Lifetime", &lifetime, 0.02f, 0.0001f, 0.0f, "%.2f s"))
 		{
 			if (std::isfinite(lifetime))
 			{
@@ -1872,7 +1853,7 @@ namespace TomCat {
 		ImGui::Separator();
 		ImGui::TextDisabled("SHAPE AND MOTION");
 		float speed = system.StartSpeed;
-		if (ImGui::DragFloat("Speed", &speed, 0.02f, 0.0f, 0.0f))
+		if (InspectorUI::DragFloat("Speed", &speed, 0.02f, 0.0f, 0.0f))
 		{
 			if (std::isfinite(speed))
 			{
@@ -1881,20 +1862,20 @@ namespace TomCat {
 			}
 		}
 		glm::vec2 direction = system.Direction;
-		if (ImGui::DragFloat2("Direction", glm::value_ptr(direction), 0.02f)
+		if (InspectorUI::DragFloat2("Direction", glm::value_ptr(direction), 0.02f)
 			&& std::isfinite(direction.x) && std::isfinite(direction.y))
 		{
 			system.Direction = direction;
 			changed = true;
 		}
 		float spread = system.SpreadDegrees;
-		if (ImGui::SliderFloat("Spread", &spread, 0.0f, 360.0f, "%.0f deg"))
+		if (InspectorUI::SliderFloat("Spread", &spread, 0.0f, 360.0f, "%.0f deg"))
 		{
 			system.SpreadDegrees = spread;
 			changed = true;
 		}
 		float gravity = system.GravityScale;
-		if (ImGui::DragFloat("Gravity Scale", &gravity, 0.02f)
+		if (InspectorUI::DragFloat("Gravity Scale", &gravity, 0.02f)
 			&& std::isfinite(gravity))
 		{
 			system.GravityScale = gravity;
@@ -1904,14 +1885,14 @@ namespace TomCat {
 		ImGui::Separator();
 		ImGui::TextDisabled("APPEARANCE");
 		float startSize = system.StartSize;
-		if (ImGui::DragFloat("Start Size", &startSize, 0.01f, 0.0f, 0.0f)
+		if (InspectorUI::DragFloat("Start Size", &startSize, 0.01f, 0.0f, 0.0f)
 			&& std::isfinite(startSize))
 		{
 			system.StartSize = std::max(startSize, 0.0f);
 			changed = true;
 		}
 		float endSize = system.EndSize;
-		if (ImGui::DragFloat("End Size", &endSize, 0.01f, 0.0f, 0.0f)
+		if (InspectorUI::DragFloat("End Size", &endSize, 0.01f, 0.0f, 0.0f)
 			&& std::isfinite(endSize))
 		{
 			system.EndSize = std::max(endSize, 0.0f);
@@ -1922,10 +1903,10 @@ namespace TomCat {
 		ImGui::TextUnformatted("Sprite");
 		ImGui::SetNextItemWidth(-1.0f);
 		changed |= DrawAnimatorSpriteField("ParticleSprite", system.SpriteHandle);
-		changed |= ImGui::InputInt("Sorting Layer", &system.SortingLayer);
-		changed |= ImGui::InputInt("Order In Layer", &system.OrderInLayer);
+		changed |= InspectorUI::InputInt("Sorting Layer", &system.SortingLayer);
+		changed |= InspectorUI::InputInt("Order In Layer", &system.OrderInLayer);
 		uint32_t seed = system.Seed;
-		if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed))
+		if (InspectorUI::InputScalar("Seed", ImGuiDataType_U32, &seed))
 		{
 			system.Seed = seed;
 			changed = true;
@@ -1942,14 +1923,14 @@ namespace TomCat {
 		bool changed = false;
 		const char* lightTypes[] = { "Global", "Point" };
 		int lightType = static_cast<int>(light.Type);
-		if (ImGui::Combo("Type", &lightType, lightTypes, 2))
+		if (InspectorUI::Combo("Type", &lightType, lightTypes, 2))
 		{
 			light.Type = static_cast<Light2DType>(lightType);
 			changed = true;
 		}
 		changed |= DrawColorField("Color", glm::value_ptr(light.Color));
 		float intensity = light.Intensity;
-		if (ImGui::DragFloat("Intensity", &intensity, 0.02f, 0.0f, 0.0f)
+		if (InspectorUI::DragFloat("Intensity", &intensity, 0.02f, 0.0f, 0.0f)
 			&& std::isfinite(intensity))
 		{
 			light.Intensity = std::max(intensity, 0.0f);
@@ -1957,14 +1938,14 @@ namespace TomCat {
 		}
 		ImGui::BeginDisabled(light.Type == Light2DType::Global);
 		float radius = light.Radius;
-		if (ImGui::DragFloat("Radius", &radius, 0.05f, 0.0001f, 0.0f)
+		if (InspectorUI::DragFloat("Radius", &radius, 0.05f, 0.0001f, 0.0f)
 			&& std::isfinite(radius))
 		{
 			light.Radius = std::max(radius, 0.0001f);
 			changed = true;
 		}
 		float falloff = light.Falloff;
-		if (ImGui::DragFloat("Falloff", &falloff, 0.02f, 0.0001f, 0.0f)
+		if (InspectorUI::DragFloat("Falloff", &falloff, 0.02f, 0.0001f, 0.0f)
 			&& std::isfinite(falloff))
 		{
 			light.Falloff = std::max(falloff, 0.0001f);
@@ -1996,14 +1977,14 @@ namespace TomCat {
 			ImGui::TreePop();
 		}
 		float friction = collider.Friction;
-		if (ImGui::DragFloat("Friction", &friction, 0.01f, 0.0f, 0.0f)
+		if (InspectorUI::DragFloat("Friction", &friction, 0.01f, 0.0f, 0.0f)
 			&& std::isfinite(friction))
 		{
 			collider.Friction = std::max(friction, 0.0f);
 			changed = true;
 		}
 		float restitution = collider.Restitution;
-		if (ImGui::DragFloat("Restitution", &restitution, 0.01f, 0.0f, 1.0f,
+		if (InspectorUI::DragFloat("Restitution", &restitution, 0.01f, 0.0f, 1.0f,
 			"%.3f", ImGuiSliderFlags_AlwaysClamp)
 			&& std::isfinite(restitution))
 		{
@@ -2011,7 +1992,7 @@ namespace TomCat {
 			changed = true;
 		}
 		float restitutionThreshold = collider.RestitutionThreshold;
-		if (ImGui::DragFloat("Restitution Threshold", &restitutionThreshold,
+		if (InspectorUI::DragFloat("Restitution Threshold", &restitutionThreshold,
 			0.01f, 0.0f, 0.0f)
 			&& std::isfinite(restitutionThreshold))
 		{
@@ -2032,7 +2013,7 @@ namespace TomCat {
 			ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_DefaultOpen
 			| ImGuiTreeNodeFlags_SpanAvailWidth))
 		{
-			changed |= ImGui::Checkbox("Enabled##PaletteSwap",
+			changed |= InspectorUI::Checkbox("Enabled##PaletteSwap",
 				&post.PaletteSwapEnabled);
 			ImGui::TextDisabled("Old colors");
 			changed |= DrawColorField("Old Dark", glm::value_ptr(post.PaletteOldDark));
@@ -2045,7 +2026,7 @@ namespace TomCat {
 			changed |= DrawColorField("New Primary", glm::value_ptr(post.PaletteNewPrimary));
 			changed |= DrawColorField("New Secondary", glm::value_ptr(post.PaletteNewSecondary));
 			float threshold = post.PaletteMatchThreshold;
-			if (ImGui::DragFloat("Match Threshold", &threshold, 0.005f, 0.0f, 1.0f)
+			if (InspectorUI::DragFloat("Match Threshold", &threshold, 0.005f, 0.0f, 1.0f)
 				&& std::isfinite(threshold))
 			{
 				post.PaletteMatchThreshold = std::clamp(threshold, 0.0f, 1.0f);
@@ -2057,14 +2038,14 @@ namespace TomCat {
 			ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_DefaultOpen
 			| ImGuiTreeNodeFlags_SpanAvailWidth))
 		{
-			changed |= ImGui::Checkbox("Enabled##MaskTransition",
+			changed |= InspectorUI::Checkbox("Enabled##MaskTransition",
 				&post.MaskEnabled);
 			ImGui::TextUnformatted("Mask Sprite");
 			ImGui::SetNextItemWidth(-1.0f);
 			changed |= DrawAnimatorSpriteField("PostProcessMaskSprite",
 				post.MaskSprite);
 			float progress = post.MaskProgress;
-			if (ImGui::SliderFloat("Progress", &progress, 0.0f, 1.0f, "%.2f")
+			if (InspectorUI::SliderFloat("Progress", &progress, 0.0f, 1.0f, "%.2f")
 				&& std::isfinite(progress))
 			{
 				post.MaskProgress = std::clamp(progress, 0.0f, 1.0f);
@@ -2081,11 +2062,11 @@ namespace TomCat {
 
 	void SceneInspectorPanel::DrawUIButtonInspector(UIButton& button, Entity entity)
 	{
-		bool changed = ImGui::Checkbox("Interactable", &button.Interactable);
+		bool changed = InspectorUI::Checkbox("Interactable", &button.Interactable);
 		int transition = 0;
 		const char* transitions[] = { "Color Tint" };
 		ImGui::BeginDisabled();
-		ImGui::Combo("Transition", &transition, transitions,
+		InspectorUI::Combo("Transition", &transition, transitions,
 			static_cast<int>(std::size(transitions)));
 		const std::string targetGraphic = entity.HasComponent<UIImage>()
 			? entity.GetName() + " (Image)" : "None (Image)";
@@ -2093,7 +2074,7 @@ namespace TomCat {
 		std::copy_n(targetGraphic.data(),
 			std::min(targetGraphic.size(), targetGraphicBuffer.size() - 1),
 			targetGraphicBuffer.data());
-		ImGui::InputText("Target Graphic", targetGraphicBuffer.data(),
+		InspectorUI::InputText("Target Graphic", targetGraphicBuffer.data(),
 			targetGraphicBuffer.size(), ImGuiInputTextFlags_ReadOnly);
 		ImGui::EndDisabled();
 		changed |= DrawColorField("Normal Color", glm::value_ptr(button.NormalColor));
@@ -2101,7 +2082,7 @@ namespace TomCat {
 		changed |= DrawColorField("Pressed Color", glm::value_ptr(button.PressedColor));
 		changed |= DrawColorField("Selected Color", glm::value_ptr(button.SelectedColor));
 		changed |= DrawColorField("Disabled Color", glm::value_ptr(button.DisabledColor));
-		changed |= ImGui::SliderFloat("Color Multiplier", &button.ColorMultiplier,
+		changed |= InspectorUI::SliderFloat("Color Multiplier", &button.ColorMultiplier,
 			0.0f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         if (changed) m_Shared.MarkModified();
         if(ImGui::TreeNode("Preview states"))
@@ -2118,13 +2099,14 @@ namespace TomCat {
         }
         ImGui::Separator();
         ImGui::TextUnformatted("On Click ()");
+        if(button.OnClick.empty()) ImGui::TextDisabled("No listeners");
 		std::optional<size_t> removeIndex;
 		for (size_t index = 0; index < button.OnClick.size(); ++index)
 		{
 			auto& listener = button.OnClick[index];
 			ImGui::PushID(static_cast<int>(index));
 			ImGui::BeginGroup();
-			if (ImGui::Checkbox("##Enabled", &listener.Enabled))
+			if (InspectorUI::Checkbox("##Enabled", &listener.Enabled))
 				m_Shared.MarkModified();
 			ImGui::SameLine();
 
@@ -2206,7 +2188,7 @@ namespace TomCat {
 			}
 
 			ImGui::BeginDisabled(!target);
-			if (ImGui::BeginCombo("##OnClickMethod", selectedMethod.c_str()))
+			if (InspectorUI::BeginCombo("##OnClickMethod", selectedMethod.c_str()))
 			{
 				if (ImGui::Selectable("No Function", listener.MethodName.empty()))
 				{
@@ -2258,7 +2240,7 @@ namespace TomCat {
 				+ static_cast<std::ptrdiff_t>(*removeIndex));
 			m_Shared.MarkModified();
 		}
-		if (ImGui::Button("+", ImVec2(-1.0f, 0.0f)))
+		if (ImGui::SmallButton("+ Add listener"))
 		{
 			button.OnClick.emplace_back();
 			m_Shared.MarkModified();
@@ -2522,7 +2504,7 @@ namespace TomCat {
             for (Entity e : entities)
                 if (e.GetComponent<Tag>().ActiveSelf != activeValue) { activeMixed = true; break; }
             ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, activeMixed);
-            if (ImGui::Checkbox("Active Self##Multi", &activeValue))
+            if (InspectorUI::Checkbox("Active Self##Multi", &activeValue))
             {
                 for (Entity e : entities) e.GetComponent<Tag>().ActiveSelf = activeValue;
                 m_Shared.MarkModified();
@@ -2544,7 +2526,7 @@ namespace TomCat {
                 if (meta.Layer != firstLayer) layerMixed = true;
             }
             const std::string tagPreview = tagMixed ? "-" : (firstTag.empty() ? "<Empty>" : firstTag);
-            if (ImGui::BeginCombo("Tag##Multi", tagPreview.c_str()))
+            if (InspectorUI::BeginCombo("Tag##Multi", tagPreview.c_str()))
             {
                 for (size_t idx = 0; idx < settings.TagsAndLayers.Tags.size(); ++idx)
                 {
@@ -2564,7 +2546,7 @@ namespace TomCat {
                 : (firstLayer < Physics2DLayerCount && !settings.TagsAndLayers.LayerNames[firstLayer].empty()
                     ? settings.TagsAndLayers.LayerNames[firstLayer]
                     : ("Layer " + std::to_string(static_cast<unsigned>(firstLayer))));
-            if (ImGui::BeginCombo("Layer##Multi", layerPreview.c_str()))
+            if (InspectorUI::BeginCombo("Layer##Multi", layerPreview.c_str()))
             {
                 for (uint8_t layer = 0; layer < Physics2DLayerCount; ++layer)
                 {
@@ -2697,7 +2679,7 @@ namespace TomCat {
 			ImGui::SetTooltip("Active Self controls gameplay scripts, rendering, audio, and physics for this Entity and its descendants.");
 		ImGui::SameLine(0.0f, 5.0f);
 		ImGui::SetNextItemWidth(-1.0f);
-		const bool committed = ImGui::InputText("##Name", m_Shared.NameEditBuffer, sizeof(m_Shared.NameEditBuffer),
+		const bool committed = InspectorUI::InputText("##Name", m_Shared.NameEditBuffer, sizeof(m_Shared.NameEditBuffer),
 			ImGuiInputTextFlags_EnterReturnsTrue);
 		if (committed || ImGui::IsItemDeactivatedAfterEdit())
 		{
@@ -2764,7 +2746,7 @@ namespace TomCat {
 			ImGui::TableSetColumnIndex(1);
 			ImGui::SetNextItemWidth(-1.0f);
 			ImGui::BeginDisabled(!metadataEditable);
-			if (ImGui::BeginCombo("##GameplayTag", tagPreview.c_str()))
+			if (InspectorUI::BeginCombo("##GameplayTag", tagPreview.c_str()))
 			{
 				if (!tagDefined)
 					ImGui::Selectable(tagPreview.c_str(), true, ImGuiSelectableFlags_Disabled);
@@ -2795,7 +2777,7 @@ namespace TomCat {
 			ImGui::TableSetColumnIndex(stackMetadataRows ? 1 : 3);
 			ImGui::SetNextItemWidth(-1.0f);
 			ImGui::BeginDisabled(!metadataEditable);
-			if (ImGui::BeginCombo("##EntityLayer", layerPreview.c_str()))
+			if (InspectorUI::BeginCombo("##EntityLayer", layerPreview.c_str()))
 			{
 				if (!layerDefined)
 					ImGui::Selectable(layerPreview.c_str(), true, ImGuiSelectableFlags_Disabled);
@@ -2885,7 +2867,7 @@ namespace TomCat {
 			DrawProperty("Projection", columnWidth);
 			const char* projectionTypes[] = { "Perspective", "Orthographic" };
 			int projection = (int)camera.GetProjectionType();
-			if (ImGui::BeginCombo("##Projection", projectionTypes[projection]))
+			if (InspectorUI::BeginCombo("##Projection", projectionTypes[projection]))
 			{
 				for (int i = 0; i < 2; ++i)
 				{
@@ -2906,17 +2888,17 @@ namespace TomCat {
 			{
 				DrawProperty("Vertical FOV", columnWidth);
 				float value = glm::degrees(camera.GetPerspectiveVerticalFOV());
-				if (ImGui::DragFloat("##VerticalFOV", &value) && camera.SetPerspectiveVerticalFOV(glm::radians(value))) m_Shared.MarkModified();
+				if (InspectorUI::DragFloat("##VerticalFOV", &value) && camera.SetPerspectiveVerticalFOV(glm::radians(value))) m_Shared.MarkModified();
 				ImGui::Columns(1);
 				DrawProperty("Near", columnWidth);
 				value = camera.GetPerspectiveNearClip();
-				if (ImGui::DragFloat("##PerspectiveNear", &value, 0.01f,
+				if (InspectorUI::DragFloat("##PerspectiveNear", &value, 0.01f,
 					0.0f, 0.0f, "%.3f")
 					&& camera.SetPerspectiveNearClip(value)) m_Shared.MarkModified();
 				ImGui::Columns(1);
 				DrawProperty("Far", columnWidth);
 				value = camera.GetPerspectiveFarClip();
-				if (ImGui::DragFloat("##PerspectiveFar", &value, 0.1f,
+				if (InspectorUI::DragFloat("##PerspectiveFar", &value, 0.1f,
 					0.0f, 0.0f, "%.3f")
 					&& camera.SetPerspectiveFarClip(value)) m_Shared.MarkModified();
 				ImGui::Columns(1);
@@ -2925,26 +2907,26 @@ namespace TomCat {
 			{
 				DrawProperty("Size", columnWidth);
 				float value = camera.GetOrthographicSize();
-				if (ImGui::DragFloat("##OrthoSize", &value) && camera.SetOrthographicSize(value)) m_Shared.MarkModified();
+				if (InspectorUI::DragFloat("##OrthoSize", &value) && camera.SetOrthographicSize(value)) m_Shared.MarkModified();
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("Half height (Unity/Godot semantics):\nthe view spans this many world units above and below the camera.\nFull height = 2 x Size.");
 				ImGui::Columns(1);
 				DrawProperty("Near", columnWidth);
 				value = camera.GetOrthographicNearClip();
-				if (ImGui::DragFloat("##OrthoNear", &value, 0.01f,
+				if (InspectorUI::DragFloat("##OrthoNear", &value, 0.01f,
 					0.0f, 0.0f, "%.3f")
 					&& camera.SetOrthographicNearClip(value)) m_Shared.MarkModified();
 				ImGui::Columns(1);
 				DrawProperty("Far", columnWidth);
 				value = camera.GetOrthographicFarClip();
-				if (ImGui::DragFloat("##OrthoFar", &value, 0.01f,
+				if (InspectorUI::DragFloat("##OrthoFar", &value, 0.01f,
 					0.0f, 0.0f, "%.3f")
 					&& camera.SetOrthographicFarClip(value)) m_Shared.MarkModified();
 				ImGui::Columns(1);
 			}
 
 			DrawProperty("Fixed Aspect Ratio", columnWidth);
-			if (ImGui::Checkbox("##FixedAspectRatio", &component.FixedAspectRatio)) m_Shared.MarkModified();
+			if (InspectorUI::Checkbox("##FixedAspectRatio", &component.FixedAspectRatio)) m_Shared.MarkModified();
 			ImGui::Columns(1);
 			DrawProperty("Background Color", columnWidth);
 			if (DrawColorField("##BackgroundColor", glm::value_ptr(component.BackgroundColor))) m_Shared.MarkModified();
@@ -3260,16 +3242,16 @@ namespace TomCat {
 			ImGui::Columns(1);
 
 			DrawProperty("Flip", columnWidth);
-			if (ImGui::Checkbox("X##FlipX", &component.FlipX))
+			if (InspectorUI::Checkbox("X##FlipX", &component.FlipX))
 				m_Shared.MarkModified();
 			ImGui::SameLine();
-			if (ImGui::Checkbox("Y##FlipY", &component.FlipY))
+			if (InspectorUI::Checkbox("Y##FlipY", &component.FlipY))
 				m_Shared.MarkModified();
 			ImGui::Columns(1);
 
 			DrawProperty("Tiling Factor", columnWidth);
 			float tilingFactor = component.TilingFactor;
-			if (ImGui::DragFloat("##TilingFactor", &tilingFactor, 0.1f, 0.0f, 100.0f,
+			if (InspectorUI::DragFloat("##TilingFactor", &tilingFactor, 0.1f, 0.0f, 100.0f,
 				"%.3f", ImGuiSliderFlags_AlwaysClamp))
 			{
 				if (!std::isfinite(tilingFactor))
@@ -3357,7 +3339,7 @@ namespace TomCat {
             auto vectorField = [](const char* label, glm::vec2& value, float speed, bool normalized) {
                 ImGui::PushID(label);
                 DrawProperty(label);
-                const bool edited = ImGui::DragFloat2("##Value", glm::value_ptr(value), speed,
+                const bool edited = InspectorUI::DragFloat2("##Value", glm::value_ptr(value), speed,
                     0.0f, normalized ? 1.0f : 0.0f, "%.3f",
                     normalized ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None);
                 ImGui::Columns(1);
@@ -3366,13 +3348,14 @@ namespace TomCat {
             };
             bool rectEdited = vectorField("Position", anchoredPosition, 0.1f, false);
             rectEdited |= vectorField("Size Delta", sizeDelta, 0.1f, false);
-            ImGui::Spacing();
-            ImGui::TextDisabled("ANCHORS");
-            rectEdited |= vectorField("Min", anchorMin, 0.005f, true);
-            rectEdited |= vectorField("Max", anchorMax, 0.005f, true);
+            if (ImGui::TreeNode("Anchors")) {
+                rectEdited |= vectorField("Min", anchorMin, 0.005f, true);
+                rectEdited |= vectorField("Max", anchorMax, 0.005f, true);
+                ImGui::TreePop();
+            }
             rectEdited |= vectorField("Pivot", pivot, 0.005f, true);
             DrawProperty("Clip Children");
-            rectEdited |= ImGui::Checkbox("##ClipChildren", &clipChildren);
+            rectEdited |= InspectorUI::Checkbox("##ClipChildren", &clipChildren);
             ImGui::Columns(1);
 			if (rectEdited || presetEdited)
 			{
@@ -3414,7 +3397,7 @@ namespace TomCat {
 			float rotationZ = glm::degrees(rotation.z);
 			glm::vec2 scaleXY(scale.x, scale.y);
 			DrawProperty("Rotation Z");
-            bool transformEdited = ImGui::DragFloat("##RotationZ", &rotationZ, 0.1f,
+            bool transformEdited = InspectorUI::DragFloat("##RotationZ", &rotationZ, 0.1f,
 				0.0f, 0.0f, "%.2f deg");
             ImGui::Columns(1);
             transformEdited |= vectorField("Scale", scaleXY, 0.01f, false);
@@ -3521,7 +3504,7 @@ namespace TomCat {
 
 			DrawProperty("Start", columnWidth);
 			glm::vec3 start = component.Start;
-			if (ImGui::DragFloat3("##Start", glm::value_ptr(start), 0.1f) &&
+			if (InspectorUI::DragFloat3("##Start", glm::value_ptr(start), 0.1f) &&
 				std::isfinite(start.x) && std::isfinite(start.y) && std::isfinite(start.z) &&
 				start != component.Start)
 			{
@@ -3532,7 +3515,7 @@ namespace TomCat {
 
 			DrawProperty("End", columnWidth);
 			glm::vec3 end = component.End;
-			if (ImGui::DragFloat3("##End", glm::value_ptr(end), 0.1f) &&
+			if (InspectorUI::DragFloat3("##End", glm::value_ptr(end), 0.1f) &&
 				std::isfinite(end.x) && std::isfinite(end.y) && std::isfinite(end.z) &&
 				end != component.End)
 			{
@@ -3543,7 +3526,7 @@ namespace TomCat {
 
 			DrawProperty("Width", columnWidth);
 			float width = component.Width;
-			if (ImGui::DragFloat("##Width", &width, 0.1f, 0.0f, 0.0f, "%.3f"))
+			if (InspectorUI::DragFloat("##Width", &width, 0.1f, 0.0f, 0.0f, "%.3f"))
 			{
 				if (!std::isfinite(width))
 					width = component.Width;
@@ -3563,54 +3546,24 @@ namespace TomCat {
 		DrawComponent<AudioSource>("Audio Source", entity, m_Shared.Icons, EditorIcon::Audio,
 			[this](auto& component)
 		{
-            const auto* clipMetadata = AssetManager::Get().GetRegistry().GetMetadata(component.Clip);
-            const std::string clipLabel = clipMetadata ? PathToUTF8(clipMetadata->FilePath.filename()) : "None (Audio)";
-            if (ImGui::BeginCombo("Audio Clip", clipLabel.c_str()))
-            {
-                if (ImGui::Selectable("None")) { component.Clip = AssetHandle(0); m_Shared.MarkModified(); }
-                for (const auto& [handle, metadata] : AssetManager::Get().GetRegistry().GetAssets())
-                    if (!metadata.IsMissing && metadata.Type == AssetType::Audio)
-                    {
-                        ImGui::PushID(std::to_string(static_cast<uint64_t>(handle)).c_str());
-                        if (ImGui::Selectable(PathToUTF8(metadata.FilePath).c_str())) { component.Clip = handle; m_Shared.MarkModified(); }
-                        ImGui::PopID();
-                    }
-                ImGui::EndCombo();
-            }
-            uint64_t clip = static_cast<uint64_t>(component.Clip);
-			if (ImGui::BeginDragDropTarget())
-			{
-				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(
-					AssetDragDropPayloadID))
-				{
-					if (payload->DataSize == sizeof(uint64_t))
-					{
-						const AssetHandle handle(*static_cast<const uint64_t*>(payload->Data));
-						const AssetMetadata* metadata = AssetManager::Get().GetRegistry()
-							.GetMetadata(handle);
-						if (metadata && !metadata->IsMissing
-							&& metadata->Type == AssetType::Audio)
-						{
-							component.Clip = handle;
-							m_Shared.MarkModified();
-						}
-					}
-				}
-				ImGui::EndDragDropTarget();
-			}
-			if (ImGui::Checkbox("Play On Start", &component.PlayOnStart)) m_Shared.MarkModified();
-			if (ImGui::Checkbox("Loop", &component.Loop)) m_Shared.MarkModified();
-			if (ImGui::Checkbox("Streaming", &component.Streaming)) m_Shared.MarkModified();
+            InspectorUI::Label("Audio Clip");
+            if (DrawTypedAuthoringAssetField("AudioClip", AssetType::Audio, component.Clip))
+                m_Shared.MarkModified();
+			if (InspectorUI::Checkbox("Play On Start", &component.PlayOnStart)) m_Shared.MarkModified();
+			if (InspectorUI::Checkbox("Loop", &component.Loop)) m_Shared.MarkModified();
+			if (InspectorUI::Checkbox("Streaming", &component.Streaming)) m_Shared.MarkModified();
+			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextDisabled("Clips decoding to 16 MiB or more stream automatically; Streaming forces it for smaller clips.");
+			ImGui::PopTextWrapPos();
 			float volume = component.Volume;
-			if (ImGui::DragFloat("Volume", &volume, 0.01f, 0.0f, 4.0f,
+			if (InspectorUI::DragFloat("Volume", &volume, 0.01f, 0.0f, 4.0f,
 				"%.2f", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(volume))
 			{
 				component.Volume = std::clamp(volume, 0.0f, 4.0f);
 				m_Shared.MarkModified();
 			}
 			float pitch = component.Pitch;
-			if (ImGui::DragFloat("Pitch", &pitch, 0.01f, 0.25f, 4.0f,
+			if (InspectorUI::DragFloat("Pitch", &pitch, 0.01f, 0.25f, 4.0f,
 				"%.2f", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(pitch))
 			{
 				component.Pitch = std::clamp(pitch, 0.25f, 4.0f);
@@ -3618,20 +3571,20 @@ namespace TomCat {
 			}
 			const char* groups[] = { "Master", "Music", "SFX" };
 			int group = component.MixerGroup;
-			if (ImGui::Combo("Mixer Group", &group, groups, 3))
+			if (InspectorUI::Combo("Mixer Group", &group, groups, 3))
 			{
 				component.MixerGroup = static_cast<uint8_t>(group);
 				m_Shared.MarkModified();
 			}
 			float blend = component.SpatialBlend;
-			if (ImGui::SliderFloat("Spatial Blend", &blend, 0.0f, 1.0f, "%.2f")
+			if (InspectorUI::SliderFloat("Spatial Blend", &blend, 0.0f, 1.0f, "%.2f")
 				&& std::isfinite(blend))
 			{
 				component.SpatialBlend = std::clamp(blend, 0.0f, 1.0f);
 				m_Shared.MarkModified();
 			}
 			float minimum = component.MinDistance;
-			if (ImGui::DragFloat("Min Distance", &minimum, 0.05f, 0.0f,
+			if (InspectorUI::DragFloat("Min Distance", &minimum, 0.05f, 0.0f,
 				component.MaxDistance - 0.001f, "%.2f",
 				ImGuiSliderFlags_AlwaysClamp) && std::isfinite(minimum))
 			{
@@ -3640,7 +3593,7 @@ namespace TomCat {
 				m_Shared.MarkModified();
 			}
 			float maximum = component.MaxDistance;
-			if (ImGui::DragFloat("Max Distance", &maximum, 0.05f,
+			if (InspectorUI::DragFloat("Max Distance", &maximum, 0.05f,
 				component.MinDistance + 0.001f, 100000.0f, "%.2f",
 				ImGuiSliderFlags_AlwaysClamp) && std::isfinite(maximum))
 			{
@@ -3656,7 +3609,7 @@ namespace TomCat {
 		DrawComponent<AudioListener>("Audio Listener", entity, m_Shared.Icons,
 			EditorIcon::Count, [this](auto& component)
 		{
-			if (ImGui::Checkbox("Primary", &component.Primary))
+			if (InspectorUI::Checkbox("Primary", &component.Primary))
 				m_Shared.MarkModified();
 		}, onModified);
 		});
@@ -3678,20 +3631,20 @@ namespace TomCat {
 					}
 					if (DrawColorField("Color", glm::value_ptr(component.Color)))
 						m_Shared.MarkModified();
-					if (ImGui::Checkbox("Raycast Target", &component.RaycastTarget))
+					if (InspectorUI::Checkbox("Raycast Target", &component.RaycastTarget))
 						m_Shared.MarkModified();
-					if (ImGui::Checkbox("Preserve Aspect", &component.PreserveAspect))
+					if (InspectorUI::Checkbox("Preserve Aspect", &component.PreserveAspect))
 						m_Shared.MarkModified();
 					const char* fillMethods[] = { "None", "Horizontal", "Vertical", "Radial 360" };
 					int fillMethod = static_cast<int>(component.FillMethod);
-					if (ImGui::Combo("Fill Method", &fillMethod, fillMethods, static_cast<int>(std::size(fillMethods))))
+					if (InspectorUI::Combo("Fill Method", &fillMethod, fillMethods, static_cast<int>(std::size(fillMethods))))
 					{
 						component.FillMethod = static_cast<UIImageFillMethod>(fillMethod);
 						m_Shared.MarkModified();
 					}
 					if (component.FillMethod != UIImageFillMethod::None)
 					{
-						if (ImGui::SliderFloat("Fill Amount", &component.FillAmount, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+						if (InspectorUI::SliderFloat("Fill Amount", &component.FillAmount, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
 							m_Shared.MarkModified();
 					}
 				}, onModified, m_Shared.ColliderEditingAllowed);
@@ -3740,7 +3693,7 @@ namespace TomCat {
 							"text. Ships only with scenes that use it (about 8 MB).");
 					drawFont("EmojiFont", component.EmojiFont);
 					float fontSize = component.FontSize;
-					if (ImGui::DragFloat("Font Size", &fontSize, 0.25f, 1.0f,
+					if (InspectorUI::DragFloat("Font Size", &fontSize, 0.25f, 1.0f,
 						10000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp)
 						&& std::isfinite(fontSize))
 					{
@@ -3748,7 +3701,7 @@ namespace TomCat {
 						m_Shared.MarkModified();
 					}
 					float lineSpacing = component.LineSpacing;
-					if (ImGui::DragFloat("Line Spacing", &lineSpacing, 0.01f,
+					if (InspectorUI::DragFloat("Line Spacing", &lineSpacing, 0.01f,
 						0.1f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)
 						&& std::isfinite(lineSpacing))
 					{
@@ -3760,21 +3713,21 @@ namespace TomCat {
 					ImGui::TextDisabled("PARAGRAPH");
 					const char* alignments[] = { "Left", "Center", "Right" };
 					int alignment = static_cast<int>(component.Alignment);
-					if (ImGui::Combo("Alignment", &alignment, alignments,
+					if (InspectorUI::Combo("Alignment", &alignment, alignments,
 						static_cast<int>(std::size(alignments))))
 					{
 						component.Alignment = static_cast<TextAlignment>(alignment);
 						m_Shared.MarkModified();
 					}
-					if (ImGui::Checkbox("Wrap", &component.Wrap))
+					if (InspectorUI::Checkbox("Wrap", &component.Wrap))
 						m_Shared.MarkModified();
 					if (DrawColorField("Color", glm::value_ptr(component.Color)))
 						m_Shared.MarkModified();
 					if (DrawColorField("Outline Color", glm::value_ptr(component.OutlineColor)))
 						m_Shared.MarkModified();
-					if (ImGui::DragFloat("Outline Width", &component.OutlineWidth, 0.1f, 0.0f, 64.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp))
+					if (InspectorUI::DragFloat("Outline Width", &component.OutlineWidth, 0.1f, 0.0f, 64.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp))
 						m_Shared.MarkModified();
-					if (ImGui::Checkbox("Raycast Target", &component.RaycastTarget))
+					if (InspectorUI::Checkbox("Raycast Target", &component.RaycastTarget))
 						m_Shared.MarkModified();
 				}, onModified, m_Shared.ColliderEditingAllowed);
 		});
@@ -3786,7 +3739,7 @@ namespace TomCat {
 		{
 			const char* bodyTypes[] = { "Static", "Dynamic", "Kinematic" };
 			int bodyType = (int)component.Type;
-			if (ImGui::BeginCombo("Body Type", bodyTypes[bodyType]))
+			if (InspectorUI::BeginCombo("Body Type", bodyTypes[bodyType]))
 			{
 				for (int i = 0; i < 3; ++i)
 				{
@@ -3796,7 +3749,7 @@ namespace TomCat {
 				}
 				ImGui::EndCombo();
 			}
-			if (ImGui::Checkbox("Fixed Rotation", &component.FixedRotation)) m_Shared.MarkModified();
+			if (InspectorUI::Checkbox("Fixed Rotation", &component.FixedRotation)) m_Shared.MarkModified();
 			}, onModified, m_Shared.ColliderEditingAllowed);
 		});
 		richInspectors.emplace(ComponentIds::UIButton, [&]()
@@ -3836,8 +3789,8 @@ namespace TomCat {
 			bool changed = false;
 			changed |= DrawCollisionFilterProperties(component.IsTrigger,
 				component.CollisionLayer, component.CollisionMask);
-			bool geometryEdited = ImGui::DragFloat2("Offset", glm::value_ptr(offset));
-			geometryEdited |= ImGui::DragFloat2("Size", glm::value_ptr(size));
+			bool geometryEdited = InspectorUI::DragFloat2("Offset", glm::value_ptr(offset));
+			geometryEdited |= InspectorUI::DragFloat2("Size", glm::value_ptr(size));
 			if (geometryEdited)
 			{
 				if (!std::isfinite(offset.x) || !std::isfinite(offset.y))
@@ -3859,7 +3812,7 @@ namespace TomCat {
 			changed |= DrawColliderMaterialProperties(component.Density,
 				component.Friction, component.Restitution);
 			float restitutionThreshold = component.RestitutionThreshold;
-			if (ImGui::DragFloat("Restitution Threshold", &restitutionThreshold, 0.01f, 0.0f, 0.0f))
+			if (InspectorUI::DragFloat("Restitution Threshold", &restitutionThreshold, 0.01f, 0.0f, 0.0f))
 			{
 				if (!std::isfinite(restitutionThreshold))
 					restitutionThreshold = component.RestitutionThreshold;
@@ -3903,8 +3856,8 @@ namespace TomCat {
 			bool changed = false;
 			changed |= DrawCollisionFilterProperties(component.IsTrigger,
 				component.CollisionLayer, component.CollisionMask);
-			bool geometryEdited = ImGui::DragFloat2("Offset", glm::value_ptr(offset));
-			geometryEdited |= ImGui::DragFloat("Radius", &radius, 0.01f, 0.0001f, 0.0f);
+			bool geometryEdited = InspectorUI::DragFloat2("Offset", glm::value_ptr(offset));
+			geometryEdited |= InspectorUI::DragFloat("Radius", &radius, 0.01f, 0.0001f, 0.0f);
 			if (geometryEdited)
 			{
 				if (!std::isfinite(offset.x) || !std::isfinite(offset.y))
@@ -3940,7 +3893,7 @@ namespace TomCat {
 			if (!entity.HasComponent<Rigidbody2D>())
 				ImGui::TextDisabled("Owner Body: implicit static body");
 			uint64_t connectedEntity = static_cast<uint64_t>(component.ConnectedEntity);
-			if (ImGui::InputScalar("Connected Entity UUID", ImGuiDataType_U64, &connectedEntity))
+			if (InspectorUI::InputScalar("Connected Entity UUID", ImGuiDataType_U64, &connectedEntity))
 			{
 				component.ConnectedEntity = UUID(connectedEntity);
 				changed = true;
@@ -3982,7 +3935,7 @@ namespace TomCat {
 				ImGui::TextDisabled("Connected Body: %s", connected.GetName().c_str());
 
 			glm::vec2 anchor = component.Anchor;
-			if (ImGui::DragFloat2("Anchor", glm::value_ptr(anchor), 0.01f))
+			if (InspectorUI::DragFloat2("Anchor", glm::value_ptr(anchor), 0.01f))
 			{
 				if (std::isfinite(anchor.x) && std::isfinite(anchor.y) && anchor != component.Anchor)
 				{
@@ -3994,7 +3947,7 @@ namespace TomCat {
 				ImGui::SetTooltip("Unscaled local anchor on this physics body.");
 
 			glm::vec2 connectedAnchor = component.ConnectedAnchor;
-			if (ImGui::DragFloat2("Connected Anchor", glm::value_ptr(connectedAnchor), 0.01f))
+			if (InspectorUI::DragFloat2("Connected Anchor", glm::value_ptr(connectedAnchor), 0.01f))
 			{
 				if (std::isfinite(connectedAnchor.x) && std::isfinite(connectedAnchor.y)
 					&& connectedAnchor != component.ConnectedAnchor)
@@ -4007,7 +3960,7 @@ namespace TomCat {
 				ImGui::SetTooltip("Unscaled local anchor on the connected physics body.");
 
 			float distance = component.Distance;
-			if (ImGui::DragFloat("Distance", &distance, 0.01f, 0.0f, 0.0f, "%.3f"))
+			if (InspectorUI::DragFloat("Distance", &distance, 0.01f, 0.0f, 0.0f, "%.3f"))
 			{
 				if (!std::isfinite(distance))
 					distance = component.Distance;
@@ -4020,7 +3973,7 @@ namespace TomCat {
 			}
 
 			float frequency = component.Frequency;
-			if (ImGui::DragFloat("Frequency", &frequency, 0.01f, 0.0f, 0.0f, "%.3f Hz"))
+			if (InspectorUI::DragFloat("Frequency", &frequency, 0.01f, 0.0f, 0.0f, "%.3f Hz"))
 			{
 				if (!std::isfinite(frequency))
 					frequency = component.Frequency;
@@ -4033,7 +3986,7 @@ namespace TomCat {
 			}
 
 			float damping = component.Damping;
-			if (ImGui::DragFloat("Damping", &damping, 0.01f, 0.0f, 1.0f,
+			if (InspectorUI::DragFloat("Damping", &damping, 0.01f, 0.0f, 1.0f,
 				"%.3f", ImGuiSliderFlags_AlwaysClamp))
 			{
 				if (!std::isfinite(damping))
@@ -4048,7 +4001,7 @@ namespace TomCat {
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
 				ImGui::SetTooltip("Box2D damping ratio in the range 0 to 1.");
 
-			if (ImGui::Checkbox("Collide Connected", &component.CollideConnected))
+			if (InspectorUI::Checkbox("Collide Connected", &component.CollideConnected))
 				changed = true;
 			if (changed)
 				m_Shared.MarkModified();
@@ -4061,7 +4014,7 @@ namespace TomCat {
 			glm::vec2& anchor, glm::vec2& connectedAnchor, bool& changed)
 		{
 			uint64_t connectedId = static_cast<uint64_t>(connectedEntity);
-			if (ImGui::InputScalar("Connected Entity UUID", ImGuiDataType_U64, &connectedId))
+			if (InspectorUI::InputScalar("Connected Entity UUID", ImGuiDataType_U64, &connectedId))
 			{
 				connectedEntity = UUID(connectedId);
 				changed = true;
@@ -4102,7 +4055,7 @@ namespace TomCat {
 				ImGui::TextDisabled("Connected Body: %s", connected.GetName().c_str());
 
 			glm::vec2 localAnchor = anchor;
-			if (ImGui::DragFloat2("Anchor", glm::value_ptr(localAnchor), 0.01f))
+			if (InspectorUI::DragFloat2("Anchor", glm::value_ptr(localAnchor), 0.01f))
 			{
 				if (std::isfinite(localAnchor.x) && std::isfinite(localAnchor.y)
 					&& localAnchor != anchor)
@@ -4115,7 +4068,7 @@ namespace TomCat {
 				ImGui::SetTooltip("Unscaled local anchor on this physics body.");
 
 			glm::vec2 localConnectedAnchor = connectedAnchor;
-			if (ImGui::DragFloat2("Connected Anchor", glm::value_ptr(localConnectedAnchor), 0.01f))
+			if (InspectorUI::DragFloat2("Connected Anchor", glm::value_ptr(localConnectedAnchor), 0.01f))
 			{
 				if (std::isfinite(localConnectedAnchor.x) && std::isfinite(localConnectedAnchor.y)
 					&& localConnectedAnchor != connectedAnchor)
@@ -4139,12 +4092,12 @@ namespace TomCat {
 			drawJointConnectionFields(component.ConnectedEntity, component.Anchor,
 				component.ConnectedAnchor, changed);
 
-			if (ImGui::Checkbox("Limit", &component.EnableLimit))
+			if (InspectorUI::Checkbox("Limit", &component.EnableLimit))
 				changed = true;
 			if (component.EnableLimit)
 			{
 				float lowerAngle = component.LowerAngle;
-				if (ImGui::DragFloat("Lower Angle", &lowerAngle, 0.01f, 0.0f, 0.0f, "%.3f rad"))
+				if (InspectorUI::DragFloat("Lower Angle", &lowerAngle, 0.01f, 0.0f, 0.0f, "%.3f rad"))
 				{
 					if (!std::isfinite(lowerAngle))
 						lowerAngle = component.LowerAngle;
@@ -4155,7 +4108,7 @@ namespace TomCat {
 					}
 				}
 				float upperAngle = component.UpperAngle;
-				if (ImGui::DragFloat("Upper Angle", &upperAngle, 0.01f, 0.0f, 0.0f, "%.3f rad"))
+				if (InspectorUI::DragFloat("Upper Angle", &upperAngle, 0.01f, 0.0f, 0.0f, "%.3f rad"))
 				{
 					if (!std::isfinite(upperAngle))
 						upperAngle = component.UpperAngle;
@@ -4169,12 +4122,12 @@ namespace TomCat {
 					ImGui::SetTooltip("Relative angle limits in radians around the hinge; Lower must stay <= Upper.");
 			}
 
-			if (ImGui::Checkbox("Motor", &component.EnableMotor))
+			if (InspectorUI::Checkbox("Motor", &component.EnableMotor))
 				changed = true;
 			if (component.EnableMotor)
 			{
 				float motorSpeed = component.MotorSpeed;
-				if (ImGui::DragFloat("Motor Speed", &motorSpeed, 0.01f, 0.0f, 0.0f, "%.3f rad/s"))
+				if (InspectorUI::DragFloat("Motor Speed", &motorSpeed, 0.01f, 0.0f, 0.0f, "%.3f rad/s"))
 				{
 					if (!std::isfinite(motorSpeed))
 						motorSpeed = component.MotorSpeed;
@@ -4185,7 +4138,7 @@ namespace TomCat {
 					}
 				}
 				float maxMotorTorque = component.MaxMotorTorque;
-				if (ImGui::DragFloat("Max Motor Torque", &maxMotorTorque, 0.01f, 0.0f, 0.0f, "%.3f N*m"))
+				if (InspectorUI::DragFloat("Max Motor Torque", &maxMotorTorque, 0.01f, 0.0f, 0.0f, "%.3f N*m"))
 				{
 					if (!std::isfinite(maxMotorTorque))
 						maxMotorTorque = component.MaxMotorTorque;
@@ -4198,7 +4151,7 @@ namespace TomCat {
 				}
 			}
 
-			if (ImGui::Checkbox("Collide Connected", &component.CollideConnected))
+			if (InspectorUI::Checkbox("Collide Connected", &component.CollideConnected))
 				changed = true;
 			if (changed)
 				m_Shared.MarkModified();
@@ -4217,7 +4170,7 @@ namespace TomCat {
 				component.ConnectedAnchor, changed);
 
 			float frequency = component.Frequency;
-			if (ImGui::DragFloat("Frequency", &frequency, 0.01f, 0.0f, 0.0f, "%.3f Hz"))
+			if (InspectorUI::DragFloat("Frequency", &frequency, 0.01f, 0.0f, 0.0f, "%.3f Hz"))
 			{
 				if (!std::isfinite(frequency))
 					frequency = component.Frequency;
@@ -4232,7 +4185,7 @@ namespace TomCat {
 				ImGui::SetTooltip("Zero keeps the weld rigid; a positive frequency softens it.");
 
 			float damping = component.Damping;
-			if (ImGui::DragFloat("Damping", &damping, 0.01f, 0.0f, 1.0f,
+			if (InspectorUI::DragFloat("Damping", &damping, 0.01f, 0.0f, 1.0f,
 				"%.3f", ImGuiSliderFlags_AlwaysClamp))
 			{
 				if (!std::isfinite(damping))
@@ -4247,7 +4200,7 @@ namespace TomCat {
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
 				ImGui::SetTooltip("Box2D damping ratio in the range 0 to 1.");
 
-			if (ImGui::Checkbox("Collide Connected", &component.CollideConnected))
+			if (InspectorUI::Checkbox("Collide Connected", &component.CollideConnected))
 				changed = true;
 			if (changed)
 				m_Shared.MarkModified();
@@ -4263,7 +4216,7 @@ namespace TomCat {
                         std::array<char, 4096> buffer{};
                         std::snprintf(buffer.data(), buffer.size(), "%s", value.c_str());
                         ImGui::BeginDisabled(value.size() >= buffer.size());
-                        if (ImGui::InputText(label, buffer.data(), buffer.size())) { value=buffer.data(); m_Shared.MarkModified(); }
+                        if (InspectorUI::InputText(label, buffer.data(), buffer.size())) { value=buffer.data(); m_Shared.MarkModified(); }
                         ImGui::EndDisabled();
                     };
                     editString("Locale", component.Locale);
@@ -4331,7 +4284,7 @@ namespace TomCat {
                 bool changed=DrawColorField("Text",glm::value_ptr(theme.TextColor));
                 changed|=DrawColorField("Image",glm::value_ptr(theme.ImageColor));
                 changed|=DrawColorField("Accent",glm::value_ptr(theme.AccentColor));
-                changed|=ImGui::DragFloat("Font scale",&theme.FontScale,0.01f,0.1f,10.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+                changed|=InspectorUI::DragFloat("Font scale",&theme.FontScale,0.01f,0.1f,10.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
                 const auto* descriptor=ComponentRegistry::Get().Find(UUID(ComponentIds::UITheme));
                 if(descriptor) for(const auto& property:descriptor->Properties) if(property.StableName=="Font") changed|=DrawRegisteredAssetReference(property,theme.Font);
                 ImGui::TextDisabled("Theme preview (inherited by descendants)");

@@ -42,29 +42,29 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
         auto& m=*m_InspectorSurface;
         bool edit=false;
         ImGui::BeginDisabled(!writable);
-        edit|=ImGui::ColorEdit4("Base color",&m.BaseColor.x);
-        edit|=ImGui::SliderFloat("Metallic",&m.Metallic,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        edit|=ImGui::SliderFloat("Roughness",&m.Roughness,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        edit|=ImGui::SliderFloat("Ambient occlusion",&m.AO,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        edit|=ImGui::ColorEdit3("Emission",&m.Emission.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
-        edit|=ImGui::DragFloat("Normal scale",&m.NormalScale,.01f,0,16,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        edit|=ImGui::DragFloat4("UV scale / offset",&m.UVScaleOffset.x,.01f);
+        edit|=InspectorUI::Color("Base color",&m.BaseColor.x);
+        edit|=InspectorUI::SliderFloat("Metallic",&m.Metallic,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        edit|=InspectorUI::SliderFloat("Roughness",&m.Roughness,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        edit|=InspectorUI::SliderFloat("Ambient occlusion",&m.AO,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        edit|=InspectorUI::Color3("Emission",&m.Emission.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
+        edit|=InspectorUI::DragFloat("Normal scale",&m.NormalScale,.01f,0,16,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        edit|=InspectorUI::DragFloat4("UV scale / offset",&m.UVScaleOffset.x,.01f);
         if (!m.CustomShader) {
             int shading=int(m.Shading);
-            if (ImGui::Combo("Shading model",&shading,"PBR\0Toon (Cel)\0Unlit\0")) {
+            if (InspectorUI::Combo("Shading model",&shading,"PBR\0Toon (Cel)\0Unlit\0")) {
                 m.Shading=ShadingModel3D(shading); edit=true;
             }
-            if (shading==1) edit|=ImGui::SliderInt("Toon steps",&m.ToonSteps,2,8,"%d",ImGuiSliderFlags_AlwaysClamp);
-            edit|=ImGui::ColorEdit3("Rim color",&m.RimColor.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
-            edit|=ImGui::SliderFloat("Rim power",&m.RimPower,0.25f,12.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            if (shading==1) edit|=InspectorUI::SliderInt("Toon steps",&m.ToonSteps,2,8,"%d",ImGuiSliderFlags_AlwaysClamp);
+            edit|=InspectorUI::Color3("Rim color",&m.RimColor.x,ImGuiColorEditFlags_HDR|ImGuiColorEditFlags_Float);
+            edit|=InspectorUI::SliderFloat("Rim power",&m.RimPower,0.25f,12.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         }
         int mode=int(m.Mode);
-        if (ImGui::Combo("Render mode",&mode,"Opaque\0Alpha Cutout\0Transparent\0")) {
+        if (InspectorUI::Combo("Render mode",&mode,"Opaque\0Alpha Cutout\0Transparent\0")) {
             m.Mode=RenderMode3D(mode); edit=true;
         }
-        if(mode==1) edit|=ImGui::SliderFloat("Alpha cutoff",&m.AlphaCutoff,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        edit|=ImGui::Checkbox("Double sided",&m.DoubleSided);
-        edit|=ImGui::Checkbox("Additive blend",&m.Additive);
+        if(mode==1) edit|=InspectorUI::SliderFloat("Alpha cutoff",&m.AlphaCutoff,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+        edit|=InspectorUI::Checkbox("Double sided",&m.DoubleSided);
+        edit|=InspectorUI::Checkbox("Additive blend",&m.Additive);
         Ref<Texture2D>* textures[]={&m.Albedo,&m.Normal,&m.MetallicRoughness,&m.Occlusion,&m.Emissive};
         for(int i=0;i<5;++i) {
             ImGui::PushID(maps[i]);
@@ -147,9 +147,9 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
     } else {
         if (ImGui::CollapsingHeader("Model Import Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::BeginDisabled(!writable);
-            ImGui::DragFloat("Scale Factor", &m_ModelImportScale, 0.01f, 0.001f, 10000.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::Checkbox("Flip UVs", &m_ModelImportFlipUVs);
-            ImGui::Checkbox("Import Animations", &m_ModelImportAnimations);
+            InspectorUI::DragFloat("Scale Factor", &m_ModelImportScale, 0.01f, 0.001f, 10000.0f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
+            InspectorUI::Checkbox("Flip UVs", &m_ModelImportFlipUVs);
+            InspectorUI::Checkbox("Import Animations", &m_ModelImportAnimations);
             if (ImGui::Button("Apply & Reimport")) {
                 const float clampedScale = std::isfinite(m_ModelImportScale) ? std::clamp(m_ModelImportScale, 0.001f, 10000.0f) : 1.0f;
                 m_ModelImportScale = clampedScale;
@@ -237,14 +237,14 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
             ImGui::TreePop();
         }
         if(!rig.Clips.empty()) {
-            if(ImGui::BeginCombo("Clip",rig.Clips[m_PreviewClip].Name.c_str())) {
+            if(InspectorUI::BeginCombo("Clip",rig.Clips[m_PreviewClip].Name.c_str())) {
                 for(int i=0;i<int(rig.Clips.size());++i)
                     if(ImGui::Selectable(rig.Clips[i].Name.c_str(),i==m_PreviewClip)) {m_PreviewClip=i;m_PreviewTime=0;m_PreviewDirty=true;}
                 ImGui::EndCombo();
             }
             if(ImGui::Button(m_PreviewPlaying?"Pause":"Play")) m_PreviewPlaying=!m_PreviewPlaying;
             const float duration=rig.Clips[m_PreviewClip].Duration;
-            m_PreviewDirty|=ImGui::SliderFloat("Time (s)",&m_PreviewTime,0,duration);
+            m_PreviewDirty|=InspectorUI::SliderFloat("Time (s)",&m_PreviewTime,0,duration);
             if(m_PreviewPlaying && duration>0) {m_PreviewTime=std::fmod(m_PreviewTime+ImGui::GetIO().DeltaTime,duration);m_PreviewDirty=true;}
         }
     }

@@ -27,7 +27,7 @@ namespace {
 	// Nominal UI font size in interface units. The baked atlas size is these values
 	// multiplied by the display scale, and ImGuiStyle is scaled the same way, so interface
 	// units stay device independent.
-	constexpr float kEditorBaseFontSize = 16.0f;
+	constexpr float kEditorBaseFontSize = 14.0f;
 	constexpr float kRuntimeBaseFontSize = 32.0f;
 	constexpr float kMinUiScale = 0.5f;
 	constexpr float kMaxUiScale = 2.5f;
@@ -357,7 +357,7 @@ namespace TomCat {
 		style.TabBorderSize = 1.0f;
         if(m_EditorStyling)
         {
-            colors[ImGuiCol_FrameBg]=Rgb(43,43,43);
+            colors[ImGuiCol_FrameBg]=Rgb(41,41,41);
             colors[ImGuiCol_FrameBgHovered]=Rgb(68,68,68);
             colors[ImGuiCol_FrameBgActive]=Rgb(77,77,77);
             colors[ImGuiCol_Button]=Rgb(80,80,80);
@@ -370,16 +370,18 @@ namespace TomCat {
             style.WindowPadding=ImVec2(8,6);
             style.WindowRounding=3;
             style.PopupRounding=4;
-            style.FramePadding=ImVec2(6,2);
-            style.FrameRounding=2;
+            style.FramePadding=ImVec2(6,4);
+            style.FrameRounding=3;
             style.FrameBorderSize=1;
-            style.ItemSpacing=ImVec2(6,4);
+            style.ItemSpacing=ImVec2(4,4);
+            style.IndentSpacing=12;
+            style.GrabRounding=3;
+            style.ChildRounding=3;
+            style.TabRounding=3;
             style.ScrollbarSize=12;
             style.ScrollbarRounding=5;
             style.TabBorderSize=0;
-#ifndef __EMSCRIPTEN__
-            style.ScaleAllSizes(std::clamp(Application::Get().GetWindow().GetDPIScale(),1.0f,2.5f));
-#endif
+            // PrepareImGuiStyle applies DPI once, from these logical metrics.
         }
 
 	}

@@ -1,4 +1,5 @@
 #include "../EditorVisuals.h"
+#include "../InspectorControls.h"
 #include "tcpch.h"
 
 #include "ContentBrowserPanel.h"

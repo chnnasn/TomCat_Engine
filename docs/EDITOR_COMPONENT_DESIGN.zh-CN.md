@@ -137,7 +137,7 @@ Inspector 标签栏                              锁定 / 菜单
 
 这些例子用于提醒后续设计者查源码，不是永远不变的功能清单：
 
-- SpriteAnimator 的 Controller 是数据驱动资源；Animator3D 当前的骨骼片段、播放与混合配置不能直接伪装成相同 Controller、Avatar 或 Root Motion 界面。
+- 合并后的 Animator 使用统一 Controller，按 Sprite / Skeletal Binding 显示真实支持的字段；骨骼混合时长只对 Skeletal 显示。旧 SpriteAnimator / Animator3D 仍作为兼容数据处理，不能因此补出尚未支持的 Avatar 或 Root Motion 控件。
 - BoxCollider 的现有 Size 表示半尺寸。可以直接标为 Half Size；若显示完整 Size，必须实现双向乘除二转换，不能只改标签。
 - 当前 2D 关节需要有效连接对象及双方刚体；3D 关节允许未连接端固定于世界。相同引用控件不代表相同空值行为。
 - Rigidbody3D 的 Mass ≤ 0 有自动计算语义；不能因套用通用正数输入而禁止。
@@ -241,6 +241,15 @@ Inspector 标签栏                              锁定 / 菜单
 - [运行时 UI 能力](RUNTIME_UI_PRODUCT.zh-CN.md)
 - [调试与性能分析](DEBUGGING_AND_PROFILING.md)
 - [文档索引](README.md)
-- [Animator 与粒子系统统一方案](ANIMATION_PARTICLE_UNIFICATION_PLAN.zh-CN.md)：后续统一组件与运行核心的提案；落地前仍按当前源码能力显示字段。
+- [Animator 与粒子系统统一方案](ANIMATION_PARTICLE_UNIFICATION_PLAN.zh-CN.md)：统一组件的设计背景；实现状态以当前源码为准。
+
+### 10.1 共享实现入口（2026-12-08）
+
+- [InspectorControls.h](../Editor/TomCatInut/src/InspectorControls.h)：标签在左的属性行、轴向输入、小复选框、灰色下拉框、深色引用、RGBA 色条、细轨道与独立数值框。新 Inspector 优先复用，数据校验与 Undo 仍由调用方处理。
+- [SceneHierarchyDetail.h](../Editor/TomCatInut/src/panels/SceneHierarchyDetail.h)：注册组件、脚本字段和资产引用共用入口；材质槽默认折叠，超过六行使用裁剪列表；刚体约束保留注册 setter 和多选混合值。
+- [AnimatorGraphView.h](../Editor/TomCatInut/src/AnimatorGraphView.h)：统一 Controller 图视图。图与属性分栏，节点与过渡选择驱动同一份资源属性；缩放、平移和节点位置只属于编辑器视图，不修改动画资源。
+- [ImGuiLayer.cpp](../TomCat/src/TomCat/ImGui/ImGuiLayer.cpp)：编辑器逻辑字号 14、字段高度 22、小圆角 3；基础样式保存未缩放数值，由 `PrepareImGuiStyle` 统一应用 DPI，禁止在主题函数里再乘一次。
+
+以上是实现入口，不代表整张验收矩阵已完成。验证记录必须分别注明实机截图、交互检查和回归测试；未测试的 DPI、后端或组件不能由共享实现推断为通过。
 
 维护约定：新增通用控件或改变交互规则时同步更新本文；单个组件的功能范围放在对应专题文档。组件清单和参数以当前注册表为准，不在规范中冻结历史组件数量。使用者明确提出的新要求优先，必要的设计例外应说明原因并更新相关规则。
