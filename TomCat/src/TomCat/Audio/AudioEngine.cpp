@@ -106,6 +106,30 @@ namespace TomCat {
 		return clip;
 	}
 
+	Ref<AudioStreamSource> AudioEngine::OpenAuthoringStreamSource(AssetHandle handle,
+		AssetLoadResult& imported, std::string& error)
+	{
+		if (!imported.Succeeded() || imported.Artifact.Type != AssetType::Audio)
+		{
+			error = imported.Error.empty()
+				? "Audio artifact could not be imported" : imported.Error;
+			return {};
+		}
+		std::filesystem::path artifactPath;
+		uint64_t artifactOffset = 0;
+		uint64_t artifactSize = 0;
+		// DDC entries wrap the artifact in a TCIMP envelope; the byte range
+		// skips it so the stream reads the raw canonical WAV from disk.
+		if (AssetManager::Get().GetDatabase().TryGetArtifactByteRange(
+			imported.Artifact.ArtifactKey, artifactPath, artifactOffset,
+			artifactSize))
+			return AudioStreamSource::OpenFileRange(artifactPath,
+				artifactOffset, artifactSize, error,
+				"Audio artifact " + std::to_string(static_cast<uint64_t>(handle)));
+		return AudioStreamSource::Open(std::move(imported.Artifact.Bytes),
+			error, "Audio artifact " + std::to_string(static_cast<uint64_t>(handle)));
+	}
+
 	Ref<AudioStreamSource> AudioEngine::LoadStreamSource(AssetHandle handle,
 		std::string& error)
 	{
@@ -144,31 +168,7 @@ namespace TomCat {
 				return {};
 			}
 			AssetLoadResult imported = assets.LoadImportedArtifact(handle);
-			if (!imported.Succeeded() || imported.Artifact.Type != AssetType::Audio)
-			{
-				error = imported.Error.empty()
-					? "Audio artifact could not be imported" : imported.Error;
-				return {};
-			}
-			std::filesystem::path artifactPath;
-			uint64_t artifactOffset = 0;
-			uint64_t artifactSize = 0;
-			// DDC entries wrap the artifact in a TCIMP envelope; the byte range
-			// skips it so the stream reads the raw canonical WAV from disk.
-			if (assets.GetDatabase().TryGetArtifactByteRange(
-				imported.Artifact.ArtifactKey, artifactPath, artifactOffset,
-				artifactSize))
-			{
-				source = AudioStreamSource::OpenFileRange(artifactPath,
-					artifactOffset, artifactSize, error,
-					"Audio artifact " + std::to_string(static_cast<uint64_t>(handle)));
-			}
-			else
-			{
-				source = AudioStreamSource::Open(std::move(imported.Artifact.Bytes),
-					error, "Audio artifact "
-						+ std::to_string(static_cast<uint64_t>(handle)));
-			}
+			source = OpenAuthoringStreamSource(handle, imported, error);
 		}
 		if (!source)
 			return {};
@@ -237,6 +237,15 @@ namespace TomCat {
 						probeError))
 						decision = probe.DecodedByteCount
 							>= AutoStreamingDecodedByteThreshold;
+					// Streaming will follow: open the source from this import so
+					// the first play does not load the artifact a second time.
+					if (decision && !m_StreamCache.contains(handle))
+					{
+						std::string streamError;
+						if (Ref<AudioStreamSource> source =
+							OpenAuthoringStreamSource(handle, imported, streamError))
+							m_StreamCache.emplace(handle, std::move(source));
+					}
 				}
 			}
 		}

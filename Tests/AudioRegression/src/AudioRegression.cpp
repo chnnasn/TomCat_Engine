@@ -968,8 +968,14 @@ Buses:
 			"auto-stream decision did not follow the decoded footprint");
 
 		TomCat::AudioVoiceSettings settings;
+		// The streaming decision already imported the artifact once; the first
+		// streamed play reuses that preparation instead of loading it again.
+		const uint64_t hashesBeforePlay =
+			assets.GetDatabase().GetLoadSourceContentHashCount();
 		const TomCat::AudioVoiceHandle streamed = engine.CreateVoice(big,
 			TomCat::AudioMixerGroup::Music, settings, error);
+		Require(assets.GetDatabase().GetLoadSourceContentHashCount() == hashesBeforePlay,
+			"first auto-streamed play loaded the audio artifact a second time");
 		Require(streamed != 0 && error.empty() && engine.IsVoiceStreaming(streamed),
 			"large clip did not play through the streaming path automatically");
 		const TomCat::AudioVoiceHandle resident = engine.CreateVoice(small,

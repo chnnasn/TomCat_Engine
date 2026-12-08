@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 namespace TomCat {
+	struct AssetLoadResult;
 
 	enum class AudioMixerGroup : int32_t
 	{
@@ -147,6 +148,8 @@ namespace TomCat {
 		bool RebuildVoice(VoiceRecord& voice, std::string& error);
 		bool RecoverDevice();
 		AudioVoiceHandle AllocateVoiceHandle();
+		Ref<AudioStreamSource> OpenAuthoringStreamSource(AssetHandle handle,
+			AssetLoadResult& imported, std::string& error);
 
 		std::unique_ptr<IAudioDevice> m_Device;
 		std::string m_FallbackReason;
