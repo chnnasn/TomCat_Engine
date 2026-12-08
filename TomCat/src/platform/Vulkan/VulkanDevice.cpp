@@ -389,6 +389,7 @@ void VulkanDevice::BeginGraphicsPass(VulkanFramebuffer& target) {
     if (m_ActivePass == &target) return;
     target.BeginPass(); // The attachment barrier ends any preceding graphics pass.
     m_ActivePass = &target;
+    ++m_Stats.RenderPassesBegun;
 }
 void VulkanDevice::EndGraphicsPass() {
     if (!m_ActivePass) return;
@@ -577,6 +578,7 @@ std::shared_ptr<VulkanBufferAllocation> VulkanDevice::Buffer(VkDeviceSize size, 
     return buffer;
 }
 std::shared_ptr<VulkanBufferAllocation> VulkanDevice::DeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, const void* data) {
+    EndGraphicsPass(); // transfer commands are invalid inside a render pass
     if (!size) throw std::invalid_argument("Zero-sized GPU buffer");
     auto buffer = std::make_shared<VulkanBufferAllocation>(); buffer->Device = Device;
     VkBufferCreateInfo create{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -610,6 +612,7 @@ std::shared_ptr<VulkanBufferAllocation> VulkanDevice::DeviceBuffer(VkDeviceSize 
 }
 std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint32_t height, VkFormat format,
     VkImageUsageFlags usage, VkImageAspectFlags aspect, uint32_t mips, const TextureSampling& sampling) {
+    EndGraphicsPass(); // transfer commands are invalid inside a render pass
     if (!width || !height || width > Properties.limits.maxImageDimension2D || height > Properties.limits.maxImageDimension2D)
         throw std::invalid_argument("Invalid Vulkan image dimensions");
     auto image = std::make_shared<VulkanImageAllocation>();
@@ -732,6 +735,7 @@ void VulkanDevice::BeginProfile(uint64_t frame) {
     m_ProfileFrame = frame;
     m_ProfileResults.try_emplace(frame);
     Commands();
+    EndGraphicsPass(); // query commands are invalid inside a render pass
     StartProfileSegment(m_Slots[m_CurrentSlot]);
 }
 void VulkanDevice::EndProfile() {

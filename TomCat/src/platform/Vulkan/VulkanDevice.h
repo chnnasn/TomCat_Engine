@@ -50,7 +50,7 @@ struct VulkanSubmissionStats {
     uint64_t UniformUploadHits = 0, DescriptorCacheHits = 0, DescriptorUpdates = 0;
     uint64_t AsyncPickRequests = 0, AsyncPickHits = 0, SyncPickWaits = 0;
     uint64_t DeferredReleases = 0, DeferredReleasesCompleted = 0;
-    uint64_t BufferAllocations = 0;
+    uint64_t BufferAllocations = 0, RenderPassesBegun = 0;
 };
 
 struct VulkanDescriptorCacheKey {
@@ -241,7 +241,9 @@ private:
     void SavePipelineCache() noexcept;
     mutable std::mutex m_DeferredReleaseMutex;
     std::vector<DeferredReleaseEntry> m_DeferredReleases;
-    bool m_Draining = false, m_GroupDraws = false;
+    // Consecutive draws to one target share a render pass. The pass ends on a
+    // target switch, barrier, transfer, readback or submission.
+    bool m_Draining = false, m_GroupDraws = true;
     VulkanFramebuffer* m_ActivePass = nullptr;
     VkDebugUtilsMessengerEXT m_DebugMessenger = VK_NULL_HANDLE;
 };

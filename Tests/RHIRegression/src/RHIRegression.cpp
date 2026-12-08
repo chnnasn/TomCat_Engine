@@ -452,6 +452,37 @@ void RunVulkanSubmissionRegression(Application& app, UILayer& ui, const Camera& 
         resizable->Unbind();
     }
 
+    // Consecutive flushes to one target share a render pass; a target switch
+    // starts a new one. Draw order and blending must be unchanged: later quads
+    // overwrite the picking ID and alpha-blend over earlier ones.
+    {
+        targets[1]->Bind();
+        RenderCommand::SetClearColor({0, 0, 0, 1});
+        RenderCommand::Clear();
+        targets[1]->ClearAttachment(1, -1);
+        const auto passesBefore = device->SubmissionStats().RenderPassesBegun;
+        for (int flush = 0; flush < 8; ++flush) {
+            Renderer2D::BeginScene(camera, glm::mat4(1));
+            Renderer2D::DrawQuad(Quad(0.0f, 0.0f, 1.5f, 1.5f), glm::vec4(1, 1, 1, flush == 7 ? 0.5f : 1.0f), 700 + flush);
+            Renderer2D::EndScene();
+        }
+        const auto passesSameTarget = device->SubmissionStats().RenderPassesBegun - passesBefore;
+        targets[2]->Bind();
+        Renderer2D::BeginScene(camera, glm::mat4(1));
+        Renderer2D::DrawQuad(Quad(0.0f, 0.0f, 1.5f, 1.5f), glm::vec4(1), 800);
+        Renderer2D::EndScene();
+        const auto passesWithSwitch = device->SubmissionStats().RenderPassesBegun - passesBefore;
+        std::cout << "Render passes for 8 flushes to one target: " << passesSameTarget
+                  << ", after a target switch: " << passesWithSwitch << "\n";
+        Require(passesSameTarget <= 2, "Draws to one target did not share a render pass");
+        Require(passesWithSwitch == passesSameTarget + 1, "A target switch did not start a new render pass");
+        targets[2]->Unbind();
+        targets[1]->Bind();
+        Require(targets[1]->ReadPixel(1, 48, 48) == 707, "Grouped draws lost their submission order");
+        targets[1]->Unbind();
+        Require(app.Tick(1.0f / 60), "Application stopped during render pass grouping test");
+    }
+
     // A full Renderer2D batch uploads more than 5 MiB of vertices. Its pages
     // must also stay warm; a small-draw-only test misses large vertex churn.
     VulkanSubmissionStats fullBatchWarmed;

@@ -160,6 +160,7 @@ uint64_t VulkanContext::SubmitFrameCommands(VkSemaphore signal) {
     return submission;
 }
 void VulkanContext::BlitDefault() {
+    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     m_Device->Barrier();
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -225,6 +226,7 @@ void VulkanContext::RenderImGui(ImDrawData* data) {
     }
 }
 void VulkanContext::SwapBuffers() {
+    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     if (!Acquire()) {
         // A minimized/out-of-date main surface must still bound CPU lead for
         // any platform windows rendered this frame. Submit a tail marker even

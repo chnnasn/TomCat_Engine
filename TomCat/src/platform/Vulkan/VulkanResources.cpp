@@ -150,6 +150,7 @@ uintptr_t VulkanTexture2D::GetUITextureID() const {
     return reinterpret_cast<uintptr_t>(m_UI);
 }
 void VulkanTexture2D::Upload(uint32_t level, const void* data, size_t size) {
+    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     const uint32_t width = std::max(1u, m_Image->Width >> level), height = std::max(1u, m_Image->Height >> level);
     const uint32_t texelSize = m_Image->Format == VK_FORMAT_R32G32B32A32_SFLOAT ? 16 : 4;
     if (!data || size != uint64_t(width) * height * texelSize) throw std::invalid_argument("Invalid RGBA texture payload");
@@ -300,6 +301,7 @@ void VulkanFramebuffer::Bind() {
     m_Device->Viewport = {0, 0, float(m_Spec.Width), float(m_Spec.Height), 0, 1};
 }
 void VulkanFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     auto* target = m_Device->DefaultTarget;
     target->Bind();
     target->Clear({0.f, 0.f, 0.f, 1.f});
@@ -318,6 +320,7 @@ void VulkanFramebuffer::BindColorAttachment(uint32_t slot) const {
     m_Device->SampledAttachments.at(slot) = m_ColorMipChain ? m_ColorMipChain : m_Colors.at(0);
 }
 void VulkanFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) {
+    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     const auto levels = static_cast<uint32_t>(lowerLevels.size() + 1);
     if (!m_ColorMipChain || m_ColorMipChain->Mips != levels) {
         TextureSampling sampling;
@@ -396,6 +399,7 @@ void VulkanFramebuffer::BeginPass() {
     vkCmdBeginRenderPass(m_Device->Commands(), &begin, VK_SUBPASS_CONTENTS_INLINE);
 }
 void VulkanFramebuffer::Clear(const std::array<float, 4>& color) {
+    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     m_Device->ScopedBarrier(
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -415,6 +419,7 @@ void VulkanFramebuffer::Clear(const std::array<float, 4>& color) {
     }
 }
 void VulkanFramebuffer::ClearAttachment(uint32_t attachment, int value) {
+    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     auto& image = m_Colors.at(attachment);
     m_Device->ScopedBarrier(
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -510,6 +515,7 @@ int VulkanFramebuffer::ReadPixel(uint32_t attachment, int x, int y) {
     int value = -1; std::memcpy(&value, m_SyncReadbackBuffer->Mapped, sizeof(value)); return value;
 }
 bool VulkanFramebuffer::ReadColorAttachment(uint32_t attachment, std::vector<uint8_t>& pixels) {
+    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     pixels.clear();
     if (attachment >= m_Colors.size() || m_Spec.Samples != 1
         || (m_Colors[attachment]->Format != VK_FORMAT_R8G8B8A8_UNORM && m_Colors[attachment]->Format != VK_FORMAT_R16G16B16A16_SFLOAT)) return false;
