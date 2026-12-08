@@ -980,6 +980,19 @@ namespace TomCat {
 		return registryComplete && dependenciesComplete;
 	}
 
+	bool AssetDatabase::SetImportSettings(AssetHandle handle,
+		const AssetImportSettings& settings)
+	{
+		std::scoped_lock lock(m_MetadataCommitMutex);
+		return m_Registry && m_Registry->SetImportSettings(handle, settings);
+	}
+
+	AssetHandle AssetDatabase::ImportAsset(const std::filesystem::path& path)
+	{
+		std::scoped_lock lock(m_MetadataCommitMutex);
+		return m_Registry ? m_Registry->ImportAsset(path) : AssetHandle(0);
+	}
+
 	bool AssetDatabase::RefreshChangedPaths(
 		const std::vector<std::filesystem::path>& changedRelativePaths,
 		bool forceFullFallback)

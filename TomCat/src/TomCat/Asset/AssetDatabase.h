@@ -169,6 +169,12 @@ namespace TomCat {
 		// Registry operations used by the file monitor share the same gate as
 		// metadata reads and sub-asset publication performed by imports.
 		[[nodiscard]] bool RefreshRegistry(bool forceContentVerify = false);
+		// Registry writes made while background imports run. They hold the metadata
+		// commit lock that every load snapshot takes, so a concurrent load sees the
+		// change as a stale snapshot instead of reading a half-written registry.
+		[[nodiscard]] bool SetImportSettings(AssetHandle handle,
+			const AssetImportSettings& settings);
+		[[nodiscard]] AssetHandle ImportAsset(const std::filesystem::path& path);
 		[[nodiscard]] bool RefreshChangedPaths(
 			const std::vector<std::filesystem::path>& changedRelativePaths,
 			bool forceFullFallback = false);

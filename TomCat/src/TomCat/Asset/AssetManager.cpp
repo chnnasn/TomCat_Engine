@@ -544,9 +544,10 @@ namespace TomCat {
 	{
 		if (!m_RegistryInitialized || IsCookedPackageMounted())
 			return AssetHandle(0);
-		m_ImportCoordinator.CancelPendingImports();
+		// The registry write takes the database commit lock, so running imports
+		// need not be drained; only the jobs of affected handles are cancelled.
 		const AssetRegistry::AssetMap before = m_Registry.GetAssets();
-		const AssetHandle handle = m_Registry.ImportAsset(path);
+		const AssetHandle handle = m_Database.ImportAsset(path);
 		const AssetRegistry::AssetMap& after = m_Registry.GetAssets();
 		std::unordered_set<AssetHandle> affected;
 		auto addSubs = [&](const AssetMetadata& meta)
@@ -576,6 +577,7 @@ namespace TomCat {
 			affected.insert(handle);
 		if (!affected.empty())
 		{
+			m_ImportCoordinator.CancelImportsFor(affected);
 			std::vector<AssetHandle> list(affected.begin(), affected.end());
 			ReleaseHandles(list);
 		}
@@ -588,9 +590,10 @@ namespace TomCat {
 		if (!m_RegistryInitialized || IsCookedPackageMounted() ||
 			static_cast<uint64_t>(handle) == 0)
 			return false;
-		m_ImportCoordinator.CancelPendingImports();
-		if (!m_Registry.SetImportSettings(handle, settings))
+		if (!m_Database.SetImportSettings(handle, settings))
 			return false;
+		// Only this asset's jobs are superseded; unrelated imports keep running.
+		m_ImportCoordinator.CancelImportsFor({ handle });
 		Release(handle);
 		(void)m_ImportCoordinator.RequestReimport(handle);
 		return true;

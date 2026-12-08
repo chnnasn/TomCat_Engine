@@ -109,6 +109,9 @@ namespace TomCat {
 		[[nodiscard]] bool RequestReimport(AssetHandle handle);
 		[[nodiscard]] size_t PumpMainThread(const Callback& callback = {});
 		void CancelPendingImports();
+		// Main thread only. Cancels and drops the jobs of these handles without
+		// waiting; unrelated imports keep running.
+		void CancelImportsFor(const std::unordered_set<AssetHandle>& handles);
 		[[nodiscard]] bool HasPendingImportsFor(
 			const std::unordered_set<AssetHandle>& handles) const;
 		[[nodiscard]] std::optional<std::string> GetLastImportError(

@@ -3133,6 +3133,11 @@ namespace {
 		Require(coordinator.RequestReimport(texture),
 			"could not queue the initial deferred import");
 		pumpUntilInvocation(1, "initial deferred worker did not start");
+		// Targeted cancellation of another asset returns while this import is
+		// still blocked in its importer, and leaves the running job queued.
+		coordinator.CancelImportsFor({ TomCat::AssetHandle(0x5eed5eedull) });
+		Require(importer->WaitUntilBlocked() && coordinator.GetPendingImportCount() == 1,
+			"cancelling an unrelated asset waited for or dropped a running import");
 		importer->Release();
 		waitUntilWorkerFutureReady(
 			"initial deferred worker future did not become ready");

@@ -1136,6 +1136,13 @@ namespace TomCat {
 		m_JobCount.store(0, std::memory_order_release);
 	}
 
+	void AssetImportCoordinator::CancelImportsFor(
+		const std::unordered_set<AssetHandle>& handles)
+	{
+		if (std::this_thread::get_id() == m_MainThread)
+			SupersedeAffectedJobs(handles);
+	}
+
 	void AssetImportCoordinator::CancelPendingImports()
 	{
 		if (std::this_thread::get_id() == m_MainThread)
