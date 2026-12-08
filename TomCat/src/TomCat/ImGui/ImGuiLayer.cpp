@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #include "ImGuiLayer.h"
 #include "ImGuiFonts.h"
+#include "EditorStyle.h"
 
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
@@ -27,7 +28,7 @@ namespace {
 	// Nominal UI font size in interface units. The baked atlas size is these values
 	// multiplied by the display scale, and ImGuiStyle is scaled the same way, so interface
 	// units stay device independent.
-	constexpr float kEditorBaseFontSize = 14.0f;
+        constexpr float kEditorBaseFontSize = TomCat::EditorStyle::FontSize;
 	constexpr float kRuntimeBaseFontSize = 32.0f;
 	constexpr float kMinUiScale = 0.5f;
 	constexpr float kMaxUiScale = 2.5f;
@@ -169,6 +170,9 @@ namespace TomCat {
 	void ImGuiLayer::Begin()
 	{
 		TC_PROFILE_FUNCTION();
+		// Window metrics are cached by the platform. Follow monitor DPI changes in
+		// every authoring host, not only hosts that forward resize events themselves.
+		SetUiScale(Application::Get().GetWindow().GetDPIScale());
 
 #ifndef TC_PLATFORM_WEB
         if (RendererAPI::GetAPI() == RendererAPI::API::Vulkan)
@@ -370,8 +374,8 @@ namespace TomCat {
             style.WindowPadding=ImVec2(8,6);
             style.WindowRounding=3;
             style.PopupRounding=4;
-            style.FramePadding=ImVec2(6,4);
-            style.FrameRounding=3;
+            style.FramePadding=ImVec2(EditorStyle::FieldPaddingX,EditorStyle::FieldPaddingY);
+            style.FrameRounding=EditorStyle::CornerRadius;
             style.FrameBorderSize=1;
             style.ItemSpacing=ImVec2(4,4);
             style.IndentSpacing=12;

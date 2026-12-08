@@ -1,5 +1,6 @@
 #pragma once
 #include "EditorIcons.h"
+#include "TomCat/ImGui/EditorStyle.h"
 #ifdef __EMSCRIPTEN__
 #include <imgui.h>
 #else
@@ -71,7 +72,7 @@ inline bool EditorIconMenuItem(const char* label, EditorIcon icon)
 // Saved dock positions/sizes still win; this only supplies first-use defaults.
 inline void PrepareEditorToolWindow(ImVec2 preferred, ImVec2 minimum=ImVec2(320,240))
 {
-    const float scale=std::max(1.0f,ImGui::GetFontSize()/24.0f);
+    const float scale=ImGui::GetFontSize()/EditorStyle::FontSize;
     preferred=ImVec2(preferred.x*scale,preferred.y*scale);
     const auto* viewport=ImGui::GetMainViewport();
     const ImVec2 limit(std::max(1.0f,viewport->WorkSize.x-32),std::max(1.0f,viewport->WorkSize.y-32));
@@ -99,7 +100,7 @@ inline void PrepareEditorPopup(const char* id,float width,bool centered=false)
     const auto* viewport=ImGui::GetMainViewport();
     const float maximumWidth=std::max(1.0f,viewport->WorkSize.x-32);
     const float maximumHeight=std::max(1.0f,viewport->WorkSize.y-48);
-    width=std::min(width*std::max(1.0f,ImGui::GetFontSize()/24.0f),maximumWidth);
+    width=std::min(width*(ImGui::GetFontSize()/EditorStyle::FontSize),maximumWidth);
     ImGui::SetNextWindowSize(ImVec2(width,0),ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(width,0),ImVec2(maximumWidth,maximumHeight));
     if(centered) ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,ImVec2(0.5f,0.5f));
