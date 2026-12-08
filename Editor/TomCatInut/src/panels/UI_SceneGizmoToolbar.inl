@@ -8,13 +8,13 @@
 			? ImGui::GetWindowPos().y : m_GizmoModeDockY;
 		ImGui::PushClipRect(ImVec2(ImGui::GetWindowPos().x, toolbarClipTop),
 			ImVec2(m_ViewportBounds[1].x, m_ViewportBounds[1].y), false);
-		const float dockPadding = kSceneToolbarPadding;
-		const float dockHandleWidth = kSceneToolbarHandleWidth;
-		const float dockButtonWidth = kSceneTransformButtonWidth;
-		const float dockButtonHeight = 28.0f;
-		const float dockGap = kSceneToolbarItemGap;
-		const float dockWidth = kSceneTransformToolbarWidth;
-		const float modeWidth = kSceneModeToolbarWidth;
+		const float dockPadding = SceneToolbarPadding();
+		const float dockHandleWidth = SceneToolbarHandleWidth();
+		const float dockButtonWidth = SceneTransformButtonWidth();
+		const float dockButtonHeight = ImGui::GetFrameHeight() - 2 * dockPadding;
+		const float dockGap = SceneToolbarItemGap();
+		const float dockWidth = SceneTransformToolbarWidth();
+		const float modeWidth = SceneModeToolbarWidth();
 
 		if (m_GizmoTransformToolbarDocked)
 		{
@@ -82,10 +82,10 @@
 			return;
 		}
 
-		const float width = 52.0f;
-		const float handleHeight = 28.0f;
-		const float buttonHeight = 50.0f;
-		const float gap = 2.0f;
+		const float width = 36.0f * SceneToolbarScale();
+		const float handleHeight = 20.0f * SceneToolbarScale();
+		const float buttonHeight = 28.0f * SceneToolbarScale();
+		const float gap = 2.0f * SceneToolbarScale();
 		const float height = handleHeight + gap + buttonHeight * 4.0f + gap * 3.0f + 5.0f;
 
 		// Never allow the palette to become stranded outside the Scene view.
@@ -125,7 +125,7 @@
 			handleMin, handleMax, 0.0f, true);
 		if (transformWasDragging && !m_GizmoTransformToolbarDragging && m_GizmoTransformToolbarDocked)
 		{
-			const float modeWidth = kSceneModeToolbarWidth;
+			const float modeWidth = SceneModeToolbarWidth();
 			const float dockStartX = m_ViewportBounds[0].x + 8.0f;
 			m_GizmoModeToolbarFirst = !m_GizmoModeToolbarDocked ||
 				ImGui::GetMousePos().x >= dockStartX + modeWidth * 0.5f;

@@ -1,4 +1,5 @@
 #include "EditorLayer.h"
+#include "InspectorControls.h"
 #include "EditorPlayToolbar.h"
 #include "SceneToolbarDrawing.h"
 #include <ImGui/imgui.h>

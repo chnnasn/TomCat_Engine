@@ -717,7 +717,17 @@ namespace TomCat {
 						ImGui::Separator();
 						ImGui::PopID();
 					}
-					if (ImGui::Button("Add Frame") && !pendingMutation)
+					const auto frameAction = InspectorUI::ListFooter("AnimatorFrameFooter", !pendingMutation,
+						!pendingMutation && clip.Frames.size() > 1, "Add frame", "Remove last frame");
+					if (frameAction == InspectorUI::ListAction::Remove)
+					{
+						pendingMutation = [this, &animator, clipIndex]()
+						{
+							animator.Clips[clipIndex].Frames.pop_back();
+							m_Shared.MarkModified(true);
+						};
+					}
+					if (frameAction == InspectorUI::ListAction::Add)
 					{
 						AssetHandle sprite = AssetHandle(0);
 						if (!clip.Frames.empty())
@@ -735,7 +745,19 @@ namespace TomCat {
 				}
 				ImGui::PopID();
 			}
-			if (ImGui::Button("Add Clip") && !pendingMutation)
+			const auto clipAction = InspectorUI::ListFooter("AnimatorClipsFooter", !pendingMutation,
+				!pendingMutation && animator.Clips.size() > 1, "Add clip", "Remove last clip");
+			if (clipAction == InspectorUI::ListAction::Remove)
+			{
+				pendingMutation = [this, &animator]()
+				{
+					std::string error;
+					if (RemoveClip(animator, animator.Clips.size() - 1, error))
+						m_Shared.MarkModified(true);
+					else if (!error.empty()) TC_Core_Warn("{0}", error);
+				};
+			}
+			if (clipAction == InspectorUI::ListAction::Add)
 			{
 				AssetHandle sprite = AssetHandle(0);
 				if (entity.HasComponent<SpriteRenderer>())
@@ -817,7 +839,19 @@ namespace TomCat {
 				}
 				ImGui::PopID();
 			}
-			if (ImGui::Button("Add Parameter") && !pendingMutation)
+			const auto parameterAction = InspectorUI::ListFooter("AnimatorParametersFooter", !pendingMutation,
+				!pendingMutation && animator.Parameters.size() > 0, "Add parameter", "Remove last parameter");
+			if (parameterAction == InspectorUI::ListAction::Remove)
+			{
+				pendingMutation = [this, &animator]()
+				{
+					std::string error;
+					if (RemoveParameter(animator, animator.Parameters.size() - 1, error))
+						m_Shared.MarkModified(true);
+					else if (!error.empty()) TC_Core_Warn("{0}", error);
+				};
+			}
+			if (parameterAction == InspectorUI::ListAction::Add)
 			{
 				pendingMutation = [this, &animator]()
 				{
@@ -878,8 +912,19 @@ namespace TomCat {
 				}
 				ImGui::PopID();
 			}
-			ImGui::BeginDisabled(animator.Clips.empty());
-			if (ImGui::Button("Add State") && !pendingMutation)
+			const auto stateAction = InspectorUI::ListFooter("AnimatorStatesFooter", !pendingMutation && !animator.Clips.empty(),
+				!pendingMutation && animator.States.size() > 0, "Add state", "Remove last state");
+			if (stateAction == InspectorUI::ListAction::Remove)
+			{
+				pendingMutation = [this, &animator]()
+				{
+					std::string error;
+					if (RemoveState(animator, animator.States.size() - 1, error))
+						m_Shared.MarkModified(true);
+					else if (!error.empty()) TC_Core_Warn("{0}", error);
+				};
+			}
+			if (stateAction == InspectorUI::ListAction::Add)
 			{
 				pendingMutation = [this, &animator]()
 				{
@@ -891,7 +936,6 @@ namespace TomCat {
 					m_Shared.MarkModified(true);
 				};
 			}
-			ImGui::EndDisabled();
 			ImGui::TreePop();
 		}
 
@@ -1111,8 +1155,17 @@ namespace TomCat {
 						ImGui::Separator();
 						ImGui::PopID();
 					}
-					ImGui::BeginDisabled(animator.Parameters.empty());
-					if (ImGui::Button("Add Condition") && !pendingMutation)
+					const auto conditionAction = InspectorUI::ListFooter("AnimatorConditionFooter", !pendingMutation && !animator.Parameters.empty(),
+						!pendingMutation && !transition.Conditions.empty() && (transition.ExitTime >= 0.0f || transition.Conditions.size() > 1), "Add condition", "Remove last condition");
+					if (conditionAction == InspectorUI::ListAction::Remove)
+					{
+						pendingMutation = [this, &animator, transitionIndex]()
+						{
+							animator.Transitions[transitionIndex].Conditions.pop_back();
+							m_Shared.MarkModified(true);
+						};
+					}
+					if (conditionAction == InspectorUI::ListAction::Add)
 					{
 						pendingMutation = [this, &animator, transitionIndex]()
 						{
@@ -1122,13 +1175,21 @@ namespace TomCat {
 							m_Shared.MarkModified(true);
 						};
 					}
-					ImGui::EndDisabled();
 					ImGui::TreePop();
 				}
 				ImGui::PopID();
 			}
-			ImGui::BeginDisabled(animator.States.empty());
-			if (ImGui::Button("Add Transition") && !pendingMutation)
+			const auto transitionAction = InspectorUI::ListFooter("AnimatorTransitionFooter", !pendingMutation && !animator.States.empty(),
+				!pendingMutation && !animator.Transitions.empty(), "Add transition", "Remove last transition");
+			if (transitionAction == InspectorUI::ListAction::Remove)
+			{
+				pendingMutation = [this, &animator]()
+				{
+					animator.Transitions.pop_back();
+					m_Shared.MarkModified(true);
+				};
+			}
+			if (transitionAction == InspectorUI::ListAction::Add)
 			{
 				pendingMutation = [this, &animator]()
 				{
@@ -1140,7 +1201,6 @@ namespace TomCat {
 					m_Shared.MarkModified(true);
 				};
 			}
-			ImGui::EndDisabled();
 			ImGui::TreePop();
 		}
 
@@ -1234,7 +1294,11 @@ namespace TomCat {
 			}
 		}
 		if (entity.HasComponent<TilemapRenderer2D>())
-			ImGui::TextDisabled("Sorting is configured by Tilemap Renderer 2D.");
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+			ImGui::TextWrapped("Sorting is configured by Tilemap Renderer 2D.");
+			ImGui::PopStyleColor();
+		}
 		else
 		{
 			gridChanged |= InspectorUI::InputInt("Sorting Layer", &tilemap.SortingLayer);
@@ -1255,9 +1319,10 @@ namespace TomCat {
 		ImGui::SetNextItemWidth(-1.0f);
 		DrawAnimatorSpriteField("TilemapBrushSprite", brush.SpriteHandle);
 		DrawColorField("Tint", glm::value_ptr(brush.Tint));
-		InspectorUI::Checkbox("Flip X", &brush.FlipX);
+		InspectorUI::Label("Flip");
+		InspectorUI::Toggle("X##BrushFlipX", &brush.FlipX);
 		ImGui::SameLine();
-		InspectorUI::Checkbox("Flip Y", &brush.FlipY);
+		InspectorUI::Toggle("Y##BrushFlipY", &brush.FlipY);
 		const char* rotations[] = { "0 deg", "90 deg", "180 deg", "270 deg" };
 		int brushRotation = std::clamp(brush.RotationQuarterTurns, 0, 3);
 		if (InspectorUI::Combo("Rotation", &brushRotation, rotations, 4))
@@ -1296,7 +1361,6 @@ namespace TomCat {
 			if (Tilemap2DRuntime::SetCell(tilemap, std::move(cell)))
 				m_Shared.MarkModified(true);
 		}
-		ImGui::SameLine();
 		ImGui::BeginDisabled(!occupied);
 		if (ImGui::Button("Erase"))
 		{
@@ -2247,7 +2311,14 @@ namespace TomCat {
 				+ static_cast<std::ptrdiff_t>(*removeIndex));
 			m_Shared.MarkModified();
 		}
-		if (ImGui::SmallButton("+ Add listener"))
+		const auto action = InspectorUI::ListFooter("ButtonEventFooter", true, !button.OnClick.empty(),
+			"Add listener", "Remove last listener");
+		if (action == InspectorUI::ListAction::Remove)
+		{
+			button.OnClick.pop_back();
+			m_Shared.MarkModified();
+		}
+		if (action == InspectorUI::ListAction::Add)
 		{
 			button.OnClick.emplace_back();
 			m_Shared.MarkModified();
@@ -3279,10 +3350,10 @@ namespace TomCat {
 			ImGui::Columns(1);
 
 			DrawProperty("Flip", columnWidth);
-			if (InspectorUI::Checkbox("X##FlipX", &component.FlipX))
+			if (InspectorUI::Toggle("X##FlipX", &component.FlipX))
 				m_Shared.MarkModified();
 			ImGui::SameLine();
-			if (InspectorUI::Checkbox("Y##FlipY", &component.FlipY))
+			if (InspectorUI::Toggle("Y##FlipY", &component.FlipY))
 				m_Shared.MarkModified();
 			ImGui::Columns(1);
 

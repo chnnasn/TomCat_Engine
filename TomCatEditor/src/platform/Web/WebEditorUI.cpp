@@ -190,7 +190,7 @@ void WebEditorUI::DrawViewport() {
   if (!m_ShowScene) { m_ViewportHovered=false; FinishViewportEdit(); return; }
   // Reserve the shared toolbar's 28px controls and padding in the menu row only.
   // Inflating FramePadding also enlarges the Scene title/tab and popup items.
-  const float toolbarHeight=28.0f+2.0f*kSceneToolbarPadding;
+  const float toolbarHeight=ImGui::GetFrameHeight();
   GImGui->NextWindowData.MenuBarOffsetMinVal.y=std::max(0.0f,toolbarHeight-ImGui::GetFrameHeight());
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
   ImGui::SetNextWindowScroll(ImVec2(0,0));

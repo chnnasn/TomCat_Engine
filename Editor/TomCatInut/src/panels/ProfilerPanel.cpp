@@ -1,3 +1,4 @@
+#include "../InspectorControls.h"
 #include "TomCat/Core/Log.h"
 #include "TomCat/Debug/Instrumentor.h"
 #include "../EditorVisuals.h"
@@ -154,7 +155,7 @@ namespace TomCat {
         {
             for(int module=0;module<4;++module)
             {
-                ImGui::Checkbox(modules[module],&m_Modules[module]);
+                InspectorUI::Toggle(modules[module],&m_Modules[module]);
                 if(module==1 && !Renderer::SupportsGpuProfiling())
                     if(ImGui::IsItemHovered()) ImGui::SetTooltip("GPU timer queries are unavailable on this platform.");
             }
@@ -163,7 +164,7 @@ namespace TomCat {
             for(const char* name:{"Audio","Video","Physics","Physics (2D)","UI","Asset Loading"})
             {
                 bool unavailable=false;
-                ImGui::BeginDisabled(); ImGui::Checkbox(name,&unavailable); ImGui::EndDisabled();
+                ImGui::BeginDisabled(); InspectorUI::Toggle(name,&unavailable); ImGui::EndDisabled();
                 if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("No dedicated chart collector yet. Instrumented scopes are available in CPU Usage.");
             }
             ImGui::Separator();
@@ -269,8 +270,8 @@ namespace TomCat {
         ImGui::BeginChild("FrameDetails",ImVec2(0,0),false);
         ImGui::SetNextItemWidth(font*8);
         const char* views[]={"Hierarchy","Timeline","C# Debugger"};
-        ImGui::Combo("##DetailsView",&m_DetailsView,views,3);
-        ImGui::SameLine(); ImGui::Checkbox("Live",&m_FollowLatest);
+        InspectorUI::Combo("##DetailsView",&m_DetailsView,views,3);
+        ImGui::SameLine(); InspectorUI::Toggle("Live",&m_FollowLatest);
         ImGui::SameLine(); ImGui::SetNextItemWidth(-1);
         EditorSearchField("##ScopeSearch","Search scopes...",m_ScopeSearch,sizeof(m_ScopeSearch));
         ImGui::Separator();

@@ -1,16 +1,16 @@
 // Shared upstream Scene toolbar body: desktop and Web.
-		const float padding = kSceneToolbarPadding;
-		const float handleWidth = kSceneToolbarHandleWidth;
-		const float buttonWidth = kSceneModeButtonWidth;
-		const float buttonHeight = 28.0f;
-		const float gap = kSceneToolbarItemGap;
+		const float padding = SceneToolbarPadding();
+		const float handleWidth = SceneToolbarHandleWidth();
+		const float buttonWidth = SceneModeButtonWidth();
+		const float buttonHeight = ImGui::GetFrameHeight() - 2 * padding;
+		const float gap = SceneToolbarItemGap();
 		const float height = buttonHeight + padding * 2.0f;
-		const float width = kSceneModeToolbarWidth;
+		const float width = SceneModeToolbarWidth();
 		// The Q/W/E/R toolbar uses the same strip when docked.  Keep these
 		// dimensions here (and in its renderer below) so insertion previews and
 		// the two bars always agree about their occupied widths.
-		const float transformWidth = kSceneTransformToolbarWidth;
-		const float dockGap = kSceneToolbarDockGap;
+		const float transformWidth = SceneTransformToolbarWidth();
+		const float dockGap = SceneToolbarDockGap();
 
 		// While dragging, let the bar follow the mouse freely so it can cover the
 		// Scene top strip.  When idle, keep it inside the viewport while still

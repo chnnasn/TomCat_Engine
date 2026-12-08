@@ -428,7 +428,18 @@ namespace HierarchyDetail {
 				changed = true;
 			}
 		}
-		if (ImGui::Button("+ Add Listener"))
+		slot = findSlot();
+		const auto action = InspectorUI::ListFooter("ScriptEventFooter", true, slot && !slot->Listeners.empty(),
+			"Add persistent listener: choose a target and a public parameterless void method", "Remove last listener");
+		if (action == InspectorUI::ListAction::Remove)
+		{
+			slot->Listeners.pop_back();
+			if (slot->Listeners.empty())
+				ownerEntry->Events.erase(std::find_if(ownerEntry->Events.begin(), ownerEntry->Events.end(),
+					[&field](const ScriptEvent& candidate) { return candidate.FieldID == field.FieldID; }));
+			changed = true;
+		}
+		if (action == InspectorUI::ListAction::Add)
 		{
 			slot = findSlot();
 			if (!slot)
@@ -445,10 +456,6 @@ namespace HierarchyDetail {
 				changed = true;
 			}
 		}
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-			ImGui::SetTooltip("Adds a persistent listener: pick a target entity,\n"
-				"then a public parameterless void method of one of its scripts.\n"
-				"Gameplay code triggers them through SerializableEvent.Invoke().");
 		return changed;
 	}
 
@@ -561,7 +568,7 @@ namespace HierarchyDetail {
 				{
 					const int32_t minimum = ScriptRangeEndpoint<int32_t>(*metadata->RangeMinimum);
 					const int32_t maximum = ScriptRangeEndpoint<int32_t>(*metadata->RangeMaximum);
-					changed = ImGui::SliderScalar("##Value", ImGuiDataType_S32, &value,
+					changed = InspectorUI::SliderScalar("##Value", ImGuiDataType_S32, &value,
 						&minimum, &maximum);
 				}
 				else
@@ -576,7 +583,7 @@ namespace HierarchyDetail {
 				{
 					const int64_t minimum = ScriptRangeEndpoint<int64_t>(*metadata->RangeMinimum);
 					const int64_t maximum = ScriptRangeEndpoint<int64_t>(*metadata->RangeMaximum);
-					changed = ImGui::SliderScalar("##Value", ImGuiDataType_S64, &value,
+					changed = InspectorUI::SliderScalar("##Value", ImGuiDataType_S64, &value,
 						&minimum, &maximum);
 				}
 				else
@@ -603,7 +610,7 @@ namespace HierarchyDetail {
 				{
 					const double minimum = *metadata->RangeMinimum;
 					const double maximum = *metadata->RangeMaximum;
-					changed = ImGui::SliderScalar("##Value", ImGuiDataType_Double, &value,
+					changed = InspectorUI::SliderScalar("##Value", ImGuiDataType_Double, &value,
 						&minimum, &maximum, "%.6f");
 				}
 				else
@@ -753,7 +760,7 @@ namespace HierarchyDetail {
 			{
 				auto& value = std::get<glm::vec2>(field.Value);
 				changed = hasRange
-					? ImGui::SliderFloat2("##Value", glm::value_ptr(value),
+					? InspectorUI::SliderFloat2("##Value", glm::value_ptr(value),
 						static_cast<float>(*metadata->RangeMinimum),
 						static_cast<float>(*metadata->RangeMaximum))
 					: InspectorUI::DragFloat2("##Value", glm::value_ptr(value), 0.01f);
@@ -763,7 +770,7 @@ namespace HierarchyDetail {
 			{
 				auto& value = std::get<glm::vec3>(field.Value);
 				changed = hasRange
-					? ImGui::SliderFloat3("##Value", glm::value_ptr(value),
+					? InspectorUI::SliderFloat3("##Value", glm::value_ptr(value),
 						static_cast<float>(*metadata->RangeMinimum),
 						static_cast<float>(*metadata->RangeMaximum))
 					: InspectorUI::DragFloat3("##Value", glm::value_ptr(value), 0.01f);
@@ -808,7 +815,7 @@ namespace HierarchyDetail {
 				else
 				{
 					changed = hasRange
-						? ImGui::SliderFloat4("##Value", glm::value_ptr(value),
+						? InspectorUI::SliderFloat4("##Value", glm::value_ptr(value),
 							static_cast<float>(*metadata->RangeMinimum),
 							static_cast<float>(*metadata->RangeMaximum))
 						: InspectorUI::DragFloat4("##Value", glm::value_ptr(value), 0.01f);
@@ -1821,7 +1828,7 @@ template<typename ModifiedFunction>
 inline bool DrawComponentHeader(const std::string& name, const Ref<EditorIconSet>& icons,
 	EditorIcon icon, bool* enabled, bool editable, ModifiedFunction onModified, const char* popup)
 {
-		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{ 4, 4 });
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{ 4 * InspectorUI::Scale(), 6 * InspectorUI::Scale() });
 		ImGui::Separator();
 		// Let ImGui draw the framed, full-width tree row and folding arrow. The
 		// remaining header content is drawn on top of the empty row so every part
@@ -1993,8 +2000,14 @@ inline void DrawComponent(const std::string& name, Entity entity,
             if(descriptor.AssetList && !targets) {
                 const auto& list=*descriptor.AssetList;
                 auto slots=list.Get(entity);
-                const std::string title="Materials ("+std::to_string(slots.size())+")###MaterialSlots";
-                if(ImGui::CollapsingHeader(title.c_str())) {
+                const bool materialsOpen = ImGui::CollapsingHeader("Materials###MaterialSlots");
+                const std::string count = std::to_string(slots.size());
+                const ImVec2 countSize = ImGui::CalcTextSize(count.c_str());
+                const ImVec2 headerMin = ImGui::GetItemRectMin(), headerMax = ImGui::GetItemRectMax();
+                ImGui::GetWindowDrawList()->AddText(ImVec2(headerMax.x - countSize.x - ImGui::GetStyle().FramePadding.x,
+                    headerMin.y + (headerMax.y - headerMin.y - countSize.y) * 0.5f),
+                    ImGui::GetColorU32(ImGuiCol_TextDisabled), count.c_str());
+                if(materialsOpen) {
                 bool changed=false;
                 const bool bounded=slots.size()>6;
                 if(bounded) ImGui::BeginChild("MaterialSlotList",ImVec2(0,6*ImGui::GetFrameHeightWithSpacing()),false);
@@ -2012,8 +2025,10 @@ inline void DrawComponent(const std::string& name, Entity entity,
                     ImGui::PopID();
                 }
                 if(bounded) ImGui::EndChild();
-                if(ImGui::SmallButton("+ Add slot") && slots.size()<4096) { slots.emplace_back(0);changed=true; }
-                if(!slots.empty()) { ImGui::SameLine(); if(ImGui::SmallButton("- Last slot")) {slots.pop_back();changed=true;} }
+                const auto action = InspectorUI::ListFooter("MaterialSlotsFooter", slots.size()<4096, !slots.empty(),
+                    "Add material slot", "Remove last material slot");
+                if(action == InspectorUI::ListAction::Add) { slots.emplace_back(0);changed=true; }
+                if(action == InspectorUI::ListAction::Remove) { slots.pop_back();changed=true; }
                 if(changed) {list.Set(entity,std::move(slots));onModified();}
                 }
             }

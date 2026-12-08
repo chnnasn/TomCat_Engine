@@ -257,22 +257,20 @@ namespace TomCat {
 		ImGui::Separator();
 		char name[128]{};
 		std::snprintf(name, sizeof(name), "%s", editor.Asset.Clip.Name.c_str());
-		if (ImGui::InputText("Name", name, sizeof(name)))
+		if (InspectorUI::InputText("Name", name, sizeof(name)))
 		{
 			editor.Asset.Clip.Name = name;
 			editor.Dirty = true;
 		}
-		if (ImGui::Checkbox("Loop", &editor.Asset.Clip.Loop)) editor.Dirty = true;
-		if (ImGui::DragFloat("Sample Rate", &editor.Asset.SampleRate, 0.25f,
+		if (InspectorUI::Checkbox("Loop", &editor.Asset.Clip.Loop)) editor.Dirty = true;
+		if (InspectorUI::DragFloat("Sample Rate", &editor.Asset.SampleRate, 0.25f,
 			0.01f, 10000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
         if (!editor.Asset.Clip.Frames.empty())
         {
             editor.SelectedFrame = std::min(editor.SelectedFrame, editor.Asset.Clip.Frames.size()-1);
             if (ImGui::Button(editor.PreviewPlaying ? "Pause preview" : "Play preview")) editor.PreviewPlaying = !editor.PreviewPlaying;
-            ImGui::SameLine();
             int selected = static_cast<int>(editor.SelectedFrame);
-            ImGui::SetNextItemWidth(220);
-            if (ImGui::SliderInt("Frame", &selected, 0, static_cast<int>(editor.Asset.Clip.Frames.size())-1))
+            if (InspectorUI::SliderInt("Frame", &selected, 0, static_cast<int>(editor.Asset.Clip.Frames.size())-1))
             { editor.SelectedFrame = selected; editor.PreviewPlaying = false; editor.PreviewTime = 0; }
             if (editor.PreviewPlaying)
             {
@@ -299,7 +297,6 @@ namespace TomCat {
             ImGui::EndChild();
         }
         DrawAnimatorSectionLabel("Selected frame");
-		std::optional<size_t> remove;
 		for (size_t index = 0; index < editor.Asset.Clip.Frames.size(); ++index)
 		{
             if (index != editor.SelectedFrame) continue;
@@ -311,30 +308,30 @@ namespace TomCat {
 				editor.Asset.Clip.Frames[index].SpriteHandle = sprite;
 				editor.Dirty = true;
 			}
-			if (ImGui::DragFloat("Duration", &editor.Asset.Clip.Frames[index].DurationSeconds,
+			if (InspectorUI::DragFloat("Duration", &editor.Asset.Clip.Frames[index].DurationSeconds,
 				0.005f, 0.001f, 3600.0f, "%.3f s", ImGuiSliderFlags_AlwaysClamp))
 				editor.Dirty = true;
-			if (ImGui::SmallButton("Remove")) remove = index;
 			ImGui::Separator();
 			ImGui::PopID();
 		}
-		if (remove)
-		{
-			editor.Asset.Clip.Frames.erase(editor.Asset.Clip.Frames.begin()
-				+ static_cast<std::ptrdiff_t>(*remove));
-			editor.Dirty = true;
-		}
 		ImGui::TextUnformatted("New Frame Sprite");
 		DrawAnimatorSpriteField("ExternalClipNewFrame", editor.DraftSprite);
-		ImGui::BeginDisabled(static_cast<uint64_t>(editor.DraftSprite) == 0);
-		if (ImGui::Button("Add Frame"))
+		const auto action = InspectorUI::ListFooter("ClipFramesFooter", static_cast<uint64_t>(editor.DraftSprite) != 0,
+			editor.SelectedFrame < editor.Asset.Clip.Frames.size(), "Add frame from New Frame Sprite", "Remove selected frame");
+		if (action == InspectorUI::ListAction::Remove)
+		{
+			auto& frames = editor.Asset.Clip.Frames;
+			frames.erase(frames.begin() + static_cast<std::ptrdiff_t>(editor.SelectedFrame));
+			editor.SelectedFrame = frames.empty() ? 0 : std::min(editor.SelectedFrame, frames.size() - 1);
+			editor.Dirty = true;
+		}
+		if (action == InspectorUI::ListAction::Add)
 		{
 			editor.Asset.Clip.Frames.push_back({ editor.DraftSprite,
 				1.0f / std::max(editor.Asset.SampleRate, 0.01f) });
 			editor.DraftSprite = AssetHandle(0);
 			editor.Dirty = true;
 		}
-		ImGui::EndDisabled();
 	}
 
 	void SceneAuthoringEditorsPanel::DrawAnimatorControllerAssetEditor()
@@ -450,6 +447,9 @@ namespace TomCat {
 			if (ImGui::SmallButton("Remove Parameter")) removeParameter = index;
 			ImGui::PopID();
 		}
+		const auto parameterAction = InspectorUI::ListFooter("ControllerParametersFooter", true, !asset.Parameters.empty(),
+			"Add parameter", "Remove last parameter and its conditions");
+		if (parameterAction == InspectorUI::ListAction::Remove) removeParameter = asset.Parameters.size() - 1;
 		if (removeParameter)
 		{
 			const std::string removed = asset.Parameters[*removeParameter].Name;
@@ -461,7 +461,7 @@ namespace TomCat {
 					{ return condition.Parameter == removed; });
 			editor.Dirty = true;
 		}
-		if (ImGui::Button("Add Parameter"))
+		if (parameterAction == InspectorUI::ListAction::Add)
 		{
 			AnimatorParameter parameter;
 			parameter.Name = SpriteAnimatorAuthoring::MakeUniqueName(asset.Parameters,
@@ -535,6 +535,19 @@ namespace TomCat {
 			if (ImGui::SmallButton("Remove State")) removeState = index;
 			ImGui::PopID();
 		}
+		ImGui::TextUnformatted(isSkeletalController
+			? "New State Skeletal Clip (optional)"
+			: "New State Animation Clip");
+		DrawTypedAuthoringAssetField("NewStateClip",
+			isSkeletalController ? AssetType::SkeletalClip : AssetType::AnimationClip,
+			editor.DraftClip);
+		const auto selectedState = std::find_if(asset.States.begin(), asset.States.end(),
+			[&](const auto& state) { return state.Name == editor.Graph.SelectedState; });
+		const auto stateAction = InspectorUI::ListFooter("ControllerStatesFooter",
+			isSkeletalController || static_cast<uint64_t>(editor.DraftClip) != 0, selectedState != asset.States.end(),
+			"Add state from New State Clip", "Remove selected state and its transitions");
+		if (stateAction == InspectorUI::ListAction::Remove)
+			removeState = static_cast<size_t>(selectedState - asset.States.begin());
 		if (removeState)
 		{
 			const std::string removed = asset.States[*removeState].Name;
@@ -549,15 +562,7 @@ namespace TomCat {
 				: asset.States.front().Name;
 			editor.Dirty = true;
 		}
-		ImGui::TextUnformatted(isSkeletalController
-			? "New State Skeletal Clip (optional)"
-			: "New State Animation Clip");
-		DrawTypedAuthoringAssetField("NewStateClip",
-			isSkeletalController ? AssetType::SkeletalClip : AssetType::AnimationClip,
-			editor.DraftClip);
-		ImGui::BeginDisabled(!isSkeletalController
-			&& static_cast<uint64_t>(editor.DraftClip) == 0);
-		if (ImGui::Button("Add State"))
+		if (stateAction == InspectorUI::ListAction::Add)
 		{
 			AnimatorControllerAsset::State state;
 			state.Name = SpriteAnimatorAuthoring::MakeUniqueName(asset.States,
@@ -583,7 +588,6 @@ namespace TomCat {
 			editor.DraftClip = AssetHandle(0);
 			editor.Dirty = true;
 		}
-		ImGui::EndDisabled();
 
         DrawAnimatorSectionLabel("Transitions");
         if(!asset.Transitions.empty()) {
@@ -731,8 +735,14 @@ namespace TomCat {
 					+ static_cast<std::ptrdiff_t>(*removeCondition));
 				editor.Dirty = true;
 			}
-			ImGui::BeginDisabled(asset.Parameters.empty());
-			if (ImGui::SmallButton("Add Condition"))
+			const auto conditionAction = InspectorUI::ListFooter("ControllerConditionsFooter", !asset.Parameters.empty(),
+				!transition.Conditions.empty(), "Add condition", "Remove last condition");
+			if (conditionAction == InspectorUI::ListAction::Remove)
+			{
+				transition.Conditions.pop_back();
+				editor.Dirty = true;
+			}
+			if (conditionAction == InspectorUI::ListAction::Add)
 			{
 				AnimatorCondition condition;
 				condition.Parameter = asset.Parameters.front().Name;
@@ -745,19 +755,20 @@ namespace TomCat {
 				transition.Conditions.push_back(std::move(condition));
 				editor.Dirty = true;
 			}
-			ImGui::EndDisabled();
 			if (ImGui::SmallButton("Remove Transition")) removeTransition = index;
 			ImGui::Separator();
 			ImGui::PopID();
 		}
+		const auto transitionAction = InspectorUI::ListFooter("ControllerTransitionsFooter", !asset.States.empty(),
+			editor.Graph.SelectedTransition < asset.Transitions.size(), "Add transition", "Remove selected transition");
+		if (transitionAction == InspectorUI::ListAction::Remove) removeTransition = editor.Graph.SelectedTransition;
 		if (removeTransition)
 		{
 			asset.Transitions.erase(asset.Transitions.begin()
 				+ static_cast<std::ptrdiff_t>(*removeTransition));
 			editor.Dirty = true;
 		}
-		ImGui::BeginDisabled(asset.States.empty());
-		if (ImGui::Button("Add Transition"))
+		if (transitionAction == InspectorUI::ListAction::Add)
 		{
 			AnimatorTransition transition;
 			transition.FromState = asset.States.front().Name;
@@ -767,7 +778,6 @@ namespace TomCat {
             editor.Graph.SelectedTransition=asset.Transitions.size()-1;
 			editor.Dirty = true;
 		}
-		ImGui::EndDisabled();
         if(workspace) { ImGui::EndChild(); ImGui::EndTable(); }
 	}
 
@@ -818,9 +828,9 @@ namespace TomCat {
 			ImGui::SameLine();
 			ImGui::TextDisabled("%s", editor.Message.c_str());
 		}
-		if (ImGui::DragFloat2("Cell Size", glm::value_ptr(asset.CellSize), 0.05f,
+		if (InspectorUI::DragFloat2("Cell Size", glm::value_ptr(asset.CellSize), 0.05f,
 			0.001f, 1000000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
-		if (ImGui::DragFloat2("Cell Gap", glm::value_ptr(asset.CellGap), 0.05f,
+		if (InspectorUI::DragFloat2("Cell Gap", glm::value_ptr(asset.CellGap), 0.05f,
 			-1000000.0f, 1000000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
 		DrawAnimatorSectionLabel("Palette Tiles");
 		std::optional<size_t> remove;
@@ -828,7 +838,7 @@ namespace TomCat {
 		{
 			TilePaletteEntry& tile = asset.Tiles[index];
 			ImGui::PushID(static_cast<int>(index));
-			if (ImGui::InputInt2("Coordinate", &tile.Coordinate.x)) editor.Dirty = true;
+			if (InspectorUI::InputInt2("Coordinate", &tile.Coordinate.x)) editor.Dirty = true;
 			if (DrawAnimatorSpriteField("PaletteEntrySprite", tile.SpriteHandle))
 				editor.Dirty = true;
 			if (ImGui::SmallButton("Remove Tile")) remove = index;
@@ -840,21 +850,26 @@ namespace TomCat {
 			asset.Tiles.erase(asset.Tiles.begin() + static_cast<std::ptrdiff_t>(*remove));
 			editor.Dirty = true;
 		}
-		ImGui::InputInt2("New Coordinate", &editor.DraftCoordinate.x);
+		InspectorUI::InputInt2("New Coordinate", &editor.DraftCoordinate.x);
 		ImGui::TextUnformatted("New Tile Sprite");
 		DrawAnimatorSpriteField("PaletteNewSprite", editor.DraftSprite);
 		const bool duplicate = std::any_of(asset.Tiles.begin(), asset.Tiles.end(),
 			[&](const TilePaletteEntry& tile)
 			{ return tile.Coordinate == editor.DraftCoordinate; });
-		ImGui::BeginDisabled(static_cast<uint64_t>(editor.DraftSprite) == 0 || duplicate);
-		if (ImGui::Button("Add Tile"))
+		const auto tileAction = InspectorUI::ListFooter("PaletteTilesFooter", static_cast<uint64_t>(editor.DraftSprite) != 0 && !duplicate,
+			!asset.Tiles.empty(), "Add tile from New Tile Sprite at New Coordinate", "Remove last tile");
+		if (tileAction == InspectorUI::ListAction::Remove)
+		{
+			asset.Tiles.pop_back();
+			editor.Dirty = true;
+		}
+		if (tileAction == InspectorUI::ListAction::Add)
 		{
 			asset.Tiles.push_back({ editor.DraftCoordinate, editor.DraftSprite });
 			editor.DraftSprite = AssetHandle(0);
 			editor.DraftCoordinate.x++;
 			editor.Dirty = true;
 		}
-		ImGui::EndDisabled();
 		if (duplicate) ImGui::TextDisabled("That palette coordinate is already occupied.");
 	}
 
@@ -961,13 +976,13 @@ namespace TomCat {
 								{
 									case AnimatorParameterType::Bool:
 									case AnimatorParameterType::Trigger:
-										if (ImGui::Checkbox("##Value", &parameter.BoolValue)) m_Shared.MarkModified();
+										if (InspectorUI::Toggle("##Value", &parameter.BoolValue)) m_Shared.MarkModified();
 										break;
 									case AnimatorParameterType::Int:
-										if (ImGui::InputInt("##Value", &parameter.IntValue)) m_Shared.MarkModified();
+										if (InspectorUI::InputInt("##Value", &parameter.IntValue)) m_Shared.MarkModified();
 										break;
 									case AnimatorParameterType::Float:
-										if (ImGui::DragFloat("##Value", &parameter.FloatValue, 0.05f)) m_Shared.MarkModified();
+										if (InspectorUI::DragFloat("##Value", &parameter.FloatValue, 0.05f)) m_Shared.MarkModified();
 										break;
 								}
 								ImGui::PopID();
@@ -1078,7 +1093,7 @@ namespace TomCat {
 		ImGui::SetNextItemWidth(210.0f);
 		const char* clipPreview = timeline.SelectedClip.empty()
 			? "Select Clip" : timeline.SelectedClip.c_str();
-		if (ImGui::BeginCombo("##AnimationClip", clipPreview))
+		if (InspectorUI::BeginCombo("##AnimationClip", clipPreview))
 		{
 			for (const SpriteAnimationClip& clip : animator.Clips)
 			{
@@ -1113,7 +1128,7 @@ namespace TomCat {
 			timeline.SelectedClip);
 
 		ImGui::Separator();
-		if (ImGui::Checkbox("Preview", &timeline.Preview))
+		if (InspectorUI::Toggle("Preview", &timeline.Preview))
 		{
 			if (!timeline.Preview)
 				restorePreview(entityID, timeline);
@@ -1122,7 +1137,7 @@ namespace TomCat {
 		ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(1.0f, 0.2f, 0.18f, 1.0f));
 		timeline.Recording = false;
 		ImGui::BeginDisabled();
-		ImGui::Checkbox("Record", &timeline.Recording);
+		InspectorUI::Toggle("Record", &timeline.Recording);
 		ImGui::EndDisabled();
 		ImGui::PopStyleColor();
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -1167,8 +1182,9 @@ namespace TomCat {
 		}
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		ImGui::SetNextItemWidth(86.0f);
-		if (ImGui::DragFloat("FPS", &timeline.FrameRate, 0.25f, 1.0f, 240.0f, "%.1f"))
+		ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("FPS");
+		ImGui::SameLine(); ImGui::SetNextItemWidth(64.0f * InspectorUI::Scale());
+		if (InspectorUI::DragFloat("##FPS", &timeline.FrameRate, 0.25f, 1.0f, 240.0f, "%.1f"))
 			timeline.FrameRate = std::clamp(timeline.FrameRate, 1.0f, 240.0f);
 
 		if (clipIndex)
@@ -1190,7 +1206,7 @@ namespace TomCat {
 			double scrubTime = timeline.Time;
 			const double minimumTime = 0.0;
 			ImGui::SetNextItemWidth(-1.0f);
-			if (duration > 0.0 && ImGui::SliderScalar("##AnimationTime",
+			if (duration > 0.0 && InspectorUI::SliderScalar("##AnimationTime",
 				ImGuiDataType_Double, &scrubTime, &minimumTime,
 				&duration, "%.3f s"))
 			{
@@ -1314,7 +1330,7 @@ namespace TomCat {
 					m_Shared.MarkModified(true);
 				}
 				float durationSeconds = frame.DurationSeconds;
-				if (ImGui::DragFloat("Frame Duration", &durationSeconds, 0.005f,
+				if (InspectorUI::DragFloat("Frame Duration", &durationSeconds, 0.005f,
 					0.001f, 3600.0f, "%.3f s"))
 				{
 					std::string error;
@@ -1393,18 +1409,19 @@ namespace TomCat {
 		};
 		for (int tool = 0; tool < 8; ++tool)
 		{
-			if (tool > 0 && ImGui::GetItemRectMax().x + 90.0f < ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
+			const float toolWidth = ImGui::CalcTextSize(toolLabels[tool]).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+			if (tool > 0 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + toolWidth < ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
 			if (ImGui::Selectable(toolLabels[tool],
-				static_cast<int>(palette.Tool) == tool, 0, ImVec2(82.0f, 0.0f)))
+				static_cast<int>(palette.Tool) == tool, 0, ImVec2(toolWidth, 0.0f)))
 				palette.Tool = static_cast<TilePaletteTool>(tool);
 		}
 		ImGui::Separator();
 		ImGui::Text("Active Tilemap: %s", entity.GetName().c_str());
-		ImGui::InputInt2("Cell", &palette.Coordinate.x);
+		InspectorUI::InputInt2("Cell", &palette.Coordinate.x);
 		if (palette.Tool == TilePaletteTool::Box)
-			ImGui::InputInt2("Box End", &palette.BoxEnd.x);
+			InspectorUI::InputInt2("Box End", &palette.BoxEnd.x);
 		if (palette.Tool == TilePaletteTool::Move)
-			ImGui::InputInt2("Move To", &palette.MoveDestination.x);
+			InspectorUI::InputInt2("Move To", &palette.MoveDestination.x);
 		DrawColorField("Tint", glm::value_ptr(palette.Tint));
 		if (palette.Tool == TilePaletteTool::Select
 			|| palette.Tool == TilePaletteTool::Eyedropper)
@@ -1420,7 +1437,7 @@ namespace TomCat {
 		}
 		const char* collisionModes[] = { "None", "Solid", "One Way" };
 		int collisionMode = std::clamp(static_cast<int>(palette.Collision), 0, 2);
-		if (ImGui::Combo("Collision", &collisionMode, collisionModes, 3))
+		if (InspectorUI::Combo("Collision", &collisionMode, collisionModes, 3))
 			palette.Collision = static_cast<TilemapCollisionMode2D>(collisionMode);
 		if (entity.HasComponent<TilemapCollider2D>())
 		{
@@ -2120,7 +2137,7 @@ namespace TomCat {
 					animator.InitialState = selected.Name;
 					m_Shared.MarkModified(true);
 				}
-				if (ImGui::BeginCombo("Selected Clip", selected.Clip.c_str()))
+				if (InspectorUI::BeginCombo("Selected Clip", selected.Clip.c_str()))
 				{
 					for (const SpriteAnimationClip& clip : animator.Clips)
 						if (ImGui::Selectable(clip.Name.c_str(),
@@ -2140,7 +2157,7 @@ namespace TomCat {
 			DrawAnimatorSectionLabel("Selected Transition");
 			const char* sourcePreview = transition.AnyState
 				? "Any State" : transition.FromState.c_str();
-			if (ImGui::BeginCombo("Graph Source", sourcePreview))
+			if (InspectorUI::BeginCombo("Graph Source", sourcePreview))
 			{
 				const auto target = FindStateIndex(animator, transition.ToState);
 				if (target && ImGui::Selectable("Any State", transition.AnyState))
@@ -2164,7 +2181,7 @@ namespace TomCat {
 				}
 				ImGui::EndCombo();
 			}
-			if (ImGui::BeginCombo("Graph Target", transition.ToState.c_str()))
+			if (InspectorUI::BeginCombo("Graph Target", transition.ToState.c_str()))
 			{
 				std::optional<size_t> source;
 				if (!transition.AnyState)
@@ -2186,7 +2203,7 @@ namespace TomCat {
 			}
 			bool hasExitTime = transition.ExitTime >= 0.0f;
 			ImGui::BeginDisabled(hasExitTime && transition.Conditions.empty());
-			if (ImGui::Checkbox("Graph Has Exit Time", &hasExitTime))
+			if (InspectorUI::Checkbox("Graph Has Exit Time", &hasExitTime))
 			{
 				transition.ExitTime = hasExitTime ? 1.0f : -1.0f;
 				m_Shared.MarkModified(true);
@@ -2246,7 +2263,7 @@ namespace TomCat {
 		{
 			if (ImGui::IsWindowAppearing())
 				ImGui::SetKeyboardFocusHere();
-			const bool submitted = ImGui::InputText("Name",
+			const bool submitted = InspectorUI::InputText("Name",
 				m_AnimatorRenameBuffer.data(), m_AnimatorRenameBuffer.size(),
 				ImGuiInputTextFlags_EnterReturnsTrue);
 

@@ -11,17 +11,17 @@
 
 		const float dockStartX = m_ViewportBounds[0].x + 8.0f;
 		const float previewWidth = draggingMode
-			? kSceneModeToolbarWidth : kSceneTransformToolbarWidth;
+			? SceneModeToolbarWidth() : SceneTransformToolbarWidth();
 		const bool otherDocked = draggingMode
 			? m_GizmoTransformToolbarDocked : m_GizmoModeToolbarDocked;
 		const float otherWidth = draggingMode
-			? kSceneTransformToolbarWidth : kSceneModeToolbarWidth;
+			? SceneTransformToolbarWidth() : SceneModeToolbarWidth();
 		float previewX = dockStartX;
 		if (otherDocked)
 		{
 			const bool insertBefore = mouse.x < dockStartX + otherWidth * 0.5f;
 			previewX = insertBefore
-				? dockStartX : dockStartX + otherWidth + kSceneToolbarDockGap;
+				? dockStartX : dockStartX + otherWidth + SceneToolbarDockGap();
 		}
 		previewX = std::max(dockStartX, std::min(previewX,
 			m_ViewportBounds[1].x - previewWidth - 4.0f));

@@ -1,3 +1,4 @@
+#include "../InspectorControls.h"
 #include "TomCat/Core/Log.h"
 #include "TomCat/Debug/Instrumentor.h"
 #include "../EditorVisuals.h"
@@ -234,7 +235,7 @@ namespace TomCat {
             toggle("Error Pause",m_ErrorPause);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(font*5.5f);
-            if(ImGui::BeginCombo("##LogTarget","Editor")) { ImGui::Selectable("Editor",true); ImGui::EndCombo(); }
+            if(InspectorUI::BeginCombo("##LogTarget","Editor")) { ImGui::Selectable("Editor",true); ImGui::EndCombo(); }
         }
         const auto counterWidth=[&](size_t count) { return frame+ImGui::CalcTextSize(std::to_string(count).c_str()).x+font*0.5f; };
         const float countersWidth=counterWidth(informationCount)+counterWidth(warningCount)+counterWidth(errorCount)+3;

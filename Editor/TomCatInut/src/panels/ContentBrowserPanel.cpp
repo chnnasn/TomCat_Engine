@@ -295,7 +295,7 @@ namespace TomCat {
 			ImGuiInputTextFlags flags = 0)
 		{
 			AtlasInputTextData context{ &value };
-			return ImGui::InputText(label, value.data(), value.capacity() + 1,
+			return InspectorUI::InputText(label, value.data(), value.capacity() + 1,
 				flags | ImGuiInputTextFlags_CallbackResize, ResizeAtlasInputText,
 				&context);
 		}
@@ -1637,7 +1637,7 @@ namespace TomCat {
 			}
 			ImGui::TextUnformatted("Name");
             ImGui::SetNextItemWidth(-1);
-            const bool enter = ImGui::InputText("##Name", m_RenameBuffer, sizeof(m_RenameBuffer),
+            const bool enter = InspectorUI::InputText("##Name", m_RenameBuffer, sizeof(m_RenameBuffer),
 				ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
 			if (enter || ImGui::Button("Rename"))
 			{
@@ -2263,36 +2263,36 @@ namespace TomCat {
 		{
 			ImGui::TextDisabled("Alpha islands keep IDs and metadata when they match existing slices.");
 			ImGui::SetNextItemWidth(90.0f);
-			ImGui::InputInt("Alpha threshold", &m_AtlasAlphaThreshold);
+			InspectorUI::InputInt("Alpha threshold", &m_AtlasAlphaThreshold);
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(90.0f);
-			ImGui::InputInt("Minimum pixels", &m_AtlasMinimumOpaquePixels);
+			InspectorUI::InputInt("Minimum pixels", &m_AtlasMinimumOpaquePixels);
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(90.0f);
-			ImGui::InputInt("Slice padding", &m_AtlasSlicePadding);
+			InspectorUI::InputInt("Slice padding", &m_AtlasSlicePadding);
 			if (ImGui::Button("Auto Slice Alpha"))
 				AutoSliceAtlas(false);
 
 			ImGui::SetNextItemWidth(150.0f);
-			ImGui::InputInt2("Grid cell", m_AtlasGridCell);
+			InspectorUI::InputInt2("Grid cell", m_AtlasGridCell);
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(150.0f);
-			ImGui::InputInt2("Grid offset", m_AtlasGridOffset);
+			InspectorUI::InputInt2("Grid offset", m_AtlasGridOffset);
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(150.0f);
-			ImGui::InputInt2("Grid spacing", m_AtlasGridSpacing);
-			ImGui::Checkbox("Include partial edge cells", &m_AtlasGridIncludePartial);
+			InspectorUI::InputInt2("Grid spacing", m_AtlasGridSpacing);
+			InspectorUI::Toggle("Include partial edge cells", &m_AtlasGridIncludePartial);
 			ImGui::SameLine();
 			if (ImGui::Button("Slice Grid"))
 				AutoSliceAtlas(true);
 
 			ImGui::SetNextItemWidth(100.0f);
-			ImGui::InputInt("Pack max size", &m_AtlasPackMaximumSize);
+			InspectorUI::InputInt("Pack max size", &m_AtlasPackMaximumSize);
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(90.0f);
-			ImGui::InputInt("Pack padding", &m_AtlasPackPadding);
+			InspectorUI::InputInt("Pack padding", &m_AtlasPackPadding);
 			ImGui::SameLine();
-			ImGui::Checkbox("Power of two", &m_AtlasPackPowerOfTwo);
+			InspectorUI::Toggle("Power of two", &m_AtlasPackPowerOfTwo);
 			ImGui::SameLine();
 			if (ImGui::Button("Create Packed TGA Copy"))
 				ExportPackedAtlas();
@@ -2301,8 +2301,7 @@ namespace TomCat {
 		}
         if (Ref<Texture2D> texture = AssetManager::Get().LoadTexture(m_AtlasEditorHandle))
         {
-            ImGui::SetNextItemWidth(180);
-            ImGui::SliderFloat("Zoom",&m_AtlasZoom,0.25f,4.0f,"%.2fx");
+            InspectorUI::SliderFloat("Zoom",&m_AtlasZoom,0.25f,4.0f,"%.2fx");
             ImGui::BeginChild("AtlasCanvas",ImVec2(0,250),true,ImGuiWindowFlags_HorizontalScrollbar);
             const float scale = std::max(0.0001f,std::min((ImGui::GetContentRegionAvail().x - 12.0f) / m_AtlasWidth, 220.0f / m_AtlasHeight)*m_AtlasZoom);
             const ImVec2 size(m_AtlasWidth * scale, m_AtlasHeight * scale);
@@ -2354,7 +2353,6 @@ namespace TomCat {
         }
 		const float footer = ImGui::GetFrameHeightWithSpacing() * 2.2f;
 		ImGui::BeginChild("AtlasSliceList", ImVec2(0.0f, -footer), true);
-		std::optional<size_t> remove;
 		for (size_t index = 0; index < m_AtlasSlices.size(); ++index)
 		{
             AtlasSliceDraft& slice = m_AtlasSlices[index];
@@ -2370,20 +2368,23 @@ namespace TomCat {
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("Persistent identity; renaming the Slice keeps its AssetHandle.");
 				AtlasInputText("Name", slice.Name);
-				ImGui::InputInt4("Rect (X,Y,W,H)", slice.Rect);
-				ImGui::DragFloat2("Pivot", slice.Pivot, 0.01f, 0.0f, 1.0f);
-				ImGui::DragFloat("Pixels Per Unit", &slice.PixelsPerUnit, 1.0f, 0.001f);
-				ImGui::DragFloat4("Border (L,B,R,T)", slice.Border, 0.25f, 0.0f);
-				if (ImGui::Button("Remove Slice"))
-					remove = index;
+				InspectorUI::InputInt4("Rect (X,Y,W,H)", slice.Rect);
+				InspectorUI::DragFloat2("Pivot", slice.Pivot, 0.01f, 0.0f, 1.0f);
+				InspectorUI::DragFloat("Pixels Per Unit", &slice.PixelsPerUnit, 1.0f, 0.001f);
+				InspectorUI::DragFloat4("Border (L,B,R,T)", slice.Border, 0.25f, 0.0f);
 			}
 			ImGui::PopID();
 		}
-		if (remove)
-			m_AtlasSlices.erase(m_AtlasSlices.begin() + *remove);
 		ImGui::EndChild();
 
-		if (ImGui::Button("Add Slice"))
+		const auto sliceAction = InspectorUI::ListFooter("AtlasSlicesFooter", true, m_AtlasSelectedSlice < m_AtlasSlices.size(),
+			"Add slice", "Remove selected slice");
+		if (sliceAction == InspectorUI::ListAction::Remove)
+		{
+			m_AtlasSlices.erase(m_AtlasSlices.begin() + m_AtlasSelectedSlice);
+			m_AtlasSelectedSlice = m_AtlasSlices.empty() ? 0 : std::min(m_AtlasSelectedSlice, m_AtlasSlices.size() - 1);
+		}
+		if (sliceAction == InspectorUI::ListAction::Add)
 		{
 			AtlasSliceDraft slice;
 			slice.StableID = std::to_string(static_cast<uint64_t>(UUID()));
@@ -2393,8 +2394,8 @@ namespace TomCat {
 			slice.Rect[3] = static_cast<int>(std::min<uint32_t>(m_AtlasHeight,
 				static_cast<uint32_t>(std::numeric_limits<int>::max())));
 			m_AtlasSlices.push_back(std::move(slice));
+			m_AtlasSelectedSlice = m_AtlasSlices.size() - 1;
 		}
-		ImGui::SameLine();
 		if (ImGui::Button("Save") && SaveAtlasEditor())
 		{
 			m_AtlasEditorPath.clear();
@@ -2970,7 +2971,7 @@ namespace TomCat {
         const AssetType types[] = { AssetType::None, AssetType::Texture2D, AssetType::Scene, AssetType::Prefab, AssetType::CSharpScript, AssetType::Audio, AssetType::Font, AssetType::AnimationClip, AssetType::AnimatorController, AssetType::TilePalette };
         if(wideToolbar) ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
-        ImGui::Combo("##AssetType", &m_TypeFilter, typeLabels, static_cast<int>(std::size(typeLabels)));
+        InspectorUI::Combo("##AssetType", &m_TypeFilter, typeLabels, static_cast<int>(std::size(typeLabels)));
         ImGui::Separator();
         if (m_Search[0] || m_TypeFilter)
         {

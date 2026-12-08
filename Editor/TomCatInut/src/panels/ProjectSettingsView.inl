@@ -46,10 +46,7 @@
 
 		ImGui::BeginChild("##ProjectSettingsPage", ImVec2(0.0f, 0.0f), true);
         auto settingRow = [](const char* label) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(label);
-            ImGui::SameLine(std::max(165.0f,ImGui::GetFontSize()*6.5f));
-            ImGui::SetNextItemWidth(-1);
+            InspectorUI::Label(label);
             return (std::string("##") + label);
         };
 		ImGui::BeginDisabled(!editable);
@@ -243,7 +240,7 @@
 							const uint8_t layerB = namedLayers[column];
 							bool collide = m_ProjectSettingsDraft.Physics2D.CanLayersCollide(layerA, layerB);
 							ImGui::PushID(static_cast<int>(layerA) * 32 + layerB);
-							if (ImGui::Checkbox("##Collide", &collide))
+							if (InspectorUI::Checkbox("##Collide", &collide))
 							{
 								m_ProjectSettingsDraft.Physics2D.SetLayersCollide(layerA, layerB, collide);
 								PersistProjectSettingsDraft();
@@ -282,7 +279,7 @@
 			if (ImGui::IsItemDeactivatedAfterEdit())
 				PersistProjectSettingsDraft();
 			int steps3D = m_ProjectSettingsDraft.Physics3D.CollisionSteps;
-			if (ImGui::SliderInt(settingRow("Collision Steps").c_str(), &steps3D, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp))
+			if (InspectorUI::SliderInt(settingRow("Collision Steps").c_str(), &steps3D, 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp))
 				m_ProjectSettingsDraft.Physics3D.CollisionSteps = steps3D;
 			if (ImGui::IsItemDeactivatedAfterEdit())
 				PersistProjectSettingsDraft();
@@ -337,7 +334,7 @@
 							const uint8_t layerB = namedLayers3D[c];
 							bool collide = m_ProjectSettingsDraft.Physics3D.CanLayersCollide(layerA, layerB);
 							ImGui::PushID(1000 + static_cast<int>(layerA) * 32 + layerB);
-							if (ImGui::Checkbox("##Collide3D", &collide))
+							if (InspectorUI::Checkbox("##Collide3D", &collide))
 							{
 								m_ProjectSettingsDraft.Physics3D.SetLayersCollide(layerA, layerB, collide);
 								PersistProjectSettingsDraft();
@@ -408,7 +405,7 @@
 #endif
             const AssetMetadata* iconMetadata = AssetManager::Get().GetRegistry().GetMetadata(m_PlayerSettingsDraft.Icon);
             const std::string iconName = iconMetadata ? PathToUTF8(iconMetadata->FilePath.filename()) : "None (Texture2D)";
-            if (ImGui::BeginCombo(settingRow("Icon").c_str(), iconName.c_str()))
+            if (InspectorUI::BeginCombo(settingRow("Icon").c_str(), iconName.c_str()))
             {
                 if (ImGui::Selectable("None")) { m_PlayerSettingsDraft.Icon = AssetHandle(0); PersistPlayerSettingsDraft(); }
                 for (const auto& [handle, metadata] : AssetManager::Get().GetRegistry().GetAssets())
@@ -458,12 +455,12 @@
             const char* labels[] = {"Fullscreen Window", "Exclusive Fullscreen", "Maximized Window", "Windowed"};
             int selected = static_cast<int>(std::find(std::begin(modes), std::end(modes),
                 m_PlayerSettingsDraft.WindowMode) - std::begin(modes));
-            if (ImGui::Combo(settingRow("Fullscreen Mode").c_str(), &selected, labels, 4))
+            if (InspectorUI::Combo(settingRow("Fullscreen Mode").c_str(), &selected, labels, 4))
             {
                 m_PlayerSettingsDraft.WindowMode = modes[selected];
                 PersistPlayerSettingsDraft();
             }
-            if (ImGui::Checkbox(settingRow("Default Is Native Resolution").c_str(), &m_PlayerSettingsDraft.DefaultIsNativeResolution))
+            if (InspectorUI::Checkbox(settingRow("Default Is Native Resolution").c_str(), &m_PlayerSettingsDraft.DefaultIsNativeResolution))
                 PersistPlayerSettingsDraft();
             ImGui::BeginDisabled(m_PlayerSettingsDraft.DefaultIsNativeResolution);
             ImGui::InputScalar(settingRow("Default Screen Width").c_str(), ImGuiDataType_U32, &m_PlayerSettingsDraft.Width);
@@ -473,9 +470,9 @@
             if (ImGui::IsItemDeactivatedAfterEdit())
                 PersistPlayerSettingsDraft();
             ImGui::EndDisabled();
-			if (ImGui::Checkbox(settingRow("Resizable").c_str(), &m_PlayerSettingsDraft.Resizable))
+			if (InspectorUI::Checkbox(settingRow("Resizable").c_str(), &m_PlayerSettingsDraft.Resizable))
 				PersistPlayerSettingsDraft();
-			if (ImGui::Checkbox(settingRow("VSync").c_str(), &m_PlayerSettingsDraft.VSync))
+			if (InspectorUI::Checkbox(settingRow("VSync").c_str(), &m_PlayerSettingsDraft.VSync))
 				PersistPlayerSettingsDraft();
 
 			ImGui::Spacing();

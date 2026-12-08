@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #ifdef __EMSCRIPTEN__
+#include "InspectorControls.h"
 #include "WebProjectSettingsPanel.h"
 #include "EditorVisuals.h"
 #include "TomCat/Asset/AssetManager.h"

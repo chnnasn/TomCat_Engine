@@ -497,7 +497,7 @@ namespace TomCat {
                     ImGui::Text("Load state: %s",states[static_cast<unsigned>(state)]);
                     ImGui::ProgressBar(m_RuntimeSceneManager.GetLoadProgress(),ImVec2(-1,0));
                     bool allow=m_RuntimeSceneManager.GetAllowSceneActivation();
-                    if(ImGui::Checkbox("Allow scene activation",&allow)) m_RuntimeSceneManager.SetAllowSceneActivation(allow);
+                    if(InspectorUI::Toggle("Allow scene activation",&allow)) m_RuntimeSceneManager.SetAllowSceneActivation(allow);
                     if(m_RuntimeSceneManager.HasPendingTransition() && ImGui::Button("Cancel pending load")) m_RuntimeSceneManager.CancelPendingLoad();
                     ImGui::Separator();
                     ImGui::TextUnformatted("Loaded scenes");
@@ -530,7 +530,7 @@ namespace TomCat {
                     if(selected)
                     {
                         bool persistent=m_RuntimeSceneManager.IsEntityPersistent(selected);
-                        if(ImGui::Checkbox("Selected root persists across scenes",&persistent)) m_RuntimeSceneManager.SetEntityPersistent(selected,persistent);
+                        if(InspectorUI::Toggle("Selected root persists across scenes",&persistent)) m_RuntimeSceneManager.SetEntityPersistent(selected,persistent);
                     }
                     if(!m_RuntimeSceneManager.GetLastError().empty()) ImGui::TextWrapped("%s",m_RuntimeSceneManager.GetLastError().c_str());
                 }
@@ -544,7 +544,10 @@ namespace TomCat {
             {
                 ImGui::TextUnformatted("Interface"); ImGui::Separator();
                 float scale=m_EditorUIScale;
-				if(ImGui::SliderFloat("UI scale",&scale,0.8f,1.6f,"%.2fx"))
+				if (const ImGuiLayer* layer=Application::Get().GetImGuiLayer())
+					ImGui::Text("Desktop scaling: %.0f%%   Current scaling: %.0f%%",
+						layer->GetUiScale()*100.0f, layer->GetEffectiveScale()*100.0f);
+				if(InspectorUI::SliderFloat("UI scale",&scale,0.8f,1.6f,"%.2fx"))
 				{
 					// The layer owns font baking and style scaling together. Stretching the font
 					// here through FontGlobalScale would resample an atlas that is already baked
@@ -875,7 +878,10 @@ namespace TomCat {
 		{
 			const ImGuiStyle& gameStyle = ImGui::GetStyle();
 			const float toolbarHeight = ImGui::GetFrameHeight();
-			const float toolbarWidth = ImGui::GetContentRegionAvail().x;
+			// ContentRegionAvail describes the viewport body, not the menu bar.
+			// Use the bar's actual clip edge so Stats remains at the far right.
+			const float toolbarRight = ImGui::GetWindowDrawList()->GetClipRectMax().x;
+			const float toolbarWidth = toolbarRight - ImGui::GetCursorScreenPos().x;
 			const ImVec2 statsLabelSize = ImGui::CalcTextSize("Stats");
 			const float statsButtonWidth = std::max(69.0f,
 				statsLabelSize.x + gameStyle.FramePadding.x * 2.0f);
@@ -908,7 +914,7 @@ namespace TomCat {
 			ImGui::PushStyleColor(ImGuiCol_FrameBgActive, gameStyle.Colors[ImGuiCol_ButtonActive]);
 
 			ImGui::SetNextItemWidth(gameButtonWidth);
-			if (ImGui::BeginCombo("##GameViewMode", "Game"))
+			if (InspectorUI::BeginCombo("##GameViewMode", "Game"))
 			{
 				ImGui::Selectable("Game", true, ImGuiSelectableFlags_Disabled);
 				ImGui::Separator();
@@ -920,7 +926,7 @@ namespace TomCat {
 				ImGui::SetTooltip("Game view display options");
 
 			ImGui::SetNextItemWidth(resolutionButtonWidth);
-			if (ImGui::BeginCombo("##GameViewResolution",
+			if (InspectorUI::BeginCombo("##GameViewResolution",
 				resolutionLabel))
 			{
 				for (int index = 0;
@@ -950,6 +956,7 @@ namespace TomCat {
 			ImGui::PushStyleColor(ImGuiCol_Button, statsSurface);
 			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, statsHovered);
 			ImGui::PushStyleColor(ImGuiCol_ButtonActive, statsActive);
+			ImGui::SetCursorPosX(toolbarRight - ImGui::GetWindowPos().x - statsButtonWidth);
 			if (ImGui::Button("Stats##GameStatsButton",
 				ImVec2(statsButtonWidth, toolbarHeight))) {
 				m_GameViewStatsVisible = !m_GameViewStatsVisible;

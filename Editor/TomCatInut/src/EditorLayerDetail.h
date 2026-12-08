@@ -4,6 +4,7 @@
 // Extracted verbatim from EditorLayer.cpp; private to Editor/TomCatInut/src.
 
 #include "EditorLayer.h"
+#include "InspectorControls.h"
 #include "EditorPlayToolbar.h"
 #include "EditorDockSettings.h"
 #include "SceneToolbarDrawing.h"
@@ -89,69 +90,20 @@ namespace EditorLayerDetail {
 
 		bool DrawGameViewScaleSlider(float& value, float controlWidth)
 		{
-			const float controlHeight = ImGui::GetFrameHeight();
-			const ImVec2 origin = ImGui::GetCursorScreenPos();
-			const ImVec2 labelSize = ImGui::CalcTextSize("Scale");
-			const float trackStartOffset = 8.0f + labelSize.x + 14.0f;
-			const float trackEndOffset = std::min(trackStartOffset + 141.0f,
-				controlWidth - 55.0f);
-
-			ImGui::InvisibleButton("##GameViewScale", ImVec2(controlWidth, controlHeight));
-			bool changed = false;
-			if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left))
-			{
-				const float mouse = ImGui::GetIO().MousePos.x;
-				const float normalized = std::clamp((mouse - origin.x - trackStartOffset)
-					/ (trackEndOffset - trackStartOffset), 0.0f, 1.0f);
-				const float next = kGameViewScaleMinimum
-					+ normalized * (kGameViewScaleMaximum - kGameViewScaleMinimum);
-				if (std::abs(next - value) > 0.0001f)
-				{
-					value = next;
-					changed = true;
-				}
-			}
-
-			value = std::clamp(value, kGameViewScaleMinimum,
-				kGameViewScaleMaximum);
-			const float normalized = (value - kGameViewScaleMinimum)
-				/ (kGameViewScaleMaximum - kGameViewScaleMinimum);
-			const float centerY = origin.y + controlHeight * 0.5f;
-			const float trackStart = origin.x + trackStartOffset;
-			const float trackEnd = origin.x + trackEndOffset;
-			const float grabX = trackStart + (trackEnd - trackStart) * normalized;
-			ImDrawList* drawList = ImGui::GetWindowDrawList();
-			const ImGuiCol backgroundColor = ImGui::IsItemActive()
-				? ImGuiCol_ButtonActive
-				: (ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Tab);
-			drawList->AddRectFilled(origin,
-				ImVec2(origin.x + controlWidth, origin.y + controlHeight),
-				ImGui::GetColorU32(backgroundColor));
-			drawList->AddLine(ImVec2(origin.x, origin.y + controlHeight),
-				ImVec2(origin.x + controlWidth, origin.y + controlHeight),
-				ImGui::GetColorU32(ImGuiCol_BorderShadow));
-			drawList->AddText(ImVec2(origin.x + 8.0f,
-				centerY - labelSize.y * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), "Scale");
-			drawList->AddRectFilled(ImVec2(trackStart, centerY - 2.0f),
-				ImVec2(trackEnd, centerY + 2.0f),
-				IM_COL32(92, 92, 92, 255), 2.0f);
-			const ImU32 grabColor = ImGui::IsItemActive()
-				? IM_COL32(215, 215, 215, 255)
-				: (ImGui::IsItemHovered()
-					? IM_COL32(180, 180, 180, 255)
-					: IM_COL32(155, 155, 155, 255));
-			drawList->AddCircleFilled(ImVec2(grabX, centerY), 7.0f, grabColor);
-			drawList->AddCircle(ImVec2(grabX, centerY), 7.0f,
-				IM_COL32(70, 70, 70, 255), 0, 1.0f);
-
-			char valueText[16]{};
-			if (std::abs(value - std::round(value)) < 0.01f)
-				std::snprintf(valueText, sizeof(valueText), "%.0fx", value);
-			else
-				std::snprintf(valueText, sizeof(valueText), "%.1fx", value);
-			const ImVec2 valueSize = ImGui::CalcTextSize(valueText);
-			drawList->AddText(ImVec2(origin.x + trackEndOffset + 13.0f,
-				centerY - valueSize.y * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), valueText);
+			// A menu bar advances items horizontally. The compound field owns its
+			// internal row layout, then returns one item to that outer menu bar.
+			auto* window = ImGui::GetCurrentWindow();
+			const auto outerLayout = window->DC.LayoutType;
+			window->DC.LayoutType = ImGuiLayoutType_Vertical;
+			ImGui::BeginGroup();
+			ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Scale");
+			const float labelWidth=ImGui::GetItemRectSize().x;
+			ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
+			ImGui::SetNextItemWidth(std::max(1.0f,controlWidth-labelWidth-ImGui::GetStyle().ItemInnerSpacing.x));
+			const bool changed=InspectorUI::SliderFloat("##GameViewScale",&value,
+				kGameViewScaleMinimum,kGameViewScaleMaximum,"%.1fx");
+			window->DC.LayoutType = outerLayout;
+			ImGui::EndGroup();
 			return changed;
 		}
 
