@@ -9,7 +9,12 @@ namespace TomCat {
 	{
 	public:
 		Manager()
-			: Application("TomCatHub", "Packages/Resources/Icons/HubLogo.ico")
+			: Application([] {
+				WindowProps props("TomCatHub", 1920, 1080, "Packages/Resources/Icons/HubLogo.ico");
+				props.EditorStyling = true;
+				props.FitToWorkArea = true;
+				return props;
+			}(), true)
 		{
 
 			PushLayer(new ExampleLayer());

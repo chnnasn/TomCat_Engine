@@ -9,6 +9,7 @@
 #include "TomCat/Utils/PlatformUtils.h"
 #include "TomCat/Utils/PathUtils.h"
 #include "TomCat/Editor/ProjectManager.h"
+#include "TomCat/Editor/EditorControls.h"
 
 #include "TomCat/Math/Math.h"
 #include "TomCat/Asset/TextureArtifact.h"
@@ -26,11 +27,21 @@
 
 namespace {
 	// Layout dimensions are in logical pixels at the Hub's nominal font size.
-	constexpr float kHubFontSize = 16.0f;
+	constexpr float kHubFontSize = TomCat::EditorStyle::FontSize;
 
 	float HubScale()
 	{
 		return ImGui::GetFontSize() / kHubFontSize;
+	}
+
+	std::string Elide(const std::string& text, float width)
+	{
+		if (ImGui::CalcTextSize(text.c_str()).x <= width) return text;
+		const float suffixWidth=ImGui::CalcTextSize("...").x;
+		if (width <= suffixWidth) return {};
+		const char* end=text.c_str();
+		ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(),width-suffixWidth,0,text.c_str(),nullptr,&end);
+		return std::string(text.c_str(),end)+"...";
 	}
 
 	TomCat::Ref<TomCat::Texture2D> LoadTemplateIcon(const std::filesystem::path& path)
@@ -149,21 +160,10 @@ namespace TomCat {
 
 		const float dp = HubScale();
 		ImGuiStyle& style = ImGui::GetStyle();
-		// Keep Hub content comfortably spaced while retaining Unity's compact,
-		// square-cornered controls and dock chrome.
+		// Hub has roomier page spacing; control typography, surfaces and metrics
+		// come from the same editor theme instead of a second set of overrides.
 		style.WindowPadding = ImVec2(12.0f * dp, 10.0f * dp);
-		style.FramePadding = ImVec2(5.0f * dp, 4.0f * dp);
-		style.CellPadding = ImVec2(5.0f * dp, 4.0f * dp);
 		style.ItemSpacing = ImVec2(8.0f * dp, 6.0f * dp);
-		style.ItemInnerSpacing = ImVec2(6.0f * dp, 4.0f * dp);
-		style.IndentSpacing = 20.0f * dp;
-		style.ScrollbarSize = 14.0f * dp;
-		style.WindowRounding = 0.0f;
-		style.FrameRounding = 2.0f * dp;
-		style.PopupRounding = 2.0f * dp;
-		style.TabRounding = 2.0f * dp;
-		style.ScrollbarRounding = 0.0f;
-		style.GrabRounding = 2.0f * dp;
 
 		ImGuiViewport* viewport = ImGui::GetMainViewport();
 		ImGui::SetNextWindowPos(viewport->Pos);
@@ -538,7 +538,9 @@ void ExampleLayer::OnEvent(Event& e)
 		ImVec2 iconMin(rowMin.x + 10.0f * dp, rowMin.y + 12.0f * dp);
 		ImVec2 iconMax(iconMin.x + 24.0f * dp, iconMin.y + 24.0f * dp);
 		dl->AddRectFilled(iconMin, iconMax, ImGui::GetColorU32(ImGuiCol_FrameBgActive), 2.0f);
-		std::string initial = project->GetName().empty() ? "P" : project->GetName().substr(0, 1);
+		unsigned int initialCodepoint=0;
+		const int initialBytes=ImTextCharFromUtf8(&initialCodepoint,project->GetName().c_str(),nullptr);
+		std::string initial = project->GetName().empty() ? "P" : project->GetName().substr(0, static_cast<size_t>(initialBytes));
 		ImGui::SetCursorScreenPos(ImVec2(iconMin.x + 3.0f * dp, iconMin.y + 2.0f * dp));
 		ImGui::Text("%s", initial.c_str());
 
@@ -551,17 +553,7 @@ void ExampleLayer::OnEvent(Event& e)
 
 		float nameMaxW = (rowMax.x - actionsW - versionW - modifiedW) - tx - 4.0f * dp;
 		std::string path = PathToUTF8(project->GetProjectPath());
-		if (ImGui::CalcTextSize(path.c_str()).x > nameMaxW)
-		{
-			std::string out = path;
-			while (!out.empty())
-			{
-				out.pop_back();
-				if (ImGui::CalcTextSize((out + "...").c_str()).x <= nameMaxW)
-					break;
-			}
-			path = out + "...";
-		}
+		path = Elide(path, nameMaxW);
 		ImGui::SetCursorScreenPos(ImVec2(tx, rowMin.y + 27.0f * dp));
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
 		ImGui::Text("%s", path.c_str());
@@ -607,7 +599,7 @@ void ExampleLayer::OnEvent(Event& e)
 			ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(85, 85, 85, 255));
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(5.0f * dp, 4.0f * dp));
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 2.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * dp);
 			ImGuiWindowFlags mflags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
 				ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar;
 			if (ImGui::Begin(("##project_menu_" + std::to_string(index)).c_str(), nullptr, mflags))
@@ -651,7 +643,7 @@ void ExampleLayer::OnEvent(Event& e)
 		ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
 		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(98, 98, 98, 255));
 		ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(112, 112, 112, 255));
-		if (ImGui::Button(T("\u2190 \u8fd4\u56de", "\u2190 Back"), ImVec2(60.0f * dp, 22.0f * dp))) // ? ??
+		if (ImGui::Button(T("\u2190 \u8fd4\u56de", "\u2190 Back"), ImVec2(60.0f * dp, ImGui::GetFrameHeight()))) // ? ??
 		{
 			m_ShowNewProjectDialog = false;
 			needsRefresh = true;
@@ -687,7 +679,7 @@ void ExampleLayer::OnEvent(Event& e)
 		{
 			if (selectedVersion >= (int)m_Editors.size())
 				selectedVersion = 0;
-			if (ImGui::BeginCombo("##EditorVersion", m_Editors[selectedVersion].c_str()))
+			if (EditorUI::BeginCombo("##EditorVersion", m_Editors[selectedVersion].c_str()))
 			{
 				for (int i = 0; i < (int)m_Editors.size(); i++)
 				{
@@ -769,17 +761,7 @@ void ExampleLayer::OnEvent(Event& e)
 		const float browseW = ImGui::CalcTextSize(browseLabel).x + 16.0f * dp;
 		std::string loc = PathToUTF8(m_NewProjectPath);
 		float locMax = rightW - browseW - 5.0f * dp;
-		if (ImGui::CalcTextSize(loc.c_str()).x > locMax)
-		{
-			std::string o = loc;
-			while (!o.empty())
-			{
-				o.pop_back();
-				if (ImGui::CalcTextSize((o + "...").c_str()).x <= locMax)
-					break;
-			}
-			loc = o + "...";
-		}
+		loc = Elide(loc, locMax);
 		ImGui::SetCursorScreenPos(ImVec2(rightX, y2 + 3.0f * dp));
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
 		ImGui::Text("%s", loc.c_str());
@@ -787,7 +769,7 @@ void ExampleLayer::OnEvent(Event& e)
 		ImGui::SetCursorScreenPos(ImVec2(rightX + rightW - browseW, y2));
 		ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(71, 71, 71, 255));
 		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(98, 98, 98, 255));
-		if (ImGui::Button(browseLabel, ImVec2(browseW, 22.0f * dp))) // ??
+		if (ImGui::Button(browseLabel, ImVec2(browseW, ImGui::GetFrameHeight()))) // ??
 		{
 			const std::filesystem::path path = FileDialogs::OpenFolder();
 			if (!path.empty())
@@ -892,7 +874,7 @@ void ExampleLayer::RenderSettingsDialog()
 		const ImVec2 winSize(std::min(440.0f * dp, viewportSize.x), std::min(300.0f * dp, viewportSize.y));
 		ImGui::SetNextWindowSize(winSize, ImGuiCond_Always);
 		ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 2.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * dp);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * dp, 12.0f * dp));
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyle().Colors[ImGuiCol_WindowBg]);
@@ -900,36 +882,10 @@ void ExampleLayer::RenderSettingsDialog()
 		ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove;
 		if (ImGui::Begin(T("\u8bbe\u7f6e", "Settings"), &m_ShowSettingsDialog, flags)) // ??
 		{
-			auto trunc = [](const std::string& text, float maxW) -> std::string
-			{
-				if (maxW <= 0.0f || ImGui::CalcTextSize(text.c_str()).x <= maxW)
-					return text;
-				std::string out = text;
-				while (!out.empty())
-				{
-					out.pop_back();
-					if (ImGui::CalcTextSize((out + "...").c_str()).x <= maxW)
-						break;
-				}
-				return out + "...";
-			};
-
-			// Language switch (Chinese / English)
-			ImGui::Text("%s", T("\u8bed\u8a00\uff1a", "Language:")); // ???
-			ImGui::SameLine();
-			ImGui::PushStyleColor(ImGuiCol_Button, m_Chinese ? ImGui::GetStyle().Colors[ImGuiCol_HeaderActive] : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyle().Colors[ImGuiCol_HeaderHovered]);
-			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::GetStyle().Colors[ImGuiCol_HeaderActive]);
-			if (ImGui::Button("\u4e2d\u6587", ImVec2(0.0f, ImGui::GetFrameHeight()))) // ??
-				m_Chinese = true;
-			ImGui::PopStyleColor(3);
-			ImGui::SameLine();
-			ImGui::PushStyleColor(ImGuiCol_Button, !m_Chinese ? ImGui::GetStyle().Colors[ImGuiCol_HeaderActive] : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyle().Colors[ImGuiCol_HeaderHovered]);
-			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::GetStyle().Colors[ImGuiCol_HeaderActive]);
-			if (ImGui::Button("English", ImVec2(0.0f, ImGui::GetFrameHeight())))
-				m_Chinese = false;
-			ImGui::PopStyleColor(3);
+			int language = m_Chinese ? 0 : 1;
+			const char* languages[] = {"中文", "English"};
+			if (EditorUI::Combo(T("语言", "Language"), &language, languages, 2))
+				m_Chinese = language == 0;
 
 			ImGui::Spacing();
 			ImGui::Separator();
@@ -938,15 +894,25 @@ void ExampleLayer::RenderSettingsDialog()
 			ImGui::Spacing();
 			ImGui::Spacing();
 
-			// Clickable path rows (no Change button; click the row to change)
-			auto dirRow = [this, &trunc, &winSize, dp](const char* zhLabel, const char* enLabel, const std::filesystem::path& dir,
+			// Label + reference surface + explicit chooser, shared with editor fields.
+			auto dirRow = [this](const char* zhLabel, const char* enLabel, const std::filesystem::path& dir,
 				const char* id, bool isProjectDir)
 			{
-				ImVec2 rowStart = ImGui::GetCursorScreenPos();
-				ImVec2 rowSize(winSize.x - 28.0f * dp, 42.0f * dp);
-				ImGui::InvisibleButton(id, rowSize);
-				bool hov = ImGui::IsItemHovered();
-				if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+				ImGui::PushID(id);
+				EditorUI::Label(T(zhLabel,enLabel));
+				const std::string pathText=PathToUTF8(dir);
+				const float height=ImGui::GetFrameHeight();
+				const float width=std::max(1.0f,ImGui::GetContentRegionAvail().x-height-ImGui::GetStyle().ItemInnerSpacing.x);
+				bool choose=EditorUI::ReferenceButton("##Path",ImVec2(width,height));
+				const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+				const auto padding=ImGui::GetStyle().FramePadding;
+				const ImVec2 textMin(a.x+padding.x,a.y+padding.y),textMax(b.x-padding.x,b.y-padding.y);
+				ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),textMin,textMax,textMax.x,textMax.x,pathText.c_str(),nullptr,nullptr);
+				if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",pathText.c_str());
+				ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
+				choose |= ImGui::Button("...##Choose",ImVec2(height,height));
+				if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",T("选择目录", "Choose directory"));
+				if(choose)
 				{
 					const std::filesystem::path path = FileDialogs::OpenFolder();
 					if (!path.empty())
@@ -969,16 +935,7 @@ void ExampleLayer::RenderSettingsDialog()
 						}
 					}
 				}
-				if (hov)
-					ImGui::GetWindowDrawList()->AddRectFilled(rowStart, ImVec2(rowStart.x + rowSize.x, rowStart.y + rowSize.y), IM_COL32(71, 71, 71, 255), 2.0f);
-				ImGui::SetCursorScreenPos(ImVec2(rowStart.x + 6.0f * dp, rowStart.y + 5.0f * dp));
-				ImGui::Text("%s", T(zhLabel, enLabel));
-				ImGui::SetCursorScreenPos(ImVec2(rowStart.x + 6.0f * dp, rowStart.y + 23.0f * dp));
-				ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-				ImGui::Text("%s", trunc(PathToUTF8(dir), rowSize.x - 12.0f * dp).c_str());
-				ImGui::PopStyleColor();
-				ImGui::Spacing();
-				ImGui::Spacing();
+				ImGui::PopID();
 			};
 
 			dirRow("\u9879\u76ee\u76ee\u5f55\uff1a", "Project Directory:", // ?????
@@ -1124,17 +1081,7 @@ void ExampleLayer::RenderSettingsDialog()
 				const char* tag = T("\u5df2\u5b89\u88c5", "Installed");
 				ImVec2 tagSz = ImGui::CalcTextSize(tag);
 				float epMax = rowW - tagSz.x - 36.0f * dp;
-				if (ImGui::CalcTextSize(eps.c_str()).x > epMax)
-				{
-					std::string o = eps;
-					while (!o.empty())
-					{
-						o.pop_back();
-						if (ImGui::CalcTextSize((o + "...").c_str()).x <= epMax)
-							break;
-					}
-					eps = o + "...";
-				}
+				eps = Elide(eps, epMax);
 				ImGui::SetCursorScreenPos(ImVec2(rowMin.x + 9.0f * dp, rowMin.y + 22.0f * dp));
 				ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
 				ImGui::Text("%s", eps.c_str());
