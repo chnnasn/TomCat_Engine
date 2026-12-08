@@ -16,6 +16,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <unordered_map>
+#include <mutex>
+#include <list>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -1570,7 +1573,104 @@ namespace TomCat {
 		return baseColor;
 	}
 
+	namespace {
+		// Text layout is a pure function of its inputs, and a FontAtlasData is
+		// immutable once built, so identical requests (the same label every frame,
+		// or the IME and draw passes of one frame) reuse the shaped result.
+		struct TextLayoutCacheKey
+		{
+			const FontAtlasData* Atlas = nullptr;
+			uint64_t AtlasHash = 0;
+			size_t GlyphCount = 0;
+			std::string Text;
+			float FontSize = 0, MaximumWidth = 0, LineSpacing = 0;
+			TextAlignment Alignment = TextAlignment::Left;
+			bool operator==(const TextLayoutCacheKey&) const = default;
+		};
+		struct TextLayoutCacheKeyHash
+		{
+			size_t operator()(const TextLayoutCacheKey& key) const noexcept
+			{
+				size_t hash = std::hash<std::string>{}(key.Text);
+				auto mix = [&](size_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2); };
+				mix(std::hash<const void*>{}(key.Atlas));
+				mix(static_cast<size_t>(key.AtlasHash));
+				mix(key.GlyphCount);
+				mix(std::hash<float>{}(key.FontSize));
+				mix(std::hash<float>{}(key.MaximumWidth));
+				mix(std::hash<float>{}(key.LineSpacing));
+				mix(static_cast<size_t>(key.Alignment));
+				return hash;
+			}
+		};
+		struct TextLayoutCache
+		{
+			static constexpr size_t Capacity = 1024;
+			static constexpr size_t MaximumTextBytes = 4096;
+			std::mutex Mutex;
+			std::list<std::pair<TextLayoutCacheKey, TextLayoutResult>> Entries;
+			std::unordered_map<TextLayoutCacheKey,
+				decltype(Entries)::iterator, TextLayoutCacheKeyHash> Index;
+			uint64_t Hits = 0, Misses = 0;
+		};
+		TextLayoutCache& GetTextLayoutCache()
+		{
+			static TextLayoutCache cache;
+			return cache;
+		}
+	}
+
+	TextLayoutEngine::CacheStats TextLayoutEngine::GetCacheStats()
+	{
+		auto& cache = GetTextLayoutCache();
+		std::scoped_lock lock(cache.Mutex);
+		return { cache.Hits, cache.Misses, cache.Entries.size() };
+	}
+
+	void TextLayoutEngine::ClearCache()
+	{
+		auto& cache = GetTextLayoutCache();
+		std::scoped_lock lock(cache.Mutex);
+		cache.Entries.clear();
+		cache.Index.clear();
+	}
+
 	TextLayoutResult TextLayoutEngine::Build(const FontAtlasData& atlas,
+		std::string_view utf8, float fontSize, float maximumWidth,
+		TextAlignment alignment, float lineSpacing)
+	{
+		if (utf8.size() > TextLayoutCache::MaximumTextBytes)
+			return BuildUncached(atlas, utf8, fontSize, maximumWidth, alignment, lineSpacing);
+		TextLayoutCacheKey key{ &atlas, atlas.DeterministicHash, atlas.Glyphs.size(),
+			std::string(utf8), fontSize, maximumWidth, lineSpacing, alignment };
+		auto& cache = GetTextLayoutCache();
+		{
+			std::scoped_lock lock(cache.Mutex);
+			if (const auto found = cache.Index.find(key); found != cache.Index.end())
+			{
+				cache.Entries.splice(cache.Entries.begin(), cache.Entries, found->second);
+				++cache.Hits;
+				return found->second->second;
+			}
+			++cache.Misses;
+		}
+		TextLayoutResult result = BuildUncached(atlas, utf8, fontSize, maximumWidth,
+			alignment, lineSpacing);
+		std::scoped_lock lock(cache.Mutex);
+		if (!cache.Index.contains(key))
+		{
+			cache.Entries.emplace_front(key, result);
+			cache.Index.emplace(std::move(key), cache.Entries.begin());
+			if (cache.Entries.size() > TextLayoutCache::Capacity)
+			{
+				cache.Index.erase(cache.Entries.back().first);
+				cache.Entries.pop_back();
+			}
+		}
+		return result;
+	}
+
+	TextLayoutResult TextLayoutEngine::BuildUncached(const FontAtlasData& atlas,
 		std::string_view utf8, float fontSize, float maximumWidth,
 		TextAlignment alignment, float lineSpacing)
 	{

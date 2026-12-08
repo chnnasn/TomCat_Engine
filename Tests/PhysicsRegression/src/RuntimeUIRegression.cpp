@@ -718,6 +718,24 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
 		RequireUI(normal.Width > 0.0f && Near(dpi150.Width, normal.Width * 1.5f)
 			&& Near(dpi150.Height, normal.Height * 1.5f),
 			"UIText font metrics did not scale with Canvas DPI");
+		{
+			// Repeated identical layouts are served from the memo cache and
+			// return exactly what an uncached build produces.
+			const auto before = TomCat::TextLayoutEngine::GetCacheStats();
+			const TomCat::TextLayoutResult cached = TomCat::TextLayoutEngine::Build(
+				first, "TomCat", 24.0f, 0.0f, TomCat::TextAlignment::Left);
+			const TomCat::TextLayoutResult uncached = TomCat::TextLayoutEngine::BuildUncached(
+				first, "TomCat", 24.0f, 0.0f, TomCat::TextAlignment::Left);
+			const auto after = TomCat::TextLayoutEngine::GetCacheStats();
+			RequireUI(after.Hits == before.Hits + 1 && after.Misses == before.Misses
+				&& cached.Width == uncached.Width && cached.Height == uncached.Height
+				&& cached.Glyphs.size() == uncached.Glyphs.size()
+				&& cached.Carets.size() == uncached.Carets.size(),
+				"text layout cache missed an identical request or changed its result");
+			(void)TomCat::TextLayoutEngine::Build(first, "TomCat", 25.0f, 0.0f, TomCat::TextAlignment::Left);
+			RequireUI(TomCat::TextLayoutEngine::GetCacheStats().Misses == after.Misses + 1,
+				"text layout cache reused a result for a different font size");
+		}
 		auto glyphsFitLine = [](const TomCat::TextLayoutResult& layout)
 		{
 			return !layout.Glyphs.empty() && std::all_of(layout.Glyphs.begin(),

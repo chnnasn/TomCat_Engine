@@ -62,9 +62,17 @@ namespace TomCat {
 	class TextLayoutEngine final
 	{
 	public:
+		// Results are memoized in a bounded LRU keyed by every input, including
+		// the immutable atlas identity and content hash.
 		static TextLayoutResult Build(const FontAtlasData& atlas,
 			std::string_view utf8, float fontSize, float maximumWidth,
 			TextAlignment alignment, float lineSpacing = 1.0f);
+		static TextLayoutResult BuildUncached(const FontAtlasData& atlas,
+			std::string_view utf8, float fontSize, float maximumWidth,
+			TextAlignment alignment, float lineSpacing = 1.0f);
+		struct CacheStats { uint64_t Hits = 0, Misses = 0; size_t Entries = 0; };
+		static CacheStats GetCacheStats();
+		static void ClearCache();
 	};
 
 	// Minimal rich-text color markup shared by UIText and TextRenderer, in the
