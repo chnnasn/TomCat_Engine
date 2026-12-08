@@ -40,6 +40,9 @@ namespace TomCat {
 		size_t ContentVerificationBatchFiles = 32;
 		uint64_t ContentVerificationBatchBytes = 8ULL * 1024ULL * 1024ULL;
 		std::chrono::milliseconds MainThreadPublishBudget{ 4 };
+		// File changes applied per PumpMainThread. A burst (branch switch, large
+		// copy) is spread across frames instead of one long registry refresh.
+		size_t MaximumChangesPerPump = 256;
 		std::string Platform = "editor";
 		std::string Backend = "opengl";
 	};
@@ -236,6 +239,8 @@ namespace TomCat {
 		uint64_t m_MeshReimportsSkipped = 0;
 	public:
 		[[nodiscard]] uint64_t GetMeshReimportsSkipped() const noexcept { return m_MeshReimportsSkipped; }
+		// Debounced changes waiting for a main-thread pump.
+		[[nodiscard]] size_t GetReadyChangeCount() const;
 	private:
 		std::atomic_size_t m_JobCount = 0;
 		uint64_t m_Revision = 0;

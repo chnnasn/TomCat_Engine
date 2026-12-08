@@ -3402,6 +3402,32 @@ namespace {
 		waitFor([&]() { return meshEvent(first) && coordinator.GetPendingImportCount() == 0; },
 			"editing a Mesh's .mtl did not reimport the Mesh");
 		coordinator.Shutdown();
+
+		// A burst of file changes is applied in bounded batches across pumps.
+		TomCat::AssetImportCoordinatorOptions budgeted = options;
+		budgeted.MaximumChangesPerPump = 2;
+		TomCat::AssetImportCoordinator burst;
+		Require(burst.Initialize(registry, database, project.Assets, budgeted) && burst.Start(),
+			"budgeted coordinator did not start");
+		for (int index = 0; index < 6; ++index)
+			WriteBytes(project.Assets / ("burst-" + std::to_string(index) + ".png"), "burst");
+		(void)burst.RequestScan(true);
+		const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+		while (burst.GetReadyChangeCount() < 6 && std::chrono::steady_clock::now() < readyDeadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		const size_t readyBefore = burst.GetReadyChangeCount();
+		Require(readyBefore >= 6, "burst changes did not become ready");
+		(void)burst.PumpMainThread(receive);
+		Require(burst.GetReadyChangeCount() == readyBefore - 2,
+			"a pump applied more file changes than its budget");
+		const auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+		while (burst.GetPendingImportCount() > 0 && std::chrono::steady_clock::now() < drainDeadline)
+		{
+			(void)burst.PumpMainThread(receive);
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		Require(burst.GetReadyChangeCount() == 0, "budgeted pumps did not drain the burst");
+		burst.Shutdown();
 		database.Shutdown();
 		registry.Shutdown();
 	}

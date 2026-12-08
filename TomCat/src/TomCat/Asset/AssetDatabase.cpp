@@ -980,6 +980,22 @@ namespace TomCat {
 		return registryComplete && dependenciesComplete;
 	}
 
+	void AssetDatabase::RecordFullRefreshFallback(const char* reason)
+	{
+		m_FullRefreshFallbacks.fetch_add(1, std::memory_order_relaxed);
+		{
+			std::scoped_lock lock(m_FullRefreshReasonMutex);
+			m_LastFullRefreshReason = reason;
+		}
+		TC_Core_Info("Asset refresh fell back to a full registry refresh: {0}", reason);
+	}
+
+	std::string AssetDatabase::GetLastFullRefreshReason() const
+	{
+		std::scoped_lock lock(m_FullRefreshReasonMutex);
+		return m_LastFullRefreshReason;
+	}
+
 	bool AssetDatabase::SetImportSettings(AssetHandle handle,
 		const AssetImportSettings& settings)
 	{
@@ -998,7 +1014,11 @@ namespace TomCat {
 		bool forceFullFallback)
 	{
 		if (forceFullFallback || changedRelativePaths.empty())
+		{
+			RecordFullRefreshFallback(forceFullFallback
+				? "the previous file scan failed" : "the change list was empty");
 			return RefreshRegistry(false);
+		}
 
 		std::scoped_lock lock(m_MetadataCommitMutex);
 		if (!m_Registry)
@@ -1017,9 +1037,13 @@ namespace TomCat {
 
 		bool requiresFullRefresh = false;
 		std::vector<AssetHandle> affectedHandles;
-		if (!m_Registry->RefreshPaths(changedRelativePaths, requiresFullRefresh, &affectedHandles)
-			|| requiresFullRefresh)
+		const bool pathsRefreshed = m_Registry->RefreshPaths(changedRelativePaths,
+			requiresFullRefresh, &affectedHandles);
+		if (!pathsRefreshed || requiresFullRefresh)
 		{
+			RecordFullRefreshFallback(!pathsRefreshed
+				? "an incremental path refresh failed"
+				: "a changed path required a full registry refresh");
 			const bool registryComplete = m_Registry->Refresh();
 			const bool dependenciesComplete = RebuildDiscoveredDependenciesLocked(nullptr, nullptr, false);
 			return registryComplete && dependenciesComplete;

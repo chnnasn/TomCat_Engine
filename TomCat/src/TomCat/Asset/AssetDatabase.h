@@ -169,6 +169,13 @@ namespace TomCat {
 		// Registry operations used by the file monitor share the same gate as
 		// metadata reads and sub-asset publication performed by imports.
 		[[nodiscard]] bool RefreshRegistry(bool forceContentVerify = false);
+		// Incremental refreshes that fell back to a full registry refresh, and why
+		// the last one did.
+		[[nodiscard]] uint64_t GetFullRefreshFallbackCount() const noexcept
+		{
+			return m_FullRefreshFallbacks.load(std::memory_order_relaxed);
+		}
+		[[nodiscard]] std::string GetLastFullRefreshReason() const;
 		// Registry writes made while background imports run. They hold the metadata
 		// commit lock that every load snapshot takes, so a concurrent load sees the
 		// change as a stale snapshot instead of reading a half-written registry.
@@ -348,6 +355,10 @@ namespace TomCat {
 		size_t m_AsyncTasksInFlight = 0;
 		bool m_AcceptingAsyncTasks = false;
 		mutable std::atomic<uint64_t> m_LoadSourceContentHashes = 0;
+		std::atomic<uint64_t> m_FullRefreshFallbacks = 0;
+		mutable std::mutex m_FullRefreshReasonMutex;
+		std::string m_LastFullRefreshReason;
+		void RecordFullRefreshFallback(const char* reason);
 		mutable std::atomic<uint64_t> m_LoadSourceStatHits = 0;
 	};
 

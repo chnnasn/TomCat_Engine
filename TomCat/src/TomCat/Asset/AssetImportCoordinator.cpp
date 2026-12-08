@@ -655,9 +655,18 @@ namespace TomCat {
 	{
 		std::vector<ReadyChange> changes;
 		std::scoped_lock lock(m_WatcherMutex);
-		changes.assign(m_ReadyChanges.begin(), m_ReadyChanges.end());
-		m_ReadyChanges.clear();
+		const size_t limit = m_Options.MaximumChangesPerPump == 0
+			? m_ReadyChanges.size()
+			: std::min(m_ReadyChanges.size(), m_Options.MaximumChangesPerPump);
+		changes.assign(m_ReadyChanges.begin(), m_ReadyChanges.begin() + static_cast<std::ptrdiff_t>(limit));
+		m_ReadyChanges.erase(m_ReadyChanges.begin(), m_ReadyChanges.begin() + static_cast<std::ptrdiff_t>(limit));
 		return changes;
+	}
+
+	size_t AssetImportCoordinator::GetReadyChangeCount() const
+	{
+		std::scoped_lock lock(m_WatcherMutex);
+		return m_ReadyChanges.size();
 	}
 
 	size_t AssetImportCoordinator::PumpMainThread(const Callback& callback)
