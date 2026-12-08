@@ -3561,9 +3561,10 @@ namespace {
 
 		TomCat::BuildSettings buildSettings;
 		buildSettings.EntrySceneHandle = sceneHandle;
+		// The first enabled scene is the startup scene, so Main leads the list.
 		buildSettings.Scenes = {
-			{ secondaryHandle, true, "Secondary.tomcat" },
-			{ sceneHandle, true, "Main.tomcat" }
+			{ sceneHandle, true, "Main.tomcat" },
+			{ secondaryHandle, true, "Secondary.tomcat" }
 		};
 		Require(project->SetBuildSettings(buildSettings),
 			"could not persist ordered multi-scene BuildSettings");
@@ -3678,12 +3679,12 @@ namespace {
 			"cooked package did not preserve its start-scene handle");
 		Require(assets.GetCookedEntrySceneHandle() == sceneHandle
 			&& assets.GetCookedBuildSceneHandles()
-				== std::vector<TomCat::AssetHandle>{ secondaryHandle, sceneHandle }
-			&& assets.GetCookedBuildSceneIndex(secondaryHandle) == 0
-			&& assets.GetCookedBuildSceneIndex(sceneHandle) == 1
+				== std::vector<TomCat::AssetHandle>{ sceneHandle, secondaryHandle }
+			&& assets.GetCookedBuildSceneIndex(sceneHandle) == 0
+			&& assets.GetCookedBuildSceneIndex(secondaryHandle) == 1
 			&& !assets.GetCookedBuildSceneIndex(TomCat::AssetHandle(999999))
-			&& assets.GetCookedBuildSceneHandle(0) == secondaryHandle
-			&& assets.GetCookedBuildSceneHandle(1) == sceneHandle
+			&& assets.GetCookedBuildSceneHandle(0) == sceneHandle
+			&& assets.GetCookedBuildSceneHandle(1) == secondaryHandle
 			&& static_cast<uint64_t>(assets.GetCookedBuildSceneHandle(2)) == 0,
 			"tcpak v7 did not expose its ordered build-scene manifest and index queries");
 		Require(assets.GetCookedPackageVersion()
@@ -3845,9 +3846,9 @@ namespace {
 				== static_cast<uint64_t>(iconHandle)
 			&& ReadLittleEndian32(validPackage, 108) == 8
 			&& ReadLittleEndian64(validPackage, buildSceneOffset)
-				== static_cast<uint64_t>(secondaryHandle)
+				== static_cast<uint64_t>(sceneHandle)
 			&& ReadLittleEndian64(validPackage, buildSceneOffset + sizeof(uint64_t))
-				== static_cast<uint64_t>(sceneHandle),
+				== static_cast<uint64_t>(secondaryHandle),
 			"cooked package did not declare the tcpak v7 BootManifest and scene header");
 
         for (const uint32_t version : { 0u, 5u, 6u, 7u, 8u })
@@ -3962,7 +3963,7 @@ namespace {
 
 		std::vector<uint8_t> duplicateBuildScene = validPackage;
 		WriteLittleEndian64(duplicateBuildScene,
-			buildSceneOffset,
+			buildSceneOffset + sizeof(uint64_t),
 			static_cast<uint64_t>(sceneHandle));
 		const std::filesystem::path duplicateBuildScenePath =
 			environment.Root / "Build" / "DuplicateBuildScene.tcpak";
@@ -3971,8 +3972,10 @@ namespace {
 			"tcpak loader accepted duplicate ordered build-scene handles");
 
 		std::vector<uint8_t> missingBuildScene = validPackage;
+		// Slot 0 is the entry scene; corrupt the secondary so this probes the
+		// asset-index check rather than the entry/first-scene consistency check.
 		WriteLittleEndian64(missingBuildScene,
-			buildSceneOffset,
+			buildSceneOffset + sizeof(uint64_t),
 			0x7fff001122334455ULL);
 		const std::filesystem::path missingBuildScenePath =
 			environment.Root / "Build" / "MissingBuildSceneManifestAsset.tcpak";
