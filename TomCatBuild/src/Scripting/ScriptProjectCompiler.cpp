@@ -838,6 +838,8 @@ namespace TomCat {
 		m_DotNetExecutable.clear();
 		m_ManagedApiIsProject = false;
 		m_GeneratorIsProject = false;
+		m_SourceStatSignature.clear();
+		m_SourceStatHash.clear();
 		m_State = ScriptBuildState::Unconfigured;
 		m_CurrentSourceHash.clear();
 		m_LastGoodSourceHash.clear();
@@ -1145,9 +1147,88 @@ namespace TomCat {
 		return true;
 	}
 
-	std::string ScriptProjectCompiler::ComputeSourceHash(
-		const std::vector<ScriptSource>& sources) const
+	namespace {
+		void HashFileStat(uint64_t& signature, const std::filesystem::path& path)
+		{
+			HashText(signature, PathToUTF8(path));
+			std::error_code error;
+			const uintmax_t size = std::filesystem::file_size(path, error);
+			const uintmax_t storedSize = error ? static_cast<uintmax_t>(-1) : size;
+			HashBytes(signature, &storedSize, sizeof(storedSize));
+			error.clear();
+			const auto modified = std::filesystem::last_write_time(path, error);
+			const long long ticks = error ? -1ll
+				: static_cast<long long>(modified.time_since_epoch().count());
+			HashBytes(signature, &ticks, sizeof(ticks));
+		}
+	}
+
+	std::vector<std::filesystem::path> ScriptProjectCompiler::CollectDependencyInputs() const
 	{
+		// Track project-local dependency inputs as well as Assets scripts. Build
+		// outputs and caches must not trigger an endless recompile after restore.
+		std::vector<std::filesystem::path> inputs;
+		std::error_code error;
+		std::filesystem::recursive_directory_iterator iterator(m_Project->GetProjectDirectory(), error), end;
+		for (; !error && iterator != end; iterator.increment(error))
+		{
+			const auto path = iterator->path();
+			std::string name = PathToUTF8(path.filename());
+			std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			if (iterator->is_directory(error))
+			{
+				if (name == "library" || name == "bin" || name == "obj"
+					|| name == "build" || name == "builds"
+					|| (!name.empty() && name.front() == '.') || iterator->is_symlink(error))
+					iterator.disable_recursion_pending();
+				continue;
+			}
+			const auto extension = path.extension();
+			if (extension == ".csproj" || extension == ".props" || extension == ".targets"
+				|| extension == ".dll" || extension == ".nupkg" || extension == ".cs"
+				|| name == "nuget.config" || name == "packages.lock.json")
+				inputs.push_back(path);
+		}
+		std::sort(inputs.begin(), inputs.end());
+		return inputs;
+	}
+
+	std::string ScriptProjectCompiler::ComputeSourceHash(
+		const std::vector<ScriptSource>& sources, bool allowStatCache) const
+	{
+		const auto compilerOptionsPath = GetScriptCompilerOptionsPath(*m_Project);
+		const auto dependencyProject = m_Project->GetProjectDirectory() / "TomCat.Dependencies.csproj";
+		const bool dependenciesEnabled = IsRegularFile(dependencyProject);
+		const std::vector<std::filesystem::path> dependencyInputs = dependenciesEnabled
+			? CollectDependencyInputs() : std::vector<std::filesystem::path>{};
+
+		// The stat signature covers every input that the content hash reads. When it
+		// matches the previous signature, polling reuses the previous content hash
+		// instead of reading every script. Explicit builds pass allowStatCache=false
+		// and always hash contents, so a same-size, same-timestamp edit is still
+		// caught before compiling or entering Play.
+		uint64_t signature = kFNVOffset;
+		HashText(signature, m_Profile == ScriptBuildProfile::Production ? "Production" : "Development");
+		for (const ScriptSource& source : sources)
+		{
+			HashText(signature, PathToUTF8(source.ProjectRelativePath));
+			HashBytes(signature, &source.Handle, sizeof(source.Handle));
+			HashFileStat(signature, source.AbsolutePath);
+		}
+		for (const std::filesystem::path& reference : { m_ManagedApiReference, m_GeneratorReference })
+			HashFileStat(signature, reference);
+		HashFileStat(signature, compilerOptionsPath);
+		HashText(signature, dependenciesEnabled ? "dependencies:on" : "dependencies:off");
+		for (const auto& input : dependencyInputs)
+			HashFileStat(signature, input);
+		const std::string signatureText = HexHash(signature);
+		if (allowStatCache && !m_SourceStatHash.empty() && signatureText == m_SourceStatSignature)
+		{
+			++m_SourceHashCacheHits;
+			return m_SourceStatHash;
+		}
+		++m_SourceHashContentReads;
+
 		uint64_t hash = kFNVOffset;
 		HashText(hash, "TomCat.ScriptProject.v4-profiles");
         HashText(hash, m_Profile == ScriptBuildProfile::Production ? "Production" : "Development");
@@ -1181,51 +1262,24 @@ namespace TomCat {
 				HashBytes(hash, &ticks, sizeof(ticks));
 			}
 		}
-		const auto compilerOptionsPath = GetScriptCompilerOptionsPath(*m_Project);
 		std::string compilerOptions;
 		HashText(hash, IsRegularFile(compilerOptionsPath)
 			&& ReadTextFile(compilerOptionsPath, compilerOptions)
 			? compilerOptions : std::string("compiler-options:default"));
-		const auto dependencyProject = m_Project->GetProjectDirectory() / "TomCat.Dependencies.csproj";
-		HashText(hash, IsRegularFile(dependencyProject) ? "dependencies:on" : "dependencies:off");
-		if (IsRegularFile(dependencyProject))
+		HashText(hash, dependenciesEnabled ? "dependencies:on" : "dependencies:off");
+		for (const auto& input : dependencyInputs)
 		{
-			// Track project-local dependency inputs as well as Assets scripts. Build
-			// outputs and caches must not trigger an endless recompile after restore.
-			std::vector<std::filesystem::path> inputs;
-			std::error_code error;
-			std::filesystem::recursive_directory_iterator iterator(m_Project->GetProjectDirectory(), error), end;
-			for (; !error && iterator != end; iterator.increment(error))
-			{
-				const auto path = iterator->path();
-				std::string name = PathToUTF8(path.filename());
-				std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-				if (iterator->is_directory(error))
-				{
-					if (name == "library" || name == "bin" || name == "obj"
-						|| name == "build" || name == "builds"
-						|| (!name.empty() && name.front() == '.') || iterator->is_symlink(error))
-						iterator.disable_recursion_pending();
-					continue;
-				}
-				const auto extension = path.extension();
-				if (extension == ".csproj" || extension == ".props" || extension == ".targets"
-					|| extension == ".dll" || extension == ".nupkg" || extension == ".cs"
-					|| name == "nuget.config" || name == "packages.lock.json")
-					inputs.push_back(path);
-			}
-			std::sort(inputs.begin(), inputs.end());
-			for (const auto& input : inputs)
-			{
-				HashText(hash, PathToUTF8(input.lexically_relative(m_Project->GetProjectDirectory())));
-				std::string contents;
-				if (ReadTextFile(input, contents))
-					HashText(hash, contents);
-				else
-					HashText(hash, "unreadable");
-			}
+			HashText(hash, PathToUTF8(input.lexically_relative(m_Project->GetProjectDirectory())));
+			std::string contents;
+			if (ReadTextFile(input, contents))
+				HashText(hash, contents);
+			else
+				HashText(hash, "unreadable");
 		}
-		return HexHash(hash);
+		const std::string result = HexHash(hash);
+		m_SourceStatSignature = signatureText;
+		m_SourceStatHash = result;
+		return result;
 	}
 
 	bool ScriptProjectCompiler::RefreshSourceState(bool refreshRegistry)
@@ -1255,7 +1309,7 @@ namespace TomCat {
 		}
 		const std::string previousHash = m_CurrentSourceHash;
 		const ScriptBuildState previousState = m_State;
-		m_CurrentSourceHash = ComputeSourceHash(sources);
+		m_CurrentSourceHash = ComputeSourceHash(sources, !refreshRegistry);
 		if (!m_LastGoodSourceHash.empty() &&
 			m_CurrentSourceHash == m_LastGoodSourceHash &&
 			IsRegularFile(m_LastGoodAssemblyPath))
@@ -1859,7 +1913,8 @@ namespace TomCat {
 		std::vector<ScriptSource> sources;
 		if (!EnumerateSources(sources))
 			return false;
-		const std::string sourceHash = ComputeSourceHash(sources);
+		// RefreshSourceState just hashed these contents; reuse it unless a stat changed.
+		const std::string sourceHash = ComputeSourceHash(sources, true);
 		m_CurrentSourceHash = sourceHash;
 		const std::string buildID = MakeBuildID();
 		auto job = std::make_shared<AsyncCompileJob>();

@@ -107,6 +107,9 @@ namespace TomCat {
 		}
 		[[nodiscard]] double GetLastSdkCheckMs() const noexcept { return m_LastSdkCheckMs; }
 		[[nodiscard]] double GetLastSourceCheckMs() const noexcept { return m_LastSourceCheckMs; }
+		// Diagnostics: source checks served by the stat signature versus content reads.
+		[[nodiscard]] uint64_t GetSourceHashCacheHits() const noexcept { return m_SourceHashCacheHits; }
+		[[nodiscard]] uint64_t GetSourceHashContentReads() const noexcept { return m_SourceHashContentReads; }
 		// Thread-safe, process-cached .NET 10 SDK probe suitable for background prechecks.
 		[[nodiscard]] static bool PrecheckDotNet10Sdk(
 			std::filesystem::path& outExecutable, double& outMs, std::string& outError);
@@ -129,7 +132,11 @@ namespace TomCat {
 		};
 
 		bool EnumerateSources(std::vector<ScriptSource>& sources) const;
-		std::string ComputeSourceHash(const std::vector<ScriptSource>& sources) const;
+		// allowStatCache reuses the previous content hash when the size and write time
+		// of every input are unchanged; explicit builds always rehash contents.
+		std::string ComputeSourceHash(const std::vector<ScriptSource>& sources,
+			bool allowStatCache = false) const;
+		std::vector<std::filesystem::path> CollectDependencyInputs() const;
 		bool ResolveManagedReferences(bool bootstrapIfMissing = false,
 			std::vector<ScriptCompilerDiagnostic>* diagnostics = nullptr);
 		ScriptBuildResult CompileCandidate(std::vector<ScriptSource> sources,
@@ -167,6 +174,10 @@ namespace TomCat {
 		DiagnosticCallback m_DiagnosticCallback;
 		std::shared_ptr<AsyncCompileJob> m_AsyncJob;
 		uint64_t m_ConfigurationGeneration = 0;
+		mutable std::string m_SourceStatSignature;
+		mutable std::string m_SourceStatHash;
+		mutable uint64_t m_SourceHashCacheHits = 0;
+		mutable uint64_t m_SourceHashContentReads = 0;
 	};
 
 }

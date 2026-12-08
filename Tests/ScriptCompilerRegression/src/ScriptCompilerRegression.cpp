@@ -823,6 +823,32 @@ namespace {
 			"lightweight editor polling missed an edited script");
 		Require(std::filesystem::last_write_time(registryCache) == registryCacheTime,
 			"lightweight editor polling rewrote the resource registry");
+		{
+			// Idle polling must be served by the stat signature, not by rereading
+			// every script; an explicit check must still read contents and catch a
+			// same-size edit whose write time was restored.
+			const std::string pollHash = compiler.GetCurrentSourceHash();
+			const uint64_t readsBefore = compiler.GetSourceHashContentReads();
+			const uint64_t hitsBefore = compiler.GetSourceHashCacheHits();
+			Require(compiler.RefreshSourceState(false)
+				&& compiler.GetSourceHashContentReads() == readsBefore
+				&& compiler.GetSourceHashCacheHits() == hitsBefore + 1
+				&& compiler.GetCurrentSourceHash() == pollHash,
+				"idle script polling reread script contents");
+			const auto scriptTime = std::filesystem::last_write_time(scriptPath);
+			WriteTextFile(scriptPath,
+				"using TomCat;\nnamespace Regression;\n"
+				"public sealed class LastGoodProbe : MonoBehaviour { public int Count = 23; }\n");
+			std::filesystem::last_write_time(scriptPath, scriptTime);
+			Require(compiler.RefreshSourceState() && compiler.GetCurrentSourceHash() != pollHash
+				&& compiler.GetSourceHashContentReads() == readsBefore + 1,
+				"explicit source check missed a same-size, same-timestamp edit");
+			WriteTextFile(scriptPath,
+				"using TomCat;\nnamespace Regression;\n"
+				"public sealed class LastGoodProbe : MonoBehaviour { public int Count = 19; }\n");
+			Require(compiler.RefreshSourceState(false) && compiler.GetCurrentSourceHash() == pollHash,
+				"polling did not return to the restored source hash");
+		}
 		Require(compiler.StartCompile(),
 			"corrected source did not start a background rebuild");
 		TomCat::ScriptBuildResult reloaded;
