@@ -2680,6 +2680,32 @@ namespace {
 		Require(repairedHit.Succeeded() && repairedHit.Artifact.FromCache &&
 			counting->Invocations == beforeRepair + 1,
 			"rebuilt cache entry was not reusable");
+		{
+			// A warm hit over hero + one dependency reads each source once and
+			// rehashes each once at the top-level check; nested validation reuses
+			// the transaction's verified stats instead of rehashing every input.
+			const uint64_t hashesBefore = database.GetLoadSourceContentHashCount();
+			const uint64_t statHitsBefore = database.GetLoadSourceStatHitCount();
+			TomCat::AssetLoadResult warm = database.LoadArtifact(hero);
+			const uint64_t hashes = database.GetLoadSourceContentHashCount() - hashesBefore;
+			Require(warm.Succeeded() && warm.Artifact.FromCache
+				&& hashes <= 4 && database.GetLoadSourceStatHitCount() > statHitsBefore,
+				"warm cache hit rehashed sources more than once per transaction");
+
+			const auto dependencyTime = std::filesystem::last_write_time(dependencyPath);
+			const std::string sameSize = MakeDependencyShader("shader-tw0");
+			Require(sameSize.size() == MakeDependencyShader("shader-two").size(),
+				"same-size dependency fixture changed length");
+			WriteBytes(dependencyPath, sameSize);
+			std::filesystem::last_write_time(dependencyPath, dependencyTime);
+			TomCat::AssetLoadResult sameStat = database.LoadArtifact(hero);
+			Require(sameStat.Succeeded() && sameStat.Artifact.ArtifactKey != warm.Artifact.ArtifactKey,
+				"same-size, same-timestamp dependency edit reused the old artifact");
+			WriteBytes(dependencyPath, MakeDependencyShader("shader-two"));
+			TomCat::AssetLoadResult restored = database.LoadArtifact(hero);
+			Require(restored.Succeeded() && restored.Artifact.ArtifactKey == warm.Artifact.ArtifactKey,
+				"restored dependency did not return to the cached artifact");
+		}
 
 		auto cancellation = std::make_shared<TomCat::AssetLoadCancellation>();
 		cancellation->Cancel();

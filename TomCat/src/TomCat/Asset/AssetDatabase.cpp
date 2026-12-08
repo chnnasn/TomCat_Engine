@@ -1212,47 +1212,114 @@ namespace TomCat {
 		return true;
 	}
 
-	bool AssetDatabase::AreLoadAttemptSourcesCurrent(
-		const LoadAttempt& attempt, const AssetLoadOptions& options) const
+	namespace {
+		bool StatLoadSource(const std::filesystem::path& path,
+			uint64_t& size, int64_t& writeTime)
+		{
+			std::error_code error;
+			size = static_cast<uint64_t>(std::filesystem::file_size(path, error));
+			if (error)
+				return false;
+			const auto modified = std::filesystem::last_write_time(path, error);
+			if (error)
+				return false;
+			writeTime = static_cast<int64_t>(modified.time_since_epoch().count());
+			return true;
+		}
+	}
+
+	void AssetDatabase::RecordVerifiedLoadSource(const LoadAttempt& attempt,
+		const std::filesystem::path& path, uint64_t size, int64_t writeTime,
+		const std::string& hash)
 	{
+		attempt.VerifiedSources[PathToUTF8(path)] = { size, writeTime, hash };
+	}
+
+	bool AssetDatabase::IsLoadSourceCurrent(const LoadAttempt& attempt,
+		const std::filesystem::path& path, const std::string& expectedHash,
+		const AssetLoadOptions& options, bool requireContentHash) const
+	{
+		// Stat before hashing: a write that lands during the hash changes the stat
+		// recorded here, so the next cached check rehashes instead of trusting it.
+		uint64_t size = 0;
+		int64_t writeTime = 0;
+		const bool hasStat = StatLoadSource(path, size, writeTime);
+		const std::string key = PathToUTF8(path);
+		if (!requireContentHash && hasStat)
+		{
+			const auto found = attempt.VerifiedSources.find(key);
+			if (found != attempt.VerifiedSources.end()
+				&& found->second.Size == size && found->second.WriteTime == writeTime
+				&& found->second.SHA256 == expectedHash)
+			{
+				m_LoadSourceStatHits.fetch_add(1, std::memory_order_relaxed);
+				return true;
+			}
+		}
+		m_LoadSourceContentHashes.fetch_add(1, std::memory_order_relaxed);
+		std::string currentHash;
+		std::string hashError;
+		if (!ComputeFileContentSHA256(path, currentHash, hashError,
+			[&options]() { return IsCancelled(options); })
+			|| currentHash != expectedHash)
+			return false;
+		if (hasStat)
+			RecordVerifiedLoadSource(attempt, path, size, writeTime, currentHash);
+		return true;
+	}
+
+	bool AssetDatabase::AreLoadAttemptSourcesCurrent(
+		const LoadAttempt& attempt, const AssetLoadOptions& options,
+		bool requireContentHash) const
+	{
+		// Never call this with the metadata or graph lock held: it reads and hashes
+		// source files. Callers validate sources first and then confirm the metadata
+		// and graph snapshot under a short lock.
 		for (const AssetLoadInputSnapshot& expected : attempt.Snapshots)
 		{
-			for (const auto& [path, hash] : expected.ModelSources) {
-				std::string current, error;
-				if (!ComputeFileContentSHA256(path, current, error) || current != hash) return false;
-			}
+			for (const auto& [path, hash] : expected.ModelSources)
+				if (!IsLoadSourceCurrent(attempt, path, hash, options, requireContentHash))
+					return false;
 			if (expected.SourceSHA256.empty())
 				continue;
-			std::string currentHash;
-			std::string hashError;
-			if (!ComputeFileContentSHA256(expected.SourcePath, currentHash, hashError,
-				[&options]() { return IsCancelled(options); })
-				|| currentHash != expected.SourceSHA256)
+			if (!IsLoadSourceCurrent(attempt, expected.SourcePath,
+				expected.SourceSHA256, options, requireContentHash))
 				return false;
 		}
 		return true;
 	}
 
 	bool AssetDatabase::IsLoadAttemptCurrent(const LoadAttempt& attempt,
-		const AssetLoadOptions& options, bool validateSources)
+		const AssetLoadOptions& options, bool validateSources,
+		bool requireContentHash)
 	{
+		// File contents are not protected by these locks, so hashing them outside
+		// the locks gives the same guarantee while keeping metadata queries and
+		// background imports unblocked. The snapshot check runs after the hash, so a
+		// metadata change made during hashing is still detected.
+		if (validateSources
+			&& !AreLoadAttemptSourcesCurrent(attempt, options, requireContentHash))
+			return false;
 		std::scoped_lock metadataLock(m_MetadataCommitMutex);
 		std::shared_lock graphLock(m_GraphMutex);
-		return IsLoadAttemptCurrentLocked(attempt)
-			&& (!validateSources || AreLoadAttemptSourcesCurrent(attempt, options));
+		return IsLoadAttemptCurrentLocked(attempt);
 	}
 
 	bool AssetDatabase::PublishIfLoadAttemptCurrent(
 		const std::string& artifactKey, std::span<const uint8_t> serialized,
 		const LoadAttempt& attempt, const AssetLoadOptions& options)
 	{
+		// Publication always rehashes contents, outside the locks. The artifact is
+		// content-addressed by source SHA-256, so a source edited after this check
+		// only produces a key that later loads no longer request.
+		if (!AreLoadAttemptSourcesCurrent(attempt, options, true))
+			return false;
 		// Keep the metadata and graph read gates through Publish. Every runtime
 		// graph writer takes metadata -> graph, so no mutation can enter between
 		// this validation and the immutable DDC publication.
 		std::scoped_lock metadataLock(m_MetadataCommitMutex);
 		std::shared_lock graphLock(m_GraphMutex);
-		if (!IsLoadAttemptCurrentLocked(attempt)
-			|| !AreLoadAttemptSourcesCurrent(attempt, options))
+		if (!IsLoadAttemptCurrentLocked(attempt))
 			return false;
 		(void)m_Cache.Publish(artifactKey, serialized);
 		return true;
@@ -1264,13 +1331,28 @@ namespace TomCat {
 	{
 		if (snapshotIndex >= attempt.Snapshots.size())
 			return AssetLoadStatus::ImportFailed;
+		if (!AreLoadAttemptSourcesCurrent(attempt, options))
+			return IsCancelled(options) ? AssetLoadStatus::Cancelled
+				: AssetLoadStatus::StaleSnapshot;
+		const AssetLoadStatus committed = CommitSubAssetsForLoadLocked(
+			result, refreshDependencies, attempt, snapshotIndex);
+		if (committed != AssetLoadStatus::Success)
+			return committed;
+		if (!AreLoadAttemptSourcesCurrent(attempt, options))
+			return IsCancelled(options) ? AssetLoadStatus::Cancelled
+				: AssetLoadStatus::StaleSnapshot;
+		return AssetLoadStatus::Success;
+	}
+
+	AssetLoadStatus AssetDatabase::CommitSubAssetsForLoadLocked(
+		AssetLoadResult& result, bool refreshDependencies, LoadAttempt& attempt,
+		size_t snapshotIndex)
+	{
 		std::scoped_lock metadataLock(m_MetadataCommitMutex);
 		{
 			std::shared_lock graphLock(m_GraphMutex);
-			if (!IsLoadAttemptCurrentLocked(attempt)
-				|| !AreLoadAttemptSourcesCurrent(attempt, options))
-				return IsCancelled(options) ? AssetLoadStatus::Cancelled
-					: AssetLoadStatus::StaleSnapshot;
+			if (!IsLoadAttemptCurrentLocked(attempt))
+				return AssetLoadStatus::StaleSnapshot;
 		}
 
 		const std::vector<AssetSubAsset> previousSubAssets =
@@ -1314,9 +1396,6 @@ namespace TomCat {
 		}
 		attempt.GraphRevision = m_DependencyGraphRevision;
 		attempt.Snapshots = std::move(refreshed);
-		if (!AreLoadAttemptSourcesCurrent(attempt, options))
-			return IsCancelled(options) ? AssetLoadStatus::Cancelled
-				: AssetLoadStatus::StaleSnapshot;
 		return AssetLoadStatus::Success;
 	}
 
@@ -1388,6 +1467,9 @@ namespace TomCat {
 
 		std::vector<uint8_t> sourceBytes;
 		std::string readError;
+		uint64_t sourceSize = 0;
+		int64_t sourceWriteTime = 0;
+		const bool sourceHasStat = StatLoadSource(sourcePath, sourceSize, sourceWriteTime);
 		if (!ReadFileForImport(sourcePath, sourceBytes,
 			readError, [&options]() { return IsCancelled(options); }))
 		{
@@ -1395,14 +1477,28 @@ namespace TomCat {
 				AssetLoadStatus::SourceReadFailed, std::move(readError));
 		}
 		const std::string sourceHash = ComputeContentSHA256(sourceBytes);
+		m_LoadSourceContentHashes.fetch_add(1, std::memory_order_relaxed);
+		uint64_t postReadSize = 0;
+		int64_t postReadWriteTime = 0;
+		// Only trust the read for later stat checks when nothing changed while it ran.
+		if (sourceHasStat && StatLoadSource(sourcePath, postReadSize, postReadWriteTime)
+			&& postReadSize == sourceSize && postReadWriteTime == sourceWriteTime
+			&& postReadSize == sourceBytes.size())
+			RecordVerifiedLoadSource(attempt, sourcePath, sourceSize, sourceWriteTime, sourceHash);
 		if (metadata.Type == AssetType::Mesh) {
 			std::vector<std::filesystem::path> paths;
 			if (!CollectModelDependencies(sourceBytes, sourcePath, paths, readError))
 				return Failure(AssetLoadStatus::ImportFailed, readError);
 			for (const auto& path : paths) {
 				std::string hash;
+				uint64_t modelSize = 0;
+				int64_t modelWriteTime = 0;
+				const bool modelHasStat = StatLoadSource(path, modelSize, modelWriteTime);
+				m_LoadSourceContentHashes.fetch_add(1, std::memory_order_relaxed);
 				if (!ComputeFileContentSHA256(path, hash, readError))
 					return Failure(AssetLoadStatus::SourceReadFailed, readError);
+				if (modelHasStat)
+					RecordVerifiedLoadSource(attempt, path, modelSize, modelWriteTime, hash);
 				attempt.Snapshots[snapshotIndex].ModelSources.emplace_back(path, hash);
 				const std::string identity = PathToUTF8(path.lexically_relative(sourcePath.parent_path())) + "\n" + hash;
 				dependencyKeys.push_back(ComputeContentSHA256(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(identity.data()), identity.size())));
@@ -1440,7 +1536,9 @@ namespace TomCat {
 						? "asset load was cancelled"
 						: "import succeeded but sub-asset metadata could not be committed");
 		}
-		if (!IsLoadAttemptCurrent(attempt, options, true))
+		// Nested levels reuse this transaction's verified stats; the top level
+		// rehashes every input once so same-size, same-timestamp edits are caught.
+		if (!IsLoadAttemptCurrent(attempt, options, true, topLevel))
 			return staleFailure();
 		if (topLevel)
 		{

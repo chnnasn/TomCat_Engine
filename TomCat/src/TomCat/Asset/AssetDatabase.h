@@ -6,6 +6,7 @@
 #include "DerivedDataCache.h"
 #include "ImporterRegistry.h"
 
+#include <atomic>
 #include <cstdint>
 #include <condition_variable>
 #include <filesystem>
@@ -125,6 +126,16 @@ namespace TomCat {
 		void Shutdown();
 		[[nodiscard]] bool IsInitialized() const noexcept { return m_Registry != nullptr; }
 		[[nodiscard]] AssetDatabaseMetrics GetLastMetrics() const;
+		// Load validation diagnostics: source files fully hashed versus checks that
+		// reused a stat verified earlier in the same load transaction.
+		[[nodiscard]] uint64_t GetLoadSourceContentHashCount() const noexcept
+		{
+			return m_LoadSourceContentHashes.load(std::memory_order_relaxed);
+		}
+		[[nodiscard]] uint64_t GetLoadSourceStatHitCount() const noexcept
+		{
+			return m_LoadSourceStatHits.load(std::memory_order_relaxed);
+		}
 		[[nodiscard]] bool HasUnverifiedDependencies() const;
 		[[nodiscard]] bool VerifyDependenciesOnDemand(
 			const std::unordered_set<AssetHandle>& handles);
@@ -233,10 +244,20 @@ namespace TomCat {
 		}
 
 	private:
+		struct VerifiedLoadSource
+		{
+			uint64_t Size = 0;
+			int64_t WriteTime = 0;
+			std::string SHA256;
+		};
 		struct LoadAttempt
 		{
 			uint64_t GraphRevision = 0;
 			std::vector<AssetLoadInputSnapshot> Snapshots;
+			// Files hashed during this load transaction, keyed by path, with the stat
+			// taken before hashing. Lets nested validation skip rehashing unchanged
+			// files; the top-level final check and publication still rehash.
+			mutable std::unordered_map<std::string, VerifiedLoadSource> VerifiedSources;
 		};
 
 		AssetLoadResult LoadArtifactInternal(AssetHandle handle,
@@ -252,10 +273,19 @@ namespace TomCat {
 		bool CaptureLoadSnapshot(AssetHandle handle, LoadAttempt& attempt,
 			size_t& snapshotIndex, AssetLoadResult& failure);
 		bool IsLoadAttemptCurrentLocked(const LoadAttempt& attempt) const;
+		static void RecordVerifiedLoadSource(const LoadAttempt& attempt,
+			const std::filesystem::path& path, uint64_t size, int64_t writeTime,
+			const std::string& hash);
+		bool IsLoadSourceCurrent(const LoadAttempt& attempt,
+			const std::filesystem::path& path, const std::string& expectedHash,
+			const AssetLoadOptions& options, bool requireContentHash) const;
 		bool AreLoadAttemptSourcesCurrent(const LoadAttempt& attempt,
-			const AssetLoadOptions& options) const;
+			const AssetLoadOptions& options, bool requireContentHash = false) const;
 		bool IsLoadAttemptCurrent(const LoadAttempt& attempt,
-			const AssetLoadOptions& options, bool validateSources);
+			const AssetLoadOptions& options, bool validateSources,
+			bool requireContentHash = false);
+		AssetLoadStatus CommitSubAssetsForLoadLocked(AssetLoadResult& result,
+			bool refreshDependencies, LoadAttempt& attempt, size_t snapshotIndex);
 		bool PublishIfLoadAttemptCurrent(const std::string& artifactKey,
 			std::span<const uint8_t> serialized, const LoadAttempt& attempt,
 			const AssetLoadOptions& options);
@@ -311,6 +341,8 @@ namespace TomCat {
 		std::condition_variable m_AsyncTasksIdle;
 		size_t m_AsyncTasksInFlight = 0;
 		bool m_AcceptingAsyncTasks = false;
+		mutable std::atomic<uint64_t> m_LoadSourceContentHashes = 0;
+		mutable std::atomic<uint64_t> m_LoadSourceStatHits = 0;
 	};
 
 }
