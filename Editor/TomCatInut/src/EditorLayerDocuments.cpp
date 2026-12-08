@@ -950,6 +950,7 @@ namespace TomCat {
 		return m_ProjectOpen.Stage == ProjectOpenStage::PreparingProject
 			|| m_ProjectOpen.Stage == ProjectOpenStage::PreparingAssetIndex
 			|| m_ProjectOpen.Stage == ProjectOpenStage::CommittingProject
+			|| m_ProjectOpen.Stage == ProjectOpenStage::ConfiguringScripts
 			|| m_ProjectOpen.Stage == ProjectOpenStage::LoadingStartupScene;
 	}
 
@@ -1137,6 +1138,8 @@ namespace TomCat {
 		};
 
 		m_ProjectOpen.WorkerFuture = std::async(std::launch::async, std::move(backgroundWork));
+		m_ProjectOpen.Metrics.FirstResponseMs = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - m_ProjectOpen.StartedAt).count();
 
 		if (synchronous)
 		{
@@ -1290,12 +1293,26 @@ namespace TomCat {
 				m_CurrentProject->GetProjectPath(), recoveryError))
 				TC_Core_Warn("Editor recovery is unavailable: {0}", recoveryError);
 
+			m_ProjectOpen.Committing = false;
+			metrics.CommitSliceMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - commitSliceStart).count();
+			m_ProjectOpen.LongestMainThreadPauseMs =
+				(std::max)(m_ProjectOpen.LongestMainThreadPauseMs, metrics.CommitSliceMs);
+			m_ProjectOpen.SdkCheckMs = result.SdkCheckMs;
+			m_ProjectOpen.Stage = ProjectOpenStage::ConfiguringScripts;
+			return;
+		}
+
+		if (m_ProjectOpen.Stage == ProjectOpenStage::ConfiguringScripts)
+		{
+			ProjectOpenMetrics& metrics = m_ProjectOpen.Metrics;
+			m_ProjectOpen.Committing = true;
 			const auto scriptStart = std::chrono::steady_clock::now();
 			m_ScriptMetadata.Clear();
 			Scripting::ScriptEngine::Get().SetRuntime({});
 			if (m_ScriptCompiler.Configure(m_CurrentProject))
 			{
-				metrics.ScriptSdkCheckMs = result.SdkCheckMs;
+				metrics.ScriptSdkCheckMs = m_ProjectOpen.SdkCheckMs;
 				metrics.ScriptSourceCheckMs = m_ScriptCompiler.GetLastSourceCheckMs();
 				ResetScriptCompileTracking();
 				if (m_ScriptCompiler.IsCurrentSourceBuilt())
@@ -1308,12 +1325,11 @@ namespace TomCat {
 			}
 			metrics.ScriptConfigMs = std::chrono::duration<double, std::milli>(
 				std::chrono::steady_clock::now() - scriptStart).count();
+			metrics.ScriptSliceMs = metrics.ScriptConfigMs;
 
 			m_ProjectOpen.Committing = false;
-			const double commitSliceMs = std::chrono::duration<double, std::milli>(
-				std::chrono::steady_clock::now() - commitSliceStart).count();
 			m_ProjectOpen.LongestMainThreadPauseMs =
-				(std::max)(m_ProjectOpen.LongestMainThreadPauseMs, commitSliceMs);
+				(std::max)(m_ProjectOpen.LongestMainThreadPauseMs, metrics.ScriptSliceMs);
 			m_ProjectOpen.Stage = ProjectOpenStage::LoadingStartupScene;
 			return;
 		}
@@ -1343,7 +1359,8 @@ namespace TomCat {
 				"[OpenProject] totalToEditable={0:.1f}ms (maxMainThreadPause={1:.1f}ms) | closeOld={2:.1f}ms(waitBg={3:.1f}ms) | "
 				"cfg+mod={4:.1f}ms(mods={5}) | registry={6:.1f}ms(files={7},metaParsed={8},metaHits={9}) | "
 				"deps={10:.1f}ms(read={11}B,parsed={12},hits={13}) | watcher={14:.1f}ms(hashed={15},bytes={16}B,reused={17}) | "
-				"script={18:.1f}ms(sdk={19:.1f}ms,src={20:.1f}ms,rt={21:.1f}ms) | scene={22:.1f}ms(parse={23:.1f}ms,prefab={24:.1f}ms)",
+				"script={18:.1f}ms(sdk={19:.1f}ms,src={20:.1f}ms,rt={21:.1f}ms) | scene={22:.1f}ms(parse={23:.1f}ms,prefab={24:.1f}ms) | "
+				"firstResponse={25:.1f}ms commitSlice={26:.1f}ms scriptSlice={27:.1f}ms",
 				metrics.TotalToEditableMs, metrics.LongestMainThreadPauseMs,
 				metrics.CloseOldProjectMs, metrics.WaitBackgroundTasksMs,
 				metrics.ProjectConfigAndModulesMs, metrics.ModuleCount,
@@ -1351,7 +1368,8 @@ namespace TomCat {
 				metrics.Database.LoadCacheMs + metrics.Database.DependencySyncMs, metrics.Database.BytesRead, metrics.Database.AssetsParsed, metrics.Database.CacheHits,
 				metrics.Watcher.InitMs, metrics.Watcher.FilesHashed, metrics.Watcher.BytesHashed, metrics.Watcher.SnapshotReusedFiles,
 				metrics.ScriptConfigMs, metrics.ScriptSdkCheckMs, metrics.ScriptSourceCheckMs, metrics.ScriptRuntimeInitMs,
-				metrics.StartupSceneMs, metrics.StartupSceneParseMs, metrics.StartupPrefabRefreshMs);
+				metrics.StartupSceneMs, metrics.StartupSceneParseMs, metrics.StartupPrefabRefreshMs,
+				metrics.FirstResponseMs, metrics.CommitSliceMs, metrics.ScriptSliceMs);
 
 			if (m_ProjectOpen.QueuedProjectPath)
 			{

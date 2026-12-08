@@ -1176,6 +1176,7 @@ namespace TomCat {
 				case ProjectOpenStage::PreparingProject: stageLabel = "Preparing Project..."; break;
 				case ProjectOpenStage::PreparingAssetIndex: stageLabel = "Preparing Asset Index..."; break;
 				case ProjectOpenStage::CommittingProject: stageLabel = "Activating Project..."; break;
+				case ProjectOpenStage::ConfiguringScripts: stageLabel = "Preparing Scripts..."; break;
 				case ProjectOpenStage::LoadingStartupScene: stageLabel = "Loading Startup Scene..."; break;
 				case ProjectOpenStage::Failed: stageLabel = "Project Open Failed"; break;
 				default: break;
@@ -1227,6 +1228,7 @@ namespace TomCat {
 				}
 
 				const bool canCancel = !m_ProjectOpen.Committing
+					&& m_ProjectOpen.Stage != ProjectOpenStage::ConfiguringScripts
 					&& m_ProjectOpen.Stage != ProjectOpenStage::LoadingStartupScene;
 				if (canCancel)
 				{

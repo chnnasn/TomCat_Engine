@@ -78,6 +78,11 @@ namespace TomCat {
 		double TotalToEditableMs = 0.0;
 		double TotalToBackgroundVerifiedMs = 0.0;
 		double LongestMainThreadPauseMs = 0.0;
+		// Time from the open request until it returned to the caller, and the
+		// main-thread commit slices (asset/project commit, script configuration).
+		double FirstResponseMs = 0.0;
+		double CommitSliceMs = 0.0;
+		double ScriptSliceMs = 0.0;
 	};
 
 	// Shared single-pass directory scan + persisted file stat/hash snapshot reused

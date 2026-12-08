@@ -407,6 +407,9 @@ namespace TomCat {
 			PreparingProject,
 			PreparingAssetIndex,
 			CommittingProject,
+			// Script compiler configuration and managed runtime start run on their
+			// own frame so the commit and the .NET load never share one pause.
+			ConfiguringScripts,
 			LoadingStartupScene,
 			Editable,
 			Failed
@@ -445,6 +448,7 @@ namespace TomCat {
 			std::string ErrorMessage;
 			std::chrono::steady_clock::time_point StartedAt{};
 			double LongestMainThreadPauseMs = 0.0;
+			double SdkCheckMs = 0.0;
 			ProjectOpenMetrics Metrics{};
 		} m_ProjectOpen;
 
