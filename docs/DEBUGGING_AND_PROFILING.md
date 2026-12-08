@@ -102,6 +102,28 @@ Scene 画布的左键、中键和右键开始操作时同步面板焦点，标�
 
 本地证据位于 `build/startup-dark-preview/boxed-image-lag/ui-optimized.json` 与 `ui-comparison.json`（忽略目录）。最终包 SHA256：`63D7FC9B1C8E3B2386F83257CD70B454B478119BEC78C45C752ACFEF137334AF`。打包版已验证项目打开、虚拟 Packages 展开及中键 Scene 焦点同步；原生版另已验证列表压力场景、图片拖入与撤销/重做。EditorRecovery、Profiler、ScriptCompiler 回归和 Web 1×/2× DPI 浏览器冒烟通过。
 
+## 阻塞与分配计数器（2026-12-08）
+
+以下计数器用于对比优化前后的同步等待、重复读取和分配，均为进程内累计值，取差值使用。它们只说明某条路径是否发生，不代表耗时；耗时仍以 Profiler 帧数据为准。
+
+| 计数器 | 读取方式 | 含义 |
+| --- | --- | --- |
+| 脚本源码哈希 | `ScriptProjectCompiler::GetSourceHashCacheHits` / `GetSourceHashContentReads` | 编辑器轮询命中大小+时间戳签名的次数，及实际读取全部脚本内容的次数 |
+| 资源加载校验 | `AssetDatabase::GetLoadSourceContentHashCount` / `GetLoadSourceStatHitCount` | 加载事务中完整哈希源文件的次数，及复用本事务已验证结果的次数 |
+| 全量刷新回退 | `AssetDatabase::GetFullRefreshFallbackCount` / `GetLastFullRefreshReason` | 增量刷新回退为整库刷新的次数和最近原因；回退时同时写 Info 日志 |
+| 导入批次 | `AssetImportCoordinator::GetReadyChangeCount`、`GetMeshReimportsSkipped` | 待主线程处理的文件变化数（每次 Pump 至多 `MaximumChangesPerPump`，默认 256），及因记录的模型输入未变而跳过的 Mesh 重导入 |
+| Vulkan 提交 | `VulkanDevice::SubmissionStats()` | `ExplicitWaitCount`（队列排空）、`PipelineCreates`、`BufferAllocations`、`RenderPassesBegun`、`DeferredReleases` / `DeferredReleasesCompleted` |
+| OpenGL 拾取 | `OpenGLFramebuffer::GetAsyncReadbackStats()` | 异步拾取请求、命中和因槽位全忙被替换的请求 |
+| 3D 统计 | `Renderer3D::Statistics` 的 `GpuCountsPending` / `GpuCountsWindow` | `GetStats` 不等待 GPU；未完成时给出同一视图最近一次完成窗口的计数。精确值用 `GetStatsBlocking`（仅测试） |
+| Runtime UI | `RuntimeUISystem::GetLayoutBuildCount`、`TextLayoutEngine::GetCacheStats` | 布局构建次数；文本排版缓存命中/未命中/条目数（上限 1024） |
+| 音频流 | `GetAudioStreamPrefetchUnderrunCount()` | 文件流读取时预读环为空、需要等待工作线程的次数 |
+
+项目打开日志 `[OpenProject]` 额外输出 `firstResponse`、`commitSlice`、`scriptSlice`。脚本配置和 .NET 运行时启动在单独一帧执行，不再与项目提交共享一次停顿。
+
+Vulkan 管线缓存保存在产品数据目录的 `ShaderCache/vulkan-pipelines.bin`，头部的厂商、设备和缓存 UUID 不匹配时丢弃；设置 `TC_VULKAN_PIPELINE_CACHE=0` 关闭持久化。
+
+固定场景基线需要在同一 GPU、驱动、Release 配置、分辨率和项目数据下采集，冷启动和热缓存分别报告。OpenGL 动态上传、Vulkan 几何内存位置、Project 每秒重建索引和 64 项缩略图缓存的成本尚未单独测量。
+
 ## 独立 Player 的慢帧与音频诊断
 
 在导出的游戏中运行 Player，传入 `--frame-trace trace.json`。正常退出时会保存最近 240 个已完成帧。用相同构建设置、输入和帧数分别采集基线与复测。下面的 `menu-test` 是 wake_up_Tc 项目提供的选关回放。
