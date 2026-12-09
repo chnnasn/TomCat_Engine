@@ -101,7 +101,14 @@ public:
         caps.MaxTextureSlots = slots;
         caps.GpuTimestamps = d->SupportsProfiling();
         caps.FloatRenderTargets = floating;
-        caps.MaxSampleCount = 1; // VulkanFramebuffer and the swapchain require one sample.
+        // Multisampling is bounded by the sample counts the device reports for
+        // framebuffer color and depth attachments; a pass mixes both, so the
+        // usable count is the one both accept.
+        const uint32_t sharedSamples = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+        uint32_t maxSamples = 1;
+        for (uint32_t count = 32; count >= 2; count >>= 1)
+            if (sharedSamples & count) { maxSamples = count; break; }
+        caps.MaxSampleCount = maxSamples;
         caps.ComputeShaders = true;
         caps.AsyncPixelReadback = true;
         caps.NativeCompressedTextureUpload = false; // BC/ETC2/ASTC still CPU-decoded.

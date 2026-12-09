@@ -46,12 +46,37 @@ void TestPassCompatibility() {
         try { (void)VulkanPassCompatibility::From(info); return false; }
         catch (const std::invalid_argument&) { return true; }
     };
+    // A multisampled pass resolves every color attachment into a single-sample
+    // copy. The compatibility key has to tell that pass apart from the
+    // single-sample one, and a resolve target that does not match its color
+    // attachment has to be rejected instead of silently reused.
+    attachment.format = VK_FORMAT_R8G8B8A8_UNORM;
     attachment.samples = VK_SAMPLE_COUNT_4_BIT;
-    Require(rejected(), "Unsupported multisampling silently reused a pipeline key");
-    attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-    subpass.pResolveAttachments = &reference;
-    Require(rejected(), "Resolve topology silently reused a pipeline key");
-    subpass.pResolveAttachments = nullptr; info.subpassCount = 2;
+    VkAttachmentDescription resolve{};
+    resolve.format = VK_FORMAT_R8G8B8A8_UNORM;
+    resolve.samples = VK_SAMPLE_COUNT_1_BIT;
+    resolve.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; resolve.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    resolve.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; resolve.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    resolve.initialLayout = resolve.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkAttachmentReference resolveReference{1, VK_IMAGE_LAYOUT_GENERAL};
+    VkAttachmentDescription attachments[2]{ attachment, resolve };
+    info.attachmentCount = 2; info.pAttachments = attachments;
+    subpass.pResolveAttachments = &resolveReference;
+    const auto multisampled = VulkanPassCompatibility::From(info);
+    Require(multisampled != original, "A multisampled pass shared a pipeline key with the single-sample pass");
+    Require(multisampled.Samples == VK_SAMPLE_COUNT_4_BIT && multisampled.ResolveCount == 1,
+        "The multisampled compatibility key lost the sample count or the resolve target");
+    attachments[1].samples = VK_SAMPLE_COUNT_4_BIT;
+    Require(rejected(), "A multisampled resolve target silently reused a pipeline key");
+    attachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
+    attachments[1].format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    Require(rejected(), "A mismatched resolve target silently reused a pipeline key");
+    attachments[1].format = VK_FORMAT_R8G8B8A8_UNORM;
+    attachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
+    Require(rejected(), "A single-sample pass with a resolve target silently reused a pipeline key");
+    subpass.pResolveAttachments = nullptr;
+    info.attachmentCount = 1; info.pAttachments = &attachment;
+    info.subpassCount = 2;
     Require(rejected(), "Multiple subpasses silently reused a pipeline key");
 }
 struct BackendOptions {
@@ -272,6 +297,40 @@ void CheckTextureReadiness(const Ref<Framebuffer>& target, const Camera& camera)
         Require(assets.GetTextureLoadState(valid) == TextureLoadState::Invalid,
             "unmounted texture retained stale Ready state");
     }
+}
+// Multisampled targets are only usable when the backend reports the sample
+// count it supports; the resolved copy is what the engine samples and reads.
+void CheckMultisampling(const Camera& camera) {
+    const uint32_t maxSamples = RHI::RenderDevice::Get().Capabilities().MaxSampleCount;
+    if (maxSamples < 2) {
+        std::cout << "Multisampling is unavailable on this backend; skipping\n";
+        return;
+    }
+    uint32_t samples = 4;
+    while (samples > maxSamples && samples > 2) samples >>= 1;
+    FramebufferSpecification spec;
+    spec.Width = 64; spec.Height = 64; spec.Samples = samples;
+    // A multisampled attachment cannot carry an integer picking target, so this
+    // target only owns a color and a depth attachment.
+    spec.Attachments = {FramebufferTextureFormat::RGBA8, FramebufferTextureFormat::DEPTH24STENCIL8};
+    auto target = Framebuffer::Create(spec);
+    Require(target->GetSpecification().Samples == samples, "Multisampled framebuffer lost its sample count");
+    target->Bind();
+    RenderCommand::SetDepthTest(false);
+    RenderCommand::SetClearColor({0, 0, 0, 1});
+    RenderCommand::Clear();
+    Renderer2D::BeginScene(camera, glm::mat4(1));
+    Renderer2D::DrawQuad(Quad(0, 0, 0.6f, 0.6f), glm::vec4(1), 77);
+    Renderer2D::EndScene();
+    target->Unbind();
+    std::vector<uint8_t> pixels;
+    Require(target->ReadColorAttachment(0, pixels), "Multisampled color readback failed");
+    Require(pixels.size() == size_t(spec.Width) * spec.Height * 4,
+        "Multisampled readback byte count does not match its dimensions");
+    const size_t center = (size_t(spec.Height / 2) * spec.Width + spec.Width / 2) * 4;
+    Require(pixels[center] > 200 && pixels[center + 1] > 200 && pixels[center + 2] > 200,
+        "Multisampled draw did not reach the resolved color attachment");
+    Require(pixels[0] < 40, "Multisampled clear did not reach the resolved color attachment");
 }
 class UILayer final : public Layer {
 public:
@@ -674,6 +733,7 @@ void Run(const BackendOptions& options) {
     Renderer2D::EndScene();
     Require(second->ReadPixel(1, 48, 72) == 66 || second->ReadPixel(1, 48, 71) == 66, "Line failed");
     second->Unbind();
+    CheckMultisampling(camera);
     auto* ui = new UILayer; ui->Target = framebuffer; ui->Texture = texture; app.PushLayer(ui);
     FrameProfiler::Get().SetRecording(true);
     for (int i = 0; i < 4; ++i) app.Tick(1.0f / 60);

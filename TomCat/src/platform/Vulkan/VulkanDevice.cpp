@@ -626,15 +626,18 @@ std::shared_ptr<VulkanBufferAllocation> VulkanDevice::DeviceBuffer(VkDeviceSize 
     return buffer;
 }
 std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint32_t height, VkFormat format,
-    VkImageUsageFlags usage, VkImageAspectFlags aspect, uint32_t mips, const TextureSampling& sampling) {
+    VkImageUsageFlags usage, VkImageAspectFlags aspect, uint32_t mips, const TextureSampling& sampling,
+    VkSampleCountFlagBits samples) {
     EndGraphicsPass(); // transfer commands are invalid inside a render pass
     if (!width || !height || width > Properties.limits.maxImageDimension2D || height > Properties.limits.maxImageDimension2D)
         throw std::invalid_argument("Invalid Vulkan image dimensions");
+    if (samples != VK_SAMPLE_COUNT_1_BIT && mips != 1)
+        throw std::invalid_argument("Multisampled Vulkan images cannot have mip chains");
     auto image = std::make_shared<VulkanImageAllocation>();
     image->Device = Device; image->Width = width; image->Height = height; image->Format = format; image->Aspect = aspect; image->Mips = mips;
     VkImageCreateInfo create{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     create.imageType = VK_IMAGE_TYPE_2D; create.format = format; create.extent = {width, height, 1};
-    create.mipLevels = mips; create.arrayLayers = 1; create.samples = VK_SAMPLE_COUNT_1_BIT;
+    create.mipLevels = mips; create.arrayLayers = 1; create.samples = samples;
     create.tiling = VK_IMAGE_TILING_OPTIMAL; create.usage = usage; create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VulkanCheck(vkCreateImage(Device, &create, nullptr, &image->Image), "Create image");
     VkMemoryRequirements requirements{}; vkGetImageMemoryRequirements(Device, image->Image, &requirements);

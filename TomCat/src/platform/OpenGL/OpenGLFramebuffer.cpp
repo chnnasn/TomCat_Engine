@@ -75,8 +75,12 @@ namespace TomCat {
 			{
 				if (RendererID)
 					glDeleteFramebuffers(1, &RendererID);
+				if (ResolveRendererID)
+					glDeleteFramebuffers(1, &ResolveRendererID);
 				if (!ColorAttachments.empty())
 					glDeleteTextures(static_cast<GLsizei>(ColorAttachments.size()), ColorAttachments.data());
+				if (!ResolveAttachments.empty())
+					glDeleteTextures(static_cast<GLsizei>(ResolveAttachments.size()), ResolveAttachments.data());
 				if (DepthAttachment)
 					glDeleteTextures(1, &DepthAttachment);
 			}
@@ -85,12 +89,16 @@ namespace TomCat {
 			{
 				RendererID = 0;
 				ColorAttachments.clear();
+				ResolveRendererID = 0;
+				ResolveAttachments.clear();
 				DepthAttachment = 0;
 			}
 
 			uint32_t RendererID = 0;
 			std::vector<uint32_t> ColorAttachments;
 			uint32_t DepthAttachment = 0;
+			std::vector<uint32_t> ResolveAttachments;
+			uint32_t ResolveRendererID = 0;
 		};
 
 		static GLenum TextureTarget(bool multisampled)
@@ -163,6 +171,18 @@ namespace TomCat {
 			return false;
 		}
 
+		static bool ColorTextureFormat(FramebufferTextureFormat spec, GLenum& internalFormat, GLenum& format)
+		{
+			switch (spec)
+			{
+			case FramebufferTextureFormat::RGBA16F: internalFormat = GL_RGBA16F; format = GL_RGBA; return true;
+			case FramebufferTextureFormat::RG16F: internalFormat = GL_RG16F; format = GL_RG; return true;
+			case FramebufferTextureFormat::RGBA8: internalFormat = GL_RGBA8; format = GL_RGBA; return true;
+			case FramebufferTextureFormat::RED_INTEGER: internalFormat = GL_R32I; format = GL_RED_INTEGER; return true;
+			default: return false;
+			}
+		}
+
 	}
 
 	OpenGLFramebuffer::OpenGLFramebuffer(const FramebufferSpecification& spec)
@@ -189,10 +209,36 @@ namespace TomCat {
 			ProfileResourceTracker::Get().Framebuffer(-1, -static_cast<int64_t>(m_ProfileBytes));
 		if (m_RendererID)
 			glDeleteFramebuffers(1, &m_RendererID);
+		if (m_ResolveRendererID)
+			glDeleteFramebuffers(1, &m_ResolveRendererID);
 		if (!m_ColorAttachments.empty())
 			glDeleteTextures(static_cast<GLsizei>(m_ColorAttachments.size()), m_ColorAttachments.data());
+		if (!m_ResolveAttachments.empty())
+			glDeleteTextures(static_cast<GLsizei>(m_ResolveAttachments.size()), m_ResolveAttachments.data());
 		if (m_DepthAttachment)
 			glDeleteTextures(1, &m_DepthAttachment);
+		if (m_ColorMipChain)
+			glDeleteTextures(1, &m_ColorMipChain);
+	}
+
+	void OpenGLFramebuffer::Resolve() const
+	{
+		if (m_Specification.Samples <= 1 || !m_ResolveRendererID) return;
+		// Blitting a multisampled color buffer into a single-sample one performs
+		// the resolve; every attachment needs its own blit because the read and
+		// draw buffer selections are per attachment.
+		Utils::ScopedFramebufferState state;
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_RendererID);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ResolveRendererID);
+		for (size_t i = 0; i < m_ColorAttachments.size(); ++i)
+		{
+			const GLenum attachment = GL_COLOR_ATTACHMENT0 + static_cast<GLenum>(i);
+			glReadBuffer(attachment);
+			glDrawBuffer(attachment);
+			glBlitFramebuffer(0, 0, static_cast<GLsizei>(m_Specification.Width), static_cast<GLsizei>(m_Specification.Height),
+				0, 0, static_cast<GLsizei>(m_Specification.Width), static_cast<GLsizei>(m_Specification.Height),
+				GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		}
 	}
 
 	bool OpenGLFramebuffer::Invalidate()
@@ -288,14 +334,56 @@ namespace TomCat {
 			return false;
 		}
 
+		if (multisample && !pending.ColorAttachments.empty())
+		{
+			// A multisampled color texture cannot be sampled or read back, so the
+			// framebuffer resolves into single-sample copies that the engine can
+			// hand to shaders and readbacks.
+			const size_t count = pending.ColorAttachments.size();
+			pending.ResolveAttachments.assign(count, 0);
+			glCreateTextures(GL_TEXTURE_2D, static_cast<uint32_t>(count), pending.ResolveAttachments.data());
+			glCreateFramebuffers(1, &pending.ResolveRendererID);
+			glBindFramebuffer(GL_FRAMEBUFFER, pending.ResolveRendererID);
+			GLenum resolveBuffers[4] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3 };
+			for (size_t i = 0; i < count; ++i)
+			{
+				GLenum internalFormat = GL_RGBA8, format = GL_RGBA;
+				if (!Utils::ColorTextureFormat(m_ColorAttachmentSpecifications[i].TextureFormat, internalFormat, format))
+				{
+					TC_Core_Error("Unsupported framebuffer format for multisample resolve");
+					return false;
+				}
+				glBindTexture(GL_TEXTURE_2D, pending.ResolveAttachments[i]);
+				glTexStorage2D(GL_TEXTURE_2D, 1, internalFormat, m_Specification.Width, m_Specification.Height);
+				const bool integer = format == GL_RED_INTEGER;
+				const GLenum filter = integer ? GL_NEAREST : GL_LINEAR;
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + static_cast<GLenum>(i), GL_TEXTURE_2D, pending.ResolveAttachments[i], 0);
+			}
+			glDrawBuffers(static_cast<GLsizei>(count), resolveBuffers);
+			if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+			{
+				TC_Core_Error("Multisample resolve framebuffer is incomplete");
+				return false;
+			}
+			glBindFramebuffer(GL_FRAMEBUFFER, pending.RendererID);
+		}
+
 		const uint32_t oldRendererID = m_RendererID;
 		const uint32_t newRendererID = pending.RendererID;
 		std::vector<uint32_t> oldColorAttachments = std::move(m_ColorAttachments);
 		const uint32_t oldDepthAttachment = m_DepthAttachment;
+		const uint32_t oldResolveRendererID = m_ResolveRendererID;
+		std::vector<uint32_t> oldResolveAttachments = std::move(m_ResolveAttachments);
 
 		m_RendererID = newRendererID;
 		m_ColorAttachments = std::move(pending.ColorAttachments);
 		m_DepthAttachment = pending.DepthAttachment;
+		m_ResolveRendererID = pending.ResolveRendererID;
+		m_ResolveAttachments = std::move(pending.ResolveAttachments);
 		pending.Release();
 
 		framebufferState.MapFramebuffer(oldRendererID, m_RendererID);
@@ -306,8 +394,12 @@ namespace TomCat {
 
 		if (oldRendererID)
 			glDeleteFramebuffers(1, &oldRendererID);
+		if (oldResolveRendererID)
+			glDeleteFramebuffers(1, &oldResolveRendererID);
 		if (!oldColorAttachments.empty())
 			glDeleteTextures(static_cast<GLsizei>(oldColorAttachments.size()), oldColorAttachments.data());
+		if (!oldResolveAttachments.empty())
+			glDeleteTextures(static_cast<GLsizei>(oldResolveAttachments.size()), oldResolveAttachments.data());
 		if (oldDepthAttachment)
 			glDeleteTextures(1, &oldDepthAttachment);
 		const uint64_t profileBytes = static_cast<uint64_t>(m_Specification.Width)
@@ -331,10 +423,50 @@ namespace TomCat {
 	}
 
     void OpenGLFramebuffer::BindColorAttachment(uint32_t slot) const {
+        if (m_Specification.Samples > 1) {
+            // A multisampled texture cannot be sampled, so shaders read the
+            // resolved copy (or its mip chain when one was built).
+            Resolve();
+            glBindTextureUnit(slot, m_ColorMipChain ? m_ColorMipChain : m_ResolveAttachments.at(0));
+            return;
+        }
         glBindTextureUnit(slot, m_ColorAttachments.at(0));
     }
     void OpenGLFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) {
         Utils::ScopedFramebufferState state;
+        if (m_Specification.Samples > 1) {
+            // A multisampled color texture cannot carry mip levels, so the chain
+            // lives in its own single-sample texture and every level is copied
+            // from a resolved source.
+            if (!m_ColorMipChain) {
+                glCreateTextures(GL_TEXTURE_2D, 1, &m_ColorMipChain);
+                glBindTexture(GL_TEXTURE_2D, m_ColorMipChain);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, m_Specification.Width, m_Specification.Height, 0, GL_RGBA, GL_FLOAT, nullptr);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+            }
+            glBindTexture(GL_TEXTURE_2D, m_ColorMipChain);
+            Resolve();
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ResolveRendererID);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+            glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 0, 0, m_Specification.Width, m_Specification.Height, 0);
+            uint32_t level = 1;
+            for (const auto& source : lowerLevels) {
+                auto& fbo = dynamic_cast<OpenGLFramebuffer&>(*source);
+                fbo.Resolve();
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo.m_ResolveRendererID);
+                glReadBuffer(GL_COLOR_ATTACHMENT0);
+                const auto& extent = source->GetSpecification();
+                glCopyTexImage2D(GL_TEXTURE_2D, level, GL_RGBA16F, 0, 0, extent.Width, extent.Height, 0);
+                ++level;
+            }
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, level - 1);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            return;
+        }
         const auto texture = m_ColorAttachments.at(0);
         glBindTexture(GL_TEXTURE_2D, texture);
         GLint level = 0;
@@ -604,10 +736,13 @@ namespace TomCat {
 	bool OpenGLFramebuffer::ReadColorAttachment(uint32_t attachmentIndex, std::vector<uint8_t>& pixels)
 	{
 		pixels.clear();
-		if (!m_RendererID || attachmentIndex >= m_ColorAttachments.size() || m_Specification.Samples != 1
+		if (!m_RendererID || attachmentIndex >= m_ColorAttachments.size()
 			|| (m_ColorAttachmentSpecifications[attachmentIndex].TextureFormat != FramebufferTextureFormat::RGBA8
                 && m_ColorAttachmentSpecifications[attachmentIndex].TextureFormat != FramebufferTextureFormat::RGBA16F))
 			return false;
+		// A multisampled target is read through its resolved copy.
+		const bool multisample = m_Specification.Samples > 1;
+		if (multisample) Resolve();
 		pixels.resize(size_t(m_Specification.Width) * m_Specification.Height * 4);
 		GLint previousFramebuffer = 0, previousBuffer = 0, previousPackBuffer = 0;
 		glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousFramebuffer);
@@ -619,7 +754,7 @@ namespace TomCat {
 			glPixelStorei(packNames[i], i == 0 ? 1 : 0);
 		}
 		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_RendererID);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, multisample ? m_ResolveRendererID : m_RendererID);
 		glGetIntegerv(GL_READ_BUFFER, &previousBuffer);
 		glReadBuffer(GL_COLOR_ATTACHMENT0 + attachmentIndex);
 		glReadPixels(0, 0, m_Specification.Width, m_Specification.Height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
@@ -661,6 +796,13 @@ namespace TomCat {
 		{
 			TC_Core_Warn("Invalid framebuffer color attachment index: {0}", index);
 			return 0;
+		}
+
+		if (m_Specification.Samples > 1)
+		{
+			// The multisampled texture cannot be sampled; hand out the copy.
+			Resolve();
+			return m_ResolveAttachments.at(index);
 		}
 
 		return m_ColorAttachments[index];

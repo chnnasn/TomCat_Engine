@@ -64,6 +64,9 @@ bool OpenGLFramebuffer::Invalidate() {
   return ok;
 }
 void OpenGLFramebuffer::Bind() { glBindFramebuffer(GL_FRAMEBUFFER, m_RendererID); glViewport(0, 0, m_Specification.Width, m_Specification.Height); }
+void OpenGLFramebuffer::Resolve() const {
+  // The Web backend rejects multisampled targets, so no resolve target exists.
+}
 void OpenGLFramebuffer::Unbind() { glBindFramebuffer(GL_FRAMEBUFFER, 0); }
 void OpenGLFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);

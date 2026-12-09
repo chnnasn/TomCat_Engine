@@ -176,7 +176,7 @@ public:
     std::shared_ptr<VulkanBufferAllocation> DeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, const void* data);
     std::shared_ptr<VulkanImageAllocation> Image(uint32_t width, uint32_t height, VkFormat format,
         VkImageUsageFlags usage, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT, uint32_t mips = 1,
-        const TextureSampling& sampling = {});
+        const TextureSampling& sampling = {}, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
     VkDescriptorSet AllocateDescriptor(VkDescriptorSetLayout layout);
     uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags flags) const;
     VkFormat DepthFormat() const;

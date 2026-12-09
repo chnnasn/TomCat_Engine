@@ -41,6 +41,10 @@ namespace TomCat {
 
 	private:
 		bool Invalidate();
+		// Resolves the multisampled color attachments into their single-sample
+		// copies. A multisampled texture cannot be sampled or read back, so the
+		// copies are what the engine hands to shaders and readbacks.
+		void Resolve() const;
 
 		uint32_t m_RendererID = 0;
 
@@ -51,6 +55,12 @@ namespace TomCat {
 
 		std::vector<uint32_t> m_ColorAttachments;
 		uint32_t m_DepthAttachment = 0;
+		// Single-sample copies of the multisampled color attachments.
+		std::vector<uint32_t> m_ResolveAttachments;
+		uint32_t m_ResolveRendererID = 0;
+		// A multisampled color texture cannot carry mip levels, so a multisampled
+		// framebuffer keeps its chain in a separate single-sample texture.
+		uint32_t m_ColorMipChain = 0;
 		uint64_t m_ProfileBytes = 0;
 #ifndef __EMSCRIPTEN__
 		struct PixelReadbackSlot

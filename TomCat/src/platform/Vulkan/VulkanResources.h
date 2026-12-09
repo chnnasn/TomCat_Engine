@@ -13,8 +13,12 @@ namespace TomCat {
 // topologies fail closed until this contract and the pipeline builder agree.
 struct VulkanPassCompatibility {
     std::array<VkFormat, 4> Colors{};
+    // A multisampled pass resolves every color attachment into a single-sample
+    // copy; those copies are the images the engine samples and reads back.
+    std::array<VkFormat, 4> Resolves{};
     VkFormat Depth = VK_FORMAT_UNDEFINED;
     uint32_t ColorCount = 0;
+    uint32_t ResolveCount = 0;
     VkSampleCountFlagBits Samples = VK_SAMPLE_COUNT_1_BIT;
     bool operator==(const VulkanPassCompatibility&) const = default;
     static VulkanPassCompatibility From(const VkRenderPassCreateInfo& info);
@@ -130,6 +134,9 @@ public:
     VkFramebuffer NativeFramebuffer() const { return m_Framebuffer; }
     const std::vector<std::shared_ptr<VulkanImageAllocation>>& Colors() const { return m_Colors; }
     const std::shared_ptr<VulkanImageAllocation>& Depth() const { return m_Depth; }
+    // Multisampled color targets; `Colors()` holds their resolved copies.
+    const std::vector<std::shared_ptr<VulkanImageAllocation>>& MultisampleColors() const { return m_MultisampleColors; }
+    bool Multisampled() const { return m_Spec.Samples > 1; }
     void BeginPass();
     void Clear(const std::array<float, 4>& color);
 private:
@@ -154,6 +161,9 @@ private:
     size_t m_ReadbackCursor = 0;
     std::shared_ptr<VulkanBufferAllocation> m_SyncReadbackBuffer;
     std::shared_ptr<VulkanImageAllocation> m_Depth, m_ColorMipChain;
+    // Multisampled color targets. `m_Colors` holds their single-sample
+    // resolve copies, which are the images the engine samples and reads.
+    std::vector<std::shared_ptr<VulkanImageAllocation>> m_MultisampleColors;
     mutable std::vector<VkDescriptorSet> m_UI;
     VkRenderPass m_RenderPass = VK_NULL_HANDLE;
     VulkanPassCompatibility m_Compatibility;
