@@ -1,1 +1,1 @@
-{"private":true,"scripts":{"smoke":"node managed-browser-smoke.cjs"},"devDependencies":{"playwright":"1.63.0"}}
+{"private":true,"scripts":{"smoke":"node managed-browser-smoke.cjs","persistence":"node web-persistence.cjs"},"devDependencies":{"playwright":"1.63.0"}}

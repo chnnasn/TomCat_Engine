@@ -175,6 +175,11 @@ namespace TomCat {
 		if (const char* home = std::getenv("HOME"); home && *home)
 			if (std::filesystem::path(home).is_absolute()) return std::filesystem::path(home) / ".local/share";
 		return std::nullopt;
+#elif defined(TC_PLATFORM_WEB)
+		// The browser player keeps its data in the emscripten MEMFS tree. The
+		// Web player mounts an IndexedDB file system on this root, so the
+		// saves survive a reload of the page.
+		return std::filesystem::path("/UserData");
 #else
 		return std::nullopt;
 #endif

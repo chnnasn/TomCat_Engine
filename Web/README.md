@@ -40,7 +40,8 @@ The script validates all prerequisites, builds the native archives, publishes
 to `build/web-managed`, with native build artifacts in `build/web-managed-native`.
 `main.js` exposes `globalThis.TomCatWeb` after the
 `tomcat-web-ready` event. The build still expects a hosting page to supply the
-canvas, navigation and persistence.
+canvas, navigation and the editor project files. Player saves are no longer
+delegated to that page; see [Save persistence](#save-persistence).
 
 Serve the complete `build/web-managed` directory, including `main.js` and
 `_framework`, over localhost HTTP or HTTPS. The page requires these response headers for pthread Workers:
@@ -69,12 +70,48 @@ those bytes. On disposal call shutdown and `module.PThread.terminateAllThreads()
 Create a new module and canvas for each subsequent play session. Source assets
 and the development cooker are currently bundled in this experimental target.
 
+## Save persistence
+
+Every game data root of the Player is `/UserData`, and its `Saves` directory
+holds the save slots. Emscripten's MEMFS only lives for the current session, so
+the Web target mounts an IndexedDB backed file system (`FS.filesystems.IDBFS`)
+on `/UserData` and drives it through `FS.syncfs`:
+
+- at startup `FS.syncfs(true, cb)` reads the previous session's saves back into MEMFS;
+- after every frame the save directory is checked for changes and a new write
+  triggers `FS.syncfs(false, cb)`;
+- disposal requests one final flush.
+
+IndexedDB is asynchronous, so the final flush does not block
+`tc_web_player_shutdown()`. The host has to keep the module instance alive for
+a moment after shutdown so that the last write can settle. The restore is
+asynchronous as well: the game may run a few frames before the persisted saves
+are back, and a save that this session already wrote is never replaced by the
+older persisted copy.
+
+A failing sync is never silent: the diagnostic reaches the core log and
+`tc_web_player_error()`, which the host reads after every frame. A browser
+without IndexedDB reports the failed mount through the same channel; the player
+still runs, but its saves do not survive a session.
+
+The managed host owns its link step, so `-lidbfs.js` cannot be added to it.
+The Web target therefore ships an Emscripten IDBFS compatible file system of its
+own (`Web/WebPersistence.js`) with the same database layout as the Emscripten
+original: the database name is the mount point, the store is `FILE_DATA` and
+every record holds the file mode, the modification time and the contents. A
+module that links `-lidbfs.js` prefers the Emscripten implementation.
+
+The regression `node Web/tests/web-persistence.cjs` verifies the mount, the save
+flush, the exclusion of the atomic writer staging file and the restore across
+sessions against the real IndexedDB of Chromium.
+
 ## Native authoring API
 
 The same managed module exports the Web Editor entry points through
 `TomCatWeb.engine`. It compiles the existing `SceneHierarchyPanel` (including Inspector),
 `ContentBrowserPanel`, `ConsolePanel`, `ImGuiLayer` theme/icons and ImGuizmo.
-The browser host supplies navigation, file selection and persistence; it does not
+The browser host supplies navigation and file selection; the editor project files
+and their metadata stay with the host. It does not
 reimplement the panels in HTML. A Web-only layer supplies docking, the scene
 framebuffer, picking and transform gizmos around these shared desktop panels.
 It renders an authoring Scene through `Scene::OnUpdateEditor`; call

@@ -1,0 +1,7 @@
+#pragma once
+// Generated from Web/WebPersistence.js by the Web CMake project. Do not edit.
+namespace TomCat::Web {
+inline constexpr const char* kPersistenceModuleSource = R"TOMCATPERSIST(
+@TC_WEB_PERSISTENCE_SOURCE@
+)TOMCATPERSIST";
+}

@@ -13,14 +13,25 @@
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Components.h"
 #include "PlayerRuntimeLayer.h"
+#include "WebPersistence.h"
 #include "WebWindow.h"
 #include <fstream>
 #include <cmath>
 
 namespace {
 std::unique_ptr<TomCat::Application> application;
+TomCat::Web::Persistence persistence;
 std::string lastError, stats;
 uint64_t frames = 0;
+// Persistence failures are never silent: the host reads them through
+// tc_web_player_error() and the core logger keeps the diagnostic.
+void RecordError(const std::string& message) {
+  if (message.empty()) return;
+  if (!lastError.empty()) lastError += "; ";
+  lastError += message;
+  if (auto logger = TomCat::Log::GetCoreLogger())
+    logger->error("Web persistence: {0}", message);
+}
 void Shutdown() {
   application.reset();
   TomCat::AudioEngine::Get().Shutdown();
@@ -28,6 +39,9 @@ void Shutdown() {
   TomCat::AssetManager::Get().UnmountCookedPackage();
   TomCat::Input::ClearState();
   frames = 0;
+  // The browser writes asynchronously, so the final flush has to be requested
+  // before the module is torn down by the host.
+  persistence.Flush();
 }
 }
 extern "C" {
@@ -48,11 +62,19 @@ int tc_web_player_boot(int width, int height, const uint8_t* bytes, size_t size)
     if (!assets.MountCookedPackage("/Game.tcpak")) throw std::runtime_error("TCPAK validation failed");
     const auto& settings = assets.GetCookedPlayerSettings();
     // Publish the same per-game paths as the desktop player before Awake runs.
-    // This is session-local MEMFS; persistence across reloads belongs to the host.
-    const auto paths = TomCat::ApplicationPaths::ResolveGameDataPaths("/UserData",
+    // On the browser the data root is the emscripten MEMFS tree; the player
+    // mounts an IndexedDB file system on it so the saves survive a reload.
+    const auto localAppData = TomCat::ApplicationPaths::GetLocalAppDataRoot();
+    if (!localAppData) throw std::runtime_error("The browser game data root is unavailable");
+    const auto paths = TomCat::ApplicationPaths::ResolveGameDataPaths(*localAppData,
       settings.CompanyName, settings.ProductName, settings.SaveDirectory,
       settings.LogDirectory, settings.CrashDirectory);
     if (!paths) throw std::runtime_error("Invalid packaged game data paths");
+    std::string persistenceError;
+    // The mount replaces the view of the data root, so it has to happen
+    // before the directories below it are created.
+    if (!persistence.Initialize(*localAppData, paths->Saves, persistenceError))
+      RecordError(persistenceError);
     for (const auto& path : {paths->Saves, paths->Logs, paths->Crashes})
       std::filesystem::create_directories(path);
     TomCat::ApplicationPaths::SetRuntimeGameDataPaths(*paths);
@@ -73,6 +95,9 @@ void tc_web_player_frame(double delta) {
       lastError = "Player requested shutdown"; Shutdown(); return;
     }
     ++frames;
+    // A save that was written during this frame is flushed to IndexedDB here,
+    // so the persisted copy never lags behind the session.
+    RecordError(persistence.Poll());
   } catch (const std::exception& error) { lastError = error.what(); Shutdown(); }
 }
 void tc_web_player_resize(int width, int height) {

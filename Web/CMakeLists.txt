@@ -11,6 +11,13 @@ set(TC_VENDOR "${TC_ROOT}/TomCat/vendor")
 
 add_compile_options(-fwasm-exceptions)
 add_compile_definitions(TC_PLATFORM_WEB=1 GLFW_INCLUDE_NONE YAML_CPP_STATIC_DEFINE)
+# The browser persistence module is shared by the standalone player and the
+# managed host. The script is embedded instead of being linked as a second
+# pre-js because the managed host owns its own link step and cannot be given
+# another pre-js file.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/WebPersistence.js" TC_WEB_PERSISTENCE_SOURCE)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/WebPersistenceJs.h.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/WebPersistenceJs.h" @ONLY)
 set(BOX2D_BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(BOX2D_BUILD_TESTBED OFF CACHE BOOL "" FORCE)
 set(BOX2D_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -56,7 +63,10 @@ target_include_directories(tc_player_core PUBLIC
   "${TC_VENDOR}/meshoptimizer" "${TC_VENDOR}/stb_image" "${TC_VENDOR}/ImGui" "${TC_VENDOR}/ImGuizmo")
 target_link_libraries(tc_player_core PUBLIC box2d tc_jolt tc_yaml)
 
-add_executable(tomcat_player "${TC_SRC}/platform/Web/WebPlayer.cpp")
+add_executable(tomcat_player
+  "${TC_SRC}/platform/Web/WebPlayer.cpp"
+  "${TC_SRC}/platform/Web/WebPersistence.cpp")
+target_include_directories(tomcat_player PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(tomcat_player PRIVATE tc_player_core)
 set(TC_WEB_LINK_OPTIONS
   --no-entry -fwasm-exceptions
@@ -119,6 +129,7 @@ target_link_options(tomcat_editor PRIVATE ${TC_WEB_LINK_OPTIONS}
 # Box2D, and tc_jolt archives through the TomCatWeb*Archive properties when publishing the host.
 add_library(tomcat_managed_web_entrypoints STATIC
   "${TC_SRC}/platform/Web/WebPlayer.cpp"
+  "${TC_SRC}/platform/Web/WebPersistence.cpp"
   "${TC_EDITOR_LIB}/platform/Web/WebEditor.cpp"
   "${TC_EDITOR_LIB}/platform/Web/WebEditorUI.cpp"
   "${TC_EDITOR_LIB}/platform/Web/WebSceneToolbars.cpp"
@@ -146,5 +157,6 @@ add_library(tomcat_managed_web_entrypoints STATIC
   "${TC_EDITOR_LIB}/TomCat/Editor/EditorCamera.cpp")
 target_link_libraries(tomcat_managed_web_entrypoints PUBLIC tc_player_core)
 target_include_directories(tomcat_managed_web_entrypoints PRIVATE
-  "${TC_VENDOR}" "${TC_ROOT}/Editor/TomCatInut/src" "${TC_ROOT}/TomCatBuild/src" "${TC_EDITOR_LIB}")
+  "${TC_VENDOR}" "${TC_ROOT}/Editor/TomCatInut/src" "${TC_ROOT}/TomCatBuild/src" "${TC_EDITOR_LIB}"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(tomcat_managed_web_entrypoints PRIVATE IMGUI_IMPL_OPENGL_ES3)

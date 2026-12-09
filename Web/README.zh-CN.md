@@ -28,7 +28,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Build-WebManaged.ps1
 
 脚本检查依赖、构建原生静态库，并将完整 `browser-wasm` 站点发布到
 `build/web-managed`，原生构建产物位于 `build/web-managed-native`。
-它不包含项目持久化服务，宿主页仍负责 Canvas、导航和文件保存。
+它不包含编辑器项目持久化服务，宿主页仍负责 Canvas、导航和编辑器项目文件。
+玩家存档不再外包给宿主页：Player 自己把 `/UserData` 挂载到 IndexedDB，
+详见[存档持久化](#存档持久化)。
 通过 localhost HTTP 或 HTTPS 提供全部产物；pthread Worker 要求响应包含：
 
 ```text
@@ -53,11 +55,40 @@ Cross-Origin-Embedder-Policy: require-corp
 销毁时调用 shutdown 和 `module.PThread.terminateAllThreads()`；后续每次运行创建新的模块和画布。
 此实验目标目前捆绑示例源资源及开发用 Cooker。
 
+## 存档持久化
+
+Player 的每个游戏数据根是 `/UserData`，其中 `Saves` 目录存放存档。
+Emscripten 的 MEMFS 只存在于当前会话，所以 Web 目标在 `/UserData` 上挂载一个
+基于 IndexedDB 的文件系统（`FS.filesystems.IDBFS`），并由 `FS.syncfs` 驱动：
+
+- 启动时 `FS.syncfs(true, cb)` 把上次会话的存档读回 MEMFS；
+- 每帧结束后检测存档目录的改动，发现新写入就触发 `FS.syncfs(false, cb)` 落盘；
+- 关闭时再请求一次最终落盘。
+
+IndexedDB 是异步的，最终落盘不会阻塞 `tc_web_player_shutdown()`。
+宿主应在调用 shutdown 后短暂保留模块实例，让最后一次写入完成。
+恢复同样是异步的：读回完成前游戏可能已经跑过几帧，
+而本会话已经写出的新存档不会被旧的持久化副本覆盖。
+
+同步失败不会静默：诊断同时写入核心日志和 `tc_web_player_error()`，
+宿主页可以在每帧后读取该返回值。浏览器不提供 IndexedDB 时，
+挂载失败同样走该通道，玩家仍可运行，但存档不会跨会话保留。
+
+托管宿主的链接步骤由 .NET browser-wasm 拥有，无法追加 `-lidbfs.js`，
+因此 Web 目标自带一份与 Emscripten IDBFS 兼容的文件系统实现
+（`Web/WebPersistence.js`），其数据库布局与 Emscripten 原版一致：
+数据库名是挂载点，store 是 `FILE_DATA`，记录包含文件模式、修改时间和内容。
+模块若链接了 `-lidbfs.js`，则优先使用 Emscripten 原版实现。
+
+回归 `node Web/tests/web-persistence.cjs` 在 Chromium 的真实 IndexedDB 上验证
+挂载、存档落盘、原子写入的临时文件不入库，以及跨会话恢复。
+
 ## 原生编辑接口
 
 同一个托管模块通过 `TomCatWeb.engine` 导出 Web Editor 入口，并编译已有的
 `SceneHierarchyPanel`（含 Inspector）、`ContentBrowserPanel`、
-`ConsolePanel`、`ImGuiLayer` 主题/图标和 ImGuizmo。浏览器宿主负责导航、文件选择与持久化；
+`ConsolePanel`、`ImGuiLayer` 主题/图标和 ImGuizmo。浏览器宿主负责导航与文件选择；
+编辑器的项目文件与元数据仍由宿主持久化；
 面板直接来自 C++。Web 专用层提供停靠、场景 Framebuffer、拾取和变换 Gizmo。
 
 编辑视图通过 `Scene::OnUpdateEditor` 绘制。调用
