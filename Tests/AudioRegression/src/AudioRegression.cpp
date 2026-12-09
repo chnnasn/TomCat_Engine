@@ -29,6 +29,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <thread>
 
 namespace {
 
@@ -855,7 +856,10 @@ Buses:
 		Require(source.RuntimeVoice == 0,
 			"one-shots must not claim the AudioSource runtime voice");
 
-		engine.Update(0.5);
+		const auto preparationDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (engine.GetOneShotVoiceCount() != 0 && std::chrono::steady_clock::now() < preparationDeadline) {
+			engine.Update(0.5); std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 		Require(engine.GetOneShotVoiceCount() == 0,
 			"finished one-shots were not reaped by Update");
 
@@ -994,6 +998,17 @@ Buses:
 
 		Require(engine.ShouldAutoStream(big) && !engine.ShouldAutoStream(small),
 			"auto-stream decision did not follow the decoded footprint");
+		const auto warmRange = assets.GetDatabase().LoadAudioArtifactRange(big);
+		Require(warmRange.Succeeded() && warmRange.FromCache && warmRange.Bytes.empty()
+			&& !warmRange.Path.empty(), "warm audio range materialized the full artifact");
+		{
+			std::fstream corrupt(warmRange.Path, std::ios::in | std::ios::out | std::ios::binary);
+			corrupt.seekp(static_cast<std::streamoff>(warmRange.Offset + 44));
+			corrupt.put('\x7f');
+		}
+		const auto repairedRange = assets.GetDatabase().LoadAudioArtifactRange(big);
+		Require(repairedRange.Succeeded() && !repairedRange.FromCache,
+			"range-only audio path accepted a corrupt payload");
 
 		TomCat::AudioVoiceSettings settings;
 		// The streaming decision already imported the artifact once; the first
@@ -1028,6 +1043,31 @@ Buses:
 			"auto-streamed scene voice was rebuilt by per-frame reconciliation");
 
 		// A resident clip takes precedence once decoded.
+		engine.ReleaseAllClips();
+		const auto hashesBeforeDeferred = assets.GetDatabase().GetLoadSourceContentHashCount();
+		const auto deferred = engine.CreateDeferredVoice(big, false, TomCat::AudioMixerGroup::Music, settings, error);
+		Require(deferred && engine.IsVoicePreparing(deferred)
+			&& assets.GetDatabase().GetLoadSourceContentHashCount() == hashesBeforeDeferred,
+			"deferred voice performed source I/O during creation");
+		Require(engine.Play(deferred) && engine.Pause(deferred) && engine.SetVolume(deferred, 0.25f),
+			"pending voice did not retain playback/settings commands");
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+		while (engine.IsVoicePreparing(deferred) && std::chrono::steady_clock::now() < deadline) {
+			engine.Update(0); std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		Require(!engine.IsVoicePreparing(deferred) && engine.IsVoiceStreaming(deferred)
+			&& engine.GetState(deferred) == TomCat::AudioPlaybackState::Paused
+			&& engine.GetVoiceVolume(deferred) == 0.25f, "prepared voice lost paused state or volume");
+		engine.DestroyVoice(deferred);
+		engine.ReleaseClip(small);
+		const auto cancelled = engine.CreateDeferredVoice(small, false, TomCat::AudioMixerGroup::SFX, settings, error);
+		Require(cancelled && engine.Play(cancelled), "cancel fixture did not create pending voice");
+		engine.Update(0);
+		engine.ReleaseClip(small);
+		engine.Update(0);
+		Require(engine.GetState(cancelled) == TomCat::AudioPlaybackState::Stopped,
+			"invalidated pending clip was published");
+		engine.DestroyVoice(cancelled);
 		engine.ReleaseAllClips();
 		const TomCat::Ref<TomCat::AudioClip> preloaded = engine.LoadClip(big,
 			error);
@@ -1113,6 +1153,14 @@ Buses:
 		Require(residentVoice != 0 && !bgmSource.RuntimeStreaming,
 			"scene must record the resident playback mode");
 		TomCat::AudioSceneRuntime::Update(fallbackScene, 1.0 / 60.0);
+		const auto fallbackDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+		while (engine.IsVoicePreparing(residentVoice) && std::chrono::steady_clock::now() < fallbackDeadline) {
+			TomCat::AudioSceneRuntime::Update(fallbackScene, 0);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		Require(!engine.IsVoicePreparing(residentVoice) && !engine.IsVoiceStreaming(residentVoice)
+			&& engine.GetState(residentVoice) == TomCat::AudioPlaybackState::Playing,
+			"deferred playback failed to decode on a non-streaming backend");
 		Require(bgmSource.RuntimeVoice == residentVoice,
 			"reconciliation must preserve the resident fallback voice");
 	}

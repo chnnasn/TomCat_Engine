@@ -100,6 +100,7 @@ namespace TomCat {
 			component.RuntimeClipHandle = AssetHandle(0);
 			component.RuntimeAutoPlayEvaluated = false;
 			component.RuntimeStreaming = false;
+			component.RuntimeRequestedStreaming = false;
 		}
 		void ResetRuntime(Rigidbody2D& component) { component.RuntimeBody = nullptr; }
 		void ResetRuntime(BoxCollider2D& component) { component.RuntimeFixture = nullptr; }

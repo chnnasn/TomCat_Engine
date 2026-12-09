@@ -785,6 +785,7 @@ namespace TomCat {
 		AssetHandle RuntimeClipHandle = AssetHandle(0);
 		bool RuntimeAutoPlayEvaluated = false;
 		bool RuntimeStreaming = false;
+		bool RuntimeRequestedStreaming = false;
 	};
 
 	struct AudioListener

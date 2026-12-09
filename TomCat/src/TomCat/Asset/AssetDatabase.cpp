@@ -20,6 +20,7 @@
 #include <deque>
 #include <limits>
 #include <sstream>
+#include <thread>
 #include <unordered_set>
 
 #include <yaml-cpp/yaml.h>
@@ -27,6 +28,7 @@
 namespace TomCat {
 
 	namespace {
+		bool StatLoadSource(const std::filesystem::path& path, uint64_t& size, int64_t& writeTime);
 
 		constexpr std::array<char, 8> kArtifactMagic = {
 			'T', 'C', 'I', 'M', 'P', '0', '0', '1' };
@@ -385,7 +387,7 @@ namespace TomCat {
 
 	bool AssetDatabase::TryGetArtifactByteRange(const std::string& artifactKey,
 		std::filesystem::path& path, uint64_t& artifactOffset,
-		uint64_t& artifactSize) const
+		uint64_t& artifactSize, bool verifyPayload, AssetType expectedType) const
 	{
 		path.clear();
 		artifactOffset = 0;
@@ -394,7 +396,7 @@ namespace TomCat {
 		uint64_t envelopeOffset = 0;
 		uint64_t envelopeSize = 0;
 		if (!m_Cache.TryGetPayloadRange(artifactKey, entryPath,
-			envelopeOffset, envelopeSize))
+			envelopeOffset, envelopeSize, verifyPayload))
 			return false;
 		std::ifstream input(entryPath, std::ios::binary);
 		if (!input)
@@ -456,6 +458,7 @@ namespace TomCat {
 		size_t typeCursor = 0;
 		uint16_t rawType = 0;
 		(void)ReadU16(typeBytes, typeCursor, rawType);
+		if (expectedType != AssetType::None && rawType != static_cast<uint16_t>(expectedType)) return false;
 		if (!skipString())
 			return false;
 		std::array<uint8_t, 4> childCountBytes{};
@@ -688,9 +691,11 @@ namespace TomCat {
 
 	bool AssetDatabase::StopAndWaitForAsyncTasks()
 	{
-		if (AssetJobSystem::Get().IsWorkerThread())
-			return false;
 		std::unique_lock lock(m_AsyncTaskMutex);
+		// A detached preparation owns a scratch database with no async jobs.
+		// Its destruction must not construct/access the global executor.
+		if (m_AsyncTasksInFlight != 0 && AssetJobSystem::Get().IsWorkerThread())
+			return false;
 		m_AcceptingAsyncTasks = false;
 		m_AsyncTasksIdle.wait(lock,
 			[this]() { return m_AsyncTasksInFlight == 0; });
@@ -822,9 +827,79 @@ namespace TomCat {
 		return result;
 	}
 
+	AudioArtifactRange AssetDatabase::LoadAudioArtifactRange(AssetHandle handle, AssetLoadOptions options)
+	{
+		AudioArtifactRange range;
+		LoadAttempt attempt;
+		size_t index = 0;
+		AssetLoadResult failure;
+		if (!CaptureLoadSnapshot(handle, attempt, index, failure)) {
+			range.Error = failure.Error; return range;
+		}
+		auto& snapshot = attempt.Snapshots[index];
+		if (snapshot.Metadata.Type != AssetType::Audio) {
+			range.Error = "Asset is not audio"; return range;
+		}
+		const auto importer = m_Importers.Find(AssetType::Audio);
+		if (importer && snapshot.Dependencies.ArtifactDependencies.empty()) {
+			if (!ComputeFileContentSHA256(snapshot.SourcePath, snapshot.SourceSHA256,
+				range.Error, [&] { return IsCancelled(options); })) return range;
+			m_LoadSourceContentHashes.fetch_add(1, std::memory_order_relaxed);
+			ArtifactKeyInput input;
+			input.ImporterID = std::string(importer->GetID());
+			input.ImporterVersion = importer->GetVersion();
+			input.Type = AssetType::Audio;
+			input.SourceSHA256 = snapshot.SourceSHA256;
+			input.Settings = snapshot.Metadata.ImportSettings;
+			input.Platform = options.Platform;
+			input.Backend = options.Backend;
+			const auto key = BuildArtifactKey(std::move(input));
+			if (TryGetArtifactByteRange(key, range.Path, range.Offset, range.Size, true, AssetType::Audio)
+				&& IsLoadAttemptCurrent(attempt, options, true, true) && !IsCancelled(options)) {
+				range.FromCache = true; return range;
+			}
+		}
+		// Cache miss, corruption or a changed input uses the existing validated
+		// single-flight importer. This also supports custom audio dependencies.
+		range = {};
+		auto imported = LoadArtifact(handle, options);
+		if (!imported.Succeeded()) { range.Error = imported.Error; return range; }
+		range.FromCache = imported.Artifact.FromCache;
+		if (!TryGetArtifactByteRange(imported.Artifact.ArtifactKey, range.Path,
+			range.Offset, range.Size, true, AssetType::Audio)) {
+			range.Bytes = std::move(imported.Artifact.Bytes);
+			range.Size = range.Bytes.size();
+		}
+		return range;
+	}
+
+	bool AssetDatabase::TryLoadAudioArtifactRangeAsync(AssetHandle handle, AssetLoadOptions options,
+		std::function<void(AudioArtifactRange)> completed)
+	{
+		if (!BeginAsyncTask()) return false;
+		options.DeferMetadataCommit = true;
+		try {
+			// Cold audio decoding can be large. Reserve the entire admission budget
+			// without doing filesystem stat/size estimates on the submitting thread.
+			const auto reservation = AssetJobSystem::Get().GetLimits().MemoryBudgetBytes;
+			if (AssetJobSystem::Get().TrySchedule(reservation,
+				[this, handle, options, completed = std::move(completed)]() mutable {
+					ScopeExit done([this] { FinishAsyncTask(); });
+					AudioArtifactRange range;
+					try { range = LoadAudioArtifactRange(handle, options); }
+					catch (const std::exception& e) { range.Error = e.what(); }
+					catch (...) { range.Error = "Audio preparation failed"; }
+					completed(std::move(range));
+				})) return true;
+		} catch (...) { FinishAsyncTask(); throw; }
+		FinishAsyncTask();
+		return false;
+	}
+
 	AssetLoadResult AssetDatabase::LoadArtifact(AssetHandle handle,
 		AssetLoadOptions options)
 	{
+		TC_PROFILE_SCOPE("Asset artifact load");
 		for (uint32_t attemptIndex = 0;
 			attemptIndex < kMaximumLoadSnapshotAttempts; ++attemptIndex)
 		{
@@ -1011,13 +1086,20 @@ namespace TomCat {
 
 	bool AssetDatabase::RefreshChangedPaths(
 		const std::vector<std::filesystem::path>& changedRelativePaths,
-		bool forceFullFallback)
+		bool forceFullFallback, std::unordered_set<AssetHandle>* deferredDependencies)
 	{
+		if (deferredDependencies) deferredDependencies->clear();
 		if (forceFullFallback || changedRelativePaths.empty())
 		{
 			RecordFullRefreshFallback(forceFullFallback
 				? "the previous file scan failed" : "the change list was empty");
-			return RefreshRegistry(false);
+			if (!deferredDependencies) return RefreshRegistry(false);
+			std::scoped_lock lock(m_MetadataCommitMutex);
+			if (!m_Registry) return false;
+			const bool complete = m_Registry->Refresh();
+			for (const auto& [handle, metadata] : m_Registry->GetAssets())
+				if (!metadata.IsMissing && HasDiscoverableDependencies(metadata.Type)) deferredDependencies->insert(handle);
+			return complete;
 		}
 
 		std::scoped_lock lock(m_MetadataCommitMutex);
@@ -1045,6 +1127,11 @@ namespace TomCat {
 				? "an incremental path refresh failed"
 				: "a changed path required a full registry refresh");
 			const bool registryComplete = m_Registry->Refresh();
+			if (deferredDependencies) {
+				for (const auto& [handle, metadata] : m_Registry->GetAssets())
+					if (!metadata.IsMissing && HasDiscoverableDependencies(metadata.Type)) deferredDependencies->insert(handle);
+				return registryComplete;
+			}
 			const bool dependenciesComplete = RebuildDiscoveredDependenciesLocked(nullptr, nullptr, false);
 			return registryComplete && dependenciesComplete;
 		}
@@ -1076,7 +1163,104 @@ namespace TomCat {
 		if (handlesToReparse.empty() && !anyIdentityOrSubAssetChanged)
 			return true;
 
+		if (deferredDependencies) {
+			*deferredDependencies = std::move(handlesToReparse);
+			// Identity changes also require graph cleanup/alias resolution even
+			// when none of the changed assets has a source dependency visitor.
+			if (anyIdentityOrSubAssetChanged)
+				deferredDependencies->insert(affectedHandles.begin(), affectedHandles.end());
+			return true;
+		}
 		return RebuildDiscoveredDependenciesLocked(nullptr, &handlesToReparse, true);
+	}
+
+	struct AssetDatabase::PreparedDependencyRefresh {
+		AssetRegistry Registry;
+		std::unique_ptr<AssetDatabase> Parsed = std::make_unique<AssetDatabase>();
+		std::unordered_set<AssetHandle> Handles;
+		uint64_t Revision = 0;
+		bool Complete = false;
+	};
+
+	std::future<std::shared_ptr<AssetDatabase::PreparedDependencyRefresh>>
+		AssetDatabase::PrepareDependencyRefreshAsync(std::unordered_set<AssetHandle> handles)
+	{
+		auto prepared = std::make_shared<PreparedDependencyRefresh>();
+		{
+			std::scoped_lock metadataLock(m_MetadataCommitMutex);
+			std::shared_lock graphLock(m_GraphMutex);
+			if (!m_Registry) throw std::logic_error("Cannot prepare dependencies without a registry");
+			prepared->Registry = *m_Registry;
+			prepared->Revision = m_DependencyGraphRevision;
+			auto& copy = *prepared->Parsed;
+			copy.m_Registry = &prepared->Registry;
+			copy.m_Dependencies = m_Dependencies;
+			copy.m_ArtifactDependencies = m_ArtifactDependencies;
+			copy.m_Dependents = m_Dependents;
+			copy.m_DependencySourceSHA256 = m_DependencySourceSHA256;
+			copy.m_DependencyCacheMeta = m_DependencyCacheMeta;
+		}
+		prepared->Handles = std::move(handles);
+		// No references to the live database survive into the worker.
+		std::packaged_task<std::shared_ptr<PreparedDependencyRefresh>()> task([prepared] {
+			prepared->Complete = prepared->Parsed->RebuildDiscoveredDependenciesLocked(
+				nullptr, &prepared->Handles, true, false);
+			return prepared;
+		});
+		auto future = task.get_future();
+		std::thread(std::move(task)).detach();
+		return future;
+	}
+
+	bool AssetDatabase::CommitDependencyRefresh(
+		const std::shared_ptr<PreparedDependencyRefresh>& prepared, bool& complete)
+	{
+		complete = false;
+		if (!prepared) return false;
+		bool persist = false;
+		{
+			std::scoped_lock metadataLock(m_MetadataCommitMutex);
+			std::scoped_lock mutationLock(m_DependencyMutationMutex);
+			std::unique_lock graphLock(m_GraphMutex);
+			if (!m_Registry || m_DependencyGraphRevision != prepared->Revision
+				|| m_Registry->GetAssetDirectory() != prepared->Registry.GetAssetDirectory()
+				|| m_Registry->GetAssets() != prepared->Registry.GetAssets()) return false;
+			auto& parsed = *prepared->Parsed;
+			for (AssetHandle handle : prepared->Handles) {
+				const auto found = parsed.m_DependencyCacheMeta.find(handle);
+				if (found == parsed.m_DependencyCacheMeta.end()
+					|| found->second.State != DependencyVerificationState::Verified) continue;
+				uint64_t size = 0; int64_t time = 0;
+				const auto* metadata = m_Registry->GetMetadata(handle);
+				if (!metadata || !StatLoadSource(m_Registry->GetAssetDirectory() / metadata->FilePath, size, time)
+					|| size != found->second.SourceSize || time != found->second.SourceWriteTime) return false;
+			}
+			const bool graphChanged = m_Dependencies != parsed.m_Dependencies
+				|| m_ArtifactDependencies != parsed.m_ArtifactDependencies || m_Dependents != parsed.m_Dependents
+				|| m_DependencySourceSHA256 != parsed.m_DependencySourceSHA256;
+			persist = graphChanged || m_DependencyCacheMeta != parsed.m_DependencyCacheMeta;
+			m_Dependencies.swap(parsed.m_Dependencies);
+			m_ArtifactDependencies.swap(parsed.m_ArtifactDependencies);
+			m_Dependents.swap(parsed.m_Dependents);
+			m_DependencySourceSHA256.swap(parsed.m_DependencySourceSHA256);
+			m_DependencyCacheMeta.swap(parsed.m_DependencyCacheMeta);
+			m_LastMetrics = parsed.m_LastMetrics;
+			if (graphChanged && ++m_DependencyGraphRevision == 0) ++m_DependencyGraphRevision;
+			complete = prepared->Complete;
+		}
+		// Persistence serializes the latest graph under its existing publication
+		// gate. Shutdown waits for this task before releasing the live registry.
+		if (persist && BeginAsyncTask()) {
+			try {
+				std::thread([this, retired = prepared] {
+					ScopeExit done([this] { FinishAsyncTask(); });
+					try { if (!PersistDependencyGraph()) TC_Core_Warn("Could not persist prepared dependency graph"); }
+					catch (const std::exception& e) { TC_Core_Warn("Dependency cache persistence: {0}", e.what()); }
+					catch (...) { TC_Core_Warn("Dependency cache persistence failed"); }
+				}).detach();
+			} catch (...) { FinishAsyncTask(); }
+		}
+		return true;
 	}
 
 	std::optional<AssetMetadata> AssetDatabase::GetMetadataSnapshot(
@@ -1893,7 +2077,7 @@ namespace TomCat {
 	bool AssetDatabase::RebuildDiscoveredDependenciesLocked(
 		AssetScanManifest* sharedManifest,
 		const std::unordered_set<AssetHandle>* onlyHandles,
-		bool forceContentVerify)
+		bool forceContentVerify, bool persist)
 	{
 		if (!m_Registry)
 			return false;
@@ -2305,7 +2489,7 @@ namespace TomCat {
 			if (changed && ++m_DependencyGraphRevision == 0)
 				++m_DependencyGraphRevision;
 		}
-		if ((graphChanged || assetsParsed > 0 || !std::filesystem::exists(
+		if (persist && (graphChanged || assetsParsed > 0 || !std::filesystem::exists(
 				m_Registry->GetLibraryDirectory() / "AssetDependencies.yaml"))
 			&& !PersistDependencyGraph())
 		{

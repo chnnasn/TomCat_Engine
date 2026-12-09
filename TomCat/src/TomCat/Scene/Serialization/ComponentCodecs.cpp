@@ -51,6 +51,7 @@ namespace TomCat {
 				audio.RuntimeClipHandle = AssetHandle(0);
 				audio.RuntimeAutoPlayEvaluated = false;
 				audio.RuntimeStreaming = false;
+				audio.RuntimeRequestedStreaming = false;
 			}
 			if (destination.HasComponent<Rigidbody2D>())
 				destination.GetComponent<Rigidbody2D>().RuntimeBody = nullptr;

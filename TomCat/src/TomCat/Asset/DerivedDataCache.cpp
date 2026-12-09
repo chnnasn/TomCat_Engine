@@ -157,7 +157,7 @@ namespace TomCat {
 	}
 
 	bool DerivedDataCache::TryGetPayloadRange(const std::string& artifactKey,
-		std::filesystem::path& path, uint64_t& offset, uint64_t& size) const
+		std::filesystem::path& path, uint64_t& offset, uint64_t& size, bool verifyPayload) const
 	{
 		path.clear(); offset = 0; size = 0;
 		const std::filesystem::path candidate = GetEntryPath(artifactKey);
@@ -190,6 +190,16 @@ namespace TomCat {
 			header.data() + cursor), 64);
 		if (storedKey != artifactKey || !IsArtifactKey(storedHash))
 			return false;
+		if (verifyPayload) {
+			ContentSHA256Digest digest{};
+			if (!ComputeStreamRangeContentSHA256(input, kHeaderSize, payloadSize, digest)) return false;
+			constexpr char hex[] = "0123456789abcdef";
+			for (size_t i = 0; i < digest.size(); ++i)
+				if (storedHash[2 * i] != hex[digest[i] >> 4]
+					|| storedHash[2 * i + 1] != hex[digest[i] & 15]) {
+					++m_CorruptEntries; return false;
+				}
+		}
 		path = candidate;
 		offset = kHeaderSize;
 		size = payloadSize;

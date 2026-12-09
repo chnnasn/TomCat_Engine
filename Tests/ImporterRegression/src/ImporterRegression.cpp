@@ -4086,6 +4086,41 @@ namespace {
 		std::cout << "PASS precision cache invalidation, scan sequence, and identity replacement\n";
 	}
 
+	void TestPreparedDependencyPublication()
+	{
+		TemporaryProject project;
+		const auto imagePath = project.Assets / "dependency.bmp";
+		const auto scenePath = project.Assets / "prepared.tomcat";
+		WriteBinary(imagePath, MakeFourByFourBMP());
+		TomCat::AssetRegistry registry;
+		Require(registry.Initialize(project.Assets, project.Library), "prepared registry init failed");
+		const auto image = RequireHandle(registry, imagePath, TomCat::AssetType::Texture2D);
+		auto scene = TomCat::CreateRef<TomCat::Scene>();
+		scene->CreateEntity("Image").AddComponent<TomCat::SpriteRenderer>().SpriteHandle = image;
+		std::string document, error;
+		Require(TomCat::SceneSerializer(scene).SerializeDocument(document, error), "prepared scene serialization failed");
+		WriteBytes(scenePath, document);
+		const auto handle = RequireHandle(registry, scenePath, TomCat::AssetType::Scene);
+		TomCat::AssetDatabase database;
+		Require(database.Initialize(registry, project.Library), "prepared database init failed");
+		auto prepare = [&] { return database.PrepareDependencyRefreshAsync({handle}).get(); };
+		bool complete = false;
+		auto graphStale = prepare();
+		Require(database.SetDependencies(image, {TomCat::AssetHandle(981231)}), "explicit edge failed");
+		Require(!database.CommitDependencyRefresh(graphStale, complete), "obsolete graph snapshot was committed");
+		auto metadataStale = prepare();
+		Require(database.SetImportSettings(image, {{"test", "changed"}}), "metadata mutation failed");
+		Require(!database.CommitDependencyRefresh(metadataStale, complete), "obsolete metadata snapshot was committed");
+		auto sourceStale = prepare();
+		WriteBytes(scenePath, document + "\n# changed after preparation\n");
+		Require(!database.CommitDependencyRefresh(sourceStale, complete), "changed source snapshot was committed");
+		auto current = prepare();
+		Require(database.CommitDependencyRefresh(current, complete) && complete, "current prepared dependencies were rejected");
+		Require(database.GetDependencies(handle) == std::vector<TomCat::AssetHandle>{image}, "prepared dependencies differ from serialized scene");
+		database.Shutdown();
+		std::cout << "PASS dependency preparation rejects obsolete graph, metadata and source snapshots\n";
+	}
+
 	void TestBatch1ScanSnapshotAndDependencyCache()
 	{
 		TemporaryProject project;
@@ -4312,7 +4347,7 @@ namespace {
 			+ "\nTextures:\n  Albedo: " + std::to_string(static_cast<uint64_t>(texBHandle))
 			+ "\nParameters: {}\n");
 		const uint64_t seq1 = assets.RequestAssetScan(true);
-		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq1; }, "scan 1 timed out");
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq1 && assets.GetImportCoordinator().GetPendingImportCount() == 0; }, "scan 1 timed out");
 		(void)assets.PumpImportCoordinator();
 		const auto incReg = assets.GetLastRegistryMetrics();
 		const auto incDb = assets.GetLastDatabaseMetrics();
@@ -4331,7 +4366,7 @@ namespace {
 		WriteBytes(missingDepMat, "SchemaVersion: 1\nShader: " + std::to_string(static_cast<uint64_t>(shaderHandle))
 			+ "\nTextures:\n  Albedo: 9999999999999\nParameters: {}\n");
 		const uint64_t seq2 = assets.RequestAssetScan(true);
-		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq2; }, "scan 2 timed out");
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq2 && assets.GetImportCoordinator().GetPendingImportCount() == 0; }, "scan 2 timed out");
 		(void)assets.PumpImportCoordinator();
 		Require(assets.GetRegistry().GetMetadata(addedMat) != nullptr, "Added material not registered incrementally");
 		Require(assets.GetRegistry().GetMetadata(missingDepMat) != nullptr, "Missing-dep material not registered");
@@ -4346,7 +4381,7 @@ namespace {
 		std::filesystem::rename(TomCat::AssetRegistry::GetMetadataPath(m1Old),
 			TomCat::AssetRegistry::GetMetadataPath(m1New));
 		const uint64_t seq3 = assets.RequestAssetScan(true);
-		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq3; }, "scan 3 timed out");
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq3 && assets.GetImportCoordinator().GetPendingImportCount() == 0; }, "scan 3 timed out");
 		(void)assets.PumpImportCoordinator();
 		const auto* m1After = assets.GetRegistry().GetMetadata(m1Handle);
 		Require(m1After && m1After->FilePath.filename() == "m_1_renamed.tcmat",
@@ -4361,7 +4396,7 @@ namespace {
 			+ "\nTextures:\n  Albedo: " + std::to_string(static_cast<uint64_t>(texBHandle))
 			+ "\nParameters: {}\n# mid-scan-edit\n");
 		const uint64_t seq4 = assets.RequestAssetScan(true);
-		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq4; }, "scan 4 timed out");
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq4 && assets.GetImportCoordinator().GetPendingImportCount() == 0; }, "scan 4 timed out");
 		(void)assets.PumpImportCoordinator();
 		const auto m0MidDeps = assets.GetDatabase().GetDependencies(m0Handle);
 		Require(std::find(m0MidDeps.begin(), m0MidDeps.end(), texBHandle) != m0MidDeps.end(),
@@ -4372,7 +4407,7 @@ namespace {
 		std::filesystem::remove(addedMat);
 		std::filesystem::remove(TomCat::AssetRegistry::GetMetadataPath(addedMat));
 		const uint64_t seq5 = assets.RequestAssetScan(true);
-		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq5; }, "scan 5 timed out");
+		waitEvents([&]() { return assets.GetSucceededAssetScanSequence() >= seq5 && assets.GetImportCoordinator().GetPendingImportCount() == 0; }, "scan 5 timed out");
 		(void)assets.PumpImportCoordinator();
 		Require(assets.GetRegistry().GetMetadata(addedHandle) == nullptr,
 			"Deleted asset remained in registry after incremental refresh");
@@ -4462,6 +4497,7 @@ int main()
 		TestBoundedAssetJobSystem();
 		TestPrecisionCacheInvalidationAndScanSequence();
 		TestBatch1ScanSnapshotAndDependencyCache();
+		TestPreparedDependencyPublication();
 		TestBatch3IncrementalRefreshAndVerification();
 		std::cout << "PASS production artifacts, bounded jobs, DDC, tcmeta v2, and monitored reimport\n";
 		return 0;

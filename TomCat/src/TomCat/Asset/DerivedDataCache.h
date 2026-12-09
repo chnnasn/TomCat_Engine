@@ -37,10 +37,11 @@ namespace TomCat {
 			std::span<const uint8_t> payload);
 		[[nodiscard]] std::filesystem::path GetEntryPath(
 			const std::string& artifactKey) const;
-		// Returns the immutable payload subrange inside a validated DDC entry.
-		// This lets stream readers retain a file range instead of resident bytes.
+		// Validates the envelope and optionally hashes the payload with bounded
+		// scratch memory. Stream consumers without a prior TryRead must request it.
 		[[nodiscard]] bool TryGetPayloadRange(const std::string& artifactKey,
-			std::filesystem::path& path, uint64_t& offset, uint64_t& size) const;
+			std::filesystem::path& path, uint64_t& offset, uint64_t& size,
+			bool verifyPayload = false) const;
 		[[nodiscard]] DerivedDataCacheStats GetStats() const noexcept;
 
 	private:

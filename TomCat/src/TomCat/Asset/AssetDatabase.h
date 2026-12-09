@@ -115,11 +115,22 @@ namespace TomCat {
 		}
 	};
 
+	struct AudioArtifactRange {
+		std::filesystem::path Path;
+		uint64_t Offset = 0, Size = 0;
+		// Only used when a cold import cannot be persisted to disk.
+		std::vector<uint8_t> Bytes;
+		std::string Error;
+		bool FromCache = false;
+		bool Succeeded() const { return Error.empty() && (!Path.empty() || !Bytes.empty()); }
+	};
+
 	// Owns importer selection, dependency-key propagation and single-flight
 	// publication into the project-local DerivedDataCache.
 	class AssetDatabase final
 	{
 	public:
+		~AssetDatabase() { if (m_Registry) Shutdown(); }
 		[[nodiscard]] bool Initialize(AssetRegistry& registry,
 			const std::filesystem::path& libraryDirectory,
 			AssetScanManifest* sharedManifest = nullptr);
@@ -164,7 +175,14 @@ namespace TomCat {
 		// as audio streaming can read the artifact directly from disk.
 		[[nodiscard]] bool TryGetArtifactByteRange(const std::string& artifactKey,
 			std::filesystem::path& path, uint64_t& artifactOffset,
-			uint64_t& artifactSize) const;
+			uint64_t& artifactSize, bool verifyPayload = false,
+			AssetType expectedType = AssetType::None) const;
+		// Warm audio loads hash source/cache in bounded blocks, without materializing
+		// either complete file. Cold imports retain the existing importer contract.
+		AudioArtifactRange LoadAudioArtifactRange(AssetHandle handle, AssetLoadOptions options = {});
+		// Nonblocking admission; false means the caller should retry next frame.
+		bool TryLoadAudioArtifactRangeAsync(AssetHandle handle, AssetLoadOptions options,
+			std::function<void(AudioArtifactRange)> completed);
 
 		// Registry operations used by the file monitor share the same gate as
 		// metadata reads and sub-asset publication performed by imports.
@@ -184,7 +202,15 @@ namespace TomCat {
 		[[nodiscard]] AssetHandle ImportAsset(const std::filesystem::path& path);
 		[[nodiscard]] bool RefreshChangedPaths(
 			const std::vector<std::filesystem::path>& changedRelativePaths,
-			bool forceFullFallback = false);
+			bool forceFullFallback = false,
+			std::unordered_set<AssetHandle>* deferredDependencies = nullptr);
+		struct PreparedDependencyRefresh;
+		// Workers own registry/graph copies; parsing never holds the live metadata
+		// lock. Publication rejects changed metadata, graph revision or source stats.
+		std::future<std::shared_ptr<PreparedDependencyRefresh>> PrepareDependencyRefreshAsync(
+			std::unordered_set<AssetHandle> handles);
+		bool CommitDependencyRefresh(const std::shared_ptr<PreparedDependencyRefresh>& prepared,
+			bool& complete);
 		[[nodiscard]] std::optional<AssetMetadata> GetMetadataSnapshot(
 			AssetHandle handle);
 		[[nodiscard]] std::optional<AssetMetadata> GetMetadataSnapshot(
@@ -320,7 +346,7 @@ namespace TomCat {
 		bool RebuildDiscoveredDependenciesLocked(
 			AssetScanManifest* sharedManifest = nullptr,
 			const std::unordered_set<AssetHandle>* onlyHandles = nullptr,
-			bool forceContentVerify = false);
+			bool forceContentVerify = false, bool persist = true);
 		bool PersistDependencyGraph() const;
 		uint64_t EstimateJobReservation(AssetHandle handle);
 		uint64_t EstimateSingleJobReservation(AssetHandle handle);

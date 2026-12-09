@@ -59,14 +59,6 @@ namespace TomCat {
 			return static_cast<AudioMixerGroup>(value);
 		}
 
-		// Explicit opt-in or the engine's large-clip auto policy; must match
-		// how AudioSceneRuntime::Play created the voice.
-		bool EffectiveStreaming(const AudioSource& source)
-		{
-			return source.Streaming
-				|| AudioEngine::Get().ShouldAutoStream(source.Clip);
-		}
-
 		std::vector<Entity> CollectEntities(Scene& scene)
 		{
 			std::vector<Entity> result;
@@ -146,6 +138,7 @@ namespace TomCat {
 			source.RuntimeClipHandle = AssetHandle(0);
 			source.RuntimeAutoPlayEvaluated = false;
 			source.RuntimeStreaming = false;
+            source.RuntimeRequestedStreaming = false;
 		}
 	}
 
@@ -195,7 +188,7 @@ namespace TomCat {
 			}
 			if (!source.Enabled || source.RuntimeClipHandle != source.Clip
 				|| (source.RuntimeVoice != 0
-					&& source.RuntimeStreaming != EffectiveStreaming(source))
+					&& source.RuntimeRequestedStreaming != source.Streaming)
 				|| !ValidSource(source))
 			{
 				DestroySource(entity);
@@ -203,6 +196,7 @@ namespace TomCat {
 			}
 			if (source.RuntimeVoice != 0)
 			{
+                source.RuntimeStreaming = AudioEngine::Get().IsVoiceStreaming(source.RuntimeVoice);
 				if (!ApplySettings(entity))
 					TC_Core_Warn("Could not reconcile AudioSource settings on entity '{0}'",
 						entity.GetName());
@@ -248,11 +242,8 @@ namespace TomCat {
 			settings.Volume = source.Volume;
 			settings.Pitch = source.Pitch;
 			std::string createError;
-			source.RuntimeVoice = source.Streaming
-				? engine.CreateStreamingVoice(source.Clip,
-					ToMixerGroup(source.MixerGroup), settings, createError)
-				: engine.CreateVoice(source.Clip,
-					ToMixerGroup(source.MixerGroup), settings, createError);
+            source.RuntimeVoice = engine.CreateDeferredVoice(source.Clip, source.Streaming,
+                ToMixerGroup(source.MixerGroup), settings, createError);
 			if (source.RuntimeVoice == 0)
 			{
 				source.RuntimeClipHandle = AssetHandle(0);
@@ -261,6 +252,7 @@ namespace TomCat {
 			}
 			source.RuntimeClipHandle = source.Clip;
 			source.RuntimeStreaming = engine.IsVoiceStreaming(source.RuntimeVoice);
+            source.RuntimeRequestedStreaming = source.Streaming;
 		}
 		if (!ApplySettings(entity) || !engine.Play(source.RuntimeVoice))
 		{
@@ -381,6 +373,7 @@ namespace TomCat {
 		source.RuntimeVoice = 0;
 		source.RuntimeClipHandle = AssetHandle(0);
 		source.RuntimeStreaming = false;
+            source.RuntimeRequestedStreaming = false;
 	}
 
 	void AudioSceneRuntime::DestroySource(Entity entity)
@@ -393,6 +386,7 @@ namespace TomCat {
 		source.RuntimeVoice = 0;
 		source.RuntimeClipHandle = AssetHandle(0);
 		source.RuntimeStreaming = false;
+            source.RuntimeRequestedStreaming = false;
 	}
 
 }

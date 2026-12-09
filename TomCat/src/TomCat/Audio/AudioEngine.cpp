@@ -2,6 +2,8 @@
 #include "AudioEngine.h"
 
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Asset/AssetJobSystem.h"
+#include <fstream>
 #include "TomCat/Core/Log.h"
 
 #include <algorithm>
@@ -9,6 +11,166 @@
 #include <utility>
 
 namespace TomCat {
+
+    struct AudioEngine::AudioPreparation {
+        AssetHandle Handle = AssetHandle(0);
+        bool Streaming = false, Queued = false, Cooked = false, ForceResident = false;
+        CookedAssetRange Range;
+        std::shared_ptr<AssetLoadCancellation> Cancellation = std::make_shared<AssetLoadCancellation>();
+        std::atomic_bool Complete = false;
+        Ref<AudioClip> Clip;
+        Ref<AudioStreamSource> Stream;
+        std::string Error;
+    };
+
+    AudioVoiceHandle AudioEngine::CreateDeferredVoice(AssetHandle handle, bool streaming,
+        AudioMixerGroup group, const AudioVoiceSettings& settings, std::string& error)
+    {
+        error.clear();
+        if (!Initialize() || static_cast<uint64_t>(handle) == 0 || !IsValidMixerGroup(group)
+            || !IsValidVolume(settings.Volume) || !std::isfinite(settings.Pitch)
+            || settings.Pitch < MinimumAudioPitch || settings.Pitch > MaximumAudioPitch) {
+            error = "Invalid deferred audio voice"; return 0;
+        }
+        if (!streaming && m_ClipCache.contains(handle))
+            return CreateVoice(m_ClipCache.at(handle), group, settings, error);
+        if (m_StreamCache.contains(handle) && (streaming || m_AutoStream[handle]))
+            return streaming ? CreateStreamingVoice(m_StreamCache.at(handle), group, settings, error)
+                : CreateVoice(handle, group, settings, error);
+        auto& jobs = streaming ? m_StreamPreparations : m_AutoPreparations;
+        auto& job = jobs[handle];
+        if (!job) {
+            job = std::make_shared<AudioPreparation>();
+            job->Handle = handle; job->Streaming = streaming;
+            auto& assets = AssetManager::Get();
+            job->Cooked = assets.IsCookedPackageMounted();
+            if (job->Cooked) {
+                if (!assets.TryGetCookedAssetRange(handle, job->Range) || job->Range.Type != AssetType::Audio)
+                    error = "Cooked audio asset is missing";
+            } else {
+                const auto metadata = assets.GetDatabase().GetMetadataSnapshot(handle);
+                if (!metadata || metadata->IsMissing || metadata->Type != AssetType::Audio)
+                    error = "Authoring audio asset is missing";
+            }
+            if (!error.empty()) { jobs.erase(handle); return 0; }
+        }
+        VoiceRecord record;
+        record.Preparation = job; record.Settings = settings; record.Group = group;
+        const auto voice = AllocateVoiceHandle();
+        m_Voices.emplace(voice, std::move(record));
+        return voice;
+    }
+
+    bool AudioEngine::IsVoicePreparing(AudioVoiceHandle voice) const {
+        const auto found = m_Voices.find(voice);
+        return found != m_Voices.end() && found->second.Preparation != nullptr;
+    }
+
+    void AudioEngine::PumpPreparations()
+    {
+        auto schedule = [](const std::shared_ptr<AudioPreparation>& job) {
+            if (job->Queued || job->Complete.load(std::memory_order_acquire)
+                || job->Cancellation->IsCancellationRequested()) return;
+            auto finish = [job](AudioArtifactRange range) {
+                try {
+                    if (!range.Succeeded()) job->Error = range.Error;
+                    else if (!job->Cancellation->IsCancellationRequested()) {
+                        std::string error;
+                        if (range.Path.empty() && !job->Streaming) {
+                            AudioWaveProbe probe;
+                            if (ProbeWaveBytes(range.Bytes, probe, error) && (job->ForceResident
+                                || probe.DecodedByteCount < AutoStreamingDecodedByteThreshold)) {
+                                job->Clip = AudioClip::Decode(range.Bytes, job->Error);
+                                job->Complete.store(true, std::memory_order_release);
+                                return;
+                            }
+                        }
+                        auto stream = range.Path.empty()
+                            ? AudioStreamSource::Open(std::move(range.Bytes), error)
+                            : AudioStreamSource::OpenFileRange(range.Path, range.Offset, range.Size, error,
+                                {}, job->Cooked && job->Range.HasSHA256Digest ? &job->Range.SHA256Digest : nullptr);
+                        if (!stream) job->Error = error;
+                        else if (!job->ForceResident && (job->Streaming || stream->GetFrameCount() * stream->GetFormat().BlockAlign
+                            >= AutoStreamingDecodedByteThreshold)) job->Stream = std::move(stream);
+                        else {
+                            // Only short clips become resident. Decoding remains on this worker.
+                            std::vector<uint8_t> bytes;
+                            if (!range.Path.empty()) {
+                                bytes.resize(static_cast<size_t>(range.Size));
+                                std::ifstream file(range.Path, std::ios::binary);
+                                file.seekg(static_cast<std::streamoff>(range.Offset));
+                                if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
+                                    throw std::runtime_error("Could not read prepared audio range");
+                            } else {
+                                // A non-persisted cold artifact is still available through its stream.
+                                // Reconstruct the canonical WAV is unnecessary: preserve the stream.
+                                job->Stream = std::move(stream);
+                            }
+                            if (!bytes.empty()) {
+                                job->Clip = AudioClip::Decode(bytes, error);
+                                if (!job->Clip) job->Error = error;
+                            }
+                        }
+                    }
+                } catch (const std::exception& e) { job->Error = e.what(); }
+                catch (...) { job->Error = "Audio preparation failed"; }
+                job->Complete.store(true, std::memory_order_release);
+            };
+            try {
+                if (job->Cooked) {
+                    job->Queued = AssetJobSystem::Get().TrySchedule(AutoStreamingDecodedByteThreshold * 3,
+                        [job, finish] {
+                            AudioArtifactRange range;
+                            range.Path = job->Range.PackagePath; range.Offset = job->Range.Offset; range.Size = job->Range.Size;
+                            finish(std::move(range));
+                        });
+                } else {
+                    AssetLoadOptions options; options.Cancellation = job->Cancellation;
+                    job->Queued = AssetManager::Get().GetDatabase().TryLoadAudioArtifactRangeAsync(job->Handle, options, finish);
+                }
+            } catch (const std::exception& e) {
+                job->Error = e.what(); job->Complete.store(true, std::memory_order_release);
+            }
+        };
+        for (auto& [handle, voice] : m_Voices) {
+            const auto job = voice.Preparation;
+            if (!job) continue;
+            if (job->Cancellation->IsCancellationRequested()) {
+                voice.Preparation.reset(); voice.DesiredState = AudioPlaybackState::Stopped; continue;
+            }
+            schedule(job);
+            if (!job->Complete.load(std::memory_order_acquire)) continue;
+            voice.Preparation.reset();
+            if (!job->Error.empty()) {
+                TC_Core_Warn("Audio preparation failed: {0}", job->Error);
+                voice.DesiredState = AudioPlaybackState::Stopped; continue;
+            }
+            voice.Clip = job->Clip; voice.StreamSource = job->Stream;
+            if (job->Clip) m_ClipCache.insert_or_assign(job->Handle, job->Clip);
+            if (job->Stream) m_StreamCache.insert_or_assign(job->Handle, job->Stream);
+            if (!job->Streaming) m_AutoStream.insert_or_assign(job->Handle, job->Stream != nullptr);
+            std::string error;
+            if (!RebuildVoice(voice, error)) {
+                if (!job->Streaming && job->Stream && !job->ForceResident) {
+                    // Preserve the automatic-streaming fallback on devices that
+                    // cannot stream. Decode on a worker, never inside this pump.
+                    auto& fallback = m_AutoPreparations[job->Handle];
+                    if (!fallback || !fallback->ForceResident) {
+                        fallback = std::make_shared<AudioPreparation>();
+                        fallback->Handle = job->Handle; fallback->Cooked = job->Cooked;
+                        fallback->Range = job->Range; fallback->ForceResident = true;
+                    }
+                    if (voice.BackendVoice) m_Device->DestroyVoice(voice.BackendVoice);
+                    voice.BackendVoice = 0;
+                    voice.StreamSource.reset(); voice.Preparation = fallback;
+                    m_StreamCache.erase(job->Handle); m_AutoStream.erase(job->Handle);
+                    continue;
+                }
+                TC_Core_Warn("Prepared audio playback failed: {0}", error);
+                voice.DesiredState = AudioPlaybackState::Stopped;
+            }
+        }
+    }
 
 	AudioEngine::~AudioEngine()
 	{
@@ -60,6 +222,8 @@ namespace TomCat {
 	void AudioEngine::Shutdown()
 	{
 		m_Voices.clear();
+		m_OneShotVoices.clear();
+		ReleaseAllClips();
 		m_ClipCache.clear();
 		m_StreamCache.clear();
 		m_AutoStream.clear();
@@ -167,8 +331,10 @@ namespace TomCat {
 				error = "AssetHandle does not reference an authoring Audio source";
 				return {};
 			}
-			AssetLoadResult imported = assets.LoadImportedArtifact(handle);
-			source = OpenAuthoringStreamSource(handle, imported, error);
+			auto range = assets.GetDatabase().LoadAudioArtifactRange(handle);
+			if (!range.Succeeded()) { error = range.Error; return {}; }
+			source = range.Path.empty() ? AudioStreamSource::Open(std::move(range.Bytes), error)
+				: AudioStreamSource::OpenFileRange(range.Path, range.Offset, range.Size, error);
 		}
 		if (!source)
 			return {};
@@ -178,6 +344,10 @@ namespace TomCat {
 
 	void AudioEngine::ReleaseClip(AssetHandle handle)
 	{
+        for (auto* jobs : { &m_AutoPreparations, &m_StreamPreparations }) {
+            const auto found = jobs->find(handle);
+            if (found != jobs->end()) { found->second->Cancellation->Cancel(); jobs->erase(found); }
+        }
 		m_ClipCache.erase(handle);
 		m_StreamCache.erase(handle);
 		m_AutoStream.erase(handle);
@@ -185,6 +355,10 @@ namespace TomCat {
 
 	void AudioEngine::ReleaseAllClips()
 	{
+        for (auto* jobs : { &m_AutoPreparations, &m_StreamPreparations }) {
+            for (const auto& [handle, job] : *jobs) job->Cancellation->Cancel();
+            jobs->clear();
+        }
 		m_ClipCache.clear();
 		m_StreamCache.clear();
 		m_AutoStream.clear();
@@ -225,28 +399,19 @@ namespace TomCat {
 			if (metadata && !metadata->IsMissing
 				&& metadata->Type == AssetType::Audio)
 			{
-				// Authoring has no metadata-only artifact key, so the probe
-				// loads the artifact once; the bytes are released immediately
-				// and the decision is cached for later reconciles.
-				AssetLoadResult imported = assets.LoadImportedArtifact(handle);
-				if (imported.Succeeded()
-					&& imported.Artifact.Type == AssetType::Audio)
-				{
-					AudioWaveProbe probe;
-					if (ProbeWaveBytes(imported.Artifact.Bytes, probe,
-						probeError))
-						decision = probe.DecodedByteCount
-							>= AutoStreamingDecodedByteThreshold;
-					// Streaming will follow: open the source from this import so
-					// the first play does not load the artifact a second time.
-					if (decision && !m_StreamCache.contains(handle))
-					{
-						std::string streamError;
-						if (Ref<AudioStreamSource> source =
-							OpenAuthoringStreamSource(handle, imported, streamError))
-							m_StreamCache.emplace(handle, std::move(source));
-					}
-				}
+                auto range = assets.GetDatabase().LoadAudioArtifactRange(handle);
+                AudioWaveProbe probe;
+                if (range.Succeeded() && (range.Path.empty()
+                    ? ProbeWaveBytes(range.Bytes, probe, probeError)
+                    : ProbeWaveFileRange(range.Path, range.Offset, range.Size, probe, probeError))) {
+                    decision = probe.DecodedByteCount >= AutoStreamingDecodedByteThreshold;
+                    if (decision && !m_StreamCache.contains(handle)) {
+                        auto source = range.Path.empty()
+                            ? AudioStreamSource::Open(std::move(range.Bytes), probeError)
+                            : AudioStreamSource::OpenFileRange(range.Path, range.Offset, range.Size, probeError);
+                        if (source) m_StreamCache.emplace(handle, std::move(source));
+                    }
+                }
 			}
 		}
 		m_AutoStream.emplace(handle, decision);
@@ -383,6 +548,7 @@ namespace TomCat {
 	bool AudioEngine::RebuildVoice(VoiceRecord& voice, std::string& error)
 	{
 		error.clear();
+        if (voice.Preparation) return true;
 		if (!m_Device)
 		{
 			error = "Audio device is unavailable";
@@ -463,6 +629,7 @@ namespace TomCat {
 		auto iterator = m_Voices.find(voice);
 		if (iterator == m_Voices.end() || !m_Device)
 			return false;
+        if (iterator->second.Preparation) { iterator->second.DesiredState = AudioPlaybackState::Playing; return true; }
 		if (iterator->second.BackendVoice == 0)
 		{
 			std::string error;
@@ -478,6 +645,9 @@ namespace TomCat {
 	bool AudioEngine::Pause(AudioVoiceHandle voice)
 	{
 		auto iterator = m_Voices.find(voice);
+        if (iterator != m_Voices.end() && iterator->second.Preparation) {
+            iterator->second.DesiredState = AudioPlaybackState::Paused; return true;
+        }
 		if (iterator == m_Voices.end() || !m_Device
 			|| iterator->second.BackendVoice == 0
 			|| !m_Device->Pause(iterator->second.BackendVoice))
@@ -654,6 +824,7 @@ namespace TomCat {
 	void AudioEngine::Update(double deltaSeconds)
     {
         if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) return;
+        PumpPreparations();
         if (m_FadeDuration > 0) {
             const double duration = m_FadeDuration;
             const double elapsed = std::min(duration, m_FadeElapsed + deltaSeconds);
@@ -717,7 +888,7 @@ namespace TomCat {
 	{
 		AudioVoiceSettings oneShot = settings;
 		oneShot.Loop = false;
-		const AudioVoiceHandle voice = CreateVoice(clipHandle, group, oneShot,
+		const AudioVoiceHandle voice = CreateDeferredVoice(clipHandle, false, group, oneShot,
 			error);
 		if (voice == 0)
 			return 0;

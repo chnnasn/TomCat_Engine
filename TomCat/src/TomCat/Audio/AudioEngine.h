@@ -65,10 +65,16 @@ namespace TomCat {
 		// Whether a voice for this audio asset would stream instead of
 		// decoding a resident clip. Explicitly streamed sources and clips
 		// whose decoded footprint reaches the threshold return true. The
-		// probe reads only the WAV header and its decision is cached.
+		// WAV parsing reads only headers. Authoring also validates the source/cache
+		// digest (bounded memory, synchronous I/O); runtime uses CreateDeferredVoice.
 		bool ShouldAutoStream(AssetHandle handle);
 		// Reports how a live voice plays; used by tests and diagnostics.
 		bool IsVoiceStreaming(AudioVoiceHandle voice) const;
+		bool IsVoicePreparing(AudioVoiceHandle voice) const;
+		// Returns a stable voice immediately. Play/Pause/Stop/settings are retained
+		// while validated bytes and PCM are prepared by a bounded worker.
+		AudioVoiceHandle CreateDeferredVoice(AssetHandle clipHandle, bool streaming,
+			AudioMixerGroup group, const AudioVoiceSettings& settings, std::string& error);
 
 		AudioVoiceHandle CreateVoice(Ref<AudioClip> clip,
 			AudioMixerGroup group, const AudioVoiceSettings& settings,
@@ -129,8 +135,10 @@ namespace TomCat {
 		uint64_t GetDeviceGeneration() const { return m_DeviceGeneration; }
 
 	private:
+		struct AudioPreparation;
 		struct VoiceRecord
 		{
+			std::shared_ptr<AudioPreparation> Preparation;
 			AudioVoiceHandle BackendVoice = 0;
 			Ref<AudioClip> Clip;
 			Ref<AudioStreamSource> StreamSource;
@@ -150,12 +158,14 @@ namespace TomCat {
 		AudioVoiceHandle AllocateVoiceHandle();
 		Ref<AudioStreamSource> OpenAuthoringStreamSource(AssetHandle handle,
 			AssetLoadResult& imported, std::string& error);
+		void PumpPreparations();
 
 		std::unique_ptr<IAudioDevice> m_Device;
 		std::string m_FallbackReason;
 		std::unordered_map<AssetHandle, Ref<AudioClip>> m_ClipCache;
 		std::unordered_map<AssetHandle, Ref<AudioStreamSource>> m_StreamCache;
 		std::unordered_map<AssetHandle, bool> m_AutoStream;
+		std::unordered_map<AssetHandle, std::shared_ptr<AudioPreparation>> m_AutoPreparations, m_StreamPreparations;
 		std::unordered_map<AudioVoiceHandle, VoiceRecord> m_Voices;
 		std::vector<AudioVoiceHandle> m_OneShotVoices;
 		AudioBusGraph m_BusGraph;

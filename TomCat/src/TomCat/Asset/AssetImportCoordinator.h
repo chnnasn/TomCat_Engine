@@ -196,7 +196,7 @@ namespace TomCat {
 		void PublishDebounced(Clock::time_point now, bool flushAll = false);
 		std::vector<ReadyChange> DrainReadyChanges();
 		size_t ProcessChanges(std::vector<ReadyChange> changes,
-			const Callback& callback);
+			const Callback& callback, bool dependenciesPrepared = false);
 		size_t PublishCompletedJobs(const Callback& callback);
 		void SupersedeAffectedJobs(const std::unordered_set<AssetHandle>& handles);
 		void CancelAndWaitJobs();
@@ -229,6 +229,11 @@ namespace TomCat {
 		std::atomic_bool m_Running = false;
 
 		std::vector<ImportJob> m_Jobs;
+		std::future<std::shared_ptr<AssetDatabase::PreparedDependencyRefresh>> m_DependencyRefresh;
+		std::vector<ReadyChange> m_ProcessingChanges;
+		std::unordered_map<std::string, std::optional<AssetMetadata>> m_BeforeRefresh;
+		std::unordered_set<AssetHandle> m_DependencyRefreshHandles;
+		std::atomic_bool m_DependencyWorkPending = false;
 		std::unordered_map<AssetHandle, std::string> m_LastPublishedArtifactKeys;
 		std::unordered_map<AssetHandle, std::string> m_LastImportErrors;
 		// External files (textures, .mtl) each imported Mesh read, as FileKey

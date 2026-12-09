@@ -254,6 +254,11 @@ namespace TomCat {
 			m_Watcher.join();
 		m_Running.store(false, std::memory_order_release);
 		CancelAndWaitJobs();
+		m_DependencyRefresh = {};
+		m_ProcessingChanges.clear();
+		m_BeforeRefresh.clear();
+		m_DependencyRefreshHandles.clear();
+		m_DependencyWorkPending.store(false, std::memory_order_release);
 		{
 			std::scoped_lock lock(m_WatcherMutex);
 			m_DebouncedChanges.clear();
@@ -673,15 +678,33 @@ namespace TomCat {
 	{
 		if (!IsInitialized() || std::this_thread::get_id() != m_MainThread)
 			return 0;
+		if (m_DependencyRefresh.valid()) {
+			if (m_DependencyRefresh.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) return 0;
+			bool complete = false;
+			bool committed = false;
+			try { committed = m_Database->CommitDependencyRefresh(m_DependencyRefresh.get(), complete); }
+			catch (const std::exception& e) { TC_Core_Warn("Dependency preparation failed: {0}", e.what()); }
+			if (!committed) {
+				m_DependencyRefresh = m_Database->PrepareDependencyRefreshAsync(m_DependencyRefreshHandles);
+				return 0;
+			}
+			if (!complete) TC_Core_Warn("Some background dependencies remain unverified");
+			const size_t published = ProcessChanges(std::move(m_ProcessingChanges), callback, true);
+			m_BeforeRefresh.clear();
+			m_DependencyRefreshHandles.clear();
+			m_DependencyWorkPending.store(false, std::memory_order_release);
+			return published + PublishCompletedJobs(callback);
+		}
 		std::vector<ReadyChange> changes = DrainReadyChanges();
 		size_t published = 0;
 		if (!changes.empty())
 			published = ProcessChanges(std::move(changes), callback);
+		if (m_DependencyRefresh.valid()) return published;
 		return published + PublishCompletedJobs(callback);
 	}
 
 	size_t AssetImportCoordinator::ProcessChanges(std::vector<ReadyChange> changes,
-		const Callback& callback)
+		const Callback& callback, bool dependenciesPrepared)
 	{
 		const uint64_t revision = ++m_Revision;
 
@@ -721,12 +744,23 @@ namespace TomCat {
 		for (auto& [key, logical] : logicalChanges)
 		{
 			(void)key;
-			logical.Before = m_Database->GetMetadataSnapshot(logical.SourcePath);
+			logical.Before = dependenciesPrepared ? m_BeforeRefresh.at(key)
+				: m_Database->GetMetadataSnapshot(logical.SourcePath);
 		}
-		const bool forceFullFallback = !m_LastScanSucceeded.load(std::memory_order_acquire);
-		const bool registryComplete = m_Database->RefreshChangedPaths(changedPaths, forceFullFallback);
-		if (!registryComplete)
-			TC_Core_Warn("Asset monitor applied a partial registry refresh; damaged sidecars remain quarantined");
+		if (!dependenciesPrepared) {
+			const bool forceFullFallback = !m_LastScanSucceeded.load(std::memory_order_acquire);
+			const bool registryComplete = m_Database->RefreshChangedPaths(changedPaths, forceFullFallback, &m_DependencyRefreshHandles);
+			if (!registryComplete)
+				TC_Core_Warn("Asset monitor applied a partial registry refresh; damaged sidecars remain quarantined");
+			if (!m_DependencyRefreshHandles.empty()) {
+				m_BeforeRefresh.clear();
+				for (const auto& [key, logical] : logicalChanges) m_BeforeRefresh.emplace(key, logical.Before);
+				m_ProcessingChanges = std::move(changes);
+				m_DependencyWorkPending.store(true, std::memory_order_release);
+				m_DependencyRefresh = m_Database->PrepareDependencyRefreshAsync(m_DependencyRefreshHandles);
+				return 0;
+			}
+		}
 		for (auto& [key, logical] : logicalChanges)
 		{
 			(void)key;
@@ -1185,6 +1219,7 @@ namespace TomCat {
 	{
 		std::scoped_lock lock(m_WatcherMutex);
 		return m_DebouncedChanges.size() + m_ReadyChanges.size()
+			+ (m_DependencyWorkPending.load(std::memory_order_acquire) ? 1 : 0)
 			+ m_JobCount.load(std::memory_order_acquire);
 	}
 
@@ -1193,6 +1228,7 @@ namespace TomCat {
 	{
 		if (handles.empty())
 			return false;
+		if (m_DependencyWorkPending.load(std::memory_order_acquire)) return true;
 		if (std::this_thread::get_id() == m_MainThread)
 		{
 			for (const ImportJob& job : m_Jobs)
