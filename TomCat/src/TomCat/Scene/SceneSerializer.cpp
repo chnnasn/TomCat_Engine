@@ -1001,8 +1001,9 @@ namespace TomCat {
 
 			const uint32_t schemaVersion = ReadRequired<uint32_t>(
 				data, "SchemaVersion", "scene document");
-			if (schemaVersion != CurrentSchemaVersion)
-				throw std::runtime_error("Scene SchemaVersion must be "
+			if (schemaVersion < OldestSupportedSchemaVersion || schemaVersion > CurrentSchemaVersion)
+				throw std::runtime_error("Scene SchemaVersion must be between "
+					+ std::to_string(OldestSupportedSchemaVersion) + " and "
 					+ std::to_string(CurrentSchemaVersion) + ", got "
 					+ std::to_string(schemaVersion));
 

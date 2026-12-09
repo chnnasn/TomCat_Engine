@@ -30,7 +30,10 @@ namespace TomCat::RuntimeCompatibility {
 
 	[[nodiscard]] constexpr bool IsSupportedTcpakVersion(uint32_t version) noexcept
 	{
-		return version == TcpakVersion;
+		// The accepted window is derived from the declared bounds, so the
+		// reported range and the enforced range cannot drift apart. Both ends
+		// are the current container version: no older container has a reader.
+		return version >= OldestSupportedTcpakVersion && version <= TcpakVersion;
 	}
 
 	inline constexpr uint32_t PlayerAbiVersion = Version::PlayerAbiCurrent;
