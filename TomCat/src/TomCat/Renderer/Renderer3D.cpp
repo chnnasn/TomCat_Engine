@@ -62,7 +62,7 @@ namespace TomCat
         };
         struct Data
         {
-            Ref<Shader> Lit, Depth, Sky;
+            Ref<Shader> Lit, LitColorOnly, Depth, Sky;
             Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO;
             Ref<Texture2D> BoneTexture;
             uint32_t BoneTexSlot = 0;
@@ -70,7 +70,7 @@ namespace TomCat
             std::vector<glm::mat4> BoneUploadBuffer;
             std::vector<glm::mat4> LastUploadedBoneData;
             bool BoneTextureValid = false;
-            Ref<Shader> SkinnedLit,SkinnedDepth;
+            Ref<Shader> SkinnedLit, SkinnedLitColorOnly, SkinnedDepth;
             bool HasMaterial=false, HasTransparent=false;
             Ref<VertexBuffer> InstanceBuffer;
             size_t InstanceCapacity = 0;
@@ -315,7 +315,9 @@ layout(location=1) in vec3 v_Normal;
 layout(location=2) in vec2 v_UV;
 layout(location=7) in vec4 v_Tangent;
 layout(location=0) out vec4 color;
+#ifndef TC_COLOR_ONLY
 layout(location=1) out int entity;
+#endif
 layout(location=3) flat in vec4 u_Color;
 layout(location=4) flat in vec4 u_Params;
 layout(location=5) flat in vec4 u_Emission;
@@ -361,7 +363,13 @@ void main() {
  vec4 base=u_Color;
  vec2 uvDx=dFdx(v_UV), uvDy=dFdy(v_UV);
  if(u_Params.w>=0.0) base*=sampleAlbedo(int(u_Params.w),v_UV,uvDx,uvDy);
- if(u_Entity.y<0){color=vec4(displayColor(base.rgb),base.a);entity=-1;return;}
+ if(u_Entity.y<0){
+  color=vec4(displayColor(base.rgb),base.a);
+#ifndef TC_COLOR_ONLY
+  entity=-1;
+#endif
+  return;
+ }
  int matIdx=clamp(u_Entity.y>>8,0,63);
  vec4 u_MaterialParams=u_Materials[matIdx].MaterialParams;
  vec4 u_Stylized=u_Materials[matIdx].Stylized;
@@ -373,7 +381,10 @@ void main() {
  if(u_MaterialParams.z==1.0 && base.a<u_MaterialParams.y) discard;
  if(u_MaterialParams.w>0.5) {
   if(base.a<=0.1) discard;
-  entity=u_Entity.x; color=vec4(0); return;
+#ifndef TC_COLOR_ONLY
+  entity=u_Entity.x;
+#endif
+  color=vec4(0); return;
  }
  // Double-sided instances share a draw even when their model transforms have opposite parity.
  float faceSign=u_Emission.w!=0.0 && (gl_FrontFacing!=(u_Emission.w>0.0)) ? -1.0 : 1.0;
@@ -394,7 +405,10 @@ void main() {
  vec3 result=vec3(0);
  if(shadingModel==2) {
   result=base.rgb+rimGlow+emissive;
-  color=vec4(displayColor(result),base.a); entity=u_Entity.x;
+  color=vec4(displayColor(result),base.a);
+#ifndef TC_COLOR_ONLY
+  entity=u_Entity.x;
+#endif
   return;
  }
  if(shadingModel==1) {
@@ -421,7 +435,10 @@ void main() {
    result+=(base.rgb*stepped+vec3(specBand))*light.colorIntensity.rgb*light.colorIntensity.a*atten*shadow;
   }
   result+=base.rgb*environment(n)*u_Ground.a*ao+rimGlow+emissive;
-  color=vec4(displayColor(result),base.a); entity=u_Entity.x;
+  color=vec4(displayColor(result),base.a);
+#ifndef TC_COLOR_ONLY
+  entity=u_Entity.x;
+#endif
   return;
  }
  float a=rough*rough, a2=a*a;
@@ -460,7 +477,10 @@ void main() {
  result+=((1.0-f)*(1.0-metal)*base.rgb*environment(n)+f*environment(reflect(-v,n)))*u_Ground.a*ao;
 #endif
  result+=rimGlow+emissive;
- color=vec4(displayColor(result),base.a); entity=u_Entity.x;
+ color=vec4(displayColor(result),base.a);
+#ifndef TC_COLOR_ONLY
+ entity=u_Entity.x;
+#endif
 }
 )GLSL";
         using GpuCountList = std::vector<std::pair<bool,GpuCountReadback>>;
@@ -1153,7 +1173,10 @@ void main() {
                 uint32_t used = 0;
                 std::array<Texture2D *, 16> textures{};
                 const bool useCustomShader = !shadow && first->Material && first->Material->CustomShader;
-                const Ref<Shader>& fallbackShader = first->Skin ? (shadow ? s.SkinnedDepth : s.SkinnedLit) : (shadow ? s.Depth : s.Lit);
+                const bool colorOnlyPass = !shadow && transparent && !picking;
+                const Ref<Shader>& fallbackShader = first->Skin
+                    ? (shadow ? s.SkinnedDepth : (colorOnlyPass ? s.SkinnedLitColorOnly : s.SkinnedLit))
+                    : (shadow ? s.Depth : (colorOnlyPass ? s.LitColorOnly : s.Lit));
                 if (first->Skin && s.BoneTexture)
                     s.BoneTexture->Bind(s.BoneTexSlot);
                 if (useCustomShader) {
@@ -1286,10 +1309,13 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         }
         const std::string skinFunctions = SkinFunctions(s.BoneTexSlot);
         const std::string meshFragment=header+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const std::string meshFragmentColorOnly=header+"#define TC_COLOR_ONLY\n"+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
         const auto meshVertex=Blocks+MaterialBlock+skinFunctions+MeshVertex;
         const auto skinned=header+"#define TC_SKINNED\n";
         s.Lit=Shader::Create("TomCat.Renderer3D.PBR",header+meshVertex,meshFragment);
+        s.LitColorOnly=Shader::Create("TomCat.Renderer3D.PBRColorOnly",header+meshVertex,meshFragmentColorOnly);
         s.SkinnedLit=Shader::Create("TomCat.Renderer3D.SkinnedLit",skinned+meshVertex,meshFragment);
+        s.SkinnedLitColorOnly=Shader::Create("TomCat.Renderer3D.SkinnedLitColorOnly",skinned+meshVertex,meshFragmentColorOnly);
         const auto depthVertex=Blocks+MaterialBlock+skinFunctions+R"GLSL(
  layout(location=0) in vec3 a_Position;
  layout(location=4) in mat4 a_Model;
@@ -1341,8 +1367,25 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.BoneTexture->Bind(s.BoneTexSlot);
         s.SkinnedLit->Bind();
         s.SkinnedLit->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
+        s.SkinnedLitColorOnly->Bind();
+        s.SkinnedLitColorOnly->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
         s.SkinnedDepth->Bind();
         s.SkinnedDepth->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
+        std::array<int, 16> initSlots{};
+        std::iota(initSlots.begin(), initSlots.end(), 2);
+        for (const Ref<Shader>& litShader : { s.Lit, s.LitColorOnly, s.SkinnedLit, s.SkinnedLitColorOnly }) {
+            litShader->Bind();
+            litShader->SetInt("u_Panorama", 1);
+            litShader->SetInt("u_ShadowMap", 0);
+            litShader->SetIntArray("u_Albedos", initSlots.data(), s.AlbedoSlots);
+            if (bakedIBL) {
+                const auto slot = s.AlbedoSlots + 2;
+                litShader->SetInt("u_Irradiance", slot);
+                litShader->SetInt("u_Prefilter", slot + 1);
+                litShader->SetInt("u_Brdf", slot + 2);
+                litShader->SetInt("u_SpotMap", s.AlbedoSlots + 5);
+            }
+        }
         s.MaterialUBO=UniformBuffer::Create(sizeof(MaterialTable),3);
         s.CameraUBO = UniformBuffer::Create(sizeof(CameraData), 0);
         s.LightingUBO = UniformBuffer::Create(sizeof(LightingData), 2);
