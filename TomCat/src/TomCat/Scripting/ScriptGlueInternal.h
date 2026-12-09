@@ -160,6 +160,10 @@ namespace TomCat::Scripting {
 		NativeRuntimeServicesApiV1 BuildRuntimeServicesApiV1();
 		NativeRuntimeUIApiV1 BuildRuntimeUIApiV1();
 
+		// ScriptGlueGraphics.cpp: render backend name and RHI device
+		// capability tables.
+		NativeGraphicsApiV1 BuildGraphicsApiV1();
+
 		// ScriptGlueGameplay.cpp: gameplay entity, hierarchy, property and
 		// sprite animator tables; deferred command and callback transaction tables.
 		EntityHandleV1 ToHandle(const EntityHandleV1& context, Entity entity);

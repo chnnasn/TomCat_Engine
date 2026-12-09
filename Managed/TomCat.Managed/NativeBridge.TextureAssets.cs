@@ -60,8 +60,10 @@ internal static unsafe partial class NativeBridge
         if (required == 0) return "";
         byte[] buffer = new byte[checked((int)required)];
         fixed (byte* pointer = buffer)
+        {
             Check(s_textureAssetsApi.GetLoadError(handle, pointer, (uint)buffer.Length, &required), "TextureAssets.GetLoadError");
-        if (required > buffer.Length) throw new TomCatException("Invalid texture error buffer size.");
-        return Encoding.UTF8.GetString(buffer, 0, checked((int)required));
+            if (required > buffer.Length) throw new TomCatException("Invalid texture error buffer size.");
+            return CopyUtf8(pointer, required, "TextureAssets.GetLoadError");
+        }
     }
 }

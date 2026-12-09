@@ -297,8 +297,10 @@ internal static unsafe partial class NativeBridge
             Check(status, "Animator.CurrentState");
         byte[] buffer = new byte[required];
         fixed (byte* ptr = buffer)
+        {
             Check(s_unifiedAnimParticle.AnimatorGetCurrentState(ToNative(entity), ptr, required, &required), "Animator.CurrentState");
-        return Encoding.UTF8.GetString(buffer, 0, (int)required);
+            return CopyUtf8(ptr, required, "Animator.CurrentState");
+        }
     }
 
     internal static (int ClipIndex, ulong Epoch, double CumulativeSeconds, double LoopTime, double Duration, float FrameRate, float NormalizedProgress)

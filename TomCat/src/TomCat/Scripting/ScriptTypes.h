@@ -712,6 +712,41 @@ namespace TomCat::Scripting {
 		int32_t(TC_SCRIPT_CALL* IsGameplayInputCaptured)() = nullptr;
 	};
 
+	// Optional render-backend capability. Exposes the active graphics backend
+	// and the RHI device capabilities so managed code can query the real GPU
+	// feature set instead of assuming one.
+	inline constexpr std::string_view GraphicsCapabilityName =
+		"TomCat.GraphicsApiV1";
+
+	// Mirrors RHI::DeviceCapabilities. The device name is a string and travels
+	// through the buffer protocol, so only the fixed-size fields live here.
+	// The boolean flags use int32_t to keep the C# layout blittable.
+	struct NativeGraphicsCapabilitiesV1
+	{
+		uint32_t MaxTextureSlots = 0;
+		uint32_t MaxSampleCount = 1;
+		int32_t GpuTimestamps = 0;
+		int32_t FloatRenderTargets = 1;
+		int32_t ComputeShaders = 0;
+		int32_t AsyncPixelReadback = 0;
+		int32_t NativeCompressedTextureUpload = 0;
+		int32_t IndependentTransferQueue = 0;
+	};
+
+	struct NativeGraphicsApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativeGraphicsApiV1);
+		// Renderer backend, for example "OpenGL" or "Vulkan".
+		int32_t(TC_SCRIPT_CALL* GetBackendName)(uint8_t* buffer,
+			uint32_t capacity, uint32_t* required) = nullptr;
+		// RHI::DeviceCapabilities::Name.
+		int32_t(TC_SCRIPT_CALL* GetDeviceName)(uint8_t* buffer,
+			uint32_t capacity, uint32_t* required) = nullptr;
+		int32_t(TC_SCRIPT_CALL* GetCapabilities)(
+			NativeGraphicsCapabilitiesV1* value) = nullptr;
+	};
+
 	// Synthetic mouse input for automation, mirroring the keyboard injection in
 	// NativeApplicationApiV1. Positions use the Input mouse-position space.
 	inline constexpr std::string_view MouseInjectionCapabilityName =
@@ -1132,6 +1167,15 @@ namespace TomCat::Scripting {
 	static_assert(offsetof(NativeDeferredCallbackTransactionsApiV1, BeginCallback) == 8);
 	static_assert(offsetof(NativeDeferredCallbackTransactionsApiV1, CompleteCallback) == 8 + sizeof(void*));
 	static_assert(sizeof(NativeDeferredCallbackTransactionsApiV1) == 8 + 2 * sizeof(void*));
+	static_assert(std::is_standard_layout_v<NativeGraphicsCapabilitiesV1>);
+	static_assert(std::is_standard_layout_v<NativeGraphicsApiV1>);
+	static_assert(sizeof(NativeGraphicsCapabilitiesV1) == 32);
+	static_assert(offsetof(NativeGraphicsApiV1, Version) == 0);
+	static_assert(offsetof(NativeGraphicsApiV1, Size) == 4);
+	static_assert(offsetof(NativeGraphicsApiV1, GetBackendName) == 8);
+	static_assert(offsetof(NativeGraphicsApiV1, GetDeviceName) == 8 + sizeof(void*));
+	static_assert(offsetof(NativeGraphicsApiV1, GetCapabilities) == 8 + 2 * sizeof(void*));
+	static_assert(sizeof(NativeGraphicsApiV1) == 8 + 3 * sizeof(void*));
 
 }
 

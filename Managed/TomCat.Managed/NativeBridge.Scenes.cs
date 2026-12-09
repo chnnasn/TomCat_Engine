@@ -109,7 +109,9 @@ internal static unsafe partial class NativeBridge
         if (count == 0) return string.Empty;
         byte[] bytes = new byte[count];
         fixed (byte* pointer = bytes)
+        {
             Check(s_sceneApi.GetLastError(pointer, count, &count), "SceneManager.LastError");
-        return Encoding.UTF8.GetString(bytes);
+            return CopyUtf8(pointer, (ulong)bytes.Length, "SceneManager.LastError");
+        }
     }
 }

@@ -1092,6 +1092,17 @@ namespace TomCat::Scripting {
 					std::memcpy(output, &api, sizeof(api));
 					return Code(ScriptStatus::Success);
 				}
+				if (capability == GraphicsCapabilityName)
+				{
+					const NativeGraphicsApiV1 api = BuildGraphicsApiV1();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version)
+						return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api))
+						return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
 				if (capability == GameplayCapabilityName)
 				{
 					const NativeGameplayApiV1 api = BuildGameplayApiV1();

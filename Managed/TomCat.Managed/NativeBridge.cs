@@ -42,6 +42,7 @@ internal static unsafe partial class NativeBridge
 	private static NativeAudioSpatialApiV1 s_audioSpatialApi;
 	private static NativeAudioOneShotApiV1 s_audioOneShotApi;
 	private static NativeRuntimeUIApiV1 s_runtimeUIApi;
+	private static NativeGraphicsApiV1 s_graphicsApi;
 	private static NativeGameplayApiV1 s_gameplayApi;
 	private static NativeSaveDataApiV1 s_saveDataApi;
 	private static NativeApplicationApiV1 s_applicationApi;
@@ -59,6 +60,7 @@ internal static unsafe partial class NativeBridge
 	private static bool s_audioSpatialBound;
 	private static bool s_audioOneShotBound;
 	private static bool s_runtimeUIBound;
+	private static bool s_graphicsBound;
 	private static bool s_gameplayBound;
 	private static bool s_saveDataBound;
 	private static bool s_applicationBound;
@@ -134,6 +136,9 @@ internal static unsafe partial class NativeBridge
 		NativeRuntimeUIApiV1 runtimeUICandidate = default;
 		bool hasRuntimeUICandidate = TryReadRuntimeUICapability(api,
 			out runtimeUICandidate);
+		NativeGraphicsApiV1 graphicsCandidate = default;
+		bool hasGraphicsCandidate = TryReadGraphicsCapability(api,
+			out graphicsCandidate);
 		NativeGameplayApiV1 gameplayCandidate = default;
 		bool hasGameplayCandidate = TryReadGameplayCapability(api,
 			out gameplayCandidate);
@@ -242,6 +247,11 @@ internal static unsafe partial class NativeBridge
 			{
 				s_runtimeUIApi = runtimeUICandidate;
 				Volatile.Write(ref s_runtimeUIBound, true);
+			}
+			if (hasGraphicsCandidate && !s_graphicsBound)
+			{
+				s_graphicsApi = graphicsCandidate;
+				Volatile.Write(ref s_graphicsBound, true);
 			}
 			if (hasGameplayCandidate && !s_gameplayBound)
 			{
@@ -623,6 +633,33 @@ internal static unsafe partial class NativeBridge
 			&& runtimeUI.IsGameplayInputCaptured != null;
 	}
 
+	private static bool TryReadGraphicsCapability(NativeApiV1* api,
+		out NativeGraphicsApiV1 graphics)
+	{
+		graphics = default;
+		if (api->Size < (uint)sizeof(NativeApiV2))
+			return false;
+		NativeApiV2* envelope = (NativeApiV2*)api;
+		if (envelope->QueryCapability == null)
+			return false;
+		byte[] name = Encoding.UTF8.GetBytes("TomCat.GraphicsApiV1");
+		NativeGraphicsApiV1 candidate = default;
+		fixed (byte* namePointer = name)
+		{
+			uint required = 0;
+			int status = envelope->QueryCapability(
+				new NativeUtf8View(namePointer, (ulong)name.Length), 1,
+				&candidate, (uint)sizeof(NativeGraphicsApiV1), &required);
+			if (status != 0 || required > (uint)sizeof(NativeGraphicsApiV1))
+				return false;
+		}
+		graphics = candidate;
+		return graphics.Version == 1
+			&& graphics.Size >= (uint)sizeof(NativeGraphicsApiV1)
+			&& graphics.GetBackendName != null && graphics.GetDeviceName != null
+			&& graphics.GetCapabilities != null;
+	}
+
 	private static bool TryReadGameplayCapability(NativeApiV1* api,
 		out NativeGameplayApiV1 gameplay)
 	{
@@ -806,7 +843,7 @@ internal static unsafe partial class NativeBridge
             Check(callback(ToNative(entity), buffer, required, &actual), operation);
             if (actual > required)
                 throw new TomCatException($"{operation} changed length while being read.");
-            return Encoding.UTF8.GetString(bytes, 0, (int)actual);
+            return CopyUtf8(buffer, actual, operation);
         }
     }
 
@@ -2132,7 +2169,8 @@ internal static unsafe partial class NativeBridge
 				if (nameBytes < 0 || nameBytes > NativeSaveDataSlotSummaryV1.MaximumSlotUtf8Bytes)
 					throw new TomCatException(
 						"SaveData.ListSlots returned an invalid slot name length.");
-				string name = Encoding.UTF8.GetString(source.Slot, nameBytes);
+				string name = CopyUtf8(source.Slot, (ulong)nameBytes,
+					"SaveData.ListSlots");
 				slots[index] = new SaveSlotInfo(name, source.FormatVersion,
 					source.DataVersion, source.SavedAtUtcUnixSeconds,
 					source.PayloadBytes, source.Corrupted != 0);
@@ -2476,21 +2514,7 @@ internal static unsafe partial class NativeBridge
 	{
 		EnsureMainThread();
 		RequireAudio(s_audioApi.GetBackendName != null, "AudioSystem.BackendName");
-		uint required = 0;
-		int probe = s_audioApi.GetBackendName(null, 0, &required);
-		if (probe != 0 && probe != NativeBufferTooSmall)
-			Check(probe, "AudioSystem.BackendName");
-		if (required == 0) return string.Empty;
-		if (required > 1024 * 1024)
-			throw new TomCatException("AudioSystem.BackendName returned an invalid length.");
-		byte[] bytes = GC.AllocateUninitializedArray<byte>((int)required);
-		fixed (byte* buffer = bytes)
-		{
-			uint actual = required;
-			Check(s_audioApi.GetBackendName(buffer, required, &actual),
-				"AudioSystem.BackendName");
-			return Encoding.UTF8.GetString(bytes, 0, (int)actual);
-		}
+		return ReadUtf8Buffer(s_audioApi.GetBackendName, "AudioSystem.BackendName");
 	}
 
 	internal static float AudioGetMixerVolume(AudioMixerGroup group)
@@ -2509,6 +2533,38 @@ internal static unsafe partial class NativeBridge
 		RequireAudio(s_audioApi.SetMixerVolume != null, "AudioSystem.SetMixerVolume");
 		Check(s_audioApi.SetMixerVolume((int)group, value),
 			"AudioSystem.SetMixerVolume");
+	}
+
+	// ---- Graphics service (optional TomCat.GraphicsApiV1 capability) ----
+
+	internal static bool GraphicsIsAvailable => Volatile.Read(ref s_graphicsBound);
+
+	internal static string GraphicsBackendName()
+	{
+		EnsureMainThread(requireLifecycleContext: false);
+		RequireGraphics(s_graphicsApi.GetBackendName != null,
+			"GraphicsSystem.BackendName");
+		return ReadUtf8Buffer(s_graphicsApi.GetBackendName,
+			"GraphicsSystem.BackendName");
+	}
+
+	internal static string GraphicsDeviceName()
+	{
+		EnsureMainThread(requireLifecycleContext: false);
+		RequireGraphics(s_graphicsApi.GetDeviceName != null,
+			"GraphicsSystem.DeviceName");
+		return ReadUtf8Buffer(s_graphicsApi.GetDeviceName,
+			"GraphicsSystem.DeviceName");
+	}
+
+	internal static GraphicsCapabilities GraphicsGetCapabilities()
+	{
+		EnsureMainThread(requireLifecycleContext: false);
+		RequireGraphics(s_graphicsApi.GetCapabilities != null,
+			"GraphicsSystem.Capabilities");
+		NativeGraphicsCapabilitiesV1 value = default;
+		Check(s_graphicsApi.GetCapabilities(&value), "GraphicsSystem.Capabilities");
+		return new GraphicsCapabilities(value);
 	}
 
 	internal static string GetGamepadName(uint gamepad)
@@ -2531,7 +2587,7 @@ internal static unsafe partial class NativeBridge
 				"Input.GetGamepadName");
 			if (actual > required)
 				throw new TomCatException("Input.GetGamepadName changed length while being read.");
-			return Encoding.UTF8.GetString(bytes, 0, (int)actual);
+			return CopyUtf8(buffer, actual, "Input.GetGamepadName");
 		}
 	}
 
@@ -2846,17 +2902,52 @@ internal static unsafe partial class NativeBridge
 	{
 		if (value.Length == 0)
 			return string.Empty;
-		if (value.Data is null || value.Length > int.MaxValue)
-			throw new TomCatException($"{operation} returned an invalid UTF-8 view.");
+		return CopyUtf8(value.Data, value.Length, operation);
+	}
+
+	// Strict decoder for bytes that came back from the native side. Malformed
+	// sequences are rejected instead of silently turning into U+FFFD.
+	internal static string CopyUtf8(byte* bytes, ulong length, string operation)
+	{
+		if (length == 0)
+			return string.Empty;
+		if (bytes is null || length > int.MaxValue)
+			throw new TomCatException($"{operation} returned an invalid UTF-8 buffer.");
 		try
 		{
 			return s_strictUtf8.GetString(
-				new ReadOnlySpan<byte>(value.Data, (int)value.Length));
+				new ReadOnlySpan<byte>(bytes, (int)length));
 		}
 		catch (DecoderFallbackException error)
 		{
 			throw new TomCatException(
 				$"{operation} returned malformed UTF-8: {error.Message}");
+		}
+	}
+
+	// Two-phase read of a native UTF-8 buffer: probe the length, then copy and
+	// decode it strictly.
+	private static string ReadUtf8Buffer(
+		delegate* unmanaged[Cdecl]<byte*, uint, uint*, int> callback,
+		string operation)
+	{
+		uint required = 0;
+		int probe = callback(null, 0, &required);
+		if (probe != 0 && probe != NativeBufferTooSmall)
+			Check(probe, operation);
+		if (required == 0)
+			return string.Empty;
+		if (required > 1024 * 1024)
+			throw new TomCatException($"{operation} returned an invalid length.");
+		byte[] bytes = GC.AllocateUninitializedArray<byte>((int)required);
+		fixed (byte* buffer = bytes)
+		{
+			uint actual = required;
+			Check(callback(buffer, required, &actual), operation);
+			if (actual > required)
+				throw new TomCatException(
+					$"{operation} changed length while being read.");
+			return CopyUtf8(buffer, actual, operation);
 		}
 	}
 
@@ -2886,17 +2977,6 @@ internal static unsafe partial class NativeBridge
 			Check(callback(new NativeUtf8View(pointer, (ulong)bytes.Length)),
 				operation);
 	}
-
-    private static void WithUtf8(string value, string operation,
-        Func<NativeUtf8View, int> callback, bool available)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        EnsureMainThread();
-        Require(available, operation);
-        byte[] bytes = Encoding.UTF8.GetBytes(value);
-        fixed (byte* pointer = bytes)
-            Check(callback(new NativeUtf8View(pointer, (ulong)bytes.Length)), operation);
-    }
 
     private static bool ReadBoolean(int result, string operation)
     {
@@ -2985,6 +3065,13 @@ internal static unsafe partial class NativeBridge
 		if (!Volatile.Read(ref s_runtimeUIBound) || !condition)
 			throw new TomCatException(
 				$"{operation} requires the optional TomCat.RuntimeUIApiV1 capability.");
+	}
+
+	private static void RequireGraphics(bool condition, string operation)
+	{
+		if (!Volatile.Read(ref s_graphicsBound) || !condition)
+			throw new TomCatException(
+				$"{operation} requires the optional TomCat.GraphicsApiV1 capability.");
 	}
 
 	private static void RequireGameplay(bool condition, string operation)

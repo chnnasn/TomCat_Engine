@@ -110,6 +110,8 @@ internal static unsafe partial class Program
 	private static bool s_runtimeUIButtonFocused;
 	private static bool s_runtimeUICaptured;
 	private const ulong RuntimeUIButtonClickSerial = 41;
+	private const string GraphicsTestBackendName = "TestGraphicsBackend";
+	private const string GraphicsTestDeviceName = "TestGraphicsDevice";
 	private const ulong UIButtonDisabledColorPropertyId = 0x9f01600000000007UL;
 	private const ulong UIButtonColorMultiplierPropertyId = 0x9f01600000000008UL;
 	private const ulong SchemaProviderId = 0x7a11000000000001UL;
@@ -426,6 +428,7 @@ internal static unsafe partial class Program
 		byte[] gameplayName = Encoding.UTF8.GetBytes("TomCat.GameplayApiV1");
 		byte[] audioSpatialName = Encoding.UTF8.GetBytes("TomCat.AudioSpatialApiV1");
 		byte[] runtimeUIName = Encoding.UTF8.GetBytes("TomCat.RuntimeUIApiV1");
+		byte[] graphicsName = Encoding.UTF8.GetBytes("TomCat.GraphicsApiV1");
 		fixed (byte* missingPointer = missingName)
 		fixed (byte* inputPointer = inputName)
 		fixed (byte* inputEventsPointer = inputEventsName)
@@ -437,6 +440,7 @@ internal static unsafe partial class Program
 		fixed (byte* gameplayPointer = gameplayName)
 		fixed (byte* audioSpatialPointer = audioSpatialName)
 		fixed (byte* runtimeUIPointer = runtimeUIName)
+		fixed (byte* graphicsPointer = graphicsName)
 		{
 			uint required = 123;
 			Equal(-3, envelope.QueryCapability(
@@ -512,12 +516,31 @@ internal static unsafe partial class Program
 				"newer runtime UI capability version rejection");
 			Equal((uint)sizeof(NativeRuntimeUIApiV1), required,
 				"runtime UI capability required size");
+			Equal(-4, envelope.QueryCapability(
+				new NativeUtf8View(graphicsPointer,
+					(ulong)graphicsName.Length), 2, null, 0, &required),
+				"newer graphics capability version rejection");
+			Equal((uint)sizeof(NativeGraphicsApiV1), required,
+				"graphics capability required size");
 		}
 
 		Check(ComponentSchema.IsAvailable,
 			"managed component schema capability was not bound");
 		Check(RegisteredComponentProperties.IsStringTransportAvailable,
 			"managed component string capability was not bound");
+		Check(GraphicsSystem.IsAvailable,
+			"managed graphics capability was not bound");
+		Equal(GraphicsTestBackendName, GraphicsSystem.BackendName,
+			"managed graphics backend name");
+		Equal(GraphicsTestDeviceName, GraphicsSystem.DeviceName,
+			"managed graphics device name");
+		GraphicsCapabilities graphics = GraphicsSystem.Capabilities;
+		Check(graphics.MaxTextureSlots == 12 && graphics.MaxSampleCount == 4
+			&& graphics.GpuTimestamps && graphics.FloatRenderTargets
+			&& graphics.ComputeShaders && !graphics.AsyncPixelReadback
+			&& !graphics.NativeCompressedTextureUpload
+			&& graphics.IndependentTransferQueue,
+			"managed graphics capability round-trip");
 		IReadOnlyList<ComponentSchemaInfo> schemas = ComponentSchema.GetComponents();
 		Equal(1, schemas.Count, "managed component schema count");
 		ComponentSchemaInfo healthSchema = schemas[0];
@@ -3769,6 +3792,23 @@ internal static unsafe partial class Program
 			};
 			return 0;
 		}
+		if (capability == "TomCat.GraphicsApiV1")
+		{
+			*required = (uint)sizeof(NativeGraphicsApiV1);
+			if (minimumVersion > 1)
+				return -4;
+			if (output is null || capacity < sizeof(NativeGraphicsApiV1))
+				return -6;
+			*(NativeGraphicsApiV1*)output = new NativeGraphicsApiV1
+			{
+				Version = 1,
+				Size = (uint)sizeof(NativeGraphicsApiV1),
+				GetBackendName = &StubGraphicsGetBackendName,
+				GetDeviceName = &StubGraphicsGetDeviceName,
+				GetCapabilities = &StubGraphicsGetCapabilities
+			};
+			return 0;
+		}
 		*required = 0;
 		return -3;
 	}
@@ -4052,6 +4092,44 @@ internal static unsafe partial class Program
 
 	[UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
 	private static int StubRuntimeUIInputCaptured() => s_runtimeUICaptured ? 1 : 0;
+
+	[UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+	private static int StubGraphicsGetBackendName(byte* buffer, uint capacity,
+		uint* required) =>
+		CopyStubText(GraphicsTestBackendName, buffer, capacity, required);
+
+	[UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+	private static int StubGraphicsGetDeviceName(byte* buffer, uint capacity,
+		uint* required) =>
+		CopyStubText(GraphicsTestDeviceName, buffer, capacity, required);
+
+	[UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+	private static int StubGraphicsGetCapabilities(
+		NativeGraphicsCapabilitiesV1* value)
+	{
+		if (value is null) return -1;
+		value->MaxTextureSlots = 12;
+		value->MaxSampleCount = 4;
+		value->GpuTimestamps = 1;
+		value->FloatRenderTargets = 1;
+		value->ComputeShaders = 1;
+		value->AsyncPixelReadback = 0;
+		value->NativeCompressedTextureUpload = 0;
+		value->IndependentTransferQueue = 1;
+		return 0;
+	}
+
+	private static int CopyStubText(string value, byte* buffer, uint capacity,
+		uint* required)
+	{
+		if (required is null) return -1;
+		byte[] bytes = Encoding.UTF8.GetBytes(value);
+		*required = (uint)bytes.Length;
+		if (capacity < bytes.Length || (buffer is null && bytes.Length != 0))
+			return -6;
+		bytes.CopyTo(new Span<byte>(buffer, bytes.Length));
+		return 0;
+	}
 
 	[UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
 	private static int StubAudioGetStreaming(NativeEntityHandleV1 entity) =>

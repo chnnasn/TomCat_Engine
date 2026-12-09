@@ -274,6 +274,23 @@ TC_ABI_FIELD(NativeGameplayApiV1, SpriteAnimatorSetTrigger, 184, int32_t(*)(Enti
 TC_ABI_FIELD(NativeGameplayApiV1, SpriteAnimatorResetTrigger, 192, int32_t(*)(EntityHandleV1, NativeUtf8View))
 TC_ABI_FIELD(NativeGameplayApiV1, SpriteAnimatorGetCurrentState, 200, int32_t(*)(EntityHandleV1, uint8_t*, uint32_t, uint32_t*))
 
+TC_ABI_STRUCT(NativeGraphicsApiV1, 32)
+TC_ABI_FIELD(NativeGraphicsApiV1, Version, 0, uint32_t)
+TC_ABI_FIELD(NativeGraphicsApiV1, Size, 4, uint32_t)
+TC_ABI_FIELD(NativeGraphicsApiV1, GetBackendName, 8, int32_t(*)(uint8_t*, uint32_t, uint32_t*))
+TC_ABI_FIELD(NativeGraphicsApiV1, GetDeviceName, 16, int32_t(*)(uint8_t*, uint32_t, uint32_t*))
+TC_ABI_FIELD(NativeGraphicsApiV1, GetCapabilities, 24, int32_t(*)(NativeGraphicsCapabilitiesV1*))
+
+TC_ABI_STRUCT(NativeGraphicsCapabilitiesV1, 32)
+TC_ABI_FIELD(NativeGraphicsCapabilitiesV1, MaxTextureSlots, 0, uint32_t)
+TC_ABI_FIELD(NativeGraphicsCapabilitiesV1, MaxSampleCount, 4, uint32_t)
+TC_ABI_FIELD(NativeGraphicsCapabilitiesV1, GpuTimestamps, 8, int32_t)
+TC_ABI_FIELD(NativeGraphicsCapabilitiesV1, FloatRenderTargets, 12, int32_t)
+TC_ABI_FIELD(NativeGraphicsCapabilitiesV1, ComputeShaders, 16, int32_t)
+TC_ABI_FIELD(NativeGraphicsCapabilitiesV1, AsyncPixelReadback, 20, int32_t)
+TC_ABI_FIELD(NativeGraphicsCapabilitiesV1, NativeCompressedTextureUpload, 24, int32_t)
+TC_ABI_FIELD(NativeGraphicsCapabilitiesV1, IndependentTransferQueue, 28, int32_t)
+
 TC_ABI_STRUCT(NativeInputApiV1, 128)
 TC_ABI_FIELD(NativeInputApiV1, Version, 0, uint32_t)
 TC_ABI_FIELD(NativeInputApiV1, Size, 4, uint32_t)

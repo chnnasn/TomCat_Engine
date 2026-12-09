@@ -633,6 +633,32 @@ public unsafe struct NativeRuntimeUIApiV1
 	public delegate* unmanaged[Cdecl]<int> IsGameplayInputCaptured;
 }
 
+// Mirrors the native RHI device capabilities. The boolean flags stay int32 so
+// the struct stays blittable and matches the native layout byte for byte.
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeGraphicsCapabilitiesV1
+{
+	public uint MaxTextureSlots;
+	public uint MaxSampleCount;
+	public int GpuTimestamps;
+	public int FloatRenderTargets;
+	public int ComputeShaders;
+	public int AsyncPixelReadback;
+	public int NativeCompressedTextureUpload;
+	public int IndependentTransferQueue;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeGraphicsApiV1
+{
+	public uint Version;
+	public uint Size;
+	public delegate* unmanaged[Cdecl]<byte*, uint, uint*, int> GetBackendName;
+	public delegate* unmanaged[Cdecl]<byte*, uint, uint*, int> GetDeviceName;
+	public delegate* unmanaged[Cdecl]<NativeGraphicsCapabilitiesV1*, int>
+		GetCapabilities;
+}
+
 public enum NativePropertyKindV1 : uint
 {
 	Bool = 1,
