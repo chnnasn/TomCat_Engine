@@ -72,7 +72,7 @@ Editor、Hub、CLI 和 Player 都使用这个选择。无窗口 CLI 也能安全
 
 新的桌面烘焙包同时包含 OpenGL 与 Vulkan 的预编译 SPIR-V 和反射数据，不包含 Shader 源码；运行时按所选后端读取对应产物。因此 CLI 烘焙与 Player 启动不需要相同的 `TC_RENDERER`，同一个新包可在不支持 Vulkan 的机器上回退 OpenGL。Editor 日常资源导入仍只编译当前后端。旧单后端包仍可在原后端运行，跨后端运行前需重新烘焙。
 
-TCPAK 版本仍为 8，桌面 Shader 使用 TCSB v1 容器保存两个 TCSH v1 目标。Player Template 格式升级到 2，以防旧 Player 模板导出无法读取新 Shader 的游戏；发布前执行 `Scripts/Build-PlayerTemplate.ps1 -Build` 重建模板。旧格式 1 模板会被明确拒绝。
+TCPAK 版本为 9，桌面 Shader 使用 TCSB v1 容器保存两个 TCSH v1 目标。Player Template 格式升级到 2，以防旧 Player 模板导出无法读取新 Shader 的游戏；发布前执行 `Scripts/Build-PlayerTemplate.ps1 -Build` 重建模板。旧格式 1 模板会被明确拒绝。
 
 ```powershell
 # 编译并运行真实 GPU 回归；需要 Visual Studio C++ 工具链
@@ -180,7 +180,7 @@ Remove-Item Env:TC_RENDERER, Env:TC_VULKAN_VALIDATION
 
 本次迁移覆盖现有二维渲染和编辑器资源入口；RHI 保留即时调用式前端，Vulkan 内部负责显式记录和状态快照。它尚不是面向任意高级渲染功能的 command-list/render-graph API。
 
-- 已实现两帧在途呈现、按 fence 回收的提交槽和持久映射上传页；仍使用 GENERAL 离屏布局、保守的全局内存 barrier 与同步拾取。未实现独立传输队列、设备本地静态几何缓存或异步拾取；不据此声称性能优于 OpenGL。
+- 已实现两帧在途呈现、按 fence 回收的提交槽、持久映射上传页、`DEVICE_LOCAL` 静态顶点/索引常驻显存缓存（`VulkanDevice::DeviceBuffer`）与异步像素拾取（`RequestPixelReadback` / `TryConsumePixelReadback`）；仍使用 GENERAL 离屏布局与保守的全局内存 barrier。未实现独立传输队列；不据此声称性能优于 OpenGL。
 - 要求 Vulkan 1.2、独立 attachment 混合和至少 32 个采样纹理槽。宽线与 timestamp 按能力降级；默认优先独显，可手动指定设备。
 - 当前 framebuffer 支持单采样 RGBA8、R32_SINT 与深度模板；MSAA、compute、storage image/buffer 和 push constant 不在现有前端迁移范围。
 - shader 转换支持现有引擎 GLSL 约定，使用 set 0 UBO、set 1 sampler、set 2 命名 uniform；不保证任意第三方 GLSL 能自动转换。自定义 shader 应遵循该布局。

@@ -138,9 +138,9 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
 
 ## 特性
 
-- **2D 渲染**：共用 RHI 的 OpenGL/Vulkan 后端批渲染 Sprite（支持 `FlipX`/`FlipY`）、自定义精灵材质 Shader、线条和圆形，支持 `PixelPerfectCamera2D`、Framebuffer Scene/Game 视图、实体拾取、颜色后处理、调色板替换与遮罩/虹膜转场、Sprite Atlas 子资源、动画 Clip、Animator 状态机、`Tilemap2D`、`ParticleSystem2D` 与 2D 光照
+- **2D 渲染**：共用 RHI 的 OpenGL/Vulkan 后端批渲染 Sprite（支持 `FlipX`/`FlipY`）、自定义精灵材质 Shader、线条和圆形，支持 `PixelPerfectCamera2D`、Framebuffer Scene/Game 视图、实体拾取、颜色后处理、调色板替换与遮罩/虹膜转场、Sprite Atlas 子资源、动画 Clip、统一 `Animator` / `ParticleSystem` 组件（2D/3D 共用；旧 `SpriteAnimator` / `ParticleSystem2D` 保留兼容门面）、`Tilemap2D` 与 2D 光照
 - **3D 渲染与模型导入**：OpenGL/Vulkan 共用 RHI，支持六种内置图元、OBJ/FBX/glTF/GLB 导入（`modelScale`/`flipUVs`/`importAnimations`、切线空间、内嵌贴图、LOD 链与子网格共享顶点缓冲）、GPU 驱动间接裁剪/实例化、PBR `.tcmat` 材质与 `MaterialInstance3D`、烘焙 IBL、HDR 天空、方向光/点光/聚光灯、级联阴影、HDR 后处理（SSAO/Bloom/ToneMap/FXAA）、Toon/Unlit 着色、风格化描边/雾效及自定义 3D `.glsl` 着色器
-- **3D 骨骼动画与特效**：动态 `RGBA32F` 骨骼调色板纹理 GPU 蒙皮（最高支持 65,535 骨骼）、`SkinnedMesh`、`Animator3D`（Play、CrossFade、`OnFrame`、`AlwaysUpdate`、`BoundsPadding`）、`AnimationStateMachine`、分层叠加动画（`SetLayerClip`）、程序化骨骼覆盖（`SetBoneRotationOverride`、`AimBoneAt`）、`BoneAttachment` 挂点，以及 `ParticleSystem3D`、`TrailRenderer3D`、`LineRenderer`
+- **3D 骨骼动画与特效**：动态 `RGBA32F` 骨骼调色板纹理 GPU 蒙皮（最高支持 65,535 骨骼）、`SkinnedMesh`、`Animator3D`（Play、CrossFade、`OnFrame`、`AlwaysUpdate`、`BoundsPadding`；统一 `Animator` 组件的骨骼绑定）、`AnimationStateMachine`、分层叠加动画（`SetLayerClip`）、程序化骨骼覆盖（`SetBoneRotationOverride`、`AimBoneAt`）、`BoneAttachment` 挂点，以及 `ParticleSystem3D`（统一 `ParticleSystem` 组件的 3D 绑定）、`TrailRenderer3D`、`LineRenderer`
 - **2D 与 3D 物理**：
   - **2D（Box2D）**：项目可配置重力与固定时间步、显式/隐式静态刚体、Box/Circle/`TilemapCollider2D`、Trigger、碰撞矩阵、Raycast/AABB 查询、`DistanceJoint2D`、`RevoluteJoint2D` 与 `WeldJoint2D`
   - **3D（Jolt Physics）**：`Rigidbody3D`、Box/Sphere/Capsule/Mesh 碰撞体、`CharacterController3D`、Trigger、碰撞/触发回调、`Physics3D` 射线/形状投射与重叠查询、Physics 3D 项目设置与层碰撞矩阵、Scene 碰撞体辅助线
@@ -271,16 +271,16 @@ vendor/            第三方 SDK 子模块（如 VulkanSDK-Windows）
 - [x] CircleCollider2D、隐式静态刚体、Trigger、每 Fixture/项目 Layer 两级碰撞过滤、查询、运动 API 和 DistanceJoint2D
 - [x] 延迟派发的引擎监听器/C# Collision 与 Trigger 回调
 - [x] 项目级 Tag、16 个稳定 Layer 和对称 Physics 2D 碰撞矩阵设置
-- [x] Scene writer v11、reader v11、注册表组件持久化与 Cooked Package v8 物理往返
+- [x] Scene writer v11、reader v11、注册表组件持久化与 Cooked Package v9 物理往返
 - [x] 物理回归测试套件（`Scripts\Run-PhysicsRegression.ps1`）
 
 ### 已完成的 C#、Player、Scene 与 Prefab V1
 
 - [x] 托管运行时、源码生成器、Inspector 字段、last-good 编译、确定性生命周期/物理回调、异常隔离与可回收 Play Domain
 - [x] 独立 win-x64 Player、私有 .NET Runtime、严格版本/Hash Player Template、Build / Build And Run 与 Player 子进程冒烟测试
-- [x] 共享 `ProjectSettings/BuildSettings.json`、`.tcpak` v8 有序场景与 Player 只读取 v8、帧末安全点同步 SceneManager 切换及 C# SceneManager API
+- [x] 共享 `ProjectSettings/BuildSettings.json`、`.tcpak` v9 有序场景与 Player 只读取 v9、帧末安全点同步 SceneManager 切换及 C# SceneManager API
 - [x] 使用稳定 LocalID 的快照 Prefab V1、Hierarchy/Joint/C# Entity 重映射、新 AttachmentID、延迟 C# 创建、Editor 创建/拖入操作与 Cook 依赖遍历
-- [x] 版本化 `PlayerSettings.json` 提供产品/图标/显示/目录配置，嵌入 TCPAK v6 引入、v7/v8 延续的 BootManifest
+- [x] 版本化 `PlayerSettings.json` 提供产品/图标/显示/目录配置，嵌入 TCPAK v6 引入、v7/v8/v9 延续的 BootManifest
 - [x] 关联/嵌套 Prefab、Override/Variant，异步读取、叠加场景、持久根对象和卸载（范围见各功能文档）
 - [x] [完整游戏验证样例 CoinRunner](Samples/CoinRunner/README.md)：制作、脚本、物理触发、计分、存档持久化、损坏恢复、打包与无头 Player 冒烟（`Scripts\Run-CoinRunnerSmoke.ps1`）；编辑器视觉、操作与 IDE 断点需独立实机验收
 - [x] 通用游戏存档系统：带校验和的版本化槽位文件、原子写入、备份轮换与损坏自动恢复；Play 模式与 Player 中可用的托管 `SaveData`/`SaveDocument` API
@@ -330,7 +330,7 @@ Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的
 
 ## 格式策略
 
-格式策略：只支持当前格式，拒绝旧版和未来版本；已移除项目、场景、组件迁移及 CLI `--migrate`。原生模块 SDK 与损坏恢复继续保留。[Version.h](TomCat/src/TomCat/Core/Version.h) 定义产品 0.7.0、Project v4、Scene v11、Prefab v1、TCPAK **v9**、Player Template v2、Save v1、Native API v1、Managed API v6 与 Module ABI v2，详见[项目系统](PROJECT_SYSTEM.md)。
+格式策略：只支持当前格式，拒绝旧版和未来版本；已移除项目、场景、组件迁移及 CLI `--migrate`，仅保留 `TomCatCLI migrate-vfx` 用于把旧动画/粒子组件升级为统一的 `Animator` / `ParticleSystem`。原生模块 SDK 与损坏恢复继续保留。[Version.h](TomCat/src/TomCat/Core/Version.h) 定义产品 0.7.0、Project v4、Scene v11、Prefab v1、TCPAK **v9**、Player Template v2、Save v1、Native API v1、Managed API v6 与 Module ABI v2，详见[项目系统](PROJECT_SYSTEM.md)。
 
 ## AI 自动化
 

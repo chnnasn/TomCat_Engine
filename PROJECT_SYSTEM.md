@@ -1,6 +1,6 @@
 # TomCat Engine 项目系统
 
-中文文档 · 状态与格式说明核对：2026-10-22，产品版本更新至 0.7.0：2026-11-28 · [文档索引](docs/README.md) · [项目状态](docs/PROJECT_STATUS.zh-CN.md)
+中文文档 · 状态与格式说明核对：2026-12-09，产品版本更新至 0.7.0：2026-11-28 · [文档索引](docs/README.md) · [项目状态](docs/PROJECT_STATUS.zh-CN.md)
 
 ## 文件与职责
 
@@ -43,7 +43,7 @@ Project:
 
 工程只读写 schema v4；ProjectSettings.json 只接受 v2/v3（写 v3）；BuildSettings.json 和 PlayerSettings.json 必须存在且为 v1；场景只接受 v11，Prefab 只接受 v1，TCPAK 只接受 v9，存档只接受 v1。已注册组件的 SchemaVersion 必须与当前描述符相同。旧版和未来版本均拒绝，不自动升级、不补齐缺失项目设置、不改写输入文件。
 
-项目和场景迁移器、迁移弹窗与 CLI `--migrate` 已删除；如需升级旧工程，请先使用之前的引擎版本离线处理。历史备份不会被此版本删除。资源事务、编辑器自动保存恢复、存档损坏恢复及 SHA-256 校验继续保留。
+项目和场景迁移器、迁移弹窗与 CLI `--migrate` 已删除；如需升级旧工程，请先使用之前的引擎版本离线处理。唯一保留的迁移入口是 `TomCatCLI migrate-vfx`，用于把旧 `SpriteAnimator` / `Animator3D` / `ParticleSystem2D` / `ParticleSystem3D` 组件升级为统一的 `Animator` / `ParticleSystem`，见 [TomCatCLI 指南](Tools/TomCatCLI/README.zh-CN.md)。历史备份不会被此版本删除。资源事务、编辑器自动保存恢复、存档损坏恢复及 SHA-256 校验继续保留。
 
 ## ProjectSettings/BuildSettings.json schema v1
 
@@ -190,7 +190,7 @@ Hierarchy 中实体可以拖到目标节点的上部、中部或下部，分别�
 
 `AudioSource.PlayOneShot(clip, volumeScale)` 在现有 AudioSource 上叠加一次性的 fire-and-forget 音效：按该 Source 的 MixerGroup/Bus/空间设置即时播放，音量为 `Volume * clamp(volumeScale, 0, 1)`，不打断 Source 自己的 Voice，也不占用 `RuntimeVoice`。引擎在内部为每次调用创建独立瞬时 Voice 并在播放结束后自动回收，重复快速触发（脚步、受击、UI 点击）无需手搓音效池；能力经可选 TomCat.AudioOneShotApiV1 暴露，不修改冻结的 AudioApiV1。
 
-空间音频在 2D 平面上按 Listener 朝向计算左右声像，以 Spatial Blend 在 2D 与空间结果间混合，并在 Min/Max Distance 间衰减。实体或父级失活、组件禁用、Clip/Streaming 模式变更、实体销毁和 Scene Stop 都会确定性停止并释放旧 Voice；XAudio2 设备失效时引擎降级并重建内存与流式 Voice，保留期望的 Playing/Paused/Stopped 状态。OGG/Vorbis 当前没有捆绑解码器，会明确返回 Unsupported，而不会伪装为可播放格式。
+空间音频在 2D 平面上按 Listener 朝向计算左右声像，以 Spatial Blend 在 2D 与空间结果间混合，并在 Min/Max Distance 间衰减。实体或父级失活、组件禁用、Clip/Streaming 模式变更、实体销毁和 Scene Stop 都会确定性停止并释放旧 Voice；XAudio2 设备失效时引擎降级并重建内存与流式 Voice，保留期望的 Playing/Paused/Stopped 状态。OGG/Vorbis 与 MP3 由捆绑的 stb_vorbis / minimp3 解码器在导入期整段解码为 PCM16 WAV 产物，运行时不存在压缩音频的实时流式解压；流式播放读取的是 PCM 分块，因此源格式不影响流式可用性。
 
 ## 2D 物理运行时
 
@@ -255,7 +255,7 @@ Enabled: true
 
 CLI cook/build 在 Cook 前严格加载工程模块，任何启用模块的初始化失败都终止发布。编辑器保留诊断后跳过失败模块的行为。SDK 的 ModuleContextV1 末尾追加 Host（Editor/Tool/Player）；模块访问追加字段前应检查 Size。Player 只提供组件注册，导入器和编辑器命令注册返回 ModuleStatusUnavailable，模块入口应按 Host 跳过这些能力。
 
-TCPAK v9 沿用 v8 头和索引，并在碰撞矩阵后附加 gravityX/gravityY/fixedTimestep 三个 float32（基础头 136 字节），新增保留 Handle UINT64_MAX-1、Type None、Flags 2、Tag 0x31444f4d 的原生模块载荷。载荷是 ModulePackageVersion 1 的 YAML，包含当前 EngineBuildID、规范化清单及 DLL 二进制字节，外层条目有 SHA-256；每个 DLL 最多 64 MiB、载荷最多 256 MiB。Cook 将未固定版本的清单固定到当前引擎，并在原子替换包前重新检查模块输入。
+TCPAK v9 沿用 v8 头和索引（含 v8 引入的原生模块发布载荷），并在碰撞矩阵后附加 gravityX/gravityY/fixedTimestep 三个 float32（基础头 136 字节）。原生模块载荷使用保留 Handle UINT64_MAX-1、Type None、Flags 2、Tag 0x31444f4d。载荷是 ModulePackageVersion 1 的 YAML，包含当前 EngineBuildID、规范化清单及 DLL 二进制字节，外层条目有 SHA-256；每个 DLL 最多 64 MiB、载荷最多 256 MiB。Cook 将未固定版本的清单固定到当前引擎，并在原子替换包前重新检查模块输入。
 
 桌面 Player 先校验载荷、依赖图和路径，再在独立临时目录解包并加载模块，随后解码场景，使模块组件直接恢复为强类型数据。场景及脚本销毁后卸载模块并清理目录。发布目录无需作者 Modules/、原始工程或 DLL 路径。旧版本资源包被拒绝；Web Player 暂不支持原生 DLL 模块。完整发布验证见 Scripts/Run-ModulePublishSmoke.ps1。
 
@@ -275,12 +275,12 @@ Cook 的打包根是启用的构建场景、Player 图标，以及导入设置�
 
 音频导入接受 WAV、Ogg Vorbis 与 MP3（MPEG Layer III，含 ID3v2 标签）；后两者整段解码为 16 位 PCM，限制为单/双声道、≤384 kHz、源 ≤256 MiB、解码后 ≤512 MiB。
 
-TCPAK 只读写 v8，BootManifest 与逐条目 SHA-256 为必需字段。版本常量见 `Version.h`。
+TCPAK 只读写 v9，BootManifest 与逐条目 SHA-256 为必需字段。版本常量见 `Version.h`。
 
 Editor 模式下，Registry 可以由 Handle 解析到 `Assets/` 中的源文件，用于导入和预览。
-发布时由 `AssetManager` 以 `ProjectSettings/BuildSettings.json` 为真源，将已启用场景按作者顺序写入 v8 `.tcpak`，并保存入口场景 Handle。Cook 从这些场景出发递归收集 Scene、Prefab 和强类型 AssetRef 依赖；未引用资源不进入包，C# 源文件也不会进入包。v8 包同时包含 Handle/类型索引、项目 Physics 2D 碰撞矩阵、可选托管发布载荷，以及携带版本化 PlayerSettings 的 BootManifest。场景输入通过 v11 reader 严格解析，并由当前 v11 writer 规范化后写入；缺失、类型错误或未知字段会使 Cook 失败。
+发布时由 `AssetManager` 以 `ProjectSettings/BuildSettings.json` 为真源，将已启用场景按作者顺序写入 v9 `.tcpak`，并保存入口场景 Handle。Cook 从这些场景出发递归收集 Scene、Prefab 和强类型 AssetRef 依赖；未引用资源不进入包，C# 源文件也不会进入包。v9 包同时包含 Handle/类型索引、项目 Physics 2D 碰撞矩阵、可选托管发布载荷，以及携带版本化 PlayerSettings 的 BootManifest。场景输入通过 v11 reader 严格解析，并由当前 v11 writer 规范化后写入；缺失、类型错误或未知字段会使 Cook 失败。
 
-独立发布入口为 `TomCatPlayer.exe`，不加载项目文件、Editor Layer 或原始 `Assets/`、`.tcmeta`、`Library/`。无参数时运行可执行文件旁的 `Game.tcpak`，也可使用 `--package <path>`；`--validate-package <path>` 验证 v8 包、当前版本及随 Player 发布的私有运行时。Player 挂载包后读取入口与有序 build scenes；在创建窗口前应用 BootManifest 中的 PlayerSettings。Player 按 Handle 启动和切换场景；无效入口、损坏索引、版本或资源类型不匹配都会返回非零退出码，不回退到作者路径或全局 .NET 安装。
+独立发布入口为 `TomCatPlayer.exe`，不加载项目文件、Editor Layer 或原始 `Assets/`、`.tcmeta`、`Library/`。无参数时运行可执行文件旁的 `Game.tcpak`，也可使用 `--package <path>`；`--validate-package <path>` 验证 v9 包、当前版本及随 Player 发布的私有运行时。Player 挂载包后读取入口与有序 build scenes；在创建窗口前应用 BootManifest 中的 PlayerSettings。Player 按 Handle 启动和切换场景；无效入口、损坏索引、版本或资源类型不匹配都会返回非零退出码，不回退到作者路径或全局 .NET 安装。
 
 
 ## P1 生产扩展（2026-10-01）
@@ -289,7 +289,7 @@ Scene/Prefab 的注册组件记录新增：SpriteRenderer.NormalMap、Material�
 
 `.tcmat` SchemaVersion 1 的 Shader 除非零 AssetHandle 外，可写 `BuiltinSprite2D`。canonical 材质产物使用保留标识 `0x5443535052495445`，该内置程序不产生外部 Shader 依赖，Textures 仍照常收集依赖。
 
-TCTX Format 包含 BC1=3、BC5=4、ASTC4x4=5、ETC2RGBA8=6，已有 RGBA8=1、BC3=2 不变。BC1 每个 4x4 block 为 8 字节，BC3/BC5/ASTC4x4/ETC2RGBA8 为 16 字节，边缘不足 4x4 按完整块计数。BC1 不接受透明输入；BC5 仅允许 Linear。ASTC 为 LDR 4x4，ETC2 为 RGBA8，支持 Linear/sRGB；硬件不支持时 CPU 解码回退。当前纹理 importer 版本为 6，材质与音频 importer 版本为 3。默认采样仍输出 TCTX v1，非默认过滤或寻址输出 v2；reader 接受这两种纹理载荷，详见[纹理采样](docs/texture-sampling.md)。此兼容范围与 TCPAK 外层容器只接受 v9 的规则分别定义。
+TCTX Format 包含 BC1=3、BC5=4、ASTC4x4=5、ETC2RGBA8=6，已有 RGBA8=1、BC3=2 不变。BC1 每个 4x4 block 为 8 字节，BC3/BC5/ASTC4x4/ETC2RGBA8 为 16 字节，边缘不足 4x4 按完整块计数。BC1 不接受透明输入；BC5 仅允许 Linear。ASTC 为 LDR 4x4，ETC2 为 RGBA8，支持 Linear/sRGB；硬件不支持时 CPU 解码回退。当前纹理 importer（`tomcat.sprite-atlas`）版本为 7，材质与音频 importer 版本为 3。默认采样仍输出 TCTX v1，非默认过滤或寻址输出 v2；reader 接受这两种纹理载荷，详见[纹理采样](docs/texture-sampling.md)。此兼容范围与 TCPAK 外层容器只接受 v9 的规则分别定义。
 
 OGG/Vorbis 源通过音频 importer 规范化为现有 PCM16 WAV 产物，不增加 Player 内部音频容器格式。
 

@@ -140,9 +140,9 @@ Watch the block land, then operate Pause, Step and Stop.
 
 ## Features
 
-- **2D rendering**: shared OpenGL/Vulkan RHI for batched sprites (`FlipX`/`FlipY`), custom sprite material shaders, lines, circles, `PixelPerfectCamera2D`, framebuffer Scene/Game views, entity picking, color grading, palette-swap & mask/iris post-process transitions, Sprite Atlas subassets, animation clips, Animator state machines, `Tilemap2D`, `ParticleSystem2D`, and 2D lighting
+- **2D rendering**: shared OpenGL/Vulkan RHI for batched sprites (`FlipX`/`FlipY`), custom sprite material shaders, lines, circles, `PixelPerfectCamera2D`, framebuffer Scene/Game views, entity picking, color grading, palette-swap & mask/iris post-process transitions, Sprite Atlas subassets, animation clips, unified `Animator` / `ParticleSystem` components (shared by 2D and 3D; legacy `SpriteAnimator` / `ParticleSystem2D` remain as compatibility facades), `Tilemap2D`, and 2D lighting
 - **3D rendering & model import**: shared OpenGL/Vulkan RHI with six built-in primitives, OBJ/FBX/glTF/GLB import (`modelScale`, `flipUVs`, `importAnimations`, tangent frames, embedded textures, LOD chains, shared model vertex buffers), GPU-driven indirect culling/instancing, PBR metallic/roughness `.tcmat` materials & `MaterialInstance3D`, baked IBL, HDR skies, directional/point/spot lights, cascaded shadow maps, HDR post-processing (SSAO, bloom, tone mapping, FXAA), Toon/Unlit shading, stylized outline & fog, and custom 3D `.glsl` shaders
-- **3D skeletal animation & VFX**: GPU skinning via dynamic `RGBA32F` bone palette texture (up to 65,535 bones), `SkinnedMesh`, `Animator3D` (Play, CrossFade, `OnFrame`, `AlwaysUpdate`, `BoundsPadding`), `AnimationStateMachine`, AvatarMask-style overlay layers (`SetLayerClip`), procedural bone overrides (`SetBoneRotationOverride`, `AimBoneAt`), `BoneAttachment` sockets, plus `ParticleSystem3D`, `TrailRenderer3D`, and `LineRenderer`
+- **3D skeletal animation & VFX**: GPU skinning via dynamic `RGBA32F` bone palette texture (up to 65,535 bones), `SkinnedMesh`, `Animator3D` (Play, CrossFade, `OnFrame`, `AlwaysUpdate`, `BoundsPadding`; the skeletal binding of the unified `Animator` component), `AnimationStateMachine`, AvatarMask-style overlay layers (`SetLayerClip`), procedural bone overrides (`SetBoneRotationOverride`, `AimBoneAt`), `BoneAttachment` sockets, plus `ParticleSystem3D` (the 3D binding of the unified `ParticleSystem` component), `TrailRenderer3D`, and `LineRenderer`
 - **2D & 3D physics**:
   - **2D (Box2D)**: project-configurable gravity & fixed timestep, explicit/implicit static bodies, Box/Circle/`TilemapCollider2D`, triggers, collision matrix, ray/AABB queries, `DistanceJoint2D`, `RevoluteJoint2D`, and `WeldJoint2D`
   - **3D (Jolt Physics)**: `Rigidbody3D`, Box/Sphere/Capsule/Mesh colliders, `CharacterController3D`, triggers, collision/trigger callbacks, `Physics3D` raycast/shape-cast/overlap queries, Physics 3D Project Settings & layer matrix, and Scene collider gizmos
@@ -284,16 +284,16 @@ The [v0.7.0 release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.
 - [x] CircleCollider2D, implicit static bodies, triggers, per-fixture and project-layer collision filtering, queries, motion API, and DistanceJoint2D
 - [x] Deferred engine/native-script Collision and Trigger callbacks
 - [x] Project Settings for Tags, 16 stable Layers, and the symmetric Physics 2D collision matrix
-- [x] Scene schema v11 writing with v11-only reading, registry-backed components, and cooked-package v8 physics round trips
+- [x] Scene schema v11 writing with v11-only reading, registry-backed components, and cooked-package v9 physics round trips
 - [x] Physics regression suite (`Scripts\Run-PhysicsRegression.ps1`)
 
 ### Completed V1 C#, Player, Scene, and Prefab Milestones
 
 - [x] Managed runtime, source generator, Inspector fields, last-good compilation, deterministic lifecycle/physics callbacks, exception isolation, and collectible Play domains
 - [x] Independent win-x64 Player, private .NET runtime, strict versioned/hash-checked template, Build / Build And Run, and Player process smoke coverage
-- [x] Shared `ProjectSettings/BuildSettings.json`, `.tcpak` v8 ordered scenes with v8-only Player reading, synchronous safe frame-end SceneManager transitions, and C# SceneManager API
+- [x] Shared `ProjectSettings/BuildSettings.json`, `.tcpak` v9 ordered scenes with v9-only Player reading, synchronous safe frame-end SceneManager transitions, and C# SceneManager API
 - [x] Snapshot Prefab V1 with stable LocalIDs, hierarchy/Joint/C# Entity remapping, fresh AttachmentIDs, deferred C# creation, Editor creation/drop workflows, and Cook dependency traversal
-- [x] Versioned `PlayerSettings.json` for product/icon/display/directory settings, embedded in the BootManifest introduced with TCPAK v6 and retained in v7/v8
+- [x] Versioned `PlayerSettings.json` for product/icon/display/directory settings, embedded in the BootManifest introduced with TCPAK v6 and retained in v7/v8/v9
 - [x] Linked/nested Prefabs, overrides/variants, asynchronous reads, additive scenes, persistent roots and unloading (see the feature guides for scope)
 - [x] [Complete-game verification sample: CoinRunner](Samples/CoinRunner/README.md) (authoring, scripts, physics triggers, scoring, save persistence, corruption recovery, packaging and headless packaged smoke via `Scripts\Run-CoinRunnerSmoke.ps1`); Editor visuals, controls and IDE breakpoints require separate interactive acceptance.
 - [x] General game save system: checksummed versioned slot files with atomic writes, backup rotation, automatic corruption recovery, and the managed `SaveData`/`SaveDocument` API available in Play mode and the Player
@@ -342,7 +342,7 @@ Authoring audio playback uses validated imported DDC artifacts; cooked Players r
 
 ## Format policy
 
-Formats: current versions only; old/future versions are rejected. No project/scene/component migrations or CLI `--migrate`. Native module SDK and corruption recovery remain supported. [Version.h](TomCat/src/TomCat/Core/Version.h) defines product 0.7.0, Project v4, Scene v11, Prefab v1, TCPAK **v9**, Player Template v2, Save v1, Native API v1, Managed API v6 and Module ABI v2; see [the project system](PROJECT_SYSTEM.md).
+Formats: current versions only; old/future versions are rejected. No project/scene/component migrations or CLI `--migrate`; only `TomCatCLI migrate-vfx` remains, to upgrade legacy animation/particle components to the unified `Animator` / `ParticleSystem`. Native module SDK and corruption recovery remain supported. [Version.h](TomCat/src/TomCat/Core/Version.h) defines product 0.7.0, Project v4, Scene v11, Prefab v1, TCPAK **v9**, Player Template v2, Save v1, Native API v1, Managed API v6 and Module ABI v2; see [the project system](PROJECT_SYSTEM.md).
 
 ## AI automation
 
