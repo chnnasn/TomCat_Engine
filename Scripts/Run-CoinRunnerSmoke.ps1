@@ -10,16 +10,17 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-$outputName = "$Configuration-windows-x86_64"
+. (Join-Path $PSScriptRoot "CMakeTools.ps1")
+$buildRoot = Get-TomCatBuildDirectory -RepositoryRoot $repositoryRoot
 
-$cliExecutable = Join-Path $repositoryRoot "Tools\bin\$outputName\TomCatCLI\TomCatCLI.exe"
+$cliExecutable = Join-Path (Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target "TomCatCLI") "TomCatCLI.exe"
 if (-not (Test-Path -LiteralPath $cliExecutable -PathType Leaf)) {
     throw "TomCatCLI was not built: $cliExecutable"
 }
 # Rebuild the strict template from current native/Managed build outputs and
 # copy the resolved .NET 10 host/runtime. Never depend on development-output
 # DLL copies or a manually created dotnet junction.
-$templateRoot = Join-Path $repositoryRoot "Tests\bin\$outputName\CoinRunnerTemplate"
+$templateRoot = Join-Path $buildRoot "bin\$Configuration\CoinRunnerTemplate"
 & (Join-Path $PSScriptRoot "Build-PlayerTemplate.ps1") `
     -Configuration $Configuration -Destination $templateRoot
 if ($LASTEXITCODE -ne 0) { throw "CoinRunner Player template staging failed." }
@@ -27,7 +28,7 @@ $playerExecutable = Join-Path $templateRoot "TomCatPlayer.exe"
 
 # A clean authoring copy prevents a local Development cache from masking
 # Production cook bugs and leaves the user's sample scene/cache untouched.
-$smokeProject = Join-Path $repositoryRoot ("Tests/bin/$outputName/CoinRunnerSmoke-" + [Guid]::NewGuid().ToString('N'))
+$smokeProject = Join-Path $buildRoot ("bin\$Configuration\CoinRunnerSmoke-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $smokeProject -Force | Out-Null
 foreach ($item in @('Assets', 'ProjectSettings', 'Project.tcproj')) {
     Copy-Item -LiteralPath (Join-Path $repositoryRoot "Samples/CoinRunner/$item") -Destination $smokeProject -Recurse

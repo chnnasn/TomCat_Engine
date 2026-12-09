@@ -8,7 +8,7 @@
 param(
     [string]$SourceDir = "",
     [string]$Version = "",
-    [string]$MsBuildPath = "D:\Microsoft Visual Studio\Versions\2026 Pro\MSBuild\Current\Bin\MSBuild.exe",
+    [string]$CMakePath = "",
     [string]$EnigmaProject = "hub.evb",
     [string]$EnigmaConsole = "",
     [switch]$Build
@@ -27,21 +27,22 @@ $FinalName = "TomCatHub"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "VersionTools.ps1")
 . (Join-Path $PSScriptRoot "ReleaseArtifactTools.ps1")
+. (Join-Path $PSScriptRoot "CMakeTools.ps1")
 $versionInfo = Get-TomCatVersionInfo -RepositoryRoot $RepoRoot
 if ($Version -and $Version -ne $versionInfo.ProductVersion) {
     throw "Requested release version '$Version' does not match Version.h ($($versionInfo.ProductVersion))."
 }
 $Version = $versionInfo.ProductVersion
 Write-Host "[Version] TomCat $Version"
-if (-not $SourceDir) { $SourceDir = Join-Path $RepoRoot "Builder\bin\Release-windows-x86_64\Manager" }
+if (-not $SourceDir) {
+    $SourceDir = Get-TomCatTargetOutputDirectory -RepositoryRoot $RepoRoot -Configuration "Release" -Target "Manager"
+}
 
 # 1) Optional rebuild
 if ($Build) {
-    if (-not (Test-Path $MsBuildPath)) { throw "MSBuild not found: $MsBuildPath" }
-    $builderSolution = Join-Path $RepoRoot "Builder\Builder.sln"
-    Write-Host "[1/4] Building Release x64 ..."
-    & $MsBuildPath $builderSolution -p:Configuration=Release -p:Platform=x64 -m -v:m -nologo
-    if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)" }
+    Write-Host "[1/4] Building Release x64 (CMake Manager) ..."
+    Invoke-TomCatCMakeBuild -RepositoryRoot $RepoRoot -Configuration "Release" `
+        -Targets @("Manager") -CMakePath $CMakePath
 } else {
     Write-Host "[1/4] Skipping build (use -Build to rebuild first)"
 }
@@ -79,7 +80,7 @@ if ($EnigmaProject) {
     # The checked-in projects contain the default build output path.  Replace
     # that prefix before generating the package tree so a custom -SourceDir is
     # also supported by the local script.
-    $defaultSourceDir = Join-Path $RepoRoot "Builder\bin\Release-windows-x86_64\Manager"
+    $defaultSourceDir = Get-TomCatTargetOutputDirectory -RepositoryRoot $RepoRoot -Configuration "Release" -Target "Manager"
     $evbText = $evbText.Replace('E:\Github\TomCat_Engine', $RepoRoot)
     $evbText = $evbText.Replace($defaultSourceDir, $SourceDir)
     $evbText = Set-EvbProperty -TemplateText $evbText -ElementName "InputFile" -Value (Join-Path $dist $ExeName)

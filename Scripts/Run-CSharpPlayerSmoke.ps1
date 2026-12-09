@@ -8,15 +8,13 @@ param(
 $ErrorActionPreference = "Stop"
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "ManagedReleaseTools.ps1")
-$outputName = "$Configuration-windows-x86_64"
-$testOutput = Join-Path $repositoryRoot `
-    "Tests\bin\$outputName\ScriptCompilerRegression"
+. (Join-Path $PSScriptRoot "CMakeTools.ps1")
+$testOutput = Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target "ScriptCompilerRegression"
 $testExecutable = Join-Path $testOutput "ScriptCompilerRegression.exe"
 if (-not (Test-Path -LiteralPath $testExecutable -PathType Leaf)) {
     throw "ScriptCompilerRegression was not built: $testExecutable"
 }
-$cliOutput = Join-Path $repositoryRoot `
-    "Tools\bin\$outputName\TomCatCLI"
+$cliOutput = Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target "TomCatCLI"
 $cliExecutable = Join-Path $cliOutput "TomCatCLI.exe"
 if (-not (Test-Path -LiteralPath $cliExecutable -PathType Leaf)) {
     throw "TomCatCLI was not built: $cliExecutable"
@@ -38,8 +36,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $systemDotnetRoot "host\fxr") -PathT
     throw "Could not derive a usable private dotnet root from $dotnetExecutable."
 }
 
-$templateRoot = Join-Path $repositoryRoot `
-    "Tests\bin\$outputName\PlayerTemplateRegression"
+$templateRoot = Join-Path (Get-TomCatBuildDirectory -RepositoryRoot $repositoryRoot) `
+    "bin\$Configuration\PlayerTemplateRegression"
 $templateManifest = Join-Path $templateRoot "template.json"
 if ($RequirePlayer -and -not (Test-Path -LiteralPath $templateManifest -PathType Leaf)) {
     $templateBuilder = Join-Path $PSScriptRoot "Build-PlayerTemplate.ps1"

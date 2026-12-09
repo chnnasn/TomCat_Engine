@@ -30,7 +30,7 @@
           <File>
             <Type>2</Type>
             <Name>Manager.exe</Name>
-            <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\Manager.exe</File>
+            <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\Manager.exe</File>
             <ActiveX>False</ActiveX>
             <ActiveXInstall>False</ActiveXInstall>
             <Action>0</Action>
@@ -67,7 +67,7 @@
                       <File>
                         <Type>2</Type>
                         <Name>OpenSans-Bold.ttf</Name>
-                        <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\Packages\fonts\opensans\OpenSans-Bold.ttf</File>
+                        <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\Packages\fonts\opensans\OpenSans-Bold.ttf</File>
                         <ActiveX>False</ActiveX>
                         <ActiveXInstall>False</ActiveXInstall>
                         <Action>0</Action>
@@ -79,7 +79,7 @@
                       <File>
                         <Type>2</Type>
                         <Name>OpenSans-Regular.ttf</Name>
-                        <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\Packages\fonts\opensans\OpenSans-Regular.ttf</File>
+                        <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\Packages\fonts\opensans\OpenSans-Regular.ttf</File>
                         <ActiveX>False</ActiveX>
                         <ActiveXInstall>False</ActiveXInstall>
                         <Action>0</Action>
@@ -119,7 +119,7 @@
                           <File>
                             <Type>2</Type>
                             <Name>DirectoryIcon.png</Name>
-                            <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\Packages\Resources\Icons\ContentBrowser\DirectoryIcon.png</File>
+                            <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\Packages\Resources\Icons\ContentBrowser\DirectoryIcon.png</File>
                             <ActiveX>False</ActiveX>
                             <ActiveXInstall>False</ActiveXInstall>
                             <Action>0</Action>
@@ -131,7 +131,7 @@
                           <File>
                             <Type>2</Type>
                             <Name>FileIcon.png</Name>
-                            <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\Packages\Resources\Icons\ContentBrowser\FileIcon.png</File>
+                            <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\Packages\Resources\Icons\ContentBrowser\FileIcon.png</File>
                             <ActiveX>False</ActiveX>
                             <ActiveXInstall>False</ActiveXInstall>
                             <Action>0</Action>
@@ -145,7 +145,7 @@
                       <File>
                         <Type>2</Type>
                         <Name>HubLogo.ico</Name>
-                        <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\Packages\Resources\Icons\HubLogo.ico</File>
+                        <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\Packages\Resources\Icons\HubLogo.ico</File>
                         <ActiveX>False</ActiveX>
                         <ActiveXInstall>False</ActiveXInstall>
                         <Action>0</Action>
@@ -169,7 +169,7 @@
                   <File>
                     <Type>2</Type>
                     <Name>FlatColor.glsl</Name>
-                    <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\Packages\Shaders\FlatColor.glsl</File>
+                    <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\Packages\Shaders\FlatColor.glsl</File>
                     <ActiveX>False</ActiveX>
                     <ActiveXInstall>False</ActiveXInstall>
                     <Action>0</Action>
@@ -181,7 +181,7 @@
                   <File>
                     <Type>2</Type>
                     <Name>Texture.glsl</Name>
-                    <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\Packages\Shaders\Texture.glsl</File>
+                    <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\Packages\Shaders\Texture.glsl</File>
                     <ActiveX>False</ActiveX>
                     <ActiveXInstall>False</ActiveXInstall>
                     <Action>0</Action>
@@ -197,19 +197,7 @@
           <File>
             <Type>2</Type>
             <Name>shaderc_shared.dll</Name>
-            <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\shaderc_shared.dll</File>
-            <ActiveX>False</ActiveX>
-            <ActiveXInstall>False</ActiveXInstall>
-            <Action>0</Action>
-            <OverwriteDateTime>False</OverwriteDateTime>
-            <OverwriteAttributes>False</OverwriteAttributes>
-            <PassCommandLine>False</PassCommandLine>
-            <HideFromDialogs>0</HideFromDialogs>
-          </File>
-          <File>
-            <Type>2</Type>
-            <Name>assimp-vc143-mt.dll</Name>
-            <File>E:\Github\TomCat_Engine\Builder\bin\Release-windows-x86_64\Manager\assimp-vc143-mt.dll</File>
+            <File>E:\Github\TomCat_Engine\build\windows\bin\Release\Manager\shaderc_shared.dll</File>
             <ActiveX>False</ActiveX>
             <ActiveXInstall>False</ActiveXInstall>
             <Action>0</Action>

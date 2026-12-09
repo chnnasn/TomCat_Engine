@@ -60,7 +60,7 @@ CTestTestfile.cmake
 *.tlog/
 *.aps
 
-# Generated Visual Studio solution/project files (premake is the source of truth)
+# Generated Visual Studio solution/project files (CMake is the source of truth)
 *.sln
 *.vcxproj
 *.vcxproj.filters

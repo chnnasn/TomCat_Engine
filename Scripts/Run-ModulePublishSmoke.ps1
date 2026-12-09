@@ -1,10 +1,11 @@
 param([ValidateSet('Debug','Release','Dist')][string]$Configuration = 'Release')
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-$outputName = "$Configuration-windows-x86_64"
-$cli = Join-Path $repositoryRoot "Tools/bin/$outputName/TomCatCLI/TomCatCLI.exe"
-$dll = Join-Path $repositoryRoot "Tests/bin/$outputName/TestModule/TestModule.dll"
-$template = Join-Path $repositoryRoot "Tests/bin/$outputName/CoinRunnerTemplate"
+. (Join-Path $PSScriptRoot 'CMakeTools.ps1')
+$buildRoot = Get-TomCatBuildDirectory -RepositoryRoot $repositoryRoot
+$cli = Join-Path (Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target 'TomCatCLI') 'TomCatCLI.exe'
+$dll = Join-Path (Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target 'TestModule') 'TestModule.dll'
+$template = Join-Path $buildRoot "bin/$Configuration/CoinRunnerTemplate"
 $root = Join-Path $repositoryRoot ('build/ModulePublishSmoke-' + [Guid]::NewGuid().ToString('N'))
 $project = Join-Path $root 'Authoring'
 $previousHeadless = $env:TOMCAT_E2E_PLAYER_HEADLESS

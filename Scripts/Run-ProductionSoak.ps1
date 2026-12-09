@@ -7,13 +7,15 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'CMakeTools.ps1')
 if(!$OutputDirectory){$OutputDirectory=Join-Path $root 'build/production-soak'}
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory $OutputDirectory -Force | Out-Null
 $previousSeconds=$env:TOMCAT_SOAK_SECONDS; $previousOutput=$env:TOMCAT_SOAK_OUTPUT
 try {
  $env:TOMCAT_SOAK_SECONDS="$DurationSeconds"; $env:TOMCAT_SOAK_OUTPUT=$OutputDirectory
- $process=Start-Process -FilePath (Join-Path $root 'Tests/bin/Release-windows-x86_64/PhysicsRegression/PhysicsRegression.exe') -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $OutputDirectory 'run.log') -RedirectStandardError (Join-Path $OutputDirectory 'stderr.log')
+ $physicsExe=Join-Path (Get-TomCatTargetOutputDirectory -RepositoryRoot $root -Configuration 'Release' -Target 'PhysicsRegression') 'PhysicsRegression.exe'
+ $process=Start-Process -FilePath $physicsExe -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $OutputDirectory 'run.log') -RedirectStandardError (Join-Path $OutputDirectory 'stderr.log')
  if(!$process.WaitForExit(($DurationSeconds+600)*1000)) {
   $process.Kill(); $process.WaitForExit()
   throw 'Native production soak exceeded duration plus ten-minute setup/cleanup allowance.'

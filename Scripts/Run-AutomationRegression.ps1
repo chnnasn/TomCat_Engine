@@ -3,27 +3,19 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipTemplate,
     [string]$Python = 'python',
-    [string]$PremakePath = ''
+    [string]$CMakePath = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$editorDirectory = Join-Path $root "Editor/bin/$Configuration-windows-x86_64/TomCatInut"
+. (Join-Path $PSScriptRoot 'CMakeTools.ps1')
+$editorDirectory = Get-TomCatTargetOutputDirectory -RepositoryRoot $root -Configuration $Configuration -Target 'TomCatInut'
 $editor = Join-Path $editorDirectory 'TomCatInut.exe'
 if (-not $SkipBuild) {
-    if (-not $PremakePath) { $PremakePath = Join-Path $root 'vendor/premake/bin/premake5.exe' }
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-    $builder = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
-    Push-Location $root
-    try {
-        & $PremakePath --file=Editor/premake5.lua vs2022
-        if ($LASTEXITCODE -ne 0) { throw 'Premake failed' }
-        & $builder Editor/Editor.sln "-p:Configuration=$Configuration" -p:Platform=x64 -m -nologo -verbosity:minimal
-        if ($LASTEXITCODE -ne 0) { throw 'Editor build failed' }
-    } finally { Pop-Location }
+    Invoke-TomCatCMakeBuild -RepositoryRoot $root -Configuration $Configuration -Targets @('TomCatInut') -CMakePath $CMakePath
 }
 if (-not $SkipTemplate) {
     & (Join-Path $PSScriptRoot 'Build-PlayerTemplate.ps1') -Configuration $Configuration -Build:(-not $SkipBuild) `
-        -Destination (Join-Path $editorDirectory 'Packages/PlayerTemplates/win-x64')
+        -CMakePath $CMakePath -Destination (Join-Path $editorDirectory 'Packages/PlayerTemplates/win-x64')
     if ($LASTEXITCODE -ne 0) { throw 'Player template staging failed' }
 }
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('TomCat-Automation-' + [guid]::NewGuid().ToString('N'))

@@ -9,8 +9,7 @@
 param(
     [string]$SourceDir = "",
     [string]$Version = "",
-    [string]$MsBuildPath = "D:\Microsoft Visual Studio\Versions\2026 Pro\MSBuild\Current\Bin\MSBuild.exe",
-    [string]$PremakePath = "",
+    [string]$CMakePath = "",
     [string]$EnigmaProject = "editor.evb",
     [string]$EnigmaConsole = "",
     [string]$DotNetSdkRoot = "",
@@ -21,7 +20,10 @@ param(
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $SourceDir) { $SourceDir = Join-Path $RepoRoot "Editor\bin\Release-windows-x86_64\TomCatInut" }
+. (Join-Path $PSScriptRoot "CMakeTools.ps1")
+if (-not $SourceDir) {
+    $SourceDir = Get-TomCatTargetOutputDirectory -RepositoryRoot $RepoRoot -Configuration "Release" -Target "TomCatInut"
+}
 $FinalName = "TomCat"
 
 # EVB projects have a legacy, non-standard root element. Shared helpers update
@@ -42,32 +44,9 @@ Write-Host "[Version] TomCat $Version"
 if ($Build) {
     Write-Host "[Managed] Building Release toolchain ..."
     Build-TomCatManagedRelease -RepositoryRoot $RepoRoot
-    if (-not (Test-Path $MsBuildPath)) { throw "MSBuild not found: $MsBuildPath" }
-    if (-not $PremakePath) {
-        $PremakePath = Join-Path $RepoRoot "vendor\premake\bin\premake5.exe"
-    }
-    if (-not (Test-Path -LiteralPath $PremakePath -PathType Leaf)) {
-        throw "Premake5 not found: $PremakePath. Run Scripts\Setup.bat or pass -PremakePath."
-    }
-    Write-Host "[Player] Generating Player solution ..."
-    & $PremakePath "--file=$(Join-Path $RepoRoot 'Player\premake5.lua')" vs2022
-    if ($LASTEXITCODE -ne 0) { throw "Player project generation failed (exit $LASTEXITCODE)" }
-    Write-Host "[Player] Building Release x64 ..."
-    & $MsBuildPath (Join-Path $RepoRoot "Player\Player.sln") -p:Configuration=Release -p:Platform=x64 -m -v:m -nologo
-    if ($LASTEXITCODE -ne 0) { throw "Player build failed (exit $LASTEXITCODE)" }
-    Write-Host "[Editor] Generating Editor solution ..."
-    & $PremakePath "--file=$(Join-Path $RepoRoot 'Editor\premake5.lua')" vs2022
-    if ($LASTEXITCODE -ne 0) { throw "Editor project generation failed (exit $LASTEXITCODE)" }
-    $editorSolution = Join-Path $RepoRoot "Editor\Editor.sln"
-    Write-Host "[Editor] Building Release x64 ..."
-    & $MsBuildPath $editorSolution -p:Configuration=Release -p:Platform=x64 -m -v:m -nologo
-    if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)" }
-    Write-Host "[Tools] Generating headless CLI solution ..."
-    & $PremakePath "--file=$(Join-Path $RepoRoot 'Tools\premake5.lua')" vs2022
-    if ($LASTEXITCODE -ne 0) { throw "Tools project generation failed (exit $LASTEXITCODE)" }
-    Write-Host "[Tools] Building Release x64 ..."
-    & $MsBuildPath (Join-Path $RepoRoot "Tools\Tools.sln") -p:Configuration=Release -p:Platform=x64 -m -v:m -nologo
-    if ($LASTEXITCODE -ne 0) { throw "Headless CLI build failed (exit $LASTEXITCODE)" }
+    Write-Host "[CMake] Building Release x64 (TomCatPlayer, TomCatLauncher, TomCatInut, TomCatCLI) ..."
+    Invoke-TomCatCMakeBuild -RepositoryRoot $RepoRoot -Configuration "Release" `
+        -Targets @("TomCatPlayer", "TomCatLauncher", "TomCatInut", "TomCatCLI") -CMakePath $CMakePath
 } else {
     Write-Host "[Build] Using existing Managed, Player, Editor and headless CLI Release outputs"
 }
@@ -106,13 +85,14 @@ $payloadTemplateParent = Join-Path $payloadRoot "Packages\PlayerTemplates"
 $payloadPackageRoot = Join-Path $payloadRoot "Packages"
 $stagedInputExe = Join-Path $stagingRoot "input\TomCatInut.exe"
 $stagedBoxedExe = Join-Path $stagingRoot "boxed\$FinalName.exe"
-$cliSource = Join-Path $RepoRoot "Tools\bin\Release-windows-x86_64\TomCatCLI\TomCatCLI.exe"
-$cliShaderSource = Join-Path (Split-Path -Parent $cliSource) "shaderc_shared.dll"
+$cliDir = Get-TomCatTargetOutputDirectory -RepositoryRoot $RepoRoot -Configuration "Release" -Target "TomCatCLI"
+$cliSource = Join-Path $cliDir "TomCatCLI.exe"
+$cliShaderSource = Join-Path $cliDir "shaderc_shared.dll"
 if (-not (Test-Path -LiteralPath $cliSource -PathType Leaf)) {
-    throw "Headless CLI executable not found: $cliSource. Run with -Build or build Tools\Tools.sln first."
+    throw "Headless CLI executable not found: $cliSource. Run with -Build or build the CMake TomCatCLI target first."
 }
 if (-not (Test-Path -LiteralPath $cliShaderSource -PathType Leaf)) {
-    throw "Headless CLI shader runtime was not found: $cliShaderSource. Run with -Build or rebuild Tools\Tools.sln first."
+    throw "Headless CLI shader runtime was not found: $cliShaderSource. Run with -Build or rebuild the CMake TomCatCLI target first."
 }
 $nativeRuntimeFiles = @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 $evbInput = ""
@@ -153,7 +133,6 @@ New-Item -ItemType Directory -Path $payloadRoot -Force | Out-Null
 New-Item -ItemType Directory -Path (Split-Path -Parent $stagedBoxedExe) -Force | Out-Null
 Copy-Item -LiteralPath $cliSource -Destination (Join-Path $payloadRoot "TomCatCLI.exe") -Force
 Copy-Item -LiteralPath $cliShaderSource -Destination (Join-Path $payloadRoot "shaderc_shared.dll") -Force
-Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $cliSource) "assimp-vc143-mt.dll") -Destination (Join-Path $payloadRoot "assimp-vc143-mt.dll") -Force
 foreach ($name in $nativeRuntimeFiles) {
     $runtimeSource = Join-Path $playerTemplate $name
     if (-not (Test-Path -LiteralPath $runtimeSource -PathType Leaf)) {
@@ -205,7 +184,7 @@ if ($EnigmaProject) {
     $evbText = Get-Content -LiteralPath $templatePath -Raw
 
     # Support a custom -SourceDir when running the local packaging script.
-    $defaultSourceDir = Join-Path $RepoRoot "Editor\bin\Release-windows-x86_64\TomCatInut"
+    $defaultSourceDir = Get-TomCatTargetOutputDirectory -RepositoryRoot $RepoRoot -Configuration "Release" -Target "TomCatInut"
     $evbText = $evbText.Replace('E:\Github\TomCat_Engine', $RepoRoot)
     $evbText = $evbText.Replace($defaultSourceDir, $SourceDir)
     $evbText = Set-EvbProperty -TemplateText $evbText -ElementName "InputFile" -Value $stagedInputExe

@@ -2901,8 +2901,24 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
 		auto& assets = TomCat::AssetManager::Get();
 		RequireUI(project && assets.SetProject(project), "could not create HUD polling project");
 		auto scene = TomCat::CreateRef<TomCat::Scene>();
-		const auto root = GetExecutableDirectory().parent_path().parent_path().parent_path().parent_path();
-		RequireUI(TomCat::SceneSerializer(scene).Deserialize(root / "Samples/CoinRunner/Assets/Scene/level.tomcat"),
+		std::filesystem::path root;
+		for (auto dir : { GetExecutableDirectory(), std::filesystem::current_path() })
+		{
+			for (int depth = 0; depth < 8 && !dir.empty(); ++depth)
+			{
+				if (std::filesystem::is_regular_file(dir / "Samples/CoinRunner/Assets/Scene/level.tomcat"))
+				{
+					root = dir;
+					break;
+				}
+				if (!dir.has_parent_path() || dir == dir.parent_path())
+					break;
+				dir = dir.parent_path();
+			}
+			if (!root.empty())
+				break;
+		}
+		RequireUI(!root.empty() && TomCat::SceneSerializer(scene).Deserialize(root / "Samples/CoinRunner/Assets/Scene/level.tomcat"),
 			"could not load checked-in CoinRunner scene");
 		auto score = scene->FindEntityByUUID(TomCat::UUID(0xC01A000000000200ULL));
 		RequireUI(score && score.HasComponent<TomCat::UIText>(), "CoinRunner score text is missing");

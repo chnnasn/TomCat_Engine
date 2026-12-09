@@ -70,13 +70,10 @@ foreach ($unsupportedInstances in @(@(), @($visualStudioInstances[1]))) {
 $toolManifestPath = Join-Path $PSScriptRoot 'ReleaseToolVersions.json'
 $toolManifest = Get-Content -LiteralPath $toolManifestPath -Raw | ConvertFrom-Json
 if ($toolManifest.schemaVersion -ne 1) { throw 'Unsupported ReleaseToolVersions.json schema.' }
-foreach ($tool in @($toolManifest.premake, $toolManifest.enigmaVirtualBox)) {
+foreach ($tool in @($toolManifest.enigmaVirtualBox, $toolManifest.mesa)) {
     if (-not $tool.version) { throw 'A release tool is missing its fixed version.' }
     if ($tool.url -notmatch '^https://') { throw "Release tool URL must use HTTPS: $($tool.url)" }
     if ($tool.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { throw "Release tool has an invalid SHA-256: $($tool.version)" }
-}
-if ($toolManifest.premake.url -notmatch [regex]::Escape($toolManifest.premake.version)) {
-    throw 'Premake URL must include its fixed version.'
 }
 
 $workflowPath = Join-Path $repositoryRoot '.github\workflows\package-editor.yml'
@@ -118,8 +115,8 @@ if ($buildJob -notmatch '(?m)^    permissions:\s*\r?\n      contents: read\s*$')
     throw 'Build job must have read-only repository contents permission.'
 }
 foreach ($requiredCliPackaging in @(
-    'Invoke-Gen "Tools"',
-    'Invoke-Build "Tools\Tools.sln"',
+    'Invoke-TomCatCMakeBuild',
+    '"TomCatCLI"',
     'Package-Editor.ps1',
     'dist/TomCat.exe',
     '--product-info-json',
@@ -143,8 +140,8 @@ if ($buildJob -match '(?m)^\s*Copy-Item[^\r\n]+-Destination\s+"dist\\(?:TomCatCL
 }
 $localPackageScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Package-Editor.ps1') -Raw
 foreach ($requiredCliPackaging in @(
-        'Tools\premake5.lua',
-        'Tools\Tools.sln',
+        'Invoke-TomCatCMakeBuild',
+        'TomCatCLI',
         'TomCatCLI.exe',
         'DotNetSdk',
         'Stage-EditorDotNetSdk.ps1',
@@ -156,8 +153,7 @@ foreach ($requiredCliPackaging in @(
         throw "Local Editor packaging does not embed the runtime requirement '$requiredCliPackaging'."
     }
 }
-$editorPremake = Get-Content -LiteralPath (Join-Path $repositoryRoot 'Editor\TomCatInut\premake5.lua') -Raw
-$cliPremake = Get-Content -LiteralPath (Join-Path $repositoryRoot 'Tools\TomCatCLI\premake5.lua') -Raw
+$rootCMake = Get-Content -LiteralPath (Join-Path $repositoryRoot 'CMakeLists.txt') -Raw
 $requiredPackageAssets = @(
     'Resources\Sprites\TomCat\Circle.tga',
     'Resources\Sprites\TomCat\Square.tga',
@@ -174,25 +170,13 @@ foreach ($requiredPackageAsset in $requiredPackageAssets) {
     if ($localPackageScript -notmatch [regex]::Escape($requiredPackageAsset)) {
         throw "Local Editor packaging does not require built-in package asset '$requiredPackageAsset'."
     }
-    $premakeAsset = $requiredPackageAsset.Replace('\', '\\')
     if ($externalPackageAssetSources.ContainsKey($requiredPackageAsset)) {
-        $sourceAsset = $externalPackageAssetSources[$requiredPackageAsset].Replace('\', '\\')
-        $premakeGuard = 'if not exist \"$(ProjectDir)..\\..\\' + $sourceAsset + '\"'
-        $premakeStage = '\"$(OutDir)Packages\\' + $premakeAsset + '\"'
-        if ([regex]::Matches($editorPremake, [regex]::Escape($premakeGuard)).Count -ne 3 -or
-            [regex]::Matches($editorPremake, [regex]::Escape($premakeStage)).Count -ne 3) {
-            throw "Every Editor build configuration must require and stage built-in package asset '$requiredPackageAsset'."
-        }
-        $cliAsset = $sourceAsset
+        $cmakeAsset = $externalPackageAssetSources[$requiredPackageAsset].Replace('\', '/')
     } else {
-        $premakeGuard = 'if not exist \"$(ProjectDir)Packages\\' + $premakeAsset + '\"'
-        if ([regex]::Matches($editorPremake, [regex]::Escape($premakeGuard)).Count -ne 3) {
-            throw "Every Editor build configuration must require built-in package asset '$requiredPackageAsset'."
-        }
-        $cliAsset = ('Editor\TomCatInut\Packages\' + $requiredPackageAsset).Replace('\', '\\')
+        $cmakeAsset = ('Editor/TomCatInut/Packages/' + $requiredPackageAsset.Replace('\', '/'))
     }
-    if ([regex]::Matches($cliPremake, [regex]::Escape($cliAsset)).Count -lt 2) {
-        throw "The development TomCatCLI build does not copy built-in package asset '$requiredPackageAsset'."
+    if ([regex]::Matches($rootCMake, [regex]::Escape($cmakeAsset)).Count -lt 2) {
+        throw "Root CMakeLists.txt must both validate and stage built-in package asset '$requiredPackageAsset' ($cmakeAsset)."
     }
 }
 if ($localPackageScript -notmatch [regex]::Escape(
@@ -249,7 +233,7 @@ if ($editorTemplate -notmatch '<CompressFiles>True</CompressFiles>' -or
     throw 'Editor EVB template must compress and expose Packages plus .tomcat-runtime marker trees.'
 }
 foreach ($runtimeName in @(
-        'shaderc_shared.dll', 'assimp-vc143-mt.dll', 'msvcp140.dll', 'vcruntime140.dll',
+        'shaderc_shared.dll', 'msvcp140.dll', 'vcruntime140.dll',
         'vcruntime140_1.dll')) {
     if ($editorTemplate -notmatch "(?is)<Name>\s*$([regex]::Escape($runtimeName))\s*</Name>") {
         throw "Editor EVB root does not virtualize required native runtime $runtimeName."
@@ -344,8 +328,8 @@ Assert-ProvenanceRejected {
 }
 
 $setupScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Setup.py') -Raw
-if ($setupScript -notmatch 'ReleaseToolVersions\.json' -or $setupScript -notmatch 'hashlib\.sha256') {
-    throw 'Setup.py must verify Premake with the shared pinned-tool manifest.'
+if ($setupScript -notmatch 'CMakeTools\.ps1' -or $setupScript -notmatch 'Invoke-TomCatCMakeConfigure') {
+    throw 'Setup.py must configure the workspace through the shared CMake helper.'
 }
 
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('TomCatReleaseScriptTests-' + [guid]::NewGuid().ToString('N'))
@@ -409,7 +393,7 @@ try {
     }
     Copy-Item -LiteralPath $fixture -Destination (Join-Path $payloadRoot 'DotNetSdk\dotnet.exe')
     foreach ($name in @(
-            'TomCatCLI.exe', 'shaderc_shared.dll', 'assimp-vc143-mt.dll', 'msvcp140.dll',
+            'TomCatCLI.exe', 'shaderc_shared.dll', 'msvcp140.dll',
             'vcruntime140.dll', 'vcruntime140_1.dll')) {
         Copy-Item -LiteralPath $fixture -Destination (Join-Path $payloadRoot $name)
     }

@@ -147,7 +147,7 @@ private:
         WNDCLASSW type{};
         type.lpfnWndProc = Procedure; type.hInstance = module;
         type.lpszClassName = L"TomCatStartupWindow";
-        type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        type.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
         type.hIcon = LoadIconW(module, MAKEINTRESOURCEW(101));
         RegisterClassW(&type);
         RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);

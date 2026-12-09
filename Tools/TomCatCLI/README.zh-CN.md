@@ -4,14 +4,13 @@
 
 `TomCatCLI` 是 CI 资源 Cook 和 Windows/Linux 原生 Player 构建的无窗口入口。
 各平台构建本机平台的 Player，尚不提供跨平台交叉导出。
-以下 Windows 源码构建命令从仓库根目录、Visual Studio 开发者终端执行；先运行
-`Scripts/Setup.bat` 准备 Premake，并安装 .NET 10 SDK 供项目 C# 编译使用。
+以下 Windows 源码构建命令从仓库根目录执行，需要 CMake 3.22+、Visual Studio 2022（C++ 桌面开发）及 .NET 10 SDK。
 
 ```powershell
-vendor/premake/bin/premake5.exe --file=Tools/premake5.lua vs2022
-msbuild Tools/Tools.sln -p:Configuration=Release -p:Platform=x64
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe cook --project C:/Game/Game.tcproj --output C:/Game/Build/Game.tcpak
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe build --project C:/Game/Game.tcproj
+cmake --preset windows-x64
+cmake --build --preset windows-release --target TomCatCLI
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe cook --project C:/Game/Game.tcproj --output C:/Game/Build/Game.tcpak
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe build --project C:/Game/Game.tcproj
 ```
 
 两个命令都会重新执行托管编译，默认使用 Production 配置，校验资产，并使用项目 Build Settings 中已启用的入口场景。
@@ -104,7 +103,7 @@ Linux 使用相同的后端选择策略，窗口后端为 X11/XWayland。下面�
 
 ```powershell
 $env:TC_RENDERER = 'auto'
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe build --project C:/Game/Game.tcproj --template C:/Game/PlayerTemplate
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe build --project C:/Game/Game.tcproj --template C:/Game/PlayerTemplate
 ```
 
 新的桌面 cook/build 产物包含 OpenGL 与 Vulkan 两种预编译 Shader，Player 可按运行机器
@@ -125,7 +124,7 @@ Project 资源检查器中的 Apply 先保存导入设置；场景编辑也需�
 `Assets/Scene/sample.tomcat`。关闭占用它的 Editor 后，可从仓库根执行：
 
 ```powershell
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe cook --project Samples/PhysicsPlayground/Project.tcproj
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe cook --project Samples/PhysicsPlayground/Project.tcproj
 ```
 
 2026-10-16 主线集成已通过完整 Release 回归、CLI 与 Player 构建、Player Template 和 C# Player 冒烟。
@@ -137,7 +136,7 @@ Vulkan 烘焙/构建及真实 Player 脚本也已通过，预期测试退出码�
 验证真实图形 Player 时，先按当前源码重新构建 Managed Release、`ScriptCompilerRegression` 和 `TomCatCLI`，再执行：
 
 ```powershell
-./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Build -Destination ./Tests/bin/Release-windows-x86_64/PlayerTemplateRegression
+./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Build -Destination ./build/windows/bin/Release/PlayerTemplateRegression
 ./Scripts/Run-CSharpPlayerSmoke.ps1 -Configuration Release -RequirePlayer -Graphics
 ```
 

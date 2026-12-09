@@ -177,30 +177,29 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
 ### 依赖
 
 - Windows x64；需要支持 Vulkan 1.2 的显卡与驱动，或支持 OpenGL 4.5+ 以使用回退后端（优先 4.6）；完整原生回归套件显式使用 OpenGL
-- Visual Studio 2022+
+- Visual Studio 2022（使用 C++ 的桌面开发）
+- CMake 3.22+
 - .NET 10 SDK（Editor 编译项目 C# 脚本必需）
-- Python 3 与 `pip`（供 Setup 辅助脚本使用）
-- premake5（Setup 脚本自动下载）
 
 > 两种渲染后端使用 `vendor/VulkanSDK` 子模块（VulkanSDK-Windows）提供的 ShaderC 和 SPIRV-Cross。自动选择会安全探测 Vulkan loader 和驱动，无窗口工具也使用该策略；缺少 Vulkan 运行环境时回退 OpenGL。启用 Vulkan 验证还需要 Khronos validation layer。
 
 ### 步骤
 
-1. 克隆仓库（含子模块：git clone --recurse-submodules ...）
-2. 首次运行前执行 `Scripts\Setup.bat`，准备 Premake 与 Setup 依赖
-3. 运行 Scripts\Win_GenProjects.bat 生成 VS 工程
-4. 根据需要打开 `Editor\Editor.sln`、`Builder\Builder.sln`、`Player\Player.sln` 或 `Tests\Tests.sln`，并以 Release x64 编译目标
+1. 克隆仓库（含子模块：`git clone --recurse-submodules ...`）
+2. 使用 CMake 生成统一工程（Visual Studio 2022 x64）：
+   - `cmake --preset windows-x64`（或运行 `Scripts\Win_GenProjects.bat`）
+3. 在 Visual Studio 2022 中打开 `build\windows\TomCat.sln` 编译（Release x64），或使用命令行构建：
+   - `cmake --build --preset windows-release --target tc_apps`（应用）或 `--target tc_tests`（回归测试）
 
-CLI 工程需要单独生成，见 [TomCatCLI 中文指南](Tools/TomCatCLI/README.zh-CN.md)。
 Web 使用独立的 [CMake/Emscripten 构建流程](Web/README.zh-CN.md)。
 
 Release x64 源码构建的实际入口：
 
 | 程序 | 相对仓库根目录的路径 |
 | --- | --- |
-| Editor | `Editor/bin/Release-windows-x86_64/TomCatInut/TomCatInut.exe` |
-| Hub | `Builder/bin/Release-windows-x86_64/Manager/Manager.exe` |
-| 无界面 CLI | `Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe` |
+| Editor | `build/windows/bin/Release/TomCatInut/TomCatInut.exe` |
+| Hub | `build/windows/bin/Release/Manager/Manager.exe` |
+| 无界面 CLI | `build/windows/bin/Release/TomCatCLI/TomCatCLI.exe` |
 
 打包后的 Editor 名为 `TomCat.exe`；重新编译源码不会自动替换已经打包或另行安装的程序。
 创建或启动项目前，在 Hub 设置中将 Editor 搜索目录指向需要使用的安装位置。
@@ -211,13 +210,13 @@ Release x64 源码构建的实际入口：
 
 ```powershell
 $env:TC_RENDERER = 'auto' # 可选；支持时使用 Vulkan，否则回退 OpenGL
-& ./Editor/bin/Release-windows-x86_64/TomCatInut/TomCatInut.exe
+& ./build/windows/bin/Release/TomCatInut/TomCatInut.exe
 ```
 
 新的桌面烘焙/构建产物包含两个后端的预编译 Shader，Player 可按运行机器能力选择 Vulkan 或回退 OpenGL。旧单后端包需使用原后端，或重新烘焙；Web 继续使用 WebGL2。Vulkan 当前只支持单采样 Framebuffer，其他能力和限制见 [RHI 与 Vulkan](docs/RHI_VULKAN.zh-CN.md)。
 发布前需执行 `Scripts/Build-PlayerTemplate.ps1 -Build` 重建 Player Template；新 Shader bundle 要求模板格式 2。
 
-由 `Scripts\Setup.bat` 准备 Premake 后，按顺序执行：
+按顺序执行以下验证：
 
 ```powershell
 # 完整套件显式使用 OpenGL，兼容 CI 软件驱动：
@@ -227,7 +226,7 @@ powershell -ExecutionPolicy Bypass -File Scripts/Run-BackendSelectionRegression.
 # 需要 Vulkan 显卡/驱动与 Khronos validation layer：
 powershell -ExecutionPolicy Bypass -File Scripts/Run-RHIRegression.ps1 -Backend vulkan -Validation -MultiViewport
 # 先构建当前测试/CLI，再刷新冒烟测试使用的 Player Template：
-./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Build -Destination ./Tests/bin/Release-windows-x86_64/PlayerTemplateRegression
+./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Build -Destination ./build/windows/bin/Release/PlayerTemplateRegression
 ./Scripts/Run-CSharpPlayerSmoke.ps1 -Configuration Release -RequirePlayer -Graphics
 ```
 
@@ -249,7 +248,7 @@ Web/               实验性浏览器目标、字体与 WASM 协议回归
 Templates/         可复用游戏项目模板（`GameProject`）
 Samples/           可复现 2D / 3D 示例项目
 docs/              文档索引与实机演示素材
-vendor/            premake 与第三方依赖
+vendor/            第三方 SDK 子模块（如 VulkanSDK-Windows）
 ```
 
 ## Editor 与 Hub 打包

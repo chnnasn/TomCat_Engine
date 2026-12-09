@@ -169,29 +169,6 @@ jobs:
           if (-not $evb) { throw "EVB $($pins.enigmaVirtualBox.version) console was not installed." }
           "EVB_CONSOLE=$evb" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Install pinned Premake
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          . "$env:GITHUB_WORKSPACE\Scripts\ReleaseArtifactTools.ps1"
-          $pins = Get-Content "$env:GITHUB_WORKSPACE\Scripts\ReleaseToolVersions.json" -Raw | ConvertFrom-Json
-          $zip = Join-Path $env:RUNNER_TEMP "premake-$($pins.premake.version).zip"
-          $directory = Join-Path $env:RUNNER_TEMP "premake-$($pins.premake.version)"
-          Invoke-WebRequest -Uri $pins.premake.url -OutFile $zip -UseBasicParsing -MaximumRetryCount 4 -RetryIntervalSec 5
-          [void](Assert-TomCatFileSha256 -Path $zip -ExpectedHash $pins.premake.sha256)
-          Expand-Archive -LiteralPath $zip -DestinationPath $directory -Force
-          $premake = Join-Path $directory 'premake5.exe'
-          if (-not (Test-Path -LiteralPath $premake -PathType Leaf)) { throw 'Premake executable is missing from the verified archive.' }
-          "PREMAKE=$premake" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Locate MSBuild
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
-          if (-not $msbuild) { throw "MSBuild not found" }
-          "MSBUILD=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append
-
       - name: Build & Box
         shell: pwsh
         env:
@@ -203,19 +180,10 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           . "$env:GITHUB_WORKSPACE\Scripts\VersionTools.ps1"
+          . "$env:GITHUB_WORKSPACE\Scripts\CMakeTools.ps1"
           $versionInfo = Get-TomCatVersionInfo -RepositoryRoot $env:GITHUB_WORKSPACE
           if ($env:RELEASE_VERSION -ne $versionInfo.ProductVersion) {
             throw "Release input '$env:RELEASE_VERSION' does not match Version.h ($($versionInfo.ProductVersion))."
-          }
-
-          function Invoke-Gen([string]$wks) {
-            & $env:PREMAKE --file="$wks\premake5.lua" vs2022
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-
-          function Invoke-Build([string]$solution) {
-            & $env:MSBUILD $solution -p:Configuration=Release -p:Platform=x64 -m -v:m -nologo
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
           function Invoke-Box([string]$evbName, [string]$srcDir, [string]$srcExe) {
@@ -249,17 +217,11 @@ jobs:
           if ($t -eq "editor" -or $t -eq "both") {
             . "$env:GITHUB_WORKSPACE\Scripts\ManagedReleaseTools.ps1"
             Build-TomCatManagedRelease -RepositoryRoot $env:GITHUB_WORKSPACE
-            Write-Host "== Building Player Template =="
-            Invoke-Gen "Player"
-            Invoke-Build "Player\Player.sln"
-            Write-Host "== Building Editor =="
-            Invoke-Gen "Editor"
-            Invoke-Build "Editor\Editor.sln"
-            Write-Host "== Building Headless CLI =="
-            Invoke-Gen "Tools"
-            Invoke-Build "Tools\Tools.sln"
-            $editorOutput = Join-Path $env:GITHUB_WORKSPACE "Editor\bin\Release-windows-x86_64\TomCatInut"
-            $cliOutput = Join-Path $env:GITHUB_WORKSPACE "Tools\bin\Release-windows-x86_64\TomCatCLI\TomCatCLI.exe"
+            Write-Host "== Building Player Template, Editor and Headless CLI =="
+            Invoke-TomCatCMakeBuild -RepositoryRoot $env:GITHUB_WORKSPACE -Configuration Release `
+              -Targets @("TomCatPlayer", "TomCatLauncher", "TomCatInut", "TomCatCLI")
+            $editorOutput = Get-TomCatTargetOutputDirectory -RepositoryRoot $env:GITHUB_WORKSPACE -Configuration Release -Target "TomCatInut"
+            $cliOutput = Join-Path (Get-TomCatTargetOutputDirectory -RepositoryRoot $env:GITHUB_WORKSPACE -Configuration Release -Target "TomCatCLI") "TomCatCLI.exe"
             $cliShaderOutput = Join-Path (Split-Path -Parent $cliOutput) "shaderc_shared.dll"
             if (-not (Test-Path -LiteralPath $cliOutput -PathType Leaf)) {
               throw "Headless CLI build did not produce $cliOutput"
@@ -270,7 +232,6 @@ jobs:
             & "$env:GITHUB_WORKSPACE\Scripts\Package-Editor.ps1" `
               -SourceDir $editorOutput `
               -Version $env:RELEASE_VERSION `
-              -PremakePath $env:PREMAKE `
               -EnigmaProject (Join-Path $env:GITHUB_WORKSPACE "Scripts\editor.evb") `
               -EnigmaConsole $env:EVB_CONSOLE
 
@@ -412,9 +373,9 @@ jobs:
           }
           if ($t -eq "hub" -or $t -eq "both") {
             Write-Host "== Building Hub =="
-            Invoke-Gen "Builder"
-            Invoke-Build "Builder\Builder.sln"
-            Invoke-Box "hub.evb" "Builder\bin\Release-windows-x86_64\Manager" "Manager.exe"
+            Invoke-TomCatCMakeBuild -RepositoryRoot $env:GITHUB_WORKSPACE -Configuration Release -Targets @("Manager")
+            $hubOutput = Get-TomCatTargetOutputDirectory -RepositoryRoot $env:GITHUB_WORKSPACE -Configuration Release -Target "Manager"
+            Invoke-Box "hub.evb" $hubOutput "Manager.exe"
           }
 
           . "$env:GITHUB_WORKSPACE\Scripts\ReleaseArtifactTools.ps1"

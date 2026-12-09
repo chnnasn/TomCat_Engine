@@ -5,16 +5,16 @@ English | [简体中文](README.zh-CN.md) · Reviewed 2026-12-07 · [All documen
 `TomCatCLI` is the window-free entry point for CI cooks and native Windows/Linux Player builds. Each host exports its own platform's Player; cross-platform export is not provided. The commands below build the Windows CLI.
 
 ```powershell
-vendor/premake/bin/premake5.exe --file=Tools/premake5.lua vs2022
-msbuild Tools/Tools.sln -p:Configuration=Release -p:Platform=x64
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe cook --project C:/Game/Game.tcproj --output C:/Game/Build/Game.tcpak
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe build --project C:/Game/Game.tcproj
+cmake --preset windows-x64
+cmake --build --preset windows-release --target TomCatCLI
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe cook --project C:/Game/Game.tcproj --output C:/Game/Build/Game.tcpak
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe build --project C:/Game/Game.tcproj
 ```
 
 `pak --inspect` reads an existing package without a project:
 
 ```powershell
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe pak --inspect C:/Game/Build/Game.tcpak --dump-textures C:/tmp/tex --dump-scenes C:/tmp/scenes
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe pak --inspect C:/Game/Build/Game.tcpak --dump-textures C:/tmp/tex --dump-scenes C:/tmp/scenes
 ```
 
 It validates the package exactly as the Player does, then prints the boot manifest,
@@ -125,7 +125,7 @@ Linux uses the same selection policy with X11/XWayland. Windows example:
 
 ```powershell
 $env:TC_RENDERER = 'auto'
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe build --project C:/Game/Game.tcproj --template C:/Game/PlayerTemplate
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe build --project C:/Game/Game.tcproj --template C:/Game/PlayerTemplate
 ```
 
 New desktop cook/build outputs contain precompiled OpenGL and Vulkan shader
@@ -153,7 +153,7 @@ The [PhysicsPlayground sample](../../Samples/PhysicsPlayground/README.md) uses
 from the repository root:
 
 ```powershell
-Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe cook --project Samples/PhysicsPlayground/Project.tcproj
+build/windows/bin/Release/TomCatCLI/TomCatCLI.exe cook --project Samples/PhysicsPlayground/Project.tcproj
 ```
 
 The 2026-10-16 mainline integration passed the full Release regressions, CLI and
@@ -168,7 +168,7 @@ To test a package in real graphics windows, first rebuild Managed Release,
 `ScriptCompilerRegression` and `TomCatCLI` from the current sources, then run:
 
 ```powershell
-./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Build -Destination ./Tests/bin/Release-windows-x86_64/PlayerTemplateRegression
+./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Build -Destination ./build/windows/bin/Release/PlayerTemplateRegression
 ./Scripts/Run-CSharpPlayerSmoke.ps1 -Configuration Release -RequirePlayer -Graphics
 ```
 

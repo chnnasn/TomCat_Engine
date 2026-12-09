@@ -178,30 +178,29 @@ The following instructions cover Windows. For Linux, install the dependencies in
 ### Dependencies
 
 - Windows x64 with a Vulkan 1.2-capable GPU/driver, or OpenGL 4.5+ for fallback (4.6 preferred); the full native regression suite explicitly uses OpenGL
-- Visual Studio 2022+
+- Visual Studio 2022 (Desktop development with C++)
+- CMake 3.22+
 - .NET 10 SDK (required to compile project C# scripts in the Editor)
-- Python 3 with `pip` (used by the setup helper)
-- premake5 (auto-downloaded by the setup script)
 
 > Both rendering backends use ShaderC and SPIRV-Cross supplied by the `vendor/VulkanSDK` submodule (VulkanSDK-Windows). Automatic selection safely checks for a compatible Vulkan loader and driver, including in headless tools; a missing Vulkan runtime falls back to OpenGL. Vulkan validation additionally requires the Khronos validation layer.
 
 ### Steps
 
 1. Clone the repo with submodules: `git clone --recurse-submodules ...`
-2. Run `Scripts\Setup.bat` once to prepare Premake and the setup dependencies
-3. Run `Scripts\Win_GenProjects.bat` to generate the VS projects
-4. Open `Editor\Editor.sln`, `Builder\Builder.sln`, `Player\Player.sln`, or `Tests\Tests.sln` and build the required target (Release x64)
+2. Configure the unified CMake workspace (Visual Studio 2022 x64):
+   - `cmake --preset windows-x64` (or run `Scripts\Win_GenProjects.bat`)
+3. Build from the generated `build\windows\TomCat.sln` in Visual Studio 2022 (Release x64), or from the command line:
+   - `cmake --build --preset windows-release --target tc_apps` (apps) or `--target tc_tests` (tests)
 
-The CLI solution is generated separately; follow [TomCatCLI](Tools/TomCatCLI/README.md).
 Web uses its own [CMake/Emscripten build](Web/README.md).
 
 Source-build executable locations (Release x64):
 
 | Application | Path from the repository root |
 | --- | --- |
-| Editor | `Editor/bin/Release-windows-x86_64/TomCatInut/TomCatInut.exe` |
-| Hub | `Builder/bin/Release-windows-x86_64/Manager/Manager.exe` |
-| Headless CLI | `Tools/bin/Release-windows-x86_64/TomCatCLI/TomCatCLI.exe` |
+| Editor | `build/windows/bin/Release/TomCatInut/TomCatInut.exe` |
+| Hub | `build/windows/bin/Release/Manager/Manager.exe` |
+| Headless CLI | `build/windows/bin/Release/TomCatCLI/TomCatCLI.exe` |
 
 The packaged Editor is named `TomCat.exe`; rebuilding the source executable does
 not update an already packaged or separately installed copy. Point Hub Settings
@@ -213,7 +212,7 @@ Desktop Editor, Hub, CLI and Player automatically prefer Vulkan. An unset `TC_RE
 
 ```powershell
 $env:TC_RENDERER = 'auto' # optional; Vulkan when supported, otherwise OpenGL
-& ./Editor/bin/Release-windows-x86_64/TomCatInut/TomCatInut.exe
+& ./build/windows/bin/Release/TomCatInut/TomCatInut.exe
 ```
 
 New desktop cook/build outputs contain precompiled shaders for both backends,
@@ -224,7 +223,7 @@ see the [backend capabilities and limits](docs/RHI_VULKAN.zh-CN.md).
 Rebuild Player Templates with `Scripts/Build-PlayerTemplate.ps1 -Build` before
 publishing: template format 2 is required to load the new shader bundles.
 
-After `Scripts\Setup.bat` has prepared Premake, run these checks sequentially:
+Run these checks sequentially:
 
 ```powershell
 # This broad suite explicitly uses OpenGL, including on CI software drivers:
@@ -234,7 +233,7 @@ powershell -ExecutionPolicy Bypass -File Scripts/Run-BackendSelectionRegression.
 # Requires a Vulkan GPU/driver and the Khronos validation layer:
 powershell -ExecutionPolicy Bypass -File Scripts/Run-RHIRegression.ps1 -Backend vulkan -Validation -MultiViewport
 # After building the current tests/CLI, refresh the smoke-test Player template:
-./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Build -Destination ./Tests/bin/Release-windows-x86_64/PlayerTemplateRegression
+./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Build -Destination ./build/windows/bin/Release/PlayerTemplateRegression
 ./Scripts/Run-CSharpPlayerSmoke.ps1 -Configuration Release -RequirePlayer -Graphics
 ```
 
@@ -262,7 +261,7 @@ Web/               Experimental browser targets, fonts, and WASM protocol regres
 Templates/         Reusable starter project template (`GameProject`)
 Samples/           Reproducible 2D & 3D sample projects
 docs/              Documentation index and recorded demonstrations
-vendor/            premake and third-party dependencies
+vendor/            Third-party SDK submodules (e.g. VulkanSDK-Windows)
 ```
 
 ## Editor and Hub Packaging

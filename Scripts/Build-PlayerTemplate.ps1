@@ -2,6 +2,7 @@ param(
     [ValidateSet("Debug", "Release", "Dist")]
     [string]$Configuration = "Release",
     [string]$Destination = "",
+    [string]$CMakePath = "",
     [switch]$Build
 )
 
@@ -9,21 +10,7 @@ $ErrorActionPreference = "Stop"
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "VersionTools.ps1")
 . (Join-Path $PSScriptRoot "ManagedReleaseTools.ps1")
-
-function Resolve-MSBuild {
-    $command = Get-Command msbuild.exe -ErrorAction SilentlyContinue
-    if ($command) { return $command.Source }
-    $programFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
-    $vswhere = Join-Path $programFilesX86 "Microsoft Visual Studio\Installer\vswhere.exe"
-    if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
-        $resolved = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" |
-            Select-Object -First 1
-        if ($resolved) { return $resolved }
-    }
-    $known = "D:\Microsoft Visual Studio\Versions\2026 Pro\MSBuild\Current\Bin\MSBuild.exe"
-    if (Test-Path -LiteralPath $known -PathType Leaf) { return $known }
-    throw "MSBuild was not found. Install Visual Studio Desktop development with C++."
-}
+. (Join-Path $PSScriptRoot "CMakeTools.ps1")
 
 function Copy-TemplateFile {
     param(
@@ -85,7 +72,8 @@ function Copy-TemplateDirectory {
 }
 
 if (-not $Destination) {
-    $Destination = Join-Path $repositoryRoot "Editor\bin\$Configuration-windows-x86_64\TomCatInut\Packages\PlayerTemplates\win-x64"
+    $editorOutputDir = Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target "TomCatInut"
+    $Destination = Join-Path $editorOutputDir "Packages\PlayerTemplates\win-x64"
 }
 $destinationFull = [System.IO.Path]::GetFullPath($Destination).TrimEnd('\', '/')
 $repositoryFull = [System.IO.Path]::GetFullPath($repositoryRoot).TrimEnd('\')
@@ -96,19 +84,12 @@ if (-not $destinationFull.StartsWith(
 
 if ($Build) {
     Build-TomCatManagedRelease -RepositoryRoot $repositoryRoot
-    $premake = Join-Path $repositoryRoot "vendor\premake\bin\premake5.exe"
-    if (-not (Test-Path -LiteralPath $premake -PathType Leaf)) {
-        throw "Premake5 was not found: $premake"
-    }
-    & $premake "--file=$(Join-Path $repositoryRoot 'Player\premake5.lua')" vs2022
-    if ($LASTEXITCODE -ne 0) { throw "Player project generation failed." }
-    $msbuild = Resolve-MSBuild
-    & $msbuild (Join-Path $repositoryRoot "Player\Player.sln") "-p:Configuration=$Configuration" "-p:Platform=x64" -m -v:m -nologo
-    if ($LASTEXITCODE -ne 0) { throw "TomCatPlayer build failed." }
+    Invoke-TomCatCMakeBuild -RepositoryRoot $repositoryRoot -Configuration $Configuration `
+        -Targets @("TomCatPlayer", "TomCatLauncher") -CMakePath $CMakePath
 }
 
-$outputName = "$Configuration-windows-x86_64"
-$playerRoot = Join-Path $repositoryRoot "Player\bin\$outputName\TomCatPlayer"
+$playerRoot = Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target "TomCatPlayer"
+$launcherRoot = Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target "TomCatLauncher"
 $playerExecutable = Join-Path $playerRoot "TomCatPlayer.exe"
 $versionInfo = Get-TomCatVersionInfo -RepositoryRoot $repositoryRoot
 $engineBuildId = $versionInfo.EngineBuildID
@@ -157,14 +138,13 @@ $published = $false
 New-Item -ItemType Directory -Path $stagingFull -Force | Out-Null
 try {
     Copy-TemplateFile -Source (Join-Path $repositoryRoot "Player\TomCatPlayer\Resources\TomCat_Splash_1x1.mp4") -RelativePath "Startup.mp4" -Root $stagingFull
-    Copy-TemplateFile -Source (Join-Path $repositoryRoot "Player\bin\$outputName\TomCatLauncher\TomCatLauncher.exe") -RelativePath "TomCatLauncher.exe" -Root $stagingFull
+    Copy-TemplateFile -Source (Join-Path $launcherRoot "TomCatLauncher.exe") -RelativePath "TomCatLauncher.exe" -Root $stagingFull
     Copy-TemplateFile -Source $playerExecutable -RelativePath "TomCatPlayer.exe" -Root $stagingFull
     $shaderDll = Join-Path $playerRoot "shaderc_shared.dll"
     if (-not (Test-Path -LiteralPath $shaderDll -PathType Leaf)) {
         $shaderDll = Join-Path $repositoryRoot "vendor\VulkanSDK\Bin\shaderc_shared.dll"
     }
     Copy-TemplateFile -Source $shaderDll -RelativePath "shaderc_shared.dll" -Root $stagingFull
-    Copy-TemplateFile -Source (Join-Path $repositoryRoot "TomCat/vendor/Assimp-build/bin/Release/assimp-vc143-mt.dll") -RelativePath "assimp-vc143-mt.dll" -Root $stagingFull
     foreach ($name in $script:PlayerCRuntimeFiles) {
         Copy-TemplateFile -Source (Join-Path $vcRuntimeRoot $name) -RelativePath $name -Root $stagingFull
     }

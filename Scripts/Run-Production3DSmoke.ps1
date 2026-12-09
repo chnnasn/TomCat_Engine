@@ -5,9 +5,10 @@ param(
 )
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'CMakeTools.ps1')
 $output=Join-Path $repo "build/production3d-smoke-$([guid]::NewGuid().ToString('N'))"
 $project=Join-Path $output 'authoring'
-$cli=Join-Path $repo "Tools/bin/$Configuration-windows-x86_64/TomCatCLI/TomCatCLI.exe"
+$cli=Join-Path (Get-TomCatTargetOutputDirectory -RepositoryRoot $repo -Configuration $Configuration -Target 'TomCatCLI') 'TomCatCLI.exe'
 New-Item -ItemType Directory -Path $output | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'Samples/Production3D') -Destination $project -Recurse
 $template=Join-Path $output 'template'

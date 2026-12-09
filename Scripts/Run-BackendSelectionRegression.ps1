@@ -1,12 +1,13 @@
 param(
     [ValidateSet('Debug', 'Release', 'Dist')][string]$Configuration = 'Release',
     [ValidateSet('opengl', 'vulkan')][string]$ExpectedAutoBackend = '',
-    [string]$MsBuildPath = '',
+    [string]$CMakePath = '',
     [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-$executable = Join-Path $repositoryRoot "Tests/bin/$Configuration-windows-x86_64/RHIRegression/RHIRegression.exe"
+. (Join-Path $PSScriptRoot 'CMakeTools.ps1')
+$executable = Join-Path (Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target 'RHIRegression') 'RHIRegression.exe'
 $logDirectory = Join-Path $repositoryRoot ('build/logs/backend-selection-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $savedEnvironment = @{}
 foreach ($name in @('TC_RENDERER', 'TC_VULKAN_VALIDATION', 'TC_VULKAN_DEVICE', 'TC_RHI_TEST_VIEWPORTS', 'TC_IMGUI_VIEWPORTS', 'PATH')) {
@@ -61,15 +62,7 @@ function Invoke-BackendCase {
 Push-Location $repositoryRoot
 try {
     if (-not $SkipBuild) {
-        if (-not $MsBuildPath) {
-            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-            $MsBuildPath = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild/**/Bin/MSBuild.exe' | Select-Object -First 1
-        }
-        if (-not $MsBuildPath -or -not (Test-Path -LiteralPath $MsBuildPath)) { throw 'MSBuild is unavailable' }
-        & ./vendor/premake/bin/premake5.exe --file=Tests/premake5.lua vs2022
-        if ($LASTEXITCODE -ne 0) { throw 'Premake failed' }
-        & $MsBuildPath Tests/RHIRegression/RHIRegression.vcxproj /m:4 "/p:Configuration=$Configuration" /p:Platform=x64 /v:minimal /nologo
-        if ($LASTEXITCODE -ne 0) { throw 'RHI regression build failed' }
+        Invoke-TomCatCMakeBuild -RepositoryRoot $repositoryRoot -Configuration $Configuration -Targets @('RHIRegression') -CMakePath $CMakePath
     }
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Missing RHI regression executable: $executable" }
     New-Item -ItemType Directory -Force -Path $logDirectory | Out-Null

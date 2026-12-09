@@ -55,24 +55,31 @@ namespace {
 		std::filesystem::path Path;
 	};
 
-	// The regression executable and the module DLL are sibling premake
-	// outputs: <workspace>/bin/<config>/<project>/<binary>.
+	// The regression executable and the module DLL are sibling CMake
+	// outputs: build/windows/bin/<config>/<target>/<binary>.
 	std::filesystem::path FindModuleLibrary()
 	{
 		std::error_code error;
 		std::filesystem::path candidate = std::filesystem::current_path(error);
 		if (error)
 			candidate = std::filesystem::path(".");
+#ifdef TC_DEBUG
+		const char* configs[] = { "Debug", "Release", "Dist" };
+#else
+		const char* configs[] = { "Release", "Debug", "Dist" };
+#endif
 		for (int depth = 0; depth < 8; ++depth)
 		{
-			const std::filesystem::path library = candidate
-				/ "Tests/bin/Release-windows-x86_64/TestModule/TestModule.dll";
-			if (std::filesystem::is_regular_file(library, error))
-				return library;
-			const std::filesystem::path debugLibrary = candidate
-				/ "Tests/bin/Debug-windows-x86_64/TestModule/TestModule.dll";
-			if (std::filesystem::is_regular_file(debugLibrary, error))
-				return debugLibrary;
+			const std::filesystem::path sibling = candidate / "TestModule/TestModule.dll";
+			if (std::filesystem::is_regular_file(sibling, error))
+				return sibling;
+			for (const char* config : configs)
+			{
+				const std::filesystem::path library = candidate
+					/ "build/windows/bin" / config / "TestModule/TestModule.dll";
+				if (std::filesystem::is_regular_file(library, error))
+					return library;
+			}
 			if (!candidate.has_parent_path())
 				break;
 			candidate = candidate.parent_path();
