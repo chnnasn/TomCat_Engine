@@ -149,6 +149,7 @@ namespace TomCat {
 			bool IsOperational() const override { return IsHardwareAvailable(); }
 
 			const char* GetBackendName() const override { return "Windows XAudio2"; }
+			bool SupportsStreaming() const override { return true; }
 
 			AudioVoiceHandle CreateVoice(Ref<AudioClip> clip,
 				const AudioVoiceSettings& settings, std::string& error) override

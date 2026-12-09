@@ -22,29 +22,44 @@ namespace TomCat {
 	Physics3DWorld::Impl::Impl(const Physics3DSettings& settings) : Settings(settings)
 	{
 		Physics3DWorld::EnsureGlobalInitialized();
+		Capacity = ResolvePhysics3DCapacity(settings);
+		if (Capacity.Clamped)
+		{
+			TC_Core_Error("Physics3D capacity exceeds the backend limits ({0});"
+				" the world runs with MaxBodies={1}, MaxBodyPairs={2},"
+				" MaxContactConstraints={3}, WorkerThreads={4}",
+				DescribePhysics3DCapacityClamp(settings, Capacity),
+				Capacity.MaxBodies, Capacity.MaxBodyPairs,
+				Capacity.MaxContactConstraints, Capacity.WorkerThreads);
+		}
 #ifdef TC_PLATFORM_WEB
 		TempAllocator = std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(8 * 1024 * 1024);
 		JobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
-		const JPH::uint cMaxBodies = settings.MaxBodies > 0 ? settings.MaxBodies : 8192u;
+		Capacity.WorkerThreads = 1;
 		constexpr JPH::uint cNumBodyMutexes = 0;
-		const JPH::uint cMaxBodyPairs = settings.MaxBodyPairs > 0 ? settings.MaxBodyPairs : 8192u;
-		const JPH::uint cMaxContactConstraints = settings.MaxContactConstraints > 0 ? settings.MaxContactConstraints : 2048u;
 #else
 		TempAllocator = std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(32 * 1024 * 1024);
 		const int hw = static_cast<int>(std::thread::hardware_concurrency());
-		const int threads = settings.WorkerThreads > 0
-			? std::clamp(settings.WorkerThreads, 1, 16)
+		const int threads = Capacity.WorkerThreads > 0
+			? std::clamp(static_cast<int>(Capacity.WorkerThreads), 1, 16)
 			: std::clamp(hw > 1 ? hw - 1 : 1, 1, 8);
 		JobSystem = std::make_unique<JPH::JobSystemThreadPool>(
 			JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, threads);
-		const JPH::uint cMaxBodies = settings.MaxBodies > 0 ? settings.MaxBodies : 65536u;
+		Capacity.WorkerThreads = static_cast<uint32_t>(threads);
 		constexpr JPH::uint cNumBodyMutexes = 0;
-		const JPH::uint cMaxBodyPairs = settings.MaxBodyPairs > 0 ? settings.MaxBodyPairs : 65536u;
-		const JPH::uint cMaxContactConstraints = settings.MaxContactConstraints > 0 ? settings.MaxContactConstraints : 10240u;
 #endif
 		PhysicsSystem = std::make_unique<JPH::PhysicsSystem>();
-		PhysicsSystem->Init(cMaxBodies, cNumBodyMutexes, cMaxBodyPairs, cMaxContactConstraints,
+		PhysicsSystem->Init(Capacity.MaxBodies, cNumBodyMutexes, Capacity.MaxBodyPairs,
+			Capacity.MaxContactConstraints,
 			BroadPhaseLayerInterface, ObjectVsBroadPhaseFilter, ObjectLayerPairFilter);
+		// Jolt clamps a request it cannot honour instead of reporting it, so
+		// the effective capacity is verified rather than assumed.
+		if (PhysicsSystem->GetMaxBodies() != Capacity.MaxBodies)
+		{
+			TC_Core_Error("Physics3D world initialised with {0} bodies instead of the"
+				" requested {1}", PhysicsSystem->GetMaxBodies(), Capacity.MaxBodies);
+			Capacity.MaxBodies = PhysicsSystem->GetMaxBodies();
+		}
 		PhysicsSystem->SetGravity(ToJolt(Settings.Gravity));
 
 		ContactListener = std::make_unique<ContactListenerImpl>(*this);
@@ -123,6 +138,11 @@ namespace TomCat {
 	const Physics3DStats& Physics3DWorld::GetStats() const
 	{
 		return m_Impl->Stats;
+	}
+
+	const Physics3DCapacity& Physics3DWorld::GetCapacity() const
+	{
+		return m_Impl->Capacity;
 	}
 
 	void Physics3DWorld::ResetStats()

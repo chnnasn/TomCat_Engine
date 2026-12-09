@@ -590,6 +590,7 @@ namespace TomCat {
 			if (!b)
 			{
 				++Stats.BodyCreateFailures;
+				ReportBodyCreateFailure("deferred batch");
 				return JPH::BodyID();
 			}
 			const JPH::BodyID id = b->GetID();
@@ -604,10 +605,22 @@ namespace TomCat {
 		if (id.IsInvalid())
 		{
 			++Stats.BodyCreateFailures;
+			ReportBodyCreateFailure("immediate create");
 			return id;
 		}
 		++batch.AddedCount;
 		return id;
+	}
+
+	void Physics3DWorld::Impl::ReportBodyCreateFailure(const char* path)
+	{
+		const uint64_t failures = Stats.BodyCreateFailures;
+		if (failures != 1 && failures % 100 != 0)
+			return;
+		TC_Core_Warn("Physics3D could not create a body ({0} failures so far, {1} path);"
+			" the world holds at most {2} bodies, so raise the Physics3D MaxBodies"
+			" project setting to fit the scene",
+			failures, path, Capacity.MaxBodies);
 	}
 
 	// Reconcile a single entity's explicit Rigidbody3D or implicit static body.

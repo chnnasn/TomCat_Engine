@@ -17,6 +17,8 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <spdlog/sinks/callback_sink.h>
+
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -26,6 +28,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -99,6 +102,8 @@ namespace {
 		bool IsOperational() const override
 		{ return m_Operational && m_Inner && m_Inner->IsOperational(); }
 		const char* GetBackendName() const override { return "FailingAudioDevice"; }
+		bool SupportsStreaming() const override
+		{ return m_Inner && m_Inner->SupportsStreaming(); }
 		TomCat::AudioVoiceHandle CreateVoice(TomCat::Ref<TomCat::AudioClip> clip,
 			const TomCat::AudioVoiceSettings& settings, std::string& error) override
 		{ return m_Inner->CreateVoice(std::move(clip), settings, error); }
@@ -156,6 +161,117 @@ namespace {
 		size_t m_SettingCalls = 0;
 		size_t m_DestroyVoiceCalls = 0;
 	};
+
+	// Models a backend that cannot stream, like the web backend: the engine
+	// must learn that from the capability query instead of discovering it
+	// through a failed voice creation.
+	class RejectingStreamingDevice final : public TomCat::IAudioDevice
+	{
+	public:
+		bool Initialize(std::string& error) override
+		{
+			m_Inner = TomCat::CreateNullAudioDevice();
+			return m_Inner && m_Inner->Initialize(error);
+		}
+		void Shutdown() override
+		{
+			if (m_Inner) m_Inner->Shutdown();
+			m_Inner.reset();
+		}
+		bool IsHardwareAvailable() const override { return false; }
+		bool IsOperational() const override
+		{ return m_Inner && m_Inner->IsOperational(); }
+		const char* GetBackendName() const override { return "RejectingStreamingDevice"; }
+		bool SupportsStreaming() const override { return false; }
+		TomCat::AudioVoiceHandle CreateVoice(TomCat::Ref<TomCat::AudioClip> clip,
+			const TomCat::AudioVoiceSettings& settings, std::string& error) override
+		{ return m_Inner->CreateVoice(std::move(clip), settings, error); }
+		TomCat::AudioVoiceHandle CreateStreamingVoice(
+			std::unique_ptr<TomCat::IAudioStream>,
+			const TomCat::AudioVoiceSettings&,
+			std::string& error) override
+		{
+			error = "streaming is not supported by this backend";
+			return 0;
+		}
+		bool DestroyVoice(TomCat::AudioVoiceHandle voice) override
+		{ return m_Inner->DestroyVoice(voice); }
+		bool Play(TomCat::AudioVoiceHandle voice) override
+		{ return m_Inner->Play(voice); }
+		bool Pause(TomCat::AudioVoiceHandle voice) override
+		{ return m_Inner->Pause(voice); }
+		bool Stop(TomCat::AudioVoiceHandle voice) override
+		{ return m_Inner->Stop(voice); }
+		bool SetLoop(TomCat::AudioVoiceHandle voice, bool loop) override
+		{ return m_Inner->SetLoop(voice, loop); }
+		bool SetVolume(TomCat::AudioVoiceHandle voice, float volume) override
+		{ return m_Inner->SetVolume(voice, volume); }
+		bool SetPitch(TomCat::AudioVoiceHandle voice, float pitch) override
+		{ return m_Inner->SetPitch(voice, pitch); }
+		bool SetSpatial(TomCat::AudioVoiceHandle voice,
+			const TomCat::AudioSpatialSettings& value) override
+		{ return m_Inner->SetSpatial(voice, value); }
+		TomCat::AudioPlaybackState GetState(TomCat::AudioVoiceHandle voice) const override
+		{ return m_Inner->GetState(voice); }
+		double GetPlaybackSeconds(TomCat::AudioVoiceHandle voice) const override
+		{ return m_Inner->GetPlaybackSeconds(voice); }
+		void Update(double deltaSeconds) override
+		{ m_Inner->Update(deltaSeconds); }
+	private:
+		std::unique_ptr<TomCat::IAudioDevice> m_Inner;
+	};
+
+	// Captures the core log so a regression can assert that a degradation is
+	// production visible instead of a silent fallback. The sink is installed
+	// once, before any worker thread exists, because the logger iterates its
+	// sink list without a lock.
+	class CoreLogCapture
+	{
+	public:
+		struct State
+		{
+			std::mutex Mutex;
+			std::vector<std::string> Lines;
+		};
+
+		CoreLogCapture()
+		{
+			m_State = std::make_shared<State>();
+			auto state = m_State;
+			auto sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[state](const spdlog::details::log_msg& message)
+				{
+					std::lock_guard<std::mutex> lock(state->Mutex);
+					state->Lines.emplace_back(message.payload.data(), message.payload.size());
+				});
+			TomCat::Log::GetCoreLogger()->sinks().push_back(sink);
+		}
+
+		void Clear()
+		{
+			std::lock_guard<std::mutex> lock(m_State->Mutex);
+			m_State->Lines.clear();
+		}
+
+		bool Contains(const std::string& needle) const
+		{
+			std::lock_guard<std::mutex> lock(m_State->Mutex);
+			for (const std::string& line : m_State->Lines)
+				if (line.find(needle) != std::string::npos)
+					return true;
+			return false;
+		}
+
+	private:
+		std::shared_ptr<State> m_State;
+	};
+
+	// The capture is created on first use, which happens after Log::Init().
+	CoreLogCapture& LogCapture()
+	{
+		static CoreLogCapture capture;
+		return capture;
+	}
 
 	void TestWaveDecode()
 	{
@@ -1079,59 +1195,6 @@ Buses:
 			"resident clip must take precedence over the auto-stream decision");
 
 		// Backends without streaming (Web) fall back to a decoded clip.
-		class RejectingStreamingDevice final : public TomCat::IAudioDevice
-		{
-		public:
-			bool Initialize(std::string& error) override
-			{
-				m_Inner = TomCat::CreateNullAudioDevice();
-				return m_Inner && m_Inner->Initialize(error);
-			}
-			void Shutdown() override { m_Inner.reset(); }
-			bool IsHardwareAvailable() const override { return false; }
-			bool IsOperational() const override
-			{ return m_Inner && m_Inner->IsOperational(); }
-			const char* GetBackendName() const override
-			{ return "RejectingStreamingDevice"; }
-			TomCat::AudioVoiceHandle CreateVoice(TomCat::Ref<TomCat::AudioClip> clip,
-				const TomCat::AudioVoiceSettings& settings,
-				std::string& error) override
-			{ return m_Inner->CreateVoice(std::move(clip), settings, error); }
-			TomCat::AudioVoiceHandle CreateStreamingVoice(
-				std::unique_ptr<TomCat::IAudioStream>,
-				const TomCat::AudioVoiceSettings&,
-				std::string& error) override
-			{
-				error = "streaming is not supported by this backend";
-				return 0;
-			}
-			bool DestroyVoice(TomCat::AudioVoiceHandle voice) override
-			{ return m_Inner->DestroyVoice(voice); }
-			bool Play(TomCat::AudioVoiceHandle voice) override
-			{ return m_Inner->Play(voice); }
-			bool Pause(TomCat::AudioVoiceHandle voice) override
-			{ return m_Inner->Pause(voice); }
-			bool Stop(TomCat::AudioVoiceHandle voice) override
-			{ return m_Inner->Stop(voice); }
-			bool SetLoop(TomCat::AudioVoiceHandle voice, bool loop) override
-			{ return m_Inner->SetLoop(voice, loop); }
-			bool SetVolume(TomCat::AudioVoiceHandle voice, float volume) override
-			{ return m_Inner->SetVolume(voice, volume); }
-			bool SetPitch(TomCat::AudioVoiceHandle voice, float pitch) override
-			{ return m_Inner->SetPitch(voice, pitch); }
-			bool SetSpatial(TomCat::AudioVoiceHandle voice,
-				const TomCat::AudioSpatialSettings& value) override
-			{ return m_Inner->SetSpatial(voice, value); }
-			TomCat::AudioPlaybackState GetState(
-				TomCat::AudioVoiceHandle voice) const override
-			{ return m_Inner->GetState(voice); }
-			double GetPlaybackSeconds(TomCat::AudioVoiceHandle voice) const override
-			{ return m_Inner->GetPlaybackSeconds(voice); }
-			void Update(double deltaSeconds) override
-			{ m_Inner->Update(deltaSeconds); }
-		private:
-			std::unique_ptr<TomCat::IAudioDevice> m_Inner;
-		};
 		engine.ReleaseAllClips();
 		engine.Shutdown();
 		Require(engine.Initialize(std::make_unique<RejectingStreamingDevice>(),
@@ -1165,6 +1228,50 @@ Buses:
 			"reconciliation must preserve the resident fallback voice");
 	}
 
+	void TestStreamingCapabilityQuery()
+	{
+		std::string error;
+		// The null backend streams, so the capability query answers true.
+		{
+			auto nullDevice = TomCat::CreateNullAudioDevice();
+			Require(nullDevice && nullDevice->SupportsStreaming(),
+				"the null audio backend must report streaming support");
+		}
+
+		TomCat::AudioEngine engine;
+		Require(engine.Initialize(std::make_unique<RejectingStreamingDevice>(), error),
+			"the non-streaming test device could not initialize the audio engine");
+		Require(!engine.SupportsStreaming(),
+			"the engine did not expose the missing streaming capability");
+		Require(std::string(engine.GetBackendName()) == "RejectingStreamingDevice",
+			"the engine did not report the active backend");
+
+		// A streaming voice is refused with a clear error and a visible warning
+		// instead of failing silently inside the backend.
+		LogCapture().Clear();
+		auto source = TomCat::AudioStreamSource::Open(MakeWave(), error);
+		Require(source && error.empty(), "the streaming fixture could not be opened");
+		TomCat::AudioVoiceSettings settings;
+		const TomCat::AudioVoiceHandle voice = engine.CreateStreamingVoice(source,
+			TomCat::AudioMixerGroup::Music, settings, error);
+		Require(voice == 0 && error.find("streaming") != std::string::npos,
+			"the engine created a streaming voice on a backend without streaming");
+		Require(LogCapture().Contains("does not support streaming playback"),
+			"the missing streaming capability was not reported in the core log");
+		engine.Shutdown();
+
+		// A streaming backend keeps the capability query and the voice path.
+		Require(engine.Initialize(TomCat::CreateNullAudioDevice(), error),
+			"the null audio backend could not initialize the audio engine");
+		Require(engine.SupportsStreaming(),
+			"the engine did not expose the streaming capability of the null backend");
+		const TomCat::AudioVoiceHandle streamed = engine.CreateStreamingVoice(source,
+			TomCat::AudioMixerGroup::Music, settings, error);
+		Require(streamed != 0 && engine.IsVoiceStreaming(streamed),
+			"a streaming backend did not create a streaming voice");
+		engine.Shutdown();
+	}
+
 }
 
 int main()
@@ -1172,6 +1279,8 @@ int main()
 	try
 	{
 		TomCat::Log::Init();
+		// Install the log capture before any worker thread exists.
+		LogCapture();
 		TestWaveDecode();
 		TestVorbisFixture();
 		TestMp3Fixture();
@@ -1189,6 +1298,7 @@ int main()
 		TestOneShotVoiceLifecycle();
 		TestWaveFootprintProbe();
 		TestAutoStreamingPolicy();
+		TestStreamingCapabilityQuery();
 		std::cout << "AudioRegression: PASS\n";
 		return 0;
 	}

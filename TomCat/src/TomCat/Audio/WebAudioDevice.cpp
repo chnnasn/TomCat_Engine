@@ -44,6 +44,9 @@ namespace TomCat {
                 return m_Device && EM_ASM_INT({ return Module['tomcatAudio'].operational($0); }, m_Device);
             }
             const char* GetBackendName() const override { return "WebAudio"; }
+            // The web backend plays decoded PCM only; a bounded stream would
+            // require reading the whole file into memory.
+            bool SupportsStreaming() const override { return false; }
 
             AudioVoiceHandle CreateVoice(Ref<AudioClip> clip,
                 const AudioVoiceSettings& settings, std::string& error) override

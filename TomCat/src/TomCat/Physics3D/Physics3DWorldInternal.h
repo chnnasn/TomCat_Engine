@@ -879,6 +879,14 @@ namespace TomCat {
 		float DefaultFixedTimestep = 1.0f / 60.0f;
 		bool HasCompletedInitialSync = false;
 		mutable Physics3DStats Stats;
+		// Capacities the running world actually uses, resolved from the
+		// requested settings against the platform defaults and backend limits.
+		Physics3DCapacity Capacity;
+
+		// Reports a body that could not be created because the world capacity
+		// is exhausted. The first failure and every hundredth one are logged so
+		// the limit stays visible without flooding the production log.
+		void ReportBodyCreateFailure(const char* path);
 
 		void RegisterNonStaticBody(uint64_t uuid, BodyRecord& rec);
 

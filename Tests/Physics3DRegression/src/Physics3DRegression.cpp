@@ -1,4 +1,6 @@
 #include "TomCat/Core/Log.h"
+#include "TomCat/Physics3D/Physics3DWorld.h"
+#include "TomCat/Project/Project.h"
 #include "TomCat/Scripting/ScriptGlue.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Entity.h"
@@ -7,10 +9,16 @@
 #include "TomCat/Scene/Serialization/SceneArchiveCodec.h"
 #include "TomCat/Scene/Serialization/PrefabArchiveCodec.h"
 
+#include <spdlog/sinks/callback_sink.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,6 +29,68 @@ static void Check(bool condition, const std::string& message)
 {
 	if (!condition)
 		throw std::runtime_error(message);
+}
+
+// Captures the core log so a regression can assert that a diagnostic is
+// production visible instead of only counted in a statistics block. The sink
+// is installed once, before any worker thread exists, because the logger
+// iterates its sink list without a lock.
+class CoreLogCapture
+{
+public:
+	struct State
+	{
+		std::mutex Mutex;
+		std::vector<std::string> Lines;
+	};
+
+	CoreLogCapture()
+	{
+		m_State = std::make_shared<State>();
+		auto state = m_State;
+		auto sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+			[state](const spdlog::details::log_msg& message)
+			{
+				std::lock_guard<std::mutex> lock(state->Mutex);
+				state->Lines.emplace_back(message.payload.data(), message.payload.size());
+			});
+		TomCat::Log::GetCoreLogger()->sinks().push_back(sink);
+	}
+
+	void Clear()
+	{
+		std::lock_guard<std::mutex> lock(m_State->Mutex);
+		m_State->Lines.clear();
+	}
+
+	bool Contains(const std::string& needle) const
+	{
+		std::lock_guard<std::mutex> lock(m_State->Mutex);
+		for (const std::string& line : m_State->Lines)
+			if (line.find(needle) != std::string::npos)
+				return true;
+		return false;
+	}
+
+private:
+	std::shared_ptr<State> m_State;
+};
+
+// The capture is created on first use, which happens after Log::Init().
+static CoreLogCapture& LogCapture()
+{
+	static CoreLogCapture capture;
+	return capture;
+}
+
+static std::string ReadTextFile(const std::filesystem::path& path)
+{
+	std::ifstream input(path, std::ios::binary);
+	if (!input)
+		return {};
+	std::ostringstream stream;
+	stream << input.rdbuf();
+	return stream.str();
 }
 
 static void SetPose(Entity e, const glm::vec3& pos, const glm::vec3& rot = { 0, 0, 0 }, const glm::vec3& scale = { 1, 1, 1 })
@@ -1458,6 +1528,7 @@ static void TestScaledMeshReuseAndCapacityDiagnostics()
 	}
 	// Part B: small MaxBodies surfaces BodyCreateFailures cleanly
 	{
+		LogCapture().Clear();
 		auto scene = CreateRef<Scene>();
 		Physics3DSettings settings = scene->GetPhysics3DSettings();
 		settings.MaxBodies = 8;
@@ -1471,10 +1542,82 @@ static void TestScaledMeshReuseAndCapacityDiagnostics()
 		Check(scene->OnRuntimeStart(), "Failed to start small-capacity scene");
 		const auto stats = scene->GetPhysics3DWorld()->GetStats();
 		Check(stats.BodyCreateFailures >= 10, "Expected BodyCreateFailures >= 10 when MaxBodies=8, got " + std::to_string(stats.BodyCreateFailures));
+		Check(LogCapture().Contains("the world holds at most 8 bodies"),
+			"The exhausted body capacity was not reported in the core log");
 		scene->OnRuntimeStop();
 		std::cout << "PASS TestCapacityDiagnostics (MaxBodies=8, created=" << stats.BodiesCreated
 			<< ", failures=" << stats.BodyCreateFailures << ")\n";
 	}
+}
+
+static void TestPhysicsCapacityLimitsAndProjectSettings()
+{
+	// A request above the backend limit is clamped and reported instead of
+	// being silently ignored.
+	{
+		Physics3DSettings settings;
+		settings.WorkerThreads = Physics3DMaximumWorkerThreads + 1;
+		const Physics3DCapacity capacity = ResolvePhysics3DCapacity(settings);
+		Check(capacity.Clamped, "An over-limit capacity request must be clamped");
+		Check(capacity.WorkerThreads == static_cast<uint32_t>(Physics3DMaximumWorkerThreads),
+			"The clamped worker thread count does not match the backend limit");
+		const std::string report = DescribePhysics3DCapacityClamp(settings, capacity);
+		Check(report.find("WorkerThreads") != std::string::npos,
+			"The capacity clamp report does not name the clamped field");
+	}
+	// The world reports the clamp in the production log and runs with the
+	// clamped capacity.
+	{
+		LogCapture().Clear();
+		Physics3DSettings settings;
+		settings.WorkerThreads = Physics3DMaximumWorkerThreads + 1;
+		Physics3DWorld world(settings);
+		Check(LogCapture().Contains("Physics3D capacity exceeds the backend limits"),
+			"The capacity clamp was not reported in the core log");
+		Check(world.GetCapacity().WorkerThreads
+				<= static_cast<uint32_t>(Physics3DMaximumWorkerThreads),
+			"The world did not clamp the worker thread count");
+	}
+	// The project settings carry the capacity knobs, persist them and reject
+	// values the backend cannot honour.
+	{
+		const std::filesystem::path root = std::filesystem::temp_directory_path()
+			/ "TomCatPhysics3DRegressionCapacity";
+		std::error_code error;
+		std::filesystem::remove_all(root, error);
+		std::filesystem::create_directories(root, error);
+		Project project(root / "Capacity.tcproj");
+		ProjectSettings settings;
+		settings.Physics3D.WorkerThreads = 4;
+		settings.Physics3D.MaxBodies = 4096;
+		settings.Physics3D.MaxBodyPairs = 8192;
+		settings.Physics3D.MaxContactConstraints = 1024;
+		Check(project.SetSettings(settings),
+			"The project rejected valid 3D physics capacity settings");
+		const std::string document = ReadTextFile(project.GetSettingsPath());
+		Check(document.find("\"maxBodies\": 4096") != std::string::npos
+			&& document.find("\"maxBodyPairs\": 8192") != std::string::npos
+			&& document.find("\"maxContactConstraints\": 1024") != std::string::npos
+			&& document.find("\"workerThreads\": 4") != std::string::npos,
+			"The project settings writer did not persist the 3D physics capacity knobs");
+		ProjectSettings invalid = settings;
+		invalid.Physics3D.MaxBodies = Physics3DMaximumBodies + 1;
+		Check(!project.SetSettings(invalid),
+			"The project accepted a body capacity above the backend limit");
+		Check(project.GetSettings() == settings,
+			"The rejected capacity changed the in-memory project settings");
+		ProjectSettings negative = settings;
+		negative.Physics3D.WorkerThreads = -1;
+		Check(!project.SetSettings(negative),
+			"The project accepted a negative worker thread count");
+		// The project settings feed the runtime physics settings.
+		const Physics3DSettings runtime = ToRuntimePhysics3DSettings(settings.Physics3D);
+		Check(runtime.MaxBodies == 4096 && runtime.MaxBodyPairs == 8192
+			&& runtime.MaxContactConstraints == 1024 && runtime.WorkerThreads == 4,
+			"The project capacity knobs did not reach the runtime physics settings");
+		std::filesystem::remove_all(root, error);
+	}
+	std::cout << "PASS TestPhysicsCapacityLimitsAndProjectSettings\n";
 }
 
 static void TestRecycledColliderAndJointRemoval()
@@ -1547,6 +1690,8 @@ static void TestPhysicsCapabilityPrefix()
 int main()
 {
 	Log::Init();
+	// Install the log capture before any worker thread exists.
+	LogCapture();
 	int failed = 0;
 	auto run = [&](const char* name, auto&& fn) {
 		try
@@ -1593,6 +1738,7 @@ int main()
 	run("TestIncrementalSync10kStaticAndMovingDoor", TestIncrementalSync10kStaticAndMovingDoor);
 	run("TestDenseTriggerBoolCheckEarlyOut", TestDenseTriggerBoolCheckEarlyOut);
 	run("TestScaledMeshReuseAndCapacityDiagnostics", TestScaledMeshReuseAndCapacityDiagnostics);
+	run("TestPhysicsCapacityLimitsAndProjectSettings", TestPhysicsCapacityLimitsAndProjectSettings);
 	if (failed == 0)
 	{
 		std::cout << "All Physics3DRegression tests passed!\n";

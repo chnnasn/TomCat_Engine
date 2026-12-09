@@ -191,6 +191,7 @@ namespace TomCat {
 		if (!m_Device)
 			return false;
 		m_UseDefaultRecovery = true;
+		m_StreamingUnsupportedWarned = false;
 		++m_DeviceGeneration;
 		if (!m_FallbackReason.empty())
 			TC_Core_Warn("Audio hardware is unavailable; using NullAudioDevice: {0}",
@@ -214,6 +215,7 @@ namespace TomCat {
 			return false;
 		m_Device = std::move(device);
 		m_UseDefaultRecovery = false;
+		m_StreamingUnsupportedWarned = false;
 		m_FallbackReason.clear();
 		++m_DeviceGeneration;
 		return true;
@@ -236,6 +238,7 @@ namespace TomCat {
         m_MixerMuted = {}; m_MixerSolo = {}; m_FadeDuration = 0; m_FadeElapsed = 0; m_Ducking = false; m_DuckEnvelope = 1;
 		m_NextVoice = 1;
 		m_UseDefaultRecovery = true;
+		m_StreamingUnsupportedWarned = false;
 	}
 
 	Ref<AudioClip> AudioEngine::LoadClip(AssetHandle handle, std::string& error)
@@ -510,6 +513,15 @@ namespace TomCat {
 			error = "Audio streaming voice settings are invalid";
 			return 0;
 		}
+		// Ask the backend before building a streaming voice. A backend that
+		// cannot stream is a capability gap, not a per-asset failure, so it
+		// is reported as such and degrades to a resident clip.
+		if (!m_Device->SupportsStreaming())
+		{
+			error = "The active audio backend cannot play streaming voices";
+			WarnStreamingUnsupported();
+			return 0;
+		}
 		VoiceRecord record;
 		record.StreamSource = std::move(source);
 		record.Settings = settings;
@@ -554,6 +566,12 @@ namespace TomCat {
 			error = "Audio device is unavailable";
 			return false;
 		}
+		if (voice.StreamSource && !m_Device->SupportsStreaming())
+		{
+			error = "The active audio backend cannot play streaming voices";
+			WarnStreamingUnsupported();
+			return false;
+		}
 		AudioVoiceSettings effective = voice.Settings;
 		effective.Volume = EffectiveVolume(voice);
 		voice.BackendVoice = voice.StreamSource
@@ -583,6 +601,15 @@ namespace TomCat {
 		return true;
 	}
 
+	void AudioEngine::WarnStreamingUnsupported()
+	{
+		if (m_StreamingUnsupportedWarned)
+			return;
+		m_StreamingUnsupportedWarned = true;
+		TC_Core_Warn("Audio backend '{0}' does not support streaming playback;"
+			" streaming voices degrade to decoded resident clips", GetBackendName());
+	}
+
 	bool AudioEngine::RecoverDevice()
 	{
 		if (!m_Device)
@@ -607,6 +634,7 @@ namespace TomCat {
 			return false;
 		}
 		++m_DeviceGeneration;
+		m_StreamingUnsupportedWarned = false;
 		m_FallbackReason = recoveryReason.empty()
 			? "Recovered after " + failedBackend + " became unavailable"
 			: recoveryReason;

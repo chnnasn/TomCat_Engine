@@ -4,6 +4,7 @@
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace TomCat {
 
@@ -21,6 +22,36 @@ namespace TomCat {
 			0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF
 		};
 	};
+
+	// Hard bounds the 3D physics backend can honour. Project settings are
+	// validated against the same numbers and the world clamps a larger
+	// request instead of failing silently.
+	inline constexpr int32_t Physics3DMaximumWorkerThreads = 16;
+	inline constexpr uint32_t Physics3DMaximumBodies = 0x800000u; // Jolt BodyID limit
+	inline constexpr uint32_t Physics3DMaximumBodyPairs = 4194304u;
+	inline constexpr uint32_t Physics3DMaximumContactConstraints = 1048576u;
+
+	// Capacities a running world actually uses after the request was resolved
+	// against the platform defaults and the backend limits.
+	struct Physics3DCapacity
+	{
+		uint32_t WorkerThreads = 0;
+		uint32_t MaxBodies = 0;
+		uint32_t MaxBodyPairs = 0;
+		uint32_t MaxContactConstraints = 0;
+		// True when a requested value exceeded a limit and the world runs
+		// with a smaller capacity than the project asked for.
+		bool Clamped = false;
+	};
+
+	// Resolves the requested capacities against the platform defaults and the
+	// backend limits. A value of 0 selects the platform default.
+	[[nodiscard]] Physics3DCapacity ResolvePhysics3DCapacity(const Physics3DSettings& settings);
+
+	// Lists the fields that were reduced, for example
+	// "MaxBodies 9000000 -> 8388608". Empty when nothing was clamped.
+	[[nodiscard]] std::string DescribePhysics3DCapacityClamp(const Physics3DSettings& requested,
+		const Physics3DCapacity& effective);
 
 	struct Physics3DStats
 	{

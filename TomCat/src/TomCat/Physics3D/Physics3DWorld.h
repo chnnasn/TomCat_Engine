@@ -47,6 +47,9 @@ namespace TomCat {
 		void SetDefaultFixedTimestep(float dt);
 		const Physics3DStats& GetStats() const;
 		void ResetStats();
+		// Capacities the world actually uses after the requested settings were
+		// resolved against the platform defaults and the backend limits.
+		const Physics3DCapacity& GetCapacity() const;
 
 		// Reconcile ECS components (Rigidbody3D, colliders, CharacterController3D, joints)
 		// into the Jolt simulation world. Safe to call repeatedly before queries or steps.

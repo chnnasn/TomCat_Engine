@@ -309,16 +309,12 @@ namespace TomCat {
 	{
 		if (IsCookedPackageMounted())
 			return m_CookedPhysics3DSettings;
-		Physics3DSettings result{};
 		if (const Ref<Project> project = m_AuthoringProject.lock())
-		{
-			const Physics3DProjectSettings& src = project->GetSettings().Physics3D;
-			result.Gravity = { src.GravityX, src.GravityY, src.GravityZ };
-			result.FixedTimestep = src.FixedTimestep;
-			result.CollisionSteps = std::clamp(src.CollisionSteps, 1, 8);
-			result.LayerCollisionMasks = src.CollisionMasks;
-		}
-		return result;
+			// The shared conversion keeps the capacity knobs and the runtime
+			// settings on one path, so a new knob cannot be added to the project
+			// and then silently dropped here.
+			return ToRuntimePhysics3DSettings(project->GetSettings().Physics3D);
+		return Physics3DSettings{};
 	}
 
 	void AssetManager::Shutdown()

@@ -1574,6 +1574,10 @@ namespace TomCat {
 				|| packagePhysics3DSettings.GravityZ != defaults.GravityZ
 				|| packagePhysics3DSettings.FixedTimestep != defaults.FixedTimestep
 				|| packagePhysics3DSettings.CollisionSteps != defaults.CollisionSteps
+				|| packagePhysics3DSettings.WorkerThreads != defaults.WorkerThreads
+				|| packagePhysics3DSettings.MaxBodies != defaults.MaxBodies
+				|| packagePhysics3DSettings.MaxBodyPairs != defaults.MaxBodyPairs
+				|| packagePhysics3DSettings.MaxContactConstraints != defaults.MaxContactConstraints
 				|| packagePhysics3DSettings.CollisionMasks != defaults.CollisionMasks;
 			if (nonDefault)
 			{
@@ -1599,6 +1603,11 @@ namespace TomCat {
 				appendF32(packagePhysics3DSettings.GravityZ);
 				appendF32(packagePhysics3DSettings.FixedTimestep);
 				appendU32(static_cast<uint32_t>(std::clamp(packagePhysics3DSettings.CollisionSteps, 1, 8)));
+				appendU32(static_cast<uint32_t>(std::clamp(packagePhysics3DSettings.WorkerThreads,
+					0, Physics3DMaximumWorkerThreads)));
+				appendU32(packagePhysics3DSettings.MaxBodies);
+				appendU32(packagePhysics3DSettings.MaxBodyPairs);
+				appendU32(packagePhysics3DSettings.MaxContactConstraints);
 
 				SourceEntry p3dEntry;
 				p3dEntry.RawHandle = kPhysics3DSettingsHandle;

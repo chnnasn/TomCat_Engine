@@ -49,6 +49,14 @@ namespace TomCat {
 		virtual bool IsOperational() const = 0;
 		virtual const char* GetBackendName() const = 0;
 
+		// Capability query: false means the backend cannot play streaming
+		// (chunk-fed) voices and rejects CreateStreamingVoice. The engine asks
+		// this before it builds a streaming voice so the degradation to a
+		// decoded resident clip is an explicit, logged decision instead of a
+		// silent failure. Every backend declares its own answer: there is no
+		// default, so a new backend cannot silently inherit the strongest path.
+		virtual bool SupportsStreaming() const = 0;
+
 		virtual AudioVoiceHandle CreateVoice(Ref<AudioClip> clip,
 			const AudioVoiceSettings& settings, std::string& error) = 0;
 		virtual AudioVoiceHandle CreateStreamingVoice(

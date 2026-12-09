@@ -81,6 +81,8 @@ public:
         return connected == ALC_TRUE;
     }
     const char* GetBackendName() const override { return m_Loopback ? "OpenAL Soft (loopback)" : "OpenAL Soft"; }
+    // OpenAL queues decoded PCM chunks per source, so this backend streams.
+    bool SupportsStreaming() const override { return true; }
     AudioVoiceHandle CreateVoice(Ref<AudioClip> clip, const AudioVoiceSettings& settings, std::string& error) override {
         if (!clip) { error = "Audio clip is empty"; return 0; }
         Voice voice;

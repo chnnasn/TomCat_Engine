@@ -356,6 +356,9 @@ namespace TomCat {
 		std::optional<CookedEntry> managedEnvelopeEntry;
 		std::optional<CookedEntry> moduleEnvelopeEntry;
 		std::optional<CookedEntry> physics3DSettingsEntry;
+		// The physics payload version lives in the entry tag: "TP31" predates
+		// the 3D capacity knobs and keeps the platform defaults.
+		bool physics3DSettingsPayloadV2 = false;
 		std::vector<std::pair<uint64_t, uint64_t>> occupiedRanges;
 		try
 		{
@@ -402,12 +405,14 @@ namespace TomCat {
 			}
 			else if (rawHandle == kPhysics3DSettingsHandle)
 			{
-				if (physics3DSettingsEntry
-					|| rawType != static_cast<uint16_t>(AssetType::None)
-					|| flags != kPhysics3DSettingsEntryFlag
-					|| reserved != kPhysics3DSettingsEntryTag
-					|| size != kPhysics3DSettingsPayloadBytes)
+				const bool v1 = reserved == kPhysics3DSettingsEntryTagV1
+					&& size == kPhysics3DSettingsPayloadBytesV1;
+				const bool v2 = reserved == kPhysics3DSettingsEntryTag
+					&& size == kPhysics3DSettingsPayloadBytes;
+				if (physics3DSettingsEntry || rawType != static_cast<uint16_t>(AssetType::None)
+					|| flags != kPhysics3DSettingsEntryFlag || (!v1 && !v2))
 					return false;
+				physics3DSettingsPayloadV2 = v2;
 				CookedEntry entry;
 				entry.Offset = offset;
 				entry.Size = size;
@@ -526,9 +531,11 @@ namespace TomCat {
 		if (physics3DSettingsEntry)
 		{
 			std::vector<uint8_t> p3dBytes;
+			const size_t expectedPhysicsBytes = physics3DSettingsPayloadV2
+				? kPhysics3DSettingsPayloadBytes : kPhysics3DSettingsPayloadBytesV1;
 			if (!ReadStreamRange(input, physics3DSettingsEntry->Offset,
 				physics3DSettingsEntry->Size, p3dBytes)
-				|| p3dBytes.size() != kPhysics3DSettingsPayloadBytes
+				|| p3dBytes.size() != expectedPhysicsBytes
 				|| (physics3DSettingsEntry->HasSHA256Digest
 					&& ComputeSHA256Digest(p3dBytes) != physics3DSettingsEntry->SHA256Digest))
 				return false;
@@ -573,6 +580,19 @@ namespace TomCat {
 				|| collisionSteps < 1 || collisionSteps > 8)
 				return false;
 			mountedPhysics3DSettings.CollisionSteps = collisionSteps;
+			if (physics3DSettingsPayloadV2)
+			{
+				mountedPhysics3DSettings.WorkerThreads = static_cast<int32_t>(readU32(52));
+				mountedPhysics3DSettings.MaxBodies = readU32(56);
+				mountedPhysics3DSettings.MaxBodyPairs = readU32(60);
+				mountedPhysics3DSettings.MaxContactConstraints = readU32(64);
+				if (mountedPhysics3DSettings.WorkerThreads < 0
+					|| mountedPhysics3DSettings.WorkerThreads > Physics3DMaximumWorkerThreads
+					|| mountedPhysics3DSettings.MaxBodies > Physics3DMaximumBodies
+					|| mountedPhysics3DSettings.MaxBodyPairs > Physics3DMaximumBodyPairs
+					|| mountedPhysics3DSettings.MaxContactConstraints > Physics3DMaximumContactConstraints)
+					return false;
+			}
 		}
 		if (managedEnvelopeEntry)
 		{

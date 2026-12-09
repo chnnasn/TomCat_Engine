@@ -3,6 +3,32 @@
 
 namespace TomCat {
 
+	namespace {
+
+		// Turns the Jolt update error bit field into readable causes so a
+		// production log names the exhausted cache instead of a raw mask.
+		std::string DescribeUpdateErrors(uint32_t mask)
+		{
+			std::string report;
+			const auto append = [&report](const char* cause)
+			{
+				if (!report.empty())
+					report += ", ";
+				report += cause;
+			};
+			if (mask & static_cast<uint32_t>(JPH::EPhysicsUpdateError::ManifoldCacheFull))
+				append("contact manifold cache full");
+			if (mask & static_cast<uint32_t>(JPH::EPhysicsUpdateError::BodyPairCacheFull))
+				append("body pair cache full");
+			if (mask & static_cast<uint32_t>(JPH::EPhysicsUpdateError::ContactConstraintsFull))
+				append("contact constraint buffer full");
+			if (report.empty())
+				report = "unknown Jolt update error";
+			return report;
+		}
+
+	}
+
 	bool Physics3DWorld::Impl::ApplyPose(Scene& scene, Entity entity, const glm::vec3& position,
 		const glm::quat& rotation, uint64_t& poseHash)
 	{
@@ -346,7 +372,11 @@ namespace TomCat {
 		if (updateErr != JPH::EPhysicsUpdateError::None)
 		{
 			++m_Impl->Stats.UpdateErrorCount;
-			TC_Core_Warn("Physics3DWorld::Step reported Jolt update error mask 0x{0:x}", static_cast<uint32_t>(updateErr));
+			TC_Core_Warn("Physics3DWorld::Step dropped contacts: {0} (mask 0x{1:x});"
+				" raise the Physics3D MaxBodyPairs or MaxContactConstraints"
+				" project setting to fit the scene",
+				DescribeUpdateErrors(static_cast<uint32_t>(updateErr)),
+				static_cast<uint32_t>(updateErr));
 		}
 
 		// Collect simulated world poses before hierarchy propagation modifies any descendants.

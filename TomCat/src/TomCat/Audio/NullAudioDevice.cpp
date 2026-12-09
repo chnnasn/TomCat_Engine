@@ -38,6 +38,7 @@ namespace TomCat {
 			bool IsHardwareAvailable() const override { return false; }
 			bool IsOperational() const override { return m_Initialized; }
 			const char* GetBackendName() const override { return "NullAudioDevice"; }
+			bool SupportsStreaming() const override { return true; }
 
 			AudioVoiceHandle CreateVoice(Ref<AudioClip> clip,
 				const AudioVoiceSettings& settings, std::string& error) override

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TomCat/Physics3D/Physics3DEvents.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -79,6 +81,12 @@ namespace TomCat {
 		float GravityZ = 0.0f;
 		float FixedTimestep = 1.0f / 60.0f;
 		int32_t CollisionSteps = 1;
+		// Physics capacity knobs. 0 keeps the platform default; the values are
+		// validated against the limits the 3D physics backend can honour.
+		int32_t WorkerThreads = 0;
+		uint32_t MaxBodies = 0;
+		uint32_t MaxBodyPairs = 0;
+		uint32_t MaxContactConstraints = 0;
 
 		Physics3DProjectSettings()
 		{
@@ -112,6 +120,11 @@ namespace TomCat {
 
 		bool operator==(const Physics3DProjectSettings&) const = default;
 	};
+
+	// Converts the project physics settings, including the capacity knobs,
+	// into the runtime 3D physics settings.
+	[[nodiscard]] Physics3DSettings ToRuntimePhysics3DSettings(
+		const Physics3DProjectSettings& settings);
 
 	struct ProjectSettings
 	{

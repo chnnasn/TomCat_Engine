@@ -543,9 +543,10 @@ namespace TomCat {
 			return input.bad() ? std::string{} : stream.str();
 		}
 
-		template<size_t FieldCount>
-		void RequireExactMapFields(const YAML::Node& node, const std::string& context,
-			const std::array<const char*, FieldCount>& fields)
+		template<size_t FieldCount, size_t OptionalCount>
+		void RequireMapFields(const YAML::Node& node, const std::string& context,
+			const std::array<const char*, FieldCount>& fields,
+			const std::array<const char*, OptionalCount>& optionalFields)
 		{
 			if (!node || !node.IsMap())
 				throw std::runtime_error(context + " must be a map");
@@ -569,6 +570,17 @@ namespace TomCat {
 					}
 				}
 				if (!known)
+				{
+					for (const char* expected : optionalFields)
+					{
+						if (field == expected)
+						{
+							known = true;
+							break;
+						}
+					}
+				}
+				if (!known)
 					throw std::runtime_error(context + " contains unknown field '" + field + "'");
 			}
 
@@ -579,6 +591,13 @@ namespace TomCat {
 			}
 		}
 
+		template<size_t FieldCount>
+		void RequireExactMapFields(const YAML::Node& node, const std::string& context,
+			const std::array<const char*, FieldCount>& fields)
+		{
+			RequireMapFields(node, context, fields, std::array<const char*, 0>{});
+		}
+
 		YAML::Node RequireSupportedProjectDocument(const YAML::Node& root,
 			uint32_t& schemaVersion)
 		{
@@ -587,9 +606,14 @@ namespace TomCat {
 
 			const YAML::Node schemaNode = root["SchemaVersion"];
 			schemaVersion = schemaNode.as<uint32_t>();
-			if (schemaVersion != Project::CurrentSchemaVersion)
+			// The accepted window is the one the version header declares, so the
+			// reported range and the enforced range cannot drift apart. Both ends
+			// are the current schema: no older project document has a reader.
+			if (schemaVersion < Project::OldestSupportedSchemaVersion
+				|| schemaVersion > Project::CurrentSchemaVersion)
 				throw std::runtime_error("Unsupported project SchemaVersion " +
-					std::to_string(schemaVersion) + "; expected " +
+					std::to_string(schemaVersion) + "; expected between " +
+					std::to_string(Project::OldestSupportedSchemaVersion) + " and " +
 					std::to_string(Project::CurrentSchemaVersion));
 
 			const YAML::Node projectNode = root["Project"];
@@ -942,6 +966,32 @@ namespace TomCat {
 				errorMessage = "Physics3D.CollisionSteps must be between 1 and 8";
 				return false;
 			}
+			if (settings.Physics3D.WorkerThreads < 0
+				|| settings.Physics3D.WorkerThreads > Physics3DMaximumWorkerThreads)
+			{
+				errorMessage = "Physics3D.WorkerThreads must be between 0 and "
+					+ std::to_string(Physics3DMaximumWorkerThreads)
+					+ " (0 selects the automatic worker count)";
+				return false;
+			}
+			if (settings.Physics3D.MaxBodies > Physics3DMaximumBodies)
+			{
+				errorMessage = "Physics3D.MaxBodies must not exceed "
+					+ std::to_string(Physics3DMaximumBodies);
+				return false;
+			}
+			if (settings.Physics3D.MaxBodyPairs > Physics3DMaximumBodyPairs)
+			{
+				errorMessage = "Physics3D.MaxBodyPairs must not exceed "
+					+ std::to_string(Physics3DMaximumBodyPairs);
+				return false;
+			}
+			if (settings.Physics3D.MaxContactConstraints > Physics3DMaximumContactConstraints)
+			{
+				errorMessage = "Physics3D.MaxContactConstraints must not exceed "
+					+ std::to_string(Physics3DMaximumContactConstraints);
+				return false;
+			}
 			for (std::size_t layerA = 0; layerA < Physics2DLayerCount; ++layerA)
 			{
 				for (std::size_t layerB = layerA; layerB < Physics2DLayerCount; ++layerB)
@@ -1016,6 +1066,10 @@ namespace TomCat {
 				const char* gravityZField = "gravityZ";
 				const char* fixedTimestepField = "fixedTimestep";
 				const char* collisionStepsField = "collisionSteps";
+				const char* workerThreadsField = "workerThreads";
+				const char* maxBodiesField = "maxBodies";
+				const char* maxBodyPairsField = "maxBodyPairs";
+				const char* maxContactConstraintsField = "maxContactConstraints";
 				if (root[physics3DField])
 				{
 					RequireExactMapFields(root, "Project settings document",
@@ -1081,9 +1135,13 @@ namespace TomCat {
 				}
 				if (const YAML::Node physics3D = root[physics3DField])
 				{
-					RequireExactMapFields(physics3D, "Physics3D",
+					// The capacity knobs are optional so documents written before
+					// they existed keep loading with the platform defaults.
+					RequireMapFields(physics3D, "Physics3D",
 						std::array<const char*, 6>{ masksField, gravityXField, gravityYField,
-							gravityZField, fixedTimestepField, collisionStepsField });
+							gravityZField, fixedTimestepField, collisionStepsField },
+						std::array<const char*, 4>{ workerThreadsField, maxBodiesField,
+							maxBodyPairsField, maxContactConstraintsField });
 					const YAML::Node masks3D = physics3D[masksField];
 					if (!masks3D.IsSequence() || masks3D.size() != Physics2DLayerCount)
 						throw std::runtime_error("Physics3D.CollisionMasks must contain exactly 16 entries");
@@ -1094,6 +1152,14 @@ namespace TomCat {
 					loaded.Physics3D.GravityZ = physics3D[gravityZField].as<float>();
 					loaded.Physics3D.FixedTimestep = physics3D[fixedTimestepField].as<float>();
 					loaded.Physics3D.CollisionSteps = physics3D[collisionStepsField].as<int32_t>();
+					loaded.Physics3D.WorkerThreads = ReadOptional(physics3D,
+						workerThreadsField, int32_t(0));
+					loaded.Physics3D.MaxBodies = ReadOptional(physics3D, maxBodiesField,
+						uint32_t(0));
+					loaded.Physics3D.MaxBodyPairs = ReadOptional(physics3D, maxBodyPairsField,
+						uint32_t(0));
+					loaded.Physics3D.MaxContactConstraints = ReadOptional(physics3D,
+						maxContactConstraintsField, uint32_t(0));
 				}
 				if (!ValidateProjectSettings(loaded, errorMessage))
 					return ProjectSettingsLoadResult::Failed;
@@ -1108,6 +1174,21 @@ namespace TomCat {
 		}
 
 
+	}
+
+	Physics3DSettings ToRuntimePhysics3DSettings(const Physics3DProjectSettings& settings)
+	{
+		Physics3DSettings runtime;
+		runtime.Gravity = glm::vec3(settings.GravityX, settings.GravityY, settings.GravityZ);
+		runtime.FixedTimestep = settings.FixedTimestep;
+		runtime.CollisionSteps = settings.CollisionSteps;
+		runtime.WorkerThreads = settings.WorkerThreads;
+		runtime.MaxBodies = settings.MaxBodies;
+		runtime.MaxBodyPairs = settings.MaxBodyPairs;
+		runtime.MaxContactConstraints = settings.MaxContactConstraints;
+		for (std::size_t index = 0; index < Physics2DLayerCount; ++index)
+			runtime.LayerCollisionMasks[index] = settings.CollisionMasks[index];
+		return runtime;
 	}
 
 	Project::Project(const std::filesystem::path& projectPath)
@@ -1186,7 +1267,11 @@ namespace TomCat {
 					<< "    \"gravityY\": " << m_Settings.Physics3D.GravityY << ",\n"
 					<< "    \"gravityZ\": " << m_Settings.Physics3D.GravityZ << ",\n"
 					<< "    \"fixedTimestep\": " << m_Settings.Physics3D.FixedTimestep << ",\n"
-					<< "    \"collisionSteps\": " << m_Settings.Physics3D.CollisionSteps << "\n"
+					<< "    \"collisionSteps\": " << m_Settings.Physics3D.CollisionSteps << ",\n"
+					<< "    \"workerThreads\": " << m_Settings.Physics3D.WorkerThreads << ",\n"
+					<< "    \"maxBodies\": " << m_Settings.Physics3D.MaxBodies << ",\n"
+					<< "    \"maxBodyPairs\": " << m_Settings.Physics3D.MaxBodyPairs << ",\n"
+					<< "    \"maxContactConstraints\": " << m_Settings.Physics3D.MaxContactConstraints << "\n"
 					<< "  }\n";
 			}
 			else

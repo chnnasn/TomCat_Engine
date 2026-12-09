@@ -32,8 +32,15 @@ namespace TomCat {
 		constexpr uint64_t kPhysics3DSettingsHandle =
 			(std::numeric_limits<uint64_t>::max)() - 2ULL;
 		constexpr uint16_t kPhysics3DSettingsEntryFlag = 4;
-		constexpr uint32_t kPhysics3DSettingsEntryTag = 0x31335054; // "TP31"
-		constexpr size_t kPhysics3DSettingsPayloadBytes = 52;
+		// The physics settings payload carries its own version in the entry tag.
+		// "TP31" holds the gravity, timestep, collision steps and layer masks;
+		// "TP32" adds the 3D capacity knobs. A "TP31" payload still loads and
+		// keeps the platform capacity defaults, so the container version does
+		// not have to change for the new knobs.
+		constexpr uint32_t kPhysics3DSettingsEntryTag = 0x32335054; // "TP32"
+		constexpr uint32_t kPhysics3DSettingsEntryTagV1 = 0x31335054; // "TP31"
+		constexpr size_t kPhysics3DSettingsPayloadBytes = 68;
+		constexpr size_t kPhysics3DSettingsPayloadBytesV1 = 52;
 		constexpr std::array<char, 8> kManagedEnvelopeMagic = {
 			'T', 'C', 'M', 'A', 'N', '0', '0', '1' };
 		constexpr uint32_t kManagedEnvelopeVersion = 1;

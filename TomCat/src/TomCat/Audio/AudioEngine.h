@@ -48,6 +48,13 @@ namespace TomCat {
 		{
 			return m_Device ? m_Device->GetBackendName() : "Uninitialized";
 		}
+		// Backend capability query: false means the active backend cannot play
+		// streaming voices, so the engine degrades to decoded resident clips
+		// instead of failing silently.
+		bool SupportsStreaming() const
+		{
+			return m_Device && m_Device->SupportsStreaming();
+		}
 		const std::string& GetFallbackReason() const { return m_FallbackReason; }
 
 		Ref<AudioClip> LoadClip(AssetHandle handle, std::string& error);
@@ -155,6 +162,9 @@ namespace TomCat {
 		bool ApplyVolume(AudioVoiceHandle handle, const VoiceRecord& voice);
 		bool RebuildVoice(VoiceRecord& voice, std::string& error);
 		bool RecoverDevice();
+		// Logs the streaming degradation once per active device so a backend
+		// without streaming stays visible in production logs.
+		void WarnStreamingUnsupported();
 		AudioVoiceHandle AllocateVoiceHandle();
 		Ref<AudioStreamSource> OpenAuthoringStreamSource(AssetHandle handle,
 			AssetLoadResult& imported, std::string& error);
@@ -180,6 +190,7 @@ namespace TomCat {
         AudioVoiceHandle m_NextVoice = 1;
 		uint64_t m_DeviceGeneration = 0;
 		bool m_UseDefaultRecovery = true;
+		bool m_StreamingUnsupportedWarned = false;
 	};
 
 }
