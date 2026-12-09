@@ -412,6 +412,73 @@ if(BUILD_TESTING)
             add_test(NAME ${test} COMMAND ${test})
             set_tests_properties(${test} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60 ENVIRONMENT "TC_RENDERER=opengl")
         endforeach()
+        # Windows regressions that run unchanged on Linux. The desktop sources
+        # are shared with the browser and the Linux runtime, so the coverage
+        # gap is closed here instead of being asserted on Windows alone.
+        foreach(test Advanced2DRegression SceneMigrationRegression)
+            file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/${test}/src/*.cpp")
+            add_executable(${test} ${sources})
+            target_link_libraries(${test} PRIVATE TomCat)
+            add_test(NAME ${test} COMMAND ${test})
+            set_tests_properties(${test} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300 ENVIRONMENT "TC_RENDERER=opengl")
+        endforeach()
+        # The profiler regression replaces the GL query entry points with its
+        # own stubs, so it needs neither a GPU nor a window.
+        file(GLOB_RECURSE tc_profiler_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ProfilerRegression/src/*.cpp")
+        add_executable(ProfilerRegression ${tc_profiler_sources}
+            "${TC_SRC}/platform/OpenGL/OpenGLProfiler.cpp")
+        target_include_directories(ProfilerRegression PRIVATE
+            "${TC_SRC}" "${TC_VENDOR}/spdlog/include" "${TC_VENDOR}/Glad/include" "${TC_VENDOR}/glm")
+        add_test(NAME ProfilerRegression COMMAND ProfilerRegression)
+        set_tests_properties(ProfilerRegression PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
+        # The editor recovery regression exercises the editor services only.
+        # Its exited lock owner case is compiled out on non-Windows platforms
+        # (EditorRecoveryRegression.cpp:399), the rest is file and thread work.
+        file(GLOB_RECURSE tc_editor_recovery_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/EditorRecoveryRegression/src/*.cpp")
+        add_executable(EditorRecoveryRegression ${tc_editor_recovery_sources})
+        target_link_libraries(EditorRecoveryRegression PRIVATE tc_editor)
+        add_test(NAME EditorRecoveryRegression COMMAND EditorRecoveryRegression)
+        set_tests_properties(EditorRecoveryRegression PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300 ENVIRONMENT "TC_RENDERER=opengl")
+        # The sprite regression resolves its package resources next to the
+        # executable. Linux reports the working directory instead, so the test
+        # runs there and the resources are copied next to the binary.
+        file(GLOB_RECURSE tc_sprite_asset_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/SpriteAssetRegression/src/*.cpp")
+        add_executable(SpriteAssetRegression ${tc_sprite_asset_sources})
+        target_link_libraries(SpriteAssetRegression PRIVATE TomCat)
+        add_custom_target(SpriteAssetRegression_assets
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat"
+                "$<TARGET_FILE_DIR:SpriteAssetRegression>/Packages/Resources/Sprites/TomCat"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/fonts/opensans"
+                "$<TARGET_FILE_DIR:SpriteAssetRegression>/Packages/fonts/opensans"
+            VERBATIM)
+        add_dependencies(SpriteAssetRegression SpriteAssetRegression_assets)
+        add_test(NAME SpriteAssetRegression COMMAND SpriteAssetRegression)
+        set_tests_properties(SpriteAssetRegression PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:SpriteAssetRegression>" TIMEOUT 300
+            ENVIRONMENT "TC_RENDERER=opengl")
+        # The remaining Windows regressions stay Windows only:
+        # - Editor3DRegression opens a real editor window and reads
+        #   Samples/PBRLighting/preview.png (Editor3DRegression.cpp:33,44,147);
+        #   the Linux ctest run has no display.
+        # - ImporterRegression and PhysicsRegression require an OpenGL 4.6
+        #   context with SPIR-V specialization (ImporterRegression.cpp:66-67,80
+        #   and RuntimeUIRegression.cpp:276-277), while the Linux desktop
+        #   window only requests OpenGL 4.5 (WindowsWindow.cpp:35-42).
+        # - ModuleSdkRegression loads the Windows fixture TestModule.dll
+        #   (ModuleSdkRegression.cpp:73,79,101).
+        # - P0SafetyRegression asserts Win32 semantics such as
+        #   CreateDirectoryW and the extended UNC root
+        #   (P0SafetyRegression.cpp:94,401-404).
+        # - PerformanceBaseline is a measurement tool that needs an output CSV
+        #   argument (PerformanceBaseline.cpp:26) and opens a window
+        #   (PerformanceBaseline.cpp:30); the Windows registration builds it
+        #   without a test as well.
+        # - RHIRegression opens a real window and includes the Vulkan device
+        #   headers (RHIRegression.cpp:17-18,668-670).
+        # - ScriptCompilerRegression fails on every non-Windows platform
+        #   (ScriptCompilerRegression.cpp:1080,1223,1247).
         add_test(NAME PlayerVersion COMMAND TomCatPlayer --version)
         add_test(NAME LinuxAudioDevice COMMAND LinuxAudioRegression --device)
         set_tests_properties(LinuxAudioDevice PROPERTIES ENVIRONMENT "ALSOFT_DRIVERS=null" TIMEOUT 30)
