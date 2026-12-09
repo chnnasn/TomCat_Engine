@@ -1,0 +1,14 @@
+[03:05:49] TomCat: Create window TomCat RHI regression 320 240
+[03:05:49] TomCat: Renderer: Vulkan (TC_RENDERER=vulkan)
+[03:05:50] TomCat: Vulkan device: NVIDIA GeForce RTX 5060 Laptop GPU
+[03:05:53] TomCat: Using the missing texture for asset 13868235110059031150: source image header is invalid: unknown image type
+[03:05:53] TomCat: Using the missing texture for asset 13868235110059031150: source image header is invalid: unknown image type
+[03:05:53] TomCat: Validated scene 'Untitled' (schema 11)
+[03:05:53] TomCat: Validated scene 'Untitled' (schema 11)
+[03:05:53] TomCat: Validated scene 'Untitled' (schema 11)
+[03:05:53] TomCat: Validated scene 'Untitled' (schema 11)
+Selected backend: vulkan
+Vulkan asynchronous stress: 24 submissions, 0 explicit waits, 0 steady-state upload allocations, peak 2 submission slots, pipelineHits=1032, uboHits=2016, descHits=1008
+Resize deferred releases: 48, completed 45, pending 4
+Render passes for 8 flushes to one target: 1, after a target switch: 2
+RHI regression passed: NVIDIA GeForce RTX 5060 Laptop GPU

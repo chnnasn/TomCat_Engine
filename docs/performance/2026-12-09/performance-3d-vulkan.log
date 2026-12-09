@@ -1,0 +1,46 @@
+[03:05:54] TomCat: Validated scene 'Untitled' (schema 11)
+[03:05:54] TomCat: Validated scene 'Untitled' (schema 11)
+[03:05:54] TomCat: Failed to deserialize scene 'v1.scene': Entities[0].Components: TomCat.MeshRenderer SchemaVersion must be 3, got 1
+[03:05:54] TomCat: Renderer: Vulkan (TC_RENDERER=vulkan)
+[03:05:54] TomCat: Validated scene 'Untitled' (schema 11)
+[03:05:54] TomCat: Validated scene 'Untitled' (schema 11)
+[03:05:54] TomCat: Validated scene 'Untitled' (schema 11)
+[03:05:54] TomCat: Validated scene 'PBR Lighting' (schema 11)
+[03:05:54] TomCat: Validated scene 'PBR Lighting' (schema 11)
+[03:05:54] TomCat: Validated scene 'PBR Lighting' (schema 11)
+[03:05:54] TomCat: Validated scene 'PBR Lighting' (schema 11)
+[03:05:54] TomCat: Validated scene 'PBR Lighting' (schema 11)
+[03:05:54] TomCat: Validated scene 'Six Primitives' (schema 11)
+[03:05:54] TomCat: Validated scene 'Six Primitives' (schema 11)
+[03:05:54] TomCat: Validated scene 'Six Primitives' (schema 11)
+[03:05:54] TomCat: Validated scene 'Six Primitives' (schema 11)
+[03:05:54] TomCat: Validated scene 'Six Primitives' (schema 11)
+[03:05:54] TomCat: Validated scene 'Production 3D' (schema 11)
+[03:05:55] TomCat: Validated scene 'Production 3D' (schema 11)
+[03:05:55] TomCat: Validated scene 'Production 3D' (schema 11)
+[03:05:55] TomCat: Validated scene 'Production 3D' (schema 11)
+[03:05:55] TomCat: Validated scene 'Production 3D' (schema 11)
+[03:05:55] TomCat: Validated scene 'Production 3D' (schema 11)
+[03:05:55] TomCat: Create window 3D Regression 128 128
+[03:05:55] TomCat: Vulkan device: NVIDIA GeForce RTX 5060 Laptop GPU
+Selected backend: vulkan
+Sky, HDR, directional/point/spot lights, shadow (571 pixels), PBR tests passed
+Sky, HDR, directional/point/spot lights, shadow (561 pixels), PBR tests passed
+Imported LOD distance=3 triangles=2048 pick=728
+Imported LOD distance=10 triangles=1024 pick=728
+Imported LOD distance=22 triangles=512 pick=728
+Imported LOD distance=45 triangles=256 pick=728
+Imported LOD distance=3000 triangles=0 pick=-1
+Indirect 100k frame 0 draws=3 visible=3 updates=100000 triangles=292
+Indirect 100k frame 1 draws=3 visible=3 updates=0 triangles=292
+Indirect 100k frame 2 draws=3 visible=50002 updates=1 triangles=600280
+Indirect 100k frame 3 draws=15 visible=50002 updates=0 triangles=600280
+Sparse 10k: 1000 submitted and visible, 1 main draw, median submit 0.14035 ms, flush 0.1854 ms, GPU elapsed 0.116528 ms
+Dense 10k: 10000 submitted and visible, 1 main draw, median submit 1.4741 ms, flush 1.139 ms, GPU elapsed 1.07512 ms
+Dense 10k scene: 10000 visible, 1 main draw, 5 picking samples passed
+Scene 100k visible=1 main draws=1 indirect=1
+Cached visibility transitions passed
+Incremental 100k camera pan: median submit=0.014 ms (P95=0.0213 ms), flush=0.7332 ms, indirect=20, single-move updates=1
+PBR City 30k GPU batching: mainDraws=1, steady submit=0.0173 ms, flush=0.3973 ms, initUploadKB=6093
+Shadow caching passed (warmup redrawn=6, 5 static frames redrawn=0 cached=30, door-move redrawn=5 cached=1)
+Renderer3D regressions passed

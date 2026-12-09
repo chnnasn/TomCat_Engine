@@ -1,0 +1,32 @@
+[03:20:51] TomCat: Create window TomCatEditor 1440 900
+[03:20:51] TomCat: Renderer: Vulkan (TC_RENDERER=vulkan)
+[03:20:51] TomCat: Vulkan device: NVIDIA GeForce RTX 5060 Laptop GPU
+[03:20:52] TomCat: Initialized .NET 10 CoreCLR from C:/Program Files/dotnet
+[03:20:52] TomCat: [OpenProject] CoreCLR bootstrap worker=47.2ms runtime publish main=66.6ms
+[03:20:52] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:20:52] TomCat: [OpenProject] totalToEditable=244.5ms (maxMainThreadPause=66.6ms) | closeOld=33.0ms(waitBg=0.0ms) | cfg+mod=0.8ms(mods=0) | registry=25.1ms(files=156,metaParsed=0,metaHits=78) | deps=2.8ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=115.2ms(sdk=43.2ms,src=0.1ms,rt=113.8ms) | scene=18.4ms(parse=12.4ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=47.1ms scriptSlice=66.6ms
+[03:21:01] TomCat: [OpenProject] Background content verification complete: 156/156 files in 8981.9 ms (maxMainThreadPause=66.6 ms)
+[03:21:02] TomCat: [OpenProject] CoreCLR bootstrap worker=0.5ms runtime publish main=10.0ms
+[03:21:02] TomCat: Deserialized scene 'sample' (schema 11)
+[03:21:02] TomCat: [OpenProject] totalToEditable=298.8ms (maxMainThreadPause=199.9ms) | closeOld=93.6ms(waitBg=0.3ms) | cfg+mod=1.6ms(mods=0) | registry=2.4ms(files=6,metaParsed=0,metaHits=3) | deps=2.3ms(read=13308B,parsed=0,hits=1) | watcher=0.0ms(hashed=0,bytes=0B,reused=6) | script=15.0ms(sdk=1.8ms,src=1.4ms,rt=10.5ms) | scene=23.9ms(parse=15.8ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=199.9ms scriptSlice=10.0ms
+[03:21:02] TomCat: [OpenProject] Background content verification complete: 6/6 files in 313.2 ms (maxMainThreadPause=199.9 ms)
+[03:21:04] TomCat: [OpenProject] CoreCLR bootstrap worker=0.6ms runtime publish main=4.9ms
+[03:21:04] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:21:04] TomCat: [OpenProject] totalToEditable=336.8ms (maxMainThreadPause=115.8ms) | closeOld=84.9ms(waitBg=0.5ms) | cfg+mod=1.6ms(mods=0) | registry=64.9ms(files=156,metaParsed=0,metaHits=78) | deps=5.3ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=8.7ms(sdk=1.7ms,src=0.3ms,rt=5.5ms) | scene=43.3ms(parse=22.8ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=115.8ms scriptSlice=4.9ms
+[03:21:16] TomCat: [OpenProject] Background content verification complete: 156/156 files in 12242.1 ms (maxMainThreadPause=115.8 ms)
+[03:21:17] TomCat: [OpenProject] CoreCLR bootstrap worker=0.6ms runtime publish main=4.2ms
+[03:21:17] TomCat: Deserialized scene 'sample' (schema 11)
+[03:21:17] TomCat: [OpenProject] totalToEditable=243.9ms (maxMainThreadPause=174.8ms) | closeOld=76.8ms(waitBg=1.0ms) | cfg+mod=1.6ms(mods=0) | registry=3.3ms(files=6,metaParsed=0,metaHits=3) | deps=0.6ms(read=13308B,parsed=0,hits=1) | watcher=0.0ms(hashed=0,bytes=0B,reused=6) | script=8.1ms(sdk=1.7ms,src=0.3ms,rt=4.8ms) | scene=24.1ms(parse=16.2ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=174.8ms scriptSlice=4.2ms
+[03:21:17] TomCat: [OpenProject] Background content verification complete: 6/6 files in 246.1 ms (maxMainThreadPause=174.8 ms)
+[03:21:18] TomCat: [OpenProject] CoreCLR bootstrap worker=0.5ms runtime publish main=2.7ms
+[03:21:19] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:21:19] TomCat: [OpenProject] totalToEditable=293.2ms (maxMainThreadPause=106.4ms) | closeOld=77.4ms(waitBg=0.3ms) | cfg+mod=1.2ms(mods=0) | registry=66.9ms(files=156,metaParsed=0,metaHits=78) | deps=4.8ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=5.5ms(sdk=1.6ms,src=0.3ms,rt=3.2ms) | scene=28.0ms(parse=17.1ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=106.4ms scriptSlice=2.7ms
+[03:21:30] TomCat: [OpenProject] Background content verification complete: 156/156 files in 11787.6 ms (maxMainThreadPause=106.4 ms)
+[03:21:31] TomCat: [OpenProject] CoreCLR bootstrap worker=0.6ms runtime publish main=4.3ms
+[03:21:31] TomCat: Deserialized scene 'sample' (schema 11)
+[03:21:31] TomCat: [OpenProject] totalToEditable=225.2ms (maxMainThreadPause=162.7ms) | closeOld=66.1ms(waitBg=2.0ms) | cfg+mod=0.9ms(mods=0) | registry=2.3ms(files=6,metaParsed=0,metaHits=3) | deps=1.0ms(read=13308B,parsed=0,hits=1) | watcher=0.0ms(hashed=0,bytes=0B,reused=6) | script=7.6ms(sdk=1.5ms,src=0.5ms,rt=4.8ms) | scene=22.9ms(parse=15.2ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=162.7ms scriptSlice=4.3ms
+[03:21:31] TomCat: [OpenProject] Background content verification complete: 6/6 files in 233.8 ms (maxMainThreadPause=162.7 ms)
+[03:21:33] TomCat: [OpenProject] CoreCLR bootstrap worker=0.6ms runtime publish main=4.2ms
+[03:21:33] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:21:33] TomCat: [OpenProject] totalToEditable=308.7ms (maxMainThreadPause=102.6ms) | closeOld=78.2ms(waitBg=1.4ms) | cfg+mod=0.9ms(mods=0) | registry=52.5ms(files=156,metaParsed=0,metaHits=78) | deps=5.7ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=8.1ms(sdk=1.8ms,src=0.3ms,rt=4.8ms) | scene=30.7ms(parse=18.7ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=102.6ms scriptSlice=4.2ms
+[03:21:44] TomCat: [OpenProject] Background content verification complete: 156/156 files in 11823.5 ms (maxMainThreadPause=102.6 ms)

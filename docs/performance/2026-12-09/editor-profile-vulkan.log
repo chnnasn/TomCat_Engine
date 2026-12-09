@@ -1,0 +1,16 @@
+[03:28:26] TomCat: Create window TomCatEditor 1440 900
+[03:28:26] TomCat: Renderer: Vulkan (TC_RENDERER=vulkan)
+[03:28:26] TomCat: Vulkan device: NVIDIA GeForce RTX 5060 Laptop GPU
+[03:28:27] TomCat: Initialized .NET 10 CoreCLR from C:/Program Files/dotnet
+[03:28:27] TomCat: [OpenProject] CoreCLR bootstrap worker=40.4ms runtime publish main=67.0ms
+[03:28:27] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:28:27] TomCat: [OpenProject] totalToEditable=257.4ms (maxMainThreadPause=67.0ms) | closeOld=33.8ms(waitBg=0.0ms) | cfg+mod=0.8ms(mods=0) | registry=23.3ms(files=156,metaParsed=0,metaHits=78) | deps=2.8ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=108.6ms(sdk=76.1ms,src=0.1ms,rt=107.4ms) | scene=17.8ms(parse=11.9ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=48.5ms scriptSlice=67.0ms
+[03:28:38] TomCat: [OpenProject] Background content verification complete: 156/156 files in 10368.0 ms (maxMainThreadPause=67.0 ms)
+[03:28:39] TomCat: [OpenProject] CoreCLR bootstrap worker=0.9ms runtime publish main=5.4ms
+[03:28:39] TomCat: Deserialized scene 'sample' (schema 11)
+[03:28:39] TomCat: [OpenProject] totalToEditable=290.9ms (maxMainThreadPause=202.3ms) | closeOld=73.6ms(waitBg=0.9ms) | cfg+mod=1.4ms(mods=0) | registry=2.1ms(files=6,metaParsed=0,metaHits=3) | deps=1.2ms(read=13308B,parsed=0,hits=1) | watcher=0.0ms(hashed=0,bytes=0B,reused=6) | script=10.6ms(sdk=1.6ms,src=1.8ms,rt=6.3ms) | scene=24.9ms(parse=15.2ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=202.3ms scriptSlice=5.4ms
+[03:28:39] TomCat: [OpenProject] Background content verification complete: 6/6 files in 304.1 ms (maxMainThreadPause=202.3 ms)
+[03:28:40] TomCat: [OpenProject] CoreCLR bootstrap worker=0.6ms runtime publish main=4.9ms
+[03:28:40] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:28:40] TomCat: [OpenProject] totalToEditable=325.0ms (maxMainThreadPause=123.0ms) | closeOld=86.8ms(waitBg=0.4ms) | cfg+mod=1.5ms(mods=0) | registry=64.5ms(files=156,metaParsed=0,metaHits=78) | deps=6.0ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=9.5ms(sdk=3.5ms,src=0.3ms,rt=5.5ms) | scene=31.1ms(parse=20.0ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=123.0ms scriptSlice=4.9ms
+[03:28:52] TomCat: [OpenProject] Background content verification complete: 156/156 files in 12044.1 ms (maxMainThreadPause=123.0 ms)

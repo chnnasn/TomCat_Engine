@@ -1,0 +1,12 @@
+[03:07:05] TomCat: Renderer: Vulkan (automatic)
+PASS missing .NET 10 SDK has an actionable diagnostic
+[03:07:05] TomCat: Initialized .NET 10 CoreCLR from C:/Program Files/dotnet
+[03:07:05] TomCat: TomCat.ScriptHost runtimeconfig is missing: C:/Users/x/AppData/Local/Temp/tomcat_script_compiler_8330977381570488202/missing.runtimeconfig.json
+PASS CoreCLR background bootstrap and main-thread adoption: 41.3493 ms
+PASS development/production optimization, symbols and cache isolation
+PASS MSBuild/NuGet/local reference injection is blocked
+PASS AssetRef<T> accepts only built-in asset markers
+PASS delegate fields report TCG012 with fixes that compile
+PASS ScriptCompiler.json nullable/noWarn options are applied and validated
+PASS failed C# build preserves last-good
+PASS offline package restore, transitive dependencies and isolated reload

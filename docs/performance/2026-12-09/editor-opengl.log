@@ -1,0 +1,292 @@
+[03:21:46] TomCat: Create window TomCatEditor 1440 900
+[03:21:46] TomCat: Renderer: OpenGL (TC_RENDERER=opengl)
+[03:21:47] TomCat: OpenGL Info
+[03:21:47] TomCat: Vendor: NVIDIA Corporation
+[03:21:47] TomCat: Renderer: NVIDIA GeForce RTX 5060 Laptop GPU/PCIe/SSE2
+[03:21:47] TomCat: Version: 4.6.0 NVIDIA 621.01
+[03:21:47] TomCat: Fragment texture units: 32
+[03:21:47] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Quad
+[03:21:47] TomCat:     1 uniform buffers
+[03:21:47] TomCat:     0 resources
+[03:21:47] TomCat: Uniform buffers:
+[03:21:47] TomCat:   _61_63
+[03:21:47] TomCat:     Size = 64
+[03:21:47] TomCat:     Binding = 0
+[03:21:47] TomCat:     Members = 1
+[03:21:47] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Quad
+[03:21:47] TomCat:     1 uniform buffers
+[03:21:47] TomCat:     1 resources
+[03:21:47] TomCat: Uniform buffers:
+[03:21:47] TomCat:   _63_65
+[03:21:47] TomCat:     Size = 3616
+[03:21:47] TomCat:     Binding = 1
+[03:21:47] TomCat:     Members = 7
+[03:21:47] TomCat: OpenGL shader path (TomCat.Renderer2D.Quad): native SPIR-V
+[03:21:47] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Circle
+[03:21:47] TomCat:     1 uniform buffers
+[03:21:47] TomCat:     0 resources
+[03:21:47] TomCat: Uniform buffers:
+[03:21:47] TomCat:   _47_49
+[03:21:47] TomCat:     Size = 64
+[03:21:47] TomCat:     Binding = 0
+[03:21:47] TomCat:     Members = 1
+[03:21:47] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Circle
+[03:21:47] TomCat:     0 uniform buffers
+[03:21:47] TomCat:     0 resources
+[03:21:47] TomCat: Uniform buffers:
+[03:21:47] TomCat: OpenGL shader path (TomCat.Renderer2D.Circle): native SPIR-V
+[03:21:47] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Line
+[03:21:47] TomCat:     1 uniform buffers
+[03:21:47] TomCat:     0 resources
+[03:21:47] TomCat: Uniform buffers:
+[03:21:47] TomCat:   _30_32
+[03:21:47] TomCat:     Size = 64
+[03:21:47] TomCat:     Binding = 0
+[03:21:47] TomCat:     Members = 1
+[03:21:47] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Line
+[03:21:47] TomCat:     0 uniform buffers
+[03:21:47] TomCat:     0 resources
+[03:21:47] TomCat: Uniform buffers:
+[03:21:47] TomCat: OpenGL shader path (TomCat.Renderer2D.Line): native SPIR-V
+[03:21:47] TomCat: Initialized .NET 10 CoreCLR from C:/Program Files/dotnet
+[03:21:47] TomCat: [OpenProject] CoreCLR bootstrap worker=42.1ms runtime publish main=66.8ms
+[03:21:47] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:21:47] TomCat: [OpenProject] totalToEditable=372.3ms (maxMainThreadPause=66.8ms) | closeOld=35.7ms(waitBg=0.0ms) | cfg+mod=0.7ms(mods=0) | registry=29.9ms(files=156,metaParsed=0,metaHits=78) | deps=3.1ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=110.3ms(sdk=151.3ms,src=0.1ms,rt=108.9ms) | scene=18.3ms(parse=12.2ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=51.9ms scriptSlice=66.8ms
+[03:21:47] TomCat: OpenGL shader path (ClukayToon): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer3D.BakeIBL
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer3D.BakeIBL
+[03:21:54] TomCat:     1 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _32_34
+[03:21:54] TomCat:     Size = 1600
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 12
+[03:21:54] TomCat: OpenGL shader path (TomCat.Renderer3D.BakeIBL): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer3D.PBR
+[03:21:54] TomCat:     2 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _112_114
+[03:21:54] TomCat:     Size = 4096
+[03:21:54] TomCat:     Binding = 3
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat:   _183_185
+[03:21:54] TomCat:     Size = 144
+[03:21:54] TomCat:     Binding = 0
+[03:21:54] TomCat:     Members = 3
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer3D.PBR
+[03:21:54] TomCat:     3 uniform buffers
+[03:21:54] TomCat:     7 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _95_97
+[03:21:54] TomCat:     Size = 1600
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 12
+[03:21:54] TomCat:   _746_748
+[03:21:54] TomCat:     Size = 4096
+[03:21:54] TomCat:     Binding = 3
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat:   _784_786
+[03:21:54] TomCat:     Size = 144
+[03:21:54] TomCat:     Binding = 0
+[03:21:54] TomCat:     Members = 3
+[03:21:54] TomCat: OpenGL shader path (TomCat.Renderer3D.PBR): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer3D.SkinnedLit
+[03:21:54] TomCat:     2 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _258_260
+[03:21:54] TomCat:     Size = 4096
+[03:21:54] TomCat:     Binding = 3
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat:   _326_328
+[03:21:54] TomCat:     Size = 144
+[03:21:54] TomCat:     Binding = 0
+[03:21:54] TomCat:     Members = 3
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer3D.SkinnedLit
+[03:21:54] TomCat:     3 uniform buffers
+[03:21:54] TomCat:     7 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _95_97
+[03:21:54] TomCat:     Size = 1600
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 12
+[03:21:54] TomCat:   _746_748
+[03:21:54] TomCat:     Size = 4096
+[03:21:54] TomCat:     Binding = 3
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat:   _784_786
+[03:21:54] TomCat:     Size = 144
+[03:21:54] TomCat:     Binding = 0
+[03:21:54] TomCat:     Members = 3
+[03:21:54] TomCat: OpenGL shader path (TomCat.Renderer3D.SkinnedLit): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer3D.Shadow
+[03:21:54] TomCat:     2 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _52_54
+[03:21:54] TomCat:     Size = 4096
+[03:21:54] TomCat:     Binding = 3
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat:   _108_110
+[03:21:54] TomCat:     Size = 1600
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 12
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer3D.Shadow
+[03:21:54] TomCat:     1 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _184_186
+[03:21:54] TomCat:     Size = 4096
+[03:21:54] TomCat:     Binding = 3
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat: OpenGL shader path (TomCat.Renderer3D.Shadow): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer3D.SkinnedDepth
+[03:21:54] TomCat:     2 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _199_201
+[03:21:54] TomCat:     Size = 4096
+[03:21:54] TomCat:     Binding = 3
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat:   _250_252
+[03:21:54] TomCat:     Size = 1600
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 12
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer3D.SkinnedDepth
+[03:21:54] TomCat:     1 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _184_186
+[03:21:54] TomCat:     Size = 4096
+[03:21:54] TomCat:     Binding = 3
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat: OpenGL shader path (TomCat.Renderer3D.SkinnedDepth): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer3D.Sky
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer3D.Sky
+[03:21:54] TomCat:     2 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _30_32
+[03:21:54] TomCat:     Size = 1600
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 12
+[03:21:54] TomCat:   _177_179
+[03:21:54] TomCat:     Size = 144
+[03:21:54] TomCat:     Binding = 0
+[03:21:54] TomCat:     Members = 3
+[03:21:54] TomCat: OpenGL shader path (TomCat.Renderer3D.Sky): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.HDR.SSAO
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.HDR.SSAO
+[03:21:54] TomCat:     1 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _20_22
+[03:21:54] TomCat:     Size = 208
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 7
+[03:21:54] TomCat: OpenGL shader path (TomCat.HDR.SSAO): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.HDR.BilateralAO
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.HDR.BilateralAO
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGL shader path (TomCat.HDR.BilateralAO): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.HDR.BloomDown
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.HDR.BloomDown
+[03:21:54] TomCat:     1 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _114_116
+[03:21:54] TomCat:     Size = 208
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 7
+[03:21:54] TomCat: OpenGL shader path (TomCat.HDR.BloomDown): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.HDR.BloomUp
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.HDR.BloomUp
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     2 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGL shader path (TomCat.HDR.BloomUp): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.HDR.ToneMap
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.HDR.ToneMap
+[03:21:54] TomCat:     1 uniform buffers
+[03:21:54] TomCat:     3 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _91_93
+[03:21:54] TomCat:     Size = 208
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 7
+[03:21:54] TomCat: OpenGL shader path (TomCat.HDR.ToneMap): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.HDR.FXAA
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.HDR.FXAA
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGL shader path (TomCat.HDR.FXAA): native SPIR-V
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.ColorGrade
+[03:21:54] TomCat:     0 uniform buffers
+[03:21:54] TomCat:     0 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.ColorGrade
+[03:21:54] TomCat:     1 uniform buffers
+[03:21:54] TomCat:     1 resources
+[03:21:54] TomCat: Uniform buffers:
+[03:21:54] TomCat:   _25_27
+[03:21:54] TomCat:     Size = 16
+[03:21:54] TomCat:     Binding = 2
+[03:21:54] TomCat:     Members = 1
+[03:21:54] TomCat: OpenGL shader path (TomCat.ColorGrade): native SPIR-V
+[03:21:54] TomCat: [OpenProject] Background content verification complete: 156/156 files in 7464.8 ms (maxMainThreadPause=66.8 ms)
+[03:21:55] TomCat: [OpenProject] CoreCLR bootstrap worker=0.6ms runtime publish main=3.4ms
+[03:21:55] TomCat: Deserialized scene 'sample' (schema 11)
+[03:21:55] TomCat: [OpenProject] totalToEditable=119.1ms (maxMainThreadPause=59.8ms) | closeOld=42.1ms(waitBg=0.5ms) | cfg+mod=1.8ms(mods=0) | registry=2.9ms(files=6,metaParsed=0,metaHits=3) | deps=0.6ms(read=13308B,parsed=0,hits=1) | watcher=0.0ms(hashed=0,bytes=0B,reused=6) | script=5.8ms(sdk=1.7ms,src=0.1ms,rt=3.9ms) | scene=16.4ms(parse=10.6ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=59.8ms scriptSlice=3.4ms
+[03:21:55] TomCat: [OpenProject] Background content verification complete: 6/6 files in 129.5 ms (maxMainThreadPause=59.8 ms)
+[03:21:56] TomCat: [OpenProject] CoreCLR bootstrap worker=0.5ms runtime publish main=2.2ms
+[03:21:56] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:21:56] TomCat: [OpenProject] totalToEditable=204.4ms (maxMainThreadPause=51.0ms) | closeOld=37.1ms(waitBg=0.9ms) | cfg+mod=0.9ms(mods=0) | registry=62.7ms(files=156,metaParsed=0,metaHits=78) | deps=5.1ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=4.1ms(sdk=0.8ms,src=0.1ms,rt=2.6ms) | scene=16.6ms(parse=10.6ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=51.0ms scriptSlice=2.2ms
+[03:21:56] TomCat: OpenGL shader path (ClukayToon): native SPIR-V
+[03:22:03] TomCat: [OpenProject] Background content verification complete: 156/156 files in 7111.7 ms (maxMainThreadPause=51.0 ms)
+[03:22:04] TomCat: [OpenProject] CoreCLR bootstrap worker=0.4ms runtime publish main=2.2ms
+[03:22:04] TomCat: Deserialized scene 'sample' (schema 11)
+[03:22:04] TomCat: [OpenProject] totalToEditable=97.8ms (maxMainThreadPause=61.1ms) | closeOld=43.3ms(waitBg=0.6ms) | cfg+mod=0.7ms(mods=0) | registry=1.2ms(files=6,metaParsed=0,metaHits=3) | deps=0.3ms(read=13308B,parsed=0,hits=1) | watcher=0.0ms(hashed=0,bytes=0B,reused=6) | script=4.2ms(sdk=1.2ms,src=0.2ms,rt=2.6ms) | scene=13.4ms(parse=8.7ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=61.1ms scriptSlice=2.2ms
+[03:22:04] TomCat: [OpenProject] Background content verification complete: 6/6 files in 114.7 ms (maxMainThreadPause=61.1 ms)
+[03:22:05] TomCat: [OpenProject] CoreCLR bootstrap worker=0.4ms runtime publish main=2.3ms
+[03:22:05] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:22:05] TomCat: [OpenProject] totalToEditable=147.7ms (maxMainThreadPause=54.1ms) | closeOld=41.2ms(waitBg=0.8ms) | cfg+mod=0.7ms(mods=0) | registry=24.2ms(files=156,metaParsed=0,metaHits=78) | deps=3.3ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=4.1ms(sdk=0.8ms,src=0.1ms,rt=2.7ms) | scene=16.5ms(parse=10.7ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=54.1ms scriptSlice=2.3ms
+[03:22:05] TomCat: OpenGL shader path (ClukayToon): native SPIR-V
+[03:22:12] TomCat: [OpenProject] Background content verification complete: 156/156 files in 6754.8 ms (maxMainThreadPause=54.1 ms)
+[03:22:13] TomCat: [OpenProject] CoreCLR bootstrap worker=0.4ms runtime publish main=1.9ms
+[03:22:13] TomCat: Deserialized scene 'sample' (schema 11)
+[03:22:13] TomCat: [OpenProject] totalToEditable=84.8ms (maxMainThreadPause=51.2ms) | closeOld=36.3ms(waitBg=0.6ms) | cfg+mod=0.5ms(mods=0) | registry=1.0ms(files=6,metaParsed=0,metaHits=3) | deps=0.3ms(read=13308B,parsed=0,hits=1) | watcher=0.0ms(hashed=0,bytes=0B,reused=6) | script=3.6ms(sdk=1.0ms,src=0.1ms,rt=2.2ms) | scene=13.2ms(parse=8.5ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=51.2ms scriptSlice=1.9ms
+[03:22:13] TomCat: [OpenProject] Background content verification complete: 6/6 files in 103.7 ms (maxMainThreadPause=51.2 ms)
+[03:22:14] TomCat: [OpenProject] CoreCLR bootstrap worker=0.4ms runtime publish main=1.7ms
+[03:22:14] TomCat: Deserialized scene '模型导入与渲染' (schema 11)
+[03:22:14] TomCat: [OpenProject] totalToEditable=134.3ms (maxMainThreadPause=51.9ms) | closeOld=38.5ms(waitBg=0.8ms) | cfg+mod=0.8ms(mods=0) | registry=24.1ms(files=156,metaParsed=0,metaHits=78) | deps=3.1ms(read=25544B,parsed=0,hits=1) | watcher=0.1ms(hashed=0,bytes=0B,reused=156) | script=3.4ms(sdk=0.7ms,src=0.1ms,rt=2.0ms) | scene=15.8ms(parse=10.2ms,prefab=0.0ms) | firstResponse=0.0ms commitSlice=51.9ms scriptSlice=1.7ms
+[03:22:14] TomCat: OpenGL shader path (ClukayToon): native SPIR-V
+[03:22:21] TomCat: [OpenProject] Background content verification complete: 156/156 files in 6819.9 ms (maxMainThreadPause=51.9 ms)

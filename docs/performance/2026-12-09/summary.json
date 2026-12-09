@@ -1,0 +1,1712 @@
+{
+  "after-opengl-1": {
+    "draw2d": {
+      "drain_ms": 68.4253,
+      "total_ms": 303.287,
+      "count": 200,
+      "median_ms": 0.93815,
+      "p95_ms": 2.416,
+      "p99_ms": 3.8802,
+      "max_ms": 4.1842,
+      "mean_ms": 1.165967,
+      "drained_mean_ms": 1.516435
+    },
+    "hover": {
+      "drain_ms": 51.9659,
+      "total_ms": 261.801,
+      "count": 200,
+      "median_ms": 1.01935,
+      "p95_ms": 1.4317,
+      "p99_ms": 2.4095,
+      "max_ms": 2.7438,
+      "mean_ms": 1.043328,
+      "drained_mean_ms": 1.309005
+    },
+    "resize": {
+      "drain_ms": 9.975,
+      "total_ms": 336.397,
+      "count": 200,
+      "median_ms": 0.9168499999999999,
+      "p95_ms": 5.4595,
+      "p99_ms": 14.0852,
+      "max_ms": 16.9134,
+      "mean_ms": 1.623972,
+      "drained_mean_ms": 1.681985
+    },
+    "ui_static": {
+      "drain_ms": 0.879,
+      "total_ms": 872.978,
+      "count": 200,
+      "median_ms": 3.5721,
+      "p95_ms": 6.9204,
+      "p99_ms": 11.0801,
+      "max_ms": 15.3856,
+      "mean_ms": 4.3488695,
+      "drained_mean_ms": 4.36489
+    },
+    "ui_mutating": {
+      "drain_ms": 1.3805,
+      "total_ms": 2247.26,
+      "count": 200,
+      "median_ms": 10.0672,
+      "p95_ms": 20.359,
+      "p99_ms": 23.9242,
+      "max_ms": 33.106,
+      "mean_ms": 11.210613,
+      "drained_mean_ms": 11.236300000000002
+    }
+  },
+  "after-opengl-2": {
+    "draw2d": {
+      "drain_ms": 38.2554,
+      "total_ms": 274.48,
+      "count": 200,
+      "median_ms": 0.98405,
+      "p95_ms": 2.5201,
+      "p99_ms": 3.063,
+      "max_ms": 3.8076,
+      "mean_ms": 1.1714735,
+      "drained_mean_ms": 1.3724
+    },
+    "hover": {
+      "drain_ms": 54.9878,
+      "total_ms": 294.374,
+      "count": 200,
+      "median_ms": 0.991,
+      "p95_ms": 2.3176,
+      "p99_ms": 3.7285,
+      "max_ms": 5.1289,
+      "mean_ms": 1.1886715,
+      "drained_mean_ms": 1.47187
+    },
+    "resize": {
+      "drain_ms": 12.2958,
+      "total_ms": 340.666,
+      "count": 200,
+      "median_ms": 1.1925,
+      "p95_ms": 3.553,
+      "p99_ms": 6.7091,
+      "max_ms": 15.3302,
+      "mean_ms": 1.631302,
+      "drained_mean_ms": 1.70333
+    },
+    "ui_static": {
+      "drain_ms": 0.6146,
+      "total_ms": 704.182,
+      "count": 200,
+      "median_ms": 3.35155,
+      "p95_ms": 4.3112,
+      "p99_ms": 4.9646,
+      "max_ms": 5.5618,
+      "mean_ms": 3.505881,
+      "drained_mean_ms": 3.52091
+    },
+    "ui_mutating": {
+      "drain_ms": 1.7121,
+      "total_ms": 1906.17,
+      "count": 200,
+      "median_ms": 9.00895,
+      "p95_ms": 15.2873,
+      "p99_ms": 21.6967,
+      "max_ms": 26.6077,
+      "mean_ms": 9.502756,
+      "drained_mean_ms": 9.530850000000001
+    }
+  },
+  "after-opengl-3": {
+    "draw2d": {
+      "drain_ms": 83.9953,
+      "total_ms": 362.232,
+      "count": 200,
+      "median_ms": 1.1551,
+      "p95_ms": 2.5457,
+      "p99_ms": 3.6055,
+      "max_ms": 4.5987,
+      "mean_ms": 1.381985,
+      "drained_mean_ms": 1.81116
+    },
+    "hover": {
+      "drain_ms": 71.2885,
+      "total_ms": 425.529,
+      "count": 200,
+      "median_ms": 1.4623,
+      "p95_ms": 3.9277,
+      "p99_ms": 5.048,
+      "max_ms": 14.1919,
+      "mean_ms": 1.762342,
+      "drained_mean_ms": 2.127645
+    },
+    "resize": {
+      "drain_ms": 16.9543,
+      "total_ms": 605.858,
+      "count": 200,
+      "median_ms": 1.13385,
+      "p95_ms": 11.9254,
+      "p99_ms": 36.6837,
+      "max_ms": 62.4865,
+      "mean_ms": 2.9331995,
+      "drained_mean_ms": 3.0292899999999996
+    },
+    "ui_static": {
+      "drain_ms": 2.4942,
+      "total_ms": 1121.4,
+      "count": 200,
+      "median_ms": 3.8536,
+      "p95_ms": 12.0806,
+      "p99_ms": 19.4635,
+      "max_ms": 20.7436,
+      "mean_ms": 5.5725705,
+      "drained_mean_ms": 5.607
+    },
+    "ui_mutating": {
+      "drain_ms": 2.603,
+      "total_ms": 2347.88,
+      "count": 200,
+      "median_ms": 10.9575,
+      "p95_ms": 19.9176,
+      "p99_ms": 23.1362,
+      "max_ms": 26.5317,
+      "mean_ms": 11.7020965,
+      "drained_mean_ms": 11.7394
+    }
+  },
+  "after-vulkan-1": {
+    "draw2d": {
+      "drain_ms": 0.3604,
+      "total_ms": 83.8665,
+      "count": 200,
+      "median_ms": 0.36785,
+      "p95_ms": 0.6278,
+      "p99_ms": 0.8482,
+      "max_ms": 0.9116,
+      "mean_ms": 0.412957,
+      "drained_mean_ms": 0.4193325
+    },
+    "hover": {
+      "drain_ms": 0.3226,
+      "total_ms": 87.9843,
+      "count": 200,
+      "median_ms": 0.35945,
+      "p95_ms": 0.8417,
+      "p99_ms": 1.042,
+      "max_ms": 1.1891,
+      "mean_ms": 0.432705,
+      "drained_mean_ms": 0.4399215
+    },
+    "resize": {
+      "drain_ms": 1.1386,
+      "total_ms": 386.654,
+      "count": 200,
+      "median_ms": 1.85345,
+      "p95_ms": 2.334,
+      "p99_ms": 2.8481,
+      "max_ms": 3.504,
+      "mean_ms": 1.920095,
+      "drained_mean_ms": 1.93327
+    },
+    "ui_static": {
+      "drain_ms": 0.0593,
+      "total_ms": 732.698,
+      "count": 200,
+      "median_ms": 3.1817,
+      "p95_ms": 5.7582,
+      "p99_ms": 6.3783,
+      "max_ms": 8.7312,
+      "mean_ms": 3.6537155,
+      "drained_mean_ms": 3.66349
+    },
+    "ui_mutating": {
+      "drain_ms": 0.3289,
+      "total_ms": 1817.7,
+      "count": 200,
+      "median_ms": 8.88405,
+      "p95_ms": 12.1513,
+      "p99_ms": 14.5314,
+      "max_ms": 15.387,
+      "mean_ms": 9.058025,
+      "drained_mean_ms": 9.0885
+    }
+  },
+  "after-vulkan-2": {
+    "draw2d": {
+      "drain_ms": 0.2504,
+      "total_ms": 88.6013,
+      "count": 200,
+      "median_ms": 0.34514999999999996,
+      "p95_ms": 0.865,
+      "p99_ms": 1.1783,
+      "max_ms": 1.711,
+      "mean_ms": 0.436349,
+      "drained_mean_ms": 0.44300649999999997
+    },
+    "hover": {
+      "drain_ms": 0.3104,
+      "total_ms": 81.4831,
+      "count": 200,
+      "median_ms": 0.3335,
+      "p95_ms": 0.7322,
+      "p99_ms": 1.1407,
+      "max_ms": 1.2587,
+      "mean_ms": 0.4019155,
+      "drained_mean_ms": 0.4074155
+    },
+    "resize": {
+      "drain_ms": 1.3271,
+      "total_ms": 385.6,
+      "count": 200,
+      "median_ms": 1.8715000000000002,
+      "p95_ms": 2.4162,
+      "p99_ms": 2.7585,
+      "max_ms": 4.5573,
+      "mean_ms": 1.913851,
+      "drained_mean_ms": 1.9280000000000002
+    },
+    "ui_static": {
+      "drain_ms": 0.2664,
+      "total_ms": 637.305,
+      "count": 200,
+      "median_ms": 3.1391,
+      "p95_ms": 3.5768,
+      "p99_ms": 3.9078,
+      "max_ms": 4.0871,
+      "mean_ms": 3.1758035,
+      "drained_mean_ms": 3.1865249999999996
+    },
+    "ui_mutating": {
+      "drain_ms": 0.5291,
+      "total_ms": 1779.46,
+      "count": 200,
+      "median_ms": 8.930050000000001,
+      "p95_ms": 13.9837,
+      "p99_ms": 19.3042,
+      "max_ms": 23.1729,
+      "mean_ms": 8.8741575,
+      "drained_mean_ms": 8.8973
+    }
+  },
+  "after-vulkan-3": {
+    "draw2d": {
+      "drain_ms": 0.1886,
+      "total_ms": 230.348,
+      "count": 200,
+      "median_ms": 0.8,
+      "p95_ms": 2.9207,
+      "p99_ms": 3.393,
+      "max_ms": 6.9978,
+      "mean_ms": 1.134541,
+      "drained_mean_ms": 1.15174
+    },
+    "hover": {
+      "drain_ms": 0.248,
+      "total_ms": 116.842,
+      "count": 200,
+      "median_ms": 0.40605,
+      "p95_ms": 1.6241,
+      "p99_ms": 2.0558,
+      "max_ms": 2.495,
+      "mean_ms": 0.575933,
+      "drained_mean_ms": 0.58421
+    },
+    "resize": {
+      "drain_ms": 1.0265,
+      "total_ms": 517.055,
+      "count": 200,
+      "median_ms": 2.4923,
+      "p95_ms": 3.3534,
+      "p99_ms": 3.8423,
+      "max_ms": 4.1302,
+      "mean_ms": 2.560583,
+      "drained_mean_ms": 2.5852749999999998
+    },
+    "ui_static": {
+      "drain_ms": 0.263,
+      "total_ms": 1045.84,
+      "count": 200,
+      "median_ms": 4.19225,
+      "p95_ms": 8.5587,
+      "p99_ms": 9.2708,
+      "max_ms": 13.5447,
+      "mean_ms": 5.201772,
+      "drained_mean_ms": 5.2292
+    },
+    "ui_mutating": {
+      "drain_ms": 0.673,
+      "total_ms": 1799.22,
+      "count": 200,
+      "median_ms": 8.7675,
+      "p95_ms": 12.1378,
+      "p99_ms": 14.2933,
+      "max_ms": 17.4592,
+      "mean_ms": 8.9597275,
+      "drained_mean_ms": 8.9961
+    }
+  },
+  "before-opengl-1": {
+    "draw2d": {
+      "drain_ms": 97.5127,
+      "total_ms": 310.534,
+      "count": 200,
+      "median_ms": 0.839,
+      "p95_ms": 1.9112,
+      "p99_ms": 2.1407,
+      "max_ms": 2.2353,
+      "mean_ms": 1.058632,
+      "drained_mean_ms": 1.55267
+    },
+    "hover": {
+      "drain_ms": 0.023,
+      "total_ms": 459.849,
+      "count": 200,
+      "median_ms": 2.1502,
+      "p95_ms": 2.7517,
+      "p99_ms": 5.3569,
+      "max_ms": 5.7123,
+      "mean_ms": 2.292001,
+      "drained_mean_ms": 2.299245
+    },
+    "resize": {
+      "drain_ms": 8.6497,
+      "total_ms": 304.691,
+      "count": 200,
+      "median_ms": 0.8311,
+      "p95_ms": 3.0891,
+      "p99_ms": 12.0871,
+      "max_ms": 15.0143,
+      "mean_ms": 1.4724455,
+      "drained_mean_ms": 1.5234549999999998
+    },
+    "ui_static": {
+      "drain_ms": 0.6951,
+      "total_ms": 1072.48,
+      "count": 200,
+      "median_ms": 5.29075,
+      "p95_ms": 5.8611,
+      "p99_ms": 6.0956,
+      "max_ms": 6.7258,
+      "mean_ms": 5.346901,
+      "drained_mean_ms": 5.3624
+    },
+    "ui_mutating": {
+      "drain_ms": 3.2994,
+      "total_ms": 1065.25,
+      "count": 200,
+      "median_ms": 5.2282,
+      "p95_ms": 5.7863,
+      "p99_ms": 6.4899,
+      "max_ms": 6.7918,
+      "mean_ms": 5.299632,
+      "drained_mean_ms": 5.32625
+    }
+  },
+  "before-opengl-2": {
+    "draw2d": {
+      "drain_ms": 92.2978,
+      "total_ms": 290.287,
+      "count": 200,
+      "median_ms": 0.74035,
+      "p95_ms": 1.8681,
+      "p99_ms": 2.1083,
+      "max_ms": 2.3151,
+      "mean_ms": 0.984305,
+      "drained_mean_ms": 1.4514349999999998
+    },
+    "hover": {
+      "drain_ms": 0.024,
+      "total_ms": 486.482,
+      "count": 200,
+      "median_ms": 2.292,
+      "p95_ms": 3.1537,
+      "p99_ms": 5.3639,
+      "max_ms": 6.1646,
+      "mean_ms": 2.4252415,
+      "drained_mean_ms": 2.43241
+    },
+    "resize": {
+      "drain_ms": 4.067,
+      "total_ms": 301.367,
+      "count": 200,
+      "median_ms": 0.8085,
+      "p95_ms": 5.3173,
+      "p99_ms": 13.1432,
+      "max_ms": 15.4679,
+      "mean_ms": 1.4801125,
+      "drained_mean_ms": 1.5068350000000001
+    },
+    "ui_static": {
+      "drain_ms": 0.4704,
+      "total_ms": 1069.57,
+      "count": 200,
+      "median_ms": 5.26335,
+      "p95_ms": 5.7792,
+      "p99_ms": 6.0542,
+      "max_ms": 6.2652,
+      "mean_ms": 5.3329845,
+      "drained_mean_ms": 5.347849999999999
+    },
+    "ui_mutating": {
+      "drain_ms": 0.4794,
+      "total_ms": 1056.22,
+      "count": 200,
+      "median_ms": 5.21275,
+      "p95_ms": 5.6917,
+      "p99_ms": 5.9089,
+      "max_ms": 6.828,
+      "mean_ms": 5.2689685,
+      "drained_mean_ms": 5.2811
+    }
+  },
+  "before-opengl-3": {
+    "draw2d": {
+      "drain_ms": 139.411,
+      "total_ms": 360.74,
+      "count": 200,
+      "median_ms": 0.85175,
+      "p95_ms": 1.9764,
+      "p99_ms": 2.3119,
+      "max_ms": 2.4878,
+      "mean_ms": 1.1001305,
+      "drained_mean_ms": 1.8037
+    },
+    "hover": {
+      "drain_ms": 0.0275,
+      "total_ms": 539.758,
+      "count": 200,
+      "median_ms": 2.52895,
+      "p95_ms": 4.1062,
+      "p99_ms": 5.8718,
+      "max_ms": 5.9505,
+      "mean_ms": 2.690408,
+      "drained_mean_ms": 2.6987900000000002
+    },
+    "resize": {
+      "drain_ms": 6.4542,
+      "total_ms": 307.264,
+      "count": 200,
+      "median_ms": 0.7822,
+      "p95_ms": 4.8228,
+      "p99_ms": 12.8083,
+      "max_ms": 16.4546,
+      "mean_ms": 1.4976194999999999,
+      "drained_mean_ms": 1.5363200000000001
+    },
+    "ui_static": {
+      "drain_ms": 0.7321,
+      "total_ms": 1071.41,
+      "count": 200,
+      "median_ms": 5.2890999999999995,
+      "p95_ms": 5.8744,
+      "p99_ms": 6.0358,
+      "max_ms": 6.1873,
+      "mean_ms": 5.343521,
+      "drained_mean_ms": 5.35705
+    },
+    "ui_mutating": {
+      "drain_ms": 0.6839,
+      "total_ms": 1101.37,
+      "count": 200,
+      "median_ms": 5.4346499999999995,
+      "p95_ms": 6.126,
+      "p99_ms": 6.4856,
+      "max_ms": 9.7253,
+      "mean_ms": 5.4905525,
+      "drained_mean_ms": 5.506849999999999
+    }
+  },
+  "before-vulkan-1": {
+    "draw2d": {
+      "drain_ms": 0.4006,
+      "total_ms": 118.632,
+      "count": 200,
+      "median_ms": 0.54545,
+      "p95_ms": 0.8473,
+      "p99_ms": 1.4302,
+      "max_ms": 3.9611,
+      "mean_ms": 0.585288,
+      "drained_mean_ms": 0.59316
+    },
+    "hover": {
+      "drain_ms": 0.4741,
+      "total_ms": 121.863,
+      "count": 200,
+      "median_ms": 0.54915,
+      "p95_ms": 1.0074,
+      "p99_ms": 1.8672,
+      "max_ms": 2.3584,
+      "mean_ms": 0.6013455,
+      "drained_mean_ms": 0.609315
+    },
+    "resize": {
+      "drain_ms": 0.3196,
+      "total_ms": 473.91,
+      "count": 200,
+      "median_ms": 2.32485,
+      "p95_ms": 2.87,
+      "p99_ms": 3.2942,
+      "max_ms": 3.7697,
+      "mean_ms": 2.358947,
+      "drained_mean_ms": 2.3695500000000003
+    },
+    "ui_static": {
+      "drain_ms": 0.3635,
+      "total_ms": 1072.25,
+      "count": 200,
+      "median_ms": 5.3047,
+      "p95_ms": 5.907,
+      "p99_ms": 6.2381,
+      "max_ms": 7.0484,
+      "mean_ms": 5.34795,
+      "drained_mean_ms": 5.36125
+    },
+    "ui_mutating": {
+      "drain_ms": 0.2494,
+      "total_ms": 1112.87,
+      "count": 200,
+      "median_ms": 5.347099999999999,
+      "p95_ms": 6.1356,
+      "p99_ms": 11.9621,
+      "max_ms": 15.3937,
+      "mean_ms": 5.550709,
+      "drained_mean_ms": 5.564349999999999
+    }
+  },
+  "before-vulkan-2": {
+    "draw2d": {
+      "drain_ms": 0.3921,
+      "total_ms": 112.69,
+      "count": 200,
+      "median_ms": 0.53535,
+      "p95_ms": 0.8161,
+      "p99_ms": 1.2146,
+      "max_ms": 2.7163,
+      "mean_ms": 0.556475,
+      "drained_mean_ms": 0.56345
+    },
+    "hover": {
+      "drain_ms": 0.4059,
+      "total_ms": 111.662,
+      "count": 200,
+      "median_ms": 0.53415,
+      "p95_ms": 0.8085,
+      "p99_ms": 1.1016,
+      "max_ms": 1.7101,
+      "mean_ms": 0.551094,
+      "drained_mean_ms": 0.5583100000000001
+    },
+    "resize": {
+      "drain_ms": 0.3106,
+      "total_ms": 448.836,
+      "count": 200,
+      "median_ms": 2.1839000000000004,
+      "p95_ms": 2.5809,
+      "p99_ms": 2.9956,
+      "max_ms": 3.549,
+      "mean_ms": 2.235195,
+      "drained_mean_ms": 2.24418
+    },
+    "ui_static": {
+      "drain_ms": 0.3718,
+      "total_ms": 1108.36,
+      "count": 200,
+      "median_ms": 5.4811499999999995,
+      "p95_ms": 6.021,
+      "p99_ms": 6.7332,
+      "max_ms": 6.9259,
+      "mean_ms": 5.5265335,
+      "drained_mean_ms": 5.541799999999999
+    },
+    "ui_mutating": {
+      "drain_ms": 0.3352,
+      "total_ms": 1098.84,
+      "count": 200,
+      "median_ms": 5.4087,
+      "p95_ms": 6.0504,
+      "p99_ms": 6.3936,
+      "max_ms": 7.5958,
+      "mean_ms": 5.480639,
+      "drained_mean_ms": 5.494199999999999
+    }
+  },
+  "before-vulkan-3": {
+    "draw2d": {
+      "drain_ms": 0.5249,
+      "total_ms": 138.447,
+      "count": 200,
+      "median_ms": 0.5589500000000001,
+      "p95_ms": 1.2272,
+      "p99_ms": 2.2682,
+      "max_ms": 12.8784,
+      "mean_ms": 0.6815165,
+      "drained_mean_ms": 0.692235
+    },
+    "hover": {
+      "drain_ms": 0.5259,
+      "total_ms": 121.181,
+      "count": 200,
+      "median_ms": 0.5378499999999999,
+      "p95_ms": 1.4165,
+      "p99_ms": 1.7302,
+      "max_ms": 1.947,
+      "mean_ms": 0.5975345,
+      "drained_mean_ms": 0.605905
+    },
+    "resize": {
+      "drain_ms": 0.2703,
+      "total_ms": 459.924,
+      "count": 200,
+      "median_ms": 2.2115,
+      "p95_ms": 2.8232,
+      "p99_ms": 3.1519,
+      "max_ms": 3.5434,
+      "mean_ms": 2.290365,
+      "drained_mean_ms": 2.29962
+    },
+    "ui_static": {
+      "drain_ms": 0.2376,
+      "total_ms": 1095.59,
+      "count": 200,
+      "median_ms": 5.44195,
+      "p95_ms": 5.9545,
+      "p99_ms": 6.4364,
+      "max_ms": 6.7339,
+      "mean_ms": 5.464365,
+      "drained_mean_ms": 5.47795
+    },
+    "ui_mutating": {
+      "drain_ms": 0.3187,
+      "total_ms": 1111.45,
+      "count": 200,
+      "median_ms": 5.50475,
+      "p95_ms": 6.0646,
+      "p99_ms": 6.3854,
+      "max_ms": 6.8362,
+      "mean_ms": 5.5417865,
+      "drained_mean_ms": 5.55725
+    }
+  },
+  "current-opengl-1": {
+    "draw2d": {
+      "drain_ms": 78.2375,
+      "total_ms": 256.15,
+      "count": 200,
+      "median_ms": 0.7008000000000001,
+      "p95_ms": 1.5943,
+      "p99_ms": 1.6959,
+      "max_ms": 1.7935,
+      "mean_ms": 0.8839905,
+      "drained_mean_ms": 1.2807499999999998
+    },
+    "hover": {
+      "drain_ms": 57.2979,
+      "total_ms": 253.058,
+      "count": 200,
+      "median_ms": 0.9470000000000001,
+      "p95_ms": 1.384,
+      "p99_ms": 1.6429,
+      "max_ms": 1.8592,
+      "mean_ms": 0.973183,
+      "drained_mean_ms": 1.26529
+    },
+    "resize": {
+      "drain_ms": 11.6255,
+      "total_ms": 282.68,
+      "count": 200,
+      "median_ms": 0.7972,
+      "p95_ms": 2.6816,
+      "p99_ms": 11.5006,
+      "max_ms": 11.855,
+      "mean_ms": 1.348821,
+      "drained_mean_ms": 1.4134
+    },
+    "ui_static": {
+      "drain_ms": 0.582,
+      "total_ms": 1046.96,
+      "count": 200,
+      "median_ms": 5.1629,
+      "p95_ms": 5.6887,
+      "p99_ms": 6.351,
+      "max_ms": 6.6268,
+      "mean_ms": 5.2208565,
+      "drained_mean_ms": 5.2348
+    },
+    "ui_mutating": {
+      "drain_ms": 0.7427,
+      "total_ms": 1029.36,
+      "count": 200,
+      "median_ms": 5.09205,
+      "p95_ms": 5.5754,
+      "p99_ms": 6.276,
+      "max_ms": 6.6596,
+      "mean_ms": 5.1329315,
+      "drained_mean_ms": 5.1468
+    }
+  },
+  "current-opengl-2": {
+    "draw2d": {
+      "drain_ms": 76.9638,
+      "total_ms": 252.084,
+      "count": 200,
+      "median_ms": 0.7085,
+      "p95_ms": 1.5864,
+      "p99_ms": 2.0238,
+      "max_ms": 2.2503,
+      "mean_ms": 0.869948,
+      "drained_mean_ms": 1.26042
+    },
+    "hover": {
+      "drain_ms": 71.3953,
+      "total_ms": 257.497,
+      "count": 200,
+      "median_ms": 0.96235,
+      "p95_ms": 1.173,
+      "p99_ms": 1.5557,
+      "max_ms": 2.0872,
+      "mean_ms": 0.9253675,
+      "drained_mean_ms": 1.287485
+    },
+    "resize": {
+      "drain_ms": 9.3465,
+      "total_ms": 292.319,
+      "count": 200,
+      "median_ms": 0.8147,
+      "p95_ms": 2.9778,
+      "p99_ms": 12.7174,
+      "max_ms": 13.3104,
+      "mean_ms": 1.407529,
+      "drained_mean_ms": 1.461595
+    },
+    "ui_static": {
+      "drain_ms": 0.6405,
+      "total_ms": 1042.03,
+      "count": 200,
+      "median_ms": 5.1485,
+      "p95_ms": 5.5838,
+      "p99_ms": 5.8896,
+      "max_ms": 6.8464,
+      "mean_ms": 5.1974995,
+      "drained_mean_ms": 5.21015
+    },
+    "ui_mutating": {
+      "drain_ms": 0.5693,
+      "total_ms": 1058.23,
+      "count": 200,
+      "median_ms": 5.219099999999999,
+      "p95_ms": 5.7263,
+      "p99_ms": 6.0275,
+      "max_ms": 7.073,
+      "mean_ms": 5.27609,
+      "drained_mean_ms": 5.29115
+    }
+  },
+  "current-opengl-3": {
+    "draw2d": {
+      "drain_ms": 83.2834,
+      "total_ms": 279.402,
+      "count": 200,
+      "median_ms": 0.75895,
+      "p95_ms": 1.6951,
+      "p99_ms": 1.8788,
+      "max_ms": 4.2448,
+      "mean_ms": 0.9748315,
+      "drained_mean_ms": 1.3970099999999999
+    },
+    "hover": {
+      "drain_ms": 52.8384,
+      "total_ms": 246.114,
+      "count": 200,
+      "median_ms": 0.9642999999999999,
+      "p95_ms": 1.2286,
+      "p99_ms": 1.4257,
+      "max_ms": 5.5928,
+      "mean_ms": 0.9612755000000001,
+      "drained_mean_ms": 1.23057
+    },
+    "resize": {
+      "drain_ms": 5.3216,
+      "total_ms": 285.83,
+      "count": 200,
+      "median_ms": 0.80505,
+      "p95_ms": 2.5743,
+      "p99_ms": 11.7028,
+      "max_ms": 12.053,
+      "mean_ms": 1.3962705,
+      "drained_mean_ms": 1.42915
+    },
+    "ui_static": {
+      "drain_ms": 0.5181,
+      "total_ms": 1066.91,
+      "count": 200,
+      "median_ms": 5.282349999999999,
+      "p95_ms": 5.8683,
+      "p99_ms": 6.1195,
+      "max_ms": 6.208,
+      "mean_ms": 5.319697,
+      "drained_mean_ms": 5.33455
+    },
+    "ui_mutating": {
+      "drain_ms": 0.6962,
+      "total_ms": 1042.93,
+      "count": 200,
+      "median_ms": 5.1517,
+      "p95_ms": 5.7069,
+      "p99_ms": 5.9986,
+      "max_ms": 6.1769,
+      "mean_ms": 5.2015345,
+      "drained_mean_ms": 5.214650000000001
+    }
+  },
+  "current-vulkan-1": {
+    "draw2d": {
+      "drain_ms": 0.4156,
+      "total_ms": 96.765,
+      "count": 200,
+      "median_ms": 0.38925,
+      "p95_ms": 0.779,
+      "p99_ms": 0.9219,
+      "max_ms": 3.1684,
+      "mean_ms": 0.4766935,
+      "drained_mean_ms": 0.483825
+    },
+    "hover": {
+      "drain_ms": 0.212,
+      "total_ms": 85.1209,
+      "count": 200,
+      "median_ms": 0.37955,
+      "p95_ms": 0.6038,
+      "p99_ms": 0.8401,
+      "max_ms": 4.4998,
+      "mean_ms": 0.41993199999999997,
+      "drained_mean_ms": 0.42560450000000005
+    },
+    "resize": {
+      "drain_ms": 1.0399,
+      "total_ms": 366.027,
+      "count": 200,
+      "median_ms": 1.7788,
+      "p95_ms": 2.2204,
+      "p99_ms": 2.5608,
+      "max_ms": 2.7894,
+      "mean_ms": 1.8176455,
+      "drained_mean_ms": 1.8301349999999998
+    },
+    "ui_static": {
+      "drain_ms": 0.3546,
+      "total_ms": 1084.01,
+      "count": 200,
+      "median_ms": 5.379049999999999,
+      "p95_ms": 5.849,
+      "p99_ms": 6.1804,
+      "max_ms": 6.599,
+      "mean_ms": 5.4068825,
+      "drained_mean_ms": 5.42005
+    },
+    "ui_mutating": {
+      "drain_ms": 0.3616,
+      "total_ms": 1091.92,
+      "count": 200,
+      "median_ms": 5.4054,
+      "p95_ms": 6.0655,
+      "p99_ms": 6.3074,
+      "max_ms": 6.6904,
+      "mean_ms": 5.4452045,
+      "drained_mean_ms": 5.4596
+    }
+  },
+  "current-vulkan-2": {
+    "draw2d": {
+      "drain_ms": 0.2534,
+      "total_ms": 103.661,
+      "count": 200,
+      "median_ms": 0.40115,
+      "p95_ms": 0.8659,
+      "p99_ms": 2.2055,
+      "max_ms": 5.1003,
+      "mean_ms": 0.5109545,
+      "drained_mean_ms": 0.518305
+    },
+    "hover": {
+      "drain_ms": 0.3035,
+      "total_ms": 98.9614,
+      "count": 200,
+      "median_ms": 0.3957,
+      "p95_ms": 0.8009,
+      "p99_ms": 1.6603,
+      "max_ms": 5.495,
+      "mean_ms": 0.487267,
+      "drained_mean_ms": 0.494807
+    },
+    "resize": {
+      "drain_ms": 1.0208,
+      "total_ms": 382.19,
+      "count": 200,
+      "median_ms": 1.8186,
+      "p95_ms": 2.3946,
+      "p99_ms": 3.3097,
+      "max_ms": 3.5505,
+      "mean_ms": 1.89781,
+      "drained_mean_ms": 1.91095
+    },
+    "ui_static": {
+      "drain_ms": 0.3215,
+      "total_ms": 1064.49,
+      "count": 200,
+      "median_ms": 5.269,
+      "p95_ms": 5.8452,
+      "p99_ms": 6.0713,
+      "max_ms": 6.1737,
+      "mean_ms": 5.3100785,
+      "drained_mean_ms": 5.32245
+    },
+    "ui_mutating": {
+      "drain_ms": 0.3502,
+      "total_ms": 1069.93,
+      "count": 200,
+      "median_ms": 5.286,
+      "p95_ms": 5.9041,
+      "p99_ms": 6.2674,
+      "max_ms": 7.1032,
+      "mean_ms": 5.336836,
+      "drained_mean_ms": 5.3496500000000005
+    }
+  },
+  "current-vulkan-3": {
+    "draw2d": {
+      "drain_ms": 0.2872,
+      "total_ms": 88.5777,
+      "count": 200,
+      "median_ms": 0.3782,
+      "p95_ms": 0.6907,
+      "p99_ms": 0.8355,
+      "max_ms": 3.8854,
+      "mean_ms": 0.436417,
+      "drained_mean_ms": 0.44288849999999996
+    },
+    "hover": {
+      "drain_ms": 0.3614,
+      "total_ms": 85.2196,
+      "count": 200,
+      "median_ms": 0.372,
+      "p95_ms": 0.6251,
+      "p99_ms": 0.8499,
+      "max_ms": 3.9709,
+      "mean_ms": 0.419841,
+      "drained_mean_ms": 0.426098
+    },
+    "resize": {
+      "drain_ms": 0.9585,
+      "total_ms": 377.871,
+      "count": 200,
+      "median_ms": 1.8554,
+      "p95_ms": 2.2334,
+      "p99_ms": 2.3345,
+      "max_ms": 2.3651,
+      "mean_ms": 1.8775125,
+      "drained_mean_ms": 1.889355
+    },
+    "ui_static": {
+      "drain_ms": 0.2273,
+      "total_ms": 1067.72,
+      "count": 200,
+      "median_ms": 5.303750000000001,
+      "p95_ms": 5.8003,
+      "p99_ms": 6.1585,
+      "max_ms": 6.6893,
+      "mean_ms": 5.3250825,
+      "drained_mean_ms": 5.3386000000000005
+    },
+    "ui_mutating": {
+      "drain_ms": 0.236,
+      "total_ms": 1067.33,
+      "count": 200,
+      "median_ms": 5.274649999999999,
+      "p95_ms": 5.7848,
+      "p99_ms": 6.1215,
+      "max_ms": 6.384,
+      "mean_ms": 5.324377,
+      "drained_mean_ms": 5.33665
+    }
+  },
+  "paired-after-opengl-1": {
+    "draw2d": {
+      "drain_ms": 81.4877,
+      "total_ms": 262.404,
+      "count": 200,
+      "median_ms": 0.6864,
+      "p95_ms": 1.7436,
+      "p99_ms": 2.1925,
+      "max_ms": 2.2926,
+      "mean_ms": 0.8991155,
+      "drained_mean_ms": 1.31202
+    },
+    "hover": {
+      "drain_ms": 72.4834,
+      "total_ms": 269.533,
+      "count": 200,
+      "median_ms": 0.97655,
+      "p95_ms": 1.2964,
+      "p99_ms": 1.5631,
+      "max_ms": 5.819,
+      "mean_ms": 0.980444,
+      "drained_mean_ms": 1.3476650000000001
+    },
+    "resize": {
+      "drain_ms": 3.3548,
+      "total_ms": 321.189,
+      "count": 200,
+      "median_ms": 0.8242,
+      "p95_ms": 8.4324,
+      "p99_ms": 13.9284,
+      "max_ms": 14.5094,
+      "mean_ms": 1.5822565,
+      "drained_mean_ms": 1.6059450000000002
+    },
+    "ui_static": {
+      "drain_ms": 0.5218,
+      "total_ms": 636.91,
+      "count": 200,
+      "median_ms": 3.0939,
+      "p95_ms": 3.602,
+      "p99_ms": 3.8378,
+      "max_ms": 3.9951,
+      "mean_ms": 3.1742175,
+      "drained_mean_ms": 3.1845499999999998
+    },
+    "ui_mutating": {
+      "drain_ms": 0.5149,
+      "total_ms": 965.327,
+      "count": 200,
+      "median_ms": 4.7126,
+      "p95_ms": 5.5293,
+      "p99_ms": 6.102,
+      "max_ms": 6.661,
+      "mean_ms": 4.8108604999999995,
+      "drained_mean_ms": 4.826635
+    }
+  },
+  "paired-after-opengl-2": {
+    "draw2d": {
+      "drain_ms": 79.2086,
+      "total_ms": 265.707,
+      "count": 200,
+      "median_ms": 0.7221,
+      "p95_ms": 1.715,
+      "p99_ms": 2.0739,
+      "max_ms": 2.315,
+      "mean_ms": 0.9261385,
+      "drained_mean_ms": 1.328535
+    },
+    "hover": {
+      "drain_ms": 58.1733,
+      "total_ms": 258.397,
+      "count": 200,
+      "median_ms": 0.9999,
+      "p95_ms": 1.3235,
+      "p99_ms": 1.4665,
+      "max_ms": 5.0423,
+      "mean_ms": 0.994042,
+      "drained_mean_ms": 1.291985
+    },
+    "resize": {
+      "drain_ms": 9.8883,
+      "total_ms": 315.278,
+      "count": 200,
+      "median_ms": 0.81535,
+      "p95_ms": 5.4484,
+      "p99_ms": 13.848,
+      "max_ms": 20.6745,
+      "mean_ms": 1.520383,
+      "drained_mean_ms": 1.5763900000000002
+    },
+    "ui_static": {
+      "drain_ms": 1.1404,
+      "total_ms": 622.446,
+      "count": 200,
+      "median_ms": 3.03755,
+      "p95_ms": 3.4655,
+      "p99_ms": 3.7123,
+      "max_ms": 3.9195,
+      "mean_ms": 3.0989415,
+      "drained_mean_ms": 3.1122300000000003
+    },
+    "ui_mutating": {
+      "drain_ms": 0.5042,
+      "total_ms": 950.861,
+      "count": 200,
+      "median_ms": 4.67895,
+      "p95_ms": 5.2873,
+      "p99_ms": 5.4487,
+      "max_ms": 6.0326,
+      "mean_ms": 4.740226,
+      "drained_mean_ms": 4.754305
+    }
+  },
+  "paired-after-opengl-3": {
+    "draw2d": {
+      "drain_ms": 93.6473,
+      "total_ms": 286.825,
+      "count": 200,
+      "median_ms": 0.7282500000000001,
+      "p95_ms": 1.8415,
+      "p99_ms": 2.0722,
+      "max_ms": 4.543,
+      "mean_ms": 0.960265,
+      "drained_mean_ms": 1.4341249999999999
+    },
+    "hover": {
+      "drain_ms": 70.1487,
+      "total_ms": 278.547,
+      "count": 200,
+      "median_ms": 1.076,
+      "p95_ms": 1.5428,
+      "p99_ms": 1.6663,
+      "max_ms": 5.6026,
+      "mean_ms": 1.036191,
+      "drained_mean_ms": 1.392735
+    },
+    "resize": {
+      "drain_ms": 5.4652,
+      "total_ms": 309.996,
+      "count": 200,
+      "median_ms": 0.79445,
+      "p95_ms": 6.0408,
+      "p99_ms": 12.3462,
+      "max_ms": 20.0499,
+      "mean_ms": 1.515969,
+      "drained_mean_ms": 1.54998
+    },
+    "ui_static": {
+      "drain_ms": 5.7433,
+      "total_ms": 645.0,
+      "count": 200,
+      "median_ms": 3.0487,
+      "p95_ms": 3.4851,
+      "p99_ms": 3.8481,
+      "max_ms": 18.8811,
+      "mean_ms": 3.1879785,
+      "drained_mean_ms": 3.225
+    },
+    "ui_mutating": {
+      "drain_ms": 0.5782,
+      "total_ms": 939.731,
+      "count": 200,
+      "median_ms": 4.627549999999999,
+      "p95_ms": 5.0985,
+      "p99_ms": 5.2498,
+      "max_ms": 5.7756,
+      "mean_ms": 4.686197,
+      "drained_mean_ms": 4.698655
+    }
+  },
+  "paired-after-vulkan-1": {
+    "draw2d": {
+      "drain_ms": 0.2922,
+      "total_ms": 96.7056,
+      "count": 200,
+      "median_ms": 0.36255,
+      "p95_ms": 0.7343,
+      "p99_ms": 2.6435,
+      "max_ms": 6.7662,
+      "mean_ms": 0.477134,
+      "drained_mean_ms": 0.483528
+    },
+    "hover": {
+      "drain_ms": 0.3349,
+      "total_ms": 90.8738,
+      "count": 200,
+      "median_ms": 0.35075,
+      "p95_ms": 0.7358,
+      "p99_ms": 2.5177,
+      "max_ms": 6.1866,
+      "mean_ms": 0.4481155,
+      "drained_mean_ms": 0.454369
+    },
+    "resize": {
+      "drain_ms": 1.4877,
+      "total_ms": 364.533,
+      "count": 200,
+      "median_ms": 1.75745,
+      "p95_ms": 2.1959,
+      "p99_ms": 2.5509,
+      "max_ms": 2.7309,
+      "mean_ms": 1.807762,
+      "drained_mean_ms": 1.822665
+    },
+    "ui_static": {
+      "drain_ms": 0.2287,
+      "total_ms": 635.624,
+      "count": 200,
+      "median_ms": 3.10565,
+      "p95_ms": 3.526,
+      "p99_ms": 3.8083,
+      "max_ms": 4.1176,
+      "mean_ms": 3.1679085,
+      "drained_mean_ms": 3.1781200000000003
+    },
+    "ui_mutating": {
+      "drain_ms": 0.2344,
+      "total_ms": 944.629,
+      "count": 200,
+      "median_ms": 4.657500000000001,
+      "p95_ms": 5.25,
+      "p99_ms": 5.538,
+      "max_ms": 5.6637,
+      "mean_ms": 4.712096,
+      "drained_mean_ms": 4.723145
+    }
+  },
+  "paired-after-vulkan-2": {
+    "draw2d": {
+      "drain_ms": 0.4108,
+      "total_ms": 85.9169,
+      "count": 200,
+      "median_ms": 0.36129999999999995,
+      "p95_ms": 0.6573,
+      "p99_ms": 0.8672,
+      "max_ms": 4.3818,
+      "mean_ms": 0.422093,
+      "drained_mean_ms": 0.4295845
+    },
+    "hover": {
+      "drain_ms": 0.1986,
+      "total_ms": 91.9247,
+      "count": 200,
+      "median_ms": 0.3714,
+      "p95_ms": 0.7251,
+      "p99_ms": 0.992,
+      "max_ms": 6.4593,
+      "mean_ms": 0.453788,
+      "drained_mean_ms": 0.4596235
+    },
+    "resize": {
+      "drain_ms": 0.9519,
+      "total_ms": 364.085,
+      "count": 200,
+      "median_ms": 1.77225,
+      "p95_ms": 2.1619,
+      "p99_ms": 2.4733,
+      "max_ms": 3.0011,
+      "mean_ms": 1.8083815,
+      "drained_mean_ms": 1.820425
+    },
+    "ui_static": {
+      "drain_ms": 0.345,
+      "total_ms": 634.228,
+      "count": 200,
+      "median_ms": 3.1252,
+      "p95_ms": 3.5436,
+      "p99_ms": 3.6662,
+      "max_ms": 3.7781,
+      "mean_ms": 3.160536,
+      "drained_mean_ms": 3.17114
+    },
+    "ui_mutating": {
+      "drain_ms": 0.2462,
+      "total_ms": 1120.46,
+      "count": 200,
+      "median_ms": 4.9978,
+      "p95_ms": 9.5273,
+      "p99_ms": 12.6144,
+      "max_ms": 15.476,
+      "mean_ms": 5.580827,
+      "drained_mean_ms": 5.6023000000000005
+    }
+  },
+  "paired-after-vulkan-3": {
+    "draw2d": {
+      "drain_ms": 0.1474,
+      "total_ms": 148.752,
+      "count": 200,
+      "median_ms": 0.3873,
+      "p95_ms": 1.0893,
+      "p99_ms": 9.4697,
+      "max_ms": 10.6804,
+      "mean_ms": 0.7365485,
+      "drained_mean_ms": 0.7437600000000001
+    },
+    "hover": {
+      "drain_ms": 0.2376,
+      "total_ms": 140.703,
+      "count": 200,
+      "median_ms": 0.3728,
+      "p95_ms": 0.8429,
+      "p99_ms": 9.1275,
+      "max_ms": 9.7975,
+      "mean_ms": 0.696758,
+      "drained_mean_ms": 0.703515
+    },
+    "resize": {
+      "drain_ms": 1.096,
+      "total_ms": 441.153,
+      "count": 200,
+      "median_ms": 2.12635,
+      "p95_ms": 2.9173,
+      "p99_ms": 3.336,
+      "max_ms": 3.5289,
+      "mean_ms": 2.1869415,
+      "drained_mean_ms": 2.205765
+    },
+    "ui_static": {
+      "drain_ms": 0.296,
+      "total_ms": 728.213,
+      "count": 200,
+      "median_ms": 3.6054500000000003,
+      "p95_ms": 4.2177,
+      "p99_ms": 4.4595,
+      "max_ms": 4.5543,
+      "mean_ms": 3.621832,
+      "drained_mean_ms": 3.6410649999999998
+    },
+    "ui_mutating": {
+      "drain_ms": 0.0348,
+      "total_ms": 1036.98,
+      "count": 200,
+      "median_ms": 5.14065,
+      "p95_ms": 5.8297,
+      "p99_ms": 6.1937,
+      "max_ms": 6.5858,
+      "mean_ms": 5.1681385,
+      "drained_mean_ms": 5.1849
+    }
+  },
+  "paired-before-opengl-1": {
+    "draw2d": {
+      "drain_ms": 78.2463,
+      "total_ms": 270.921,
+      "count": 200,
+      "median_ms": 0.7382,
+      "p95_ms": 1.8946,
+      "p99_ms": 2.5826,
+      "max_ms": 3.0252,
+      "mean_ms": 0.9575075,
+      "drained_mean_ms": 1.354605
+    },
+    "hover": {
+      "drain_ms": 0.0266,
+      "total_ms": 510.982,
+      "count": 200,
+      "median_ms": 2.20965,
+      "p95_ms": 5.3086,
+      "p99_ms": 8.5077,
+      "max_ms": 9.9222,
+      "mean_ms": 2.5475095,
+      "drained_mean_ms": 2.55491
+    },
+    "resize": {
+      "drain_ms": 7.0146,
+      "total_ms": 324.792,
+      "count": 200,
+      "median_ms": 0.8571,
+      "p95_ms": 4.6787,
+      "p99_ms": 12.5014,
+      "max_ms": 20.6624,
+      "mean_ms": 1.582035,
+      "drained_mean_ms": 1.6239599999999998
+    },
+    "ui_static": {
+      "drain_ms": 0.6005,
+      "total_ms": 1042.4,
+      "count": 200,
+      "median_ms": 5.133649999999999,
+      "p95_ms": 5.7289,
+      "p99_ms": 6.1695,
+      "max_ms": 6.2319,
+      "mean_ms": 5.198554,
+      "drained_mean_ms": 5.212000000000001
+    },
+    "ui_mutating": {
+      "drain_ms": 0.682,
+      "total_ms": 1031.88,
+      "count": 200,
+      "median_ms": 5.0697,
+      "p95_ms": 5.5736,
+      "p99_ms": 5.8623,
+      "max_ms": 6.0575,
+      "mean_ms": 5.146238,
+      "drained_mean_ms": 5.159400000000001
+    }
+  },
+  "paired-before-opengl-2": {
+    "draw2d": {
+      "drain_ms": 89.4534,
+      "total_ms": 282.63,
+      "count": 200,
+      "median_ms": 0.7057,
+      "p95_ms": 1.7767,
+      "p99_ms": 2.6656,
+      "max_ms": 4.8075,
+      "mean_ms": 0.9601845,
+      "drained_mean_ms": 1.41315
+    },
+    "hover": {
+      "drain_ms": 0.0239,
+      "total_ms": 502.958,
+      "count": 200,
+      "median_ms": 2.2164,
+      "p95_ms": 5.2401,
+      "p99_ms": 6.2891,
+      "max_ms": 6.466,
+      "mean_ms": 2.507126,
+      "drained_mean_ms": 2.51479
+    },
+    "resize": {
+      "drain_ms": 16.3148,
+      "total_ms": 340.667,
+      "count": 200,
+      "median_ms": 0.8976,
+      "p95_ms": 6.0897,
+      "p99_ms": 12.204,
+      "max_ms": 17.0152,
+      "mean_ms": 1.6145915,
+      "drained_mean_ms": 1.7033349999999998
+    },
+    "ui_static": {
+      "drain_ms": 0.4909,
+      "total_ms": 1042.13,
+      "count": 200,
+      "median_ms": 5.1211,
+      "p95_ms": 5.67,
+      "p99_ms": 6.0057,
+      "max_ms": 6.4092,
+      "mean_ms": 5.197274,
+      "drained_mean_ms": 5.21065
+    },
+    "ui_mutating": {
+      "drain_ms": 0.6229,
+      "total_ms": 1047.96,
+      "count": 200,
+      "median_ms": 5.1387,
+      "p95_ms": 5.7277,
+      "p99_ms": 6.2184,
+      "max_ms": 6.3573,
+      "mean_ms": 5.2264035,
+      "drained_mean_ms": 5.2398
+    }
+  },
+  "paired-before-opengl-3": {
+    "draw2d": {
+      "drain_ms": 81.3292,
+      "total_ms": 257.506,
+      "count": 200,
+      "median_ms": 0.6927,
+      "p95_ms": 1.5418,
+      "p99_ms": 1.898,
+      "max_ms": 2.1825,
+      "mean_ms": 0.8753325,
+      "drained_mean_ms": 1.2875299999999998
+    },
+    "hover": {
+      "drain_ms": 0.0232,
+      "total_ms": 500.709,
+      "count": 200,
+      "median_ms": 2.1925499999999998,
+      "p95_ms": 4.6017,
+      "p99_ms": 8.2354,
+      "max_ms": 10.7887,
+      "mean_ms": 2.4963805,
+      "drained_mean_ms": 2.503545
+    },
+    "resize": {
+      "drain_ms": 3.4024,
+      "total_ms": 337.484,
+      "count": 200,
+      "median_ms": 0.8653500000000001,
+      "p95_ms": 10.0503,
+      "p99_ms": 13.5716,
+      "max_ms": 18.1839,
+      "mean_ms": 1.6633325,
+      "drained_mean_ms": 1.68742
+    },
+    "ui_static": {
+      "drain_ms": 0.5283,
+      "total_ms": 1019.23,
+      "count": 200,
+      "median_ms": 5.009650000000001,
+      "p95_ms": 5.5924,
+      "p99_ms": 6.0241,
+      "max_ms": 6.6347,
+      "mean_ms": 5.083593,
+      "drained_mean_ms": 5.09615
+    },
+    "ui_mutating": {
+      "drain_ms": 0.6902,
+      "total_ms": 1024.02,
+      "count": 200,
+      "median_ms": 5.05245,
+      "p95_ms": 5.5071,
+      "p99_ms": 5.85,
+      "max_ms": 6.3185,
+      "mean_ms": 5.105973,
+      "drained_mean_ms": 5.1201
+    }
+  },
+  "paired-before-vulkan-1": {
+    "draw2d": {
+      "drain_ms": 0.441,
+      "total_ms": 126.326,
+      "count": 200,
+      "median_ms": 0.57295,
+      "p95_ms": 0.7874,
+      "p99_ms": 1.624,
+      "max_ms": 4.9022,
+      "mean_ms": 0.623945,
+      "drained_mean_ms": 0.6316299999999999
+    },
+    "hover": {
+      "drain_ms": 0.4056,
+      "total_ms": 127.653,
+      "count": 200,
+      "median_ms": 0.5462,
+      "p95_ms": 0.7157,
+      "p99_ms": 2.4547,
+      "max_ms": 9.1209,
+      "mean_ms": 0.630764,
+      "drained_mean_ms": 0.6382650000000001
+    },
+    "resize": {
+      "drain_ms": 0.2804,
+      "total_ms": 449.992,
+      "count": 200,
+      "median_ms": 2.1822,
+      "p95_ms": 2.6949,
+      "p99_ms": 2.9513,
+      "max_ms": 3.5875,
+      "mean_ms": 2.240401,
+      "drained_mean_ms": 2.24996
+    },
+    "ui_static": {
+      "drain_ms": 0.2514,
+      "total_ms": 1059.56,
+      "count": 200,
+      "median_ms": 5.233750000000001,
+      "p95_ms": 5.782,
+      "p99_ms": 6.049,
+      "max_ms": 6.4769,
+      "mean_ms": 5.2840725,
+      "drained_mean_ms": 5.2978
+    },
+    "ui_mutating": {
+      "drain_ms": 0.2729,
+      "total_ms": 1054.53,
+      "count": 200,
+      "median_ms": 5.2302,
+      "p95_ms": 5.7008,
+      "p99_ms": 5.9618,
+      "max_ms": 6.3985,
+      "mean_ms": 5.2604295,
+      "drained_mean_ms": 5.27265
+    }
+  },
+  "paired-before-vulkan-2": {
+    "draw2d": {
+      "drain_ms": 0.3856,
+      "total_ms": 122.409,
+      "count": 200,
+      "median_ms": 0.54295,
+      "p95_ms": 0.7196,
+      "p99_ms": 2.6461,
+      "max_ms": 5.1689,
+      "mean_ms": 0.604728,
+      "drained_mean_ms": 0.6120450000000001
+    },
+    "hover": {
+      "drain_ms": 0.495,
+      "total_ms": 133.497,
+      "count": 200,
+      "median_ms": 0.567,
+      "p95_ms": 0.8772,
+      "p99_ms": 3.4174,
+      "max_ms": 5.9662,
+      "mean_ms": 0.658474,
+      "drained_mean_ms": 0.6674850000000001
+    },
+    "resize": {
+      "drain_ms": 0.3022,
+      "total_ms": 464.077,
+      "count": 200,
+      "median_ms": 2.25975,
+      "p95_ms": 2.7649,
+      "p99_ms": 3.0651,
+      "max_ms": 3.1277,
+      "mean_ms": 2.3100645,
+      "drained_mean_ms": 2.320385
+    },
+    "ui_static": {
+      "drain_ms": 0.3041,
+      "total_ms": 1070.15,
+      "count": 200,
+      "median_ms": 5.32105,
+      "p95_ms": 5.8081,
+      "p99_ms": 6.2273,
+      "max_ms": 6.2915,
+      "mean_ms": 5.3390805,
+      "drained_mean_ms": 5.350750000000001
+    },
+    "ui_mutating": {
+      "drain_ms": 3.6052,
+      "total_ms": 1066.42,
+      "count": 200,
+      "median_ms": 5.2703500000000005,
+      "p95_ms": 5.7995,
+      "p99_ms": 6.1632,
+      "max_ms": 6.2633,
+      "mean_ms": 5.298184,
+      "drained_mean_ms": 5.3321000000000005
+    }
+  },
+  "paired-before-vulkan-3": {
+    "draw2d": {
+      "drain_ms": 0.4749,
+      "total_ms": 130.075,
+      "count": 200,
+      "median_ms": 0.5599000000000001,
+      "p95_ms": 0.7781,
+      "p99_ms": 2.9229,
+      "max_ms": 5.3874,
+      "mean_ms": 0.6416985,
+      "drained_mean_ms": 0.6503749999999999
+    },
+    "hover": {
+      "drain_ms": 0.377,
+      "total_ms": 126.813,
+      "count": 200,
+      "median_ms": 0.56895,
+      "p95_ms": 0.7132,
+      "p99_ms": 2.0633,
+      "max_ms": 7.4081,
+      "mean_ms": 0.627145,
+      "drained_mean_ms": 0.634065
+    },
+    "resize": {
+      "drain_ms": 0.2769,
+      "total_ms": 450.353,
+      "count": 200,
+      "median_ms": 2.1765999999999996,
+      "p95_ms": 2.6518,
+      "p99_ms": 3.1496,
+      "max_ms": 3.3317,
+      "mean_ms": 2.2426814999999998,
+      "drained_mean_ms": 2.2517650000000002
+    },
+    "ui_static": {
+      "drain_ms": 0.3356,
+      "total_ms": 1072.13,
+      "count": 200,
+      "median_ms": 5.3351,
+      "p95_ms": 5.945,
+      "p99_ms": 6.0924,
+      "max_ms": 6.3153,
+      "mean_ms": 5.3471765,
+      "drained_mean_ms": 5.360650000000001
+    },
+    "ui_mutating": {
+      "drain_ms": 0.2143,
+      "total_ms": 1084.59,
+      "count": 200,
+      "median_ms": 5.3672,
+      "p95_ms": 6.0122,
+      "p99_ms": 6.406,
+      "max_ms": 6.838,
+      "mean_ms": 5.406545,
+      "drained_mean_ms": 5.422949999999999
+    }
+  }
+}

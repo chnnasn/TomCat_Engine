@@ -327,6 +327,7 @@ namespace TomCat {
 	DecodedMaterialLoadResult AssetManager::LoadMaterial(AssetHandle handle,
 		AssetLoadOptions options)
 	{
+		TC_PROFILE_SCOPE("Material artifact load and decode");
 		return DecodeLoadedArtifact<MaterialArtifact, AssetType::Material>(
 			LoadImportedArtifact(handle, std::move(options)),
 			[](std::vector<uint8_t>&& bytes, MaterialArtifact& artifact,
@@ -357,6 +358,7 @@ namespace TomCat {
 	DecodedMeshLoadResult AssetManager::LoadMesh(AssetHandle handle,
 		AssetLoadOptions options)
 	{
+		TC_PROFILE_SCOPE("Mesh artifact load and decode");
 		DecodedMeshLoadResult result = DecodeLoadedArtifact<MeshArtifact, AssetType::Mesh>(
 			LoadImportedArtifact(handle, std::move(options)),
 			[](std::vector<uint8_t>&& bytes, MeshArtifact& artifact,

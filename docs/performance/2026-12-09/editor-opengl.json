@@ -1,0 +1,202 @@
+[
+  {
+    "kind": "process_start_warm_project_cache",
+    "status": {
+      "session_id": "16249587597031416391",
+      "project": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Project.tcproj",
+      "scene_path": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Assets/Scene/sample.tomcat",
+      "scene_version": "1:2",
+      "state": "edit",
+      "dirty": false,
+      "protocol_version": 1,
+      "project_open_pending": false,
+      "project_open_error": "",
+      "open_total_ms": 372.3143,
+      "open_first_response_ms": 0.0271,
+      "open_main_max_ms": 66.7939,
+      "open_script_slice_ms": 66.7939,
+      "open_runtime_ms": 108.8973,
+      "open_scene_ms": 18.3007
+    }
+  },
+  {
+    "kind": "switch",
+    "run": 1,
+    "project": "PhysicsPlayground",
+    "request_ms": 33.612400000492926,
+    "status_call_ms": [
+      22.135100000014063,
+      57.1139999992738,
+      19.385599998713587
+    ],
+    "wall_to_observed_ready_ms": 153.7629000013112,
+    "status": {
+      "session_id": "16249587597031416391",
+      "project": "E:/Github/TomCat_Engine/Samples/PhysicsPlayground/Project.tcproj",
+      "scene_path": "E:/Github/TomCat_Engine/Samples/PhysicsPlayground/Assets/Scene/sample.tomcat",
+      "scene_version": "4:4",
+      "state": "edit",
+      "dirty": false,
+      "protocol_version": 1,
+      "project_open_pending": false,
+      "project_open_error": "",
+      "open_total_ms": 119.0782,
+      "open_first_response_ms": 0.0266,
+      "open_main_max_ms": 59.8182,
+      "open_script_slice_ms": 3.3574,
+      "open_runtime_ms": 3.9374,
+      "open_scene_ms": 16.4116
+    }
+  },
+  {
+    "kind": "switch",
+    "run": 1,
+    "project": "ModelImportAndRendering",
+    "request_ms": 26.025400000435184,
+    "status_call_ms": [
+      24.16790000097535,
+      17.247100000531645,
+      6.199199999173288,
+      22.438800000600168,
+      17.791600001146435,
+      40.718899999774294,
+      6920.007800001258
+    ],
+    "wall_to_observed_ready_ms": 7137.561100000312,
+    "status": {
+      "session_id": "16249587597031416391",
+      "project": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Project.tcproj",
+      "scene_path": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Assets/Scene/sample.tomcat",
+      "scene_version": "7:6",
+      "state": "edit",
+      "dirty": false,
+      "protocol_version": 1,
+      "project_open_pending": false,
+      "project_open_error": "",
+      "open_total_ms": 204.4129,
+      "open_first_response_ms": 0.04,
+      "open_main_max_ms": 50.9584,
+      "open_script_slice_ms": 2.1581,
+      "open_runtime_ms": 2.6108,
+      "open_scene_ms": 16.5533
+    }
+  },
+  {
+    "kind": "switch",
+    "run": 2,
+    "project": "PhysicsPlayground",
+    "request_ms": 30.551200001355028,
+    "status_call_ms": [
+      12.412599999152008,
+      54.4726999996783,
+      19.66080000056536
+    ],
+    "wall_to_observed_ready_ms": 137.97710000108054,
+    "status": {
+      "session_id": "16249587597031416391",
+      "project": "E:/Github/TomCat_Engine/Samples/PhysicsPlayground/Project.tcproj",
+      "scene_path": "E:/Github/TomCat_Engine/Samples/PhysicsPlayground/Assets/Scene/sample.tomcat",
+      "scene_version": "10:8",
+      "state": "edit",
+      "dirty": false,
+      "protocol_version": 1,
+      "project_open_pending": false,
+      "project_open_error": "",
+      "open_total_ms": 97.7707,
+      "open_first_response_ms": 0.0364,
+      "open_main_max_ms": 61.1487,
+      "open_script_slice_ms": 2.2037,
+      "open_runtime_ms": 2.5554,
+      "open_scene_ms": 13.4061
+    }
+  },
+  {
+    "kind": "switch",
+    "run": 2,
+    "project": "ModelImportAndRendering",
+    "request_ms": 27.699000000211527,
+    "status_call_ms": [
+      20.610400000805384,
+      18.19660000001022,
+      60.655100000076345,
+      6623.3677999989595
+    ],
+    "wall_to_observed_ready_ms": 6781.922599999234,
+    "status": {
+      "session_id": "16249587597031416391",
+      "project": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Project.tcproj",
+      "scene_path": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Assets/Scene/sample.tomcat",
+      "scene_version": "13:10",
+      "state": "edit",
+      "dirty": false,
+      "protocol_version": 1,
+      "project_open_pending": false,
+      "project_open_error": "",
+      "open_total_ms": 147.6721,
+      "open_first_response_ms": 0.0321,
+      "open_main_max_ms": 54.1287,
+      "open_script_slice_ms": 2.3219,
+      "open_runtime_ms": 2.7297,
+      "open_scene_ms": 16.5455
+    }
+  },
+  {
+    "kind": "switch",
+    "run": 3,
+    "project": "PhysicsPlayground",
+    "request_ms": 26.254799999151146,
+    "status_call_ms": [
+      65.2695999997377,
+      23.721899999145535
+    ],
+    "wall_to_observed_ready_ms": 125.32920000012382,
+    "status": {
+      "session_id": "16249587597031416391",
+      "project": "E:/Github/TomCat_Engine/Samples/PhysicsPlayground/Project.tcproj",
+      "scene_path": "E:/Github/TomCat_Engine/Samples/PhysicsPlayground/Assets/Scene/sample.tomcat",
+      "scene_version": "16:12",
+      "state": "edit",
+      "dirty": false,
+      "protocol_version": 1,
+      "project_open_pending": false,
+      "project_open_error": "",
+      "open_total_ms": 84.8279,
+      "open_first_response_ms": 0.0273,
+      "open_main_max_ms": 51.2454,
+      "open_script_slice_ms": 1.8734,
+      "open_runtime_ms": 2.2495,
+      "open_scene_ms": 13.1695
+    }
+  },
+  {
+    "kind": "switch",
+    "run": 3,
+    "project": "ModelImportAndRendering",
+    "request_ms": 26.083099999596016,
+    "status_call_ms": [
+      18.43120000012277,
+      6.438099999286351,
+      6.163799998830655,
+      48.342500000217115,
+      6699.736599999596
+    ],
+    "wall_to_observed_ready_ms": 6845.923099999709,
+    "status": {
+      "session_id": "16249587597031416391",
+      "project": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Project.tcproj",
+      "scene_path": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Assets/Scene/sample.tomcat",
+      "scene_version": "19:14",
+      "state": "edit",
+      "dirty": false,
+      "protocol_version": 1,
+      "project_open_pending": false,
+      "project_open_error": "",
+      "open_total_ms": 134.2853,
+      "open_first_response_ms": 0.0112,
+      "open_main_max_ms": 51.8925,
+      "open_script_slice_ms": 1.6695,
+      "open_runtime_ms": 2.0226,
+      "open_scene_ms": 15.7779
+    }
+  }
+]

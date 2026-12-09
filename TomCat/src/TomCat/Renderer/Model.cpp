@@ -134,6 +134,7 @@ namespace TomCat {
 
     Ref<Model> Model::FromArtifact(const MeshArtifact& artifact)
     {
+        TC_PROFILE_SCOPE("Model GPU resource creation");
         std::vector<Vertex> vertices;
         if(!DecodeVertices(artifact,vertices)) return {};
 		auto model = CreateRef<Model>();

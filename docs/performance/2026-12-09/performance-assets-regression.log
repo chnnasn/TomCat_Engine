@@ -1,0 +1,72 @@
+[03:12:32] TomCat: Renderer: OpenGL (TC_RENDERER=opengl)
+[03:12:32] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:12:32] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:12:32] TomCat: Deserialized scene 'Untitled' (schema 11)
+[03:12:32] TomCat: Deserialized scene 'Untitled' (schema 11)
+[03:12:32] TomCat: Deserialized scene 'Untitled' (schema 11)
+[03:12:32] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:12:32] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:12:32] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:12:32] TomCat: Cannot import path outside Assets, a symbolic link, or metadata: C:/Users/x/AppData/Local/Temp/tomcat_importers_15166217334681609762/AssetsOutside/sample.tomcat
+[03:12:32] TomCat: Cannot import path outside Assets, a symbolic link, or metadata: //?/C:/Users/x/AppData/Local/Temp/tomcat_importers_15166217334681609762/AssetsOutside/sample.tomcat
+[03:12:32] TomCat: Cannot import path outside Assets, a symbolic link, or metadata: C:/Users/x/AppData/Local/Temp/tomcat_importers_15166217334681609762/Assets/sample.tomcat.tcmeta
+[03:12:32] TomCat: Cannot import path outside Assets, a symbolic link, or metadata: C:/Users/x/AppData/Local/Temp/tomcat_importers_15166217334681609762/AssetsOutside/sample.tomcat
+[03:12:32] TomCat: Cannot import path outside Assets, a symbolic link, or metadata: //?/C:/Users/x/AppData/Local/Temp/tomcat_importers_15166217334681609762/AssetsOutside/sample.tomcat
+[03:12:32] TomCat: Cannot import path outside Assets, a symbolic link, or metadata: C:/Users/x/AppData/Local/Temp/tomcat_importers_15166217334681609762/Assets/sample.tomcat.tcmeta
+[03:12:32] TomCat: Rejected cooked asset 7139150771972871719: SHA-256 no longer matches its tcpak index entry
+[03:12:32] TomCat: Rejected cooked asset 7139150771972871719: SHA-256 no longer matches its tcpak index entry
+[03:12:32] TomCat: Rejected cooked asset 7139150771972871719: SHA-256 no longer matches its tcpak index entry
+[03:12:32] TomCat: Rejected cooked asset 7139150771972871719: SHA-256 no longer matches its tcpak index entry
+[03:12:32] TomCat: Rejected cooked asset 7139150771972871719: SHA-256 no longer matches its tcpak index entry
+[03:12:32] TomCat: Rejected cooked asset 7139150771972871719: SHA-256 no longer matches its tcpak index entry
+[03:12:33] TomCat: Rejected tcpak asset 3172641188238262966: payload SHA-256 does not match its index entry
+[03:12:33] TomCat: Rejected tcpak asset 3172641188238262966: payload SHA-256 does not match its index entry
+[03:12:33] TomCat: OpenGL shader path (Shader-3172641188238262966): native SPIR-V
+[03:12:33] TomCat: OpenGL shader path (Shader-3172641188238262966): native SPIR-V
+[03:12:34] TomCat: Validated scene 'Material dependency closure' (schema 11)
+[03:12:34] TomCat: Validated scene 'Material dependency closure' (schema 11)
+[03:12:34] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:12:34] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:12:34] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:12:34] TomCat: Validated scene 'Material dependency closure' (schema 11)
+[03:12:37] TomCat: Could not inspect dependencies for 'cached.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:38] TomCat: Some source asset dependencies could not be refreshed after import publication
+[03:12:38] TomCat: Could not inspect dependencies for 'cached.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:38] TomCat: Some source asset dependencies could not be discovered during initialization
+[03:12:39] TomCat: AssetManager project changes are not allowed from an asset worker thread
+[03:12:39] TomCat: Damaged asset metadata 'C:/Users/x/AppData/Local/Temp/tomcat_importers_8251941176613594337/Assets/future.png.tcmeta' was not overwritten: unsupported or missing SchemaVersion
+[03:12:40] TomCat: Damaged asset metadata 'C:/Users/x/AppData/Local/Temp/tomcat_importers_8251941176613594337/Assets/old.png.tcmeta' was not overwritten: unsupported or missing SchemaVersion
+[03:12:45] TomCat: Could not inspect dependencies for 'snapshot-material.tcmat': could not parse material source: yaml-cpp: error at line 1, column 1: end of map flow not found
+[03:12:47] TomCat: Background import failed for 'unrelated.png': source image header is invalid: unknown image type
+[03:12:47] TomCat: Background import failed for 'burst-0.png': source image header is invalid: unknown image type
+[03:12:47] TomCat: Background import failed for 'burst-1.png': source image header is invalid: unknown image type
+[03:12:48] TomCat: Background import failed for 'burst-3.png': source image header is invalid: unknown image type
+[03:12:48] TomCat: Background import failed for 'burst-2.png': source image header is invalid: unknown image type
+[03:12:48] TomCat: Background import failed for 'burst-5.png': source image header is invalid: unknown image type
+[03:12:48] TomCat: Background import failed for 'burst-4.png': source image header is invalid: unknown image type
+PASS scoped Prefab Apply/Revert preserves unrelated overrides and propagates only selected property
+PASS fresh cooked payload reads, SHA rejection and repair without remount
+PASS cooked Shader artifact published directly to OpenGL
+PASS Mesh reimports follow recorded model inputs
+[03:12:52] TomCat: Could not inspect dependencies for 'Dependency.tccontroller': authoring asset reference '$.TomCatAnimatorController.States[0].ClipHandle' is missing or has the wrong asset type
+[03:12:52] TomCat: Could not inspect dependencies for 'Dependency.tccontroller': authoring asset reference '$.TomCatAnimatorController.States[0].ClipHandle' is missing or has the wrong asset type
+[03:12:52] TomCat: Could not inspect dependencies for 'Dependency.tccontroller': authoring asset reference '$.TomCatAnimatorController.States[0].ClipHandle' is missing or has the wrong asset type
+[03:12:53] TomCat: Unhandled asset job exception: expected fire-and-forget test exception
+[03:12:53] TomCat: Could not inspect dependencies for 'MatA.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:56] TomCat: Could not load rebuildable asset registry cache 'C:/Users/x/AppData/Local/Temp/tomcat_importers_1320557786240915928/Library/AssetRegistry.yaml': unsupported cache schema
+[03:12:56] TomCat: Ignoring invalid rebuildable asset registry cache
+[03:12:56] TomCat: Could not load the rebuildable asset dependency cache
+[03:12:58] TomCat: Could not inspect dependencies for 'missing_dep.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:58] TomCat: Some background dependencies remain unverified
+[03:12:58] TomCat: Could not inspect dependencies for 'missing_dep.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:58] TomCat: Could not inspect dependencies for 'missing_dep.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:58] TomCat: Could not inspect dependencies for 'missing_dep.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:58] TomCat: Could not inspect dependencies for 'missing_dep.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:58] TomCat: Background import failed for 'missing_dep.tcmat': asset inputs changed repeatedly while loading
+[03:12:59] TomCat: Could not inspect dependencies for 'missing_dep.tcmat': material dependency 'Albedo' is missing or has the wrong asset type
+[03:12:59] TomCat: Some background dependencies remain unverified
+PASS precision cache invalidation, scan sequence, and identity replacement
+PASS Batch1 scan snapshot & dependency cache v3 (cold=934.847ms, warm=80.0386ms, 1-mod=86.5997ms, warmParsed=0, warmBytesRead=0)
+PASS dependency preparation rejects obsolete graph, metadata and source snapshots
+PASS Batch3 incremental refresh, add/rename/delete/mid-scan, and staged project switch (commit=24.0799ms)
+PASS production artifacts, bounded jobs, DDC, tcmeta v2, and monitored reimport

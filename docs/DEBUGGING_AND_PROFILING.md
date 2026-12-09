@@ -118,7 +118,11 @@ Scene 画布的左键、中键和右键开始操作时同步面板焦点，标�
 | Runtime UI | `RuntimeUISystem::GetLayoutBuildCount`、`TextLayoutEngine::GetCacheStats` | 布局构建次数；文本排版缓存命中/未命中/条目数（上限 1024） |
 | 音频流 | `GetAudioStreamPrefetchUnderrunCount()` | 文件流读取时预读环为空、需要等待工作线程的次数 |
 
-项目打开日志 `[OpenProject]` 额外输出 `firstResponse`、`commitSlice`、`scriptSlice`。脚本配置和 .NET 运行时启动在单独一帧执行，不再与项目提交共享一次停顿。
+项目打开日志 `[OpenProject]` 额外输出 `firstResponse`、`commitSlice`、`scriptSlice`。CoreCLR 引导在后台执行，运行时状态仍在主线程发布，日志单列两段耗时。`totalToEditable` 目前只覆盖打开状态机，**不含随后首次绘制触发的全部资产加载**，不能用它代表完整的可交互时间。
+
+2026-12-09 的[实施与实机记录](performance/2026-12-09/README.md)包含双后端交错基线、P95/P99/max、原始 CSV、功能回归，以及模型项目首帧 7–12 秒 CPU 阻塞的 trace 与剩余方案。整体无长卡顿验收尚未通过。
+
+`VulkanDevice::SubmissionStats()` 还提供 `DeviceWaitCount`、`QueueWaitMs`、`SlotWaitMs`、`DeviceWaitMs`、`BroadBarriers` 和 `ScopedBarriers`。自动化 `project_open` 可传 `async:true`；`editor_get_status` 返回打开阶段耗时和 pending/error，仍应结合整帧记录检查首帧阻塞。
 
 Vulkan 管线缓存保存在产品数据目录的 `ShaderCache/vulkan-pipelines.bin`，头部的厂商、设备和缓存 UUID 不匹配时丢弃；设置 `TC_VULKAN_PIPELINE_CACHE=0` 关闭持久化。
 

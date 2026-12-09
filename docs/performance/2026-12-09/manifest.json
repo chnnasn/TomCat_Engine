@@ -1,0 +1,43 @@
+{
+  "before": "092b01881e18d57a92c59325339c285d3d0712dd",
+  "current": "d18387143220050773567ca20778c58e797e5ad7",
+  "method": "Identical public-API harness, separate engine source/build output; unchanged third-party dependencies shared",
+  "scenarios": [
+    "draw2d",
+    "hover",
+    "resize",
+    "ui_static",
+    "ui_mutating"
+  ],
+  "warmup_frames": 30,
+  "measured_frames": 200,
+  "vsync": false,
+  "window_visible": false,
+  "limits": "Wall time including hidden-window presentation; not GPU time, not full Editor acceptance",
+  "date": "2026-12-09",
+  "platform": "Windows x64",
+  "configuration": "Release",
+  "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "paired_method": "Alternate before/after ordering over three runs per backend; preserve the original sequential run as well",
+  "performance_acceptance": "Not fully passed: model project first rendered frame still blocks for seconds",
+  "binaries": {
+    "before": {
+      "path": ".scratch/performance-2026-12-09/092b018/Tests/bin/Release-windows-x86_64/PerformanceBaseline/PerformanceBaseline.exe",
+      "sha256": "b6cc20612d79042426c449dcb7aefc1c22f8bd55f0821e69389bac1fce5f124e"
+    },
+    "after": {
+      "path": "Tests/bin/Release-windows-x86_64/PerformanceBaseline/PerformanceBaseline.exe",
+      "sha256": "2f5d3ed2e59568f0ac2adcd36aec876c1e71d032f11fadd72c11ca19da23fb67"
+    },
+    "editor": {
+      "path": "Editor/bin/Release-windows-x86_64/TomCatInut/TomCatInut.exe",
+      "sha256": "6368e0fe2351e5d1e3cc72172daf456dcedb52cdc4fcd34554cdb8b45801e611"
+    },
+    "editor_final_build": {
+      "path": "Editor/bin/Release-windows-x86_64/TomCatInut/TomCatInut.exe",
+      "sha256": "29f528fb187b33dae890e73e059d0278d281171cc802a3380c5bddfb23f7130a"
+    }
+  },
+  "harness_sha256": "920c79710c39c2abed8e8262e41dc7ff454c4dc965e416db1ba2f2f8036ab7d6",
+  "note": "Benchmark binary precedes added asset-load profiling scopes and Editor placeholder-scene fix; benchmark render/UI hot paths are unchanged. The editor hash identifies the trace executable; editor_final_build additionally includes the compiled pending-project automation guard."
+}

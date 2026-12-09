@@ -1,0 +1,135 @@
+{
+  "frames": {
+    "frames": [
+      {
+        "id": "1",
+        "cpu_ms": 5.693200000762939,
+        "gpu_ms": 0.200864,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "2",
+        "cpu_ms": 7.142800001144409,
+        "gpu_ms": 0.212704,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "3",
+        "cpu_ms": 4.58170000076294,
+        "gpu_ms": 0.200832,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "4",
+        "cpu_ms": 9.34879999923706,
+        "gpu_ms": 0.216512,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "5",
+        "cpu_ms": 16.61190000152588,
+        "gpu_ms": 0.18672,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "6",
+        "cpu_ms": 11.73839999961853,
+        "gpu_ms": 0.178688,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "7",
+        "cpu_ms": 5.432299999237061,
+        "gpu_ms": 0.20064,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "8",
+        "cpu_ms": 10.1455,
+        "gpu_ms": 0.199264,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "9",
+        "cpu_ms": 6.630799999237061,
+        "gpu_ms": 0.199392,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "10",
+        "cpu_ms": 7.324600000381469,
+        "gpu_ms": 0.272512,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "11",
+        "cpu_ms": 8.5415,
+        "gpu_ms": 0.227872,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "12",
+        "cpu_ms": 5.411100000381469,
+        "gpu_ms": 0.2104,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "13",
+        "cpu_ms": 7.72,
+        "gpu_ms": 0.223136,
+        "draw_calls": 0,
+        "texture_bytes": "15436412"
+      },
+      {
+        "id": "14",
+        "cpu_ms": 61.476,
+        "gpu_ms": 0.422112,
+        "draw_calls": 0,
+        "texture_bytes": "15420028"
+      },
+      {
+        "id": "15",
+        "cpu_ms": 6.6775,
+        "gpu_ms": 0.344352,
+        "draw_calls": 0,
+        "texture_bytes": "15420028"
+      },
+      {
+        "id": "16",
+        "cpu_ms": 3.9921000003814697,
+        "gpu_ms": 0.8792,
+        "draw_calls": 0,
+        "texture_bytes": "15420028"
+      },
+      {
+        "id": "17",
+        "cpu_ms": 7527.705600000381,
+        "gpu_ms": -1,
+        "draw_calls": 177,
+        "texture_bytes": "260786772"
+      },
+      {
+        "id": "18",
+        "cpu_ms": 79.33079999923706,
+        "gpu_ms": -1,
+        "draw_calls": 0,
+        "texture_bytes": "260786772"
+      }
+    ]
+  },
+  "trace": {
+    "path": "E:/Github/TomCat_Engine/Samples/ModelImportAndRendering/Library/Automation/6217667980143467945/profile.json"
+  }
+}

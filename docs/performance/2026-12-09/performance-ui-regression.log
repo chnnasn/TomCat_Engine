@@ -1,0 +1,543 @@
+RUN  Font, Text and Runtime UI P0
+P1 GPU test begin
+[03:08:07] TomCat: Renderer: OpenGL (TC_RENDERER=opengl)
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Quad
+[03:08:07] TomCat:     1 uniform buffers
+[03:08:07] TomCat:     0 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat:   _61_63
+[03:08:07] TomCat:     Size = 64
+[03:08:07] TomCat:     Binding = 0
+[03:08:07] TomCat:     Members = 1
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Quad
+[03:08:07] TomCat:     1 uniform buffers
+[03:08:07] TomCat:     1 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat:   _63_65
+[03:08:07] TomCat:     Size = 3616
+[03:08:07] TomCat:     Binding = 1
+[03:08:07] TomCat:     Members = 7
+[03:08:07] TomCat: OpenGL shader path (TomCat.Renderer2D.Quad): native SPIR-V
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Circle
+[03:08:07] TomCat:     1 uniform buffers
+[03:08:07] TomCat:     0 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat:   _47_49
+[03:08:07] TomCat:     Size = 64
+[03:08:07] TomCat:     Binding = 0
+[03:08:07] TomCat:     Members = 1
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Circle
+[03:08:07] TomCat:     0 uniform buffers
+[03:08:07] TomCat:     0 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat: OpenGL shader path (TomCat.Renderer2D.Circle): native SPIR-V
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Line
+[03:08:07] TomCat:     1 uniform buffers
+[03:08:07] TomCat:     0 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat:   _30_32
+[03:08:07] TomCat:     Size = 64
+[03:08:07] TomCat:     Binding = 0
+[03:08:07] TomCat:     Members = 1
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Line
+[03:08:07] TomCat:     0 uniform buffers
+[03:08:07] TomCat:     0 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat: OpenGL shader path (TomCat.Renderer2D.Line): native SPIR-V
+P1 GPU light readback
+P1 GPU shadow readback
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.ColorGrade
+[03:08:07] TomCat:     0 uniform buffers
+[03:08:07] TomCat:     0 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.ColorGrade
+[03:08:07] TomCat:     1 uniform buffers
+[03:08:07] TomCat:     1 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat:   _25_27
+[03:08:07] TomCat:     Size = 16
+[03:08:07] TomCat:     Binding = 2
+[03:08:07] TomCat:     Members = 1
+[03:08:07] TomCat: OpenGL shader path (TomCat.ColorGrade): native SPIR-V
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.ColorGrade
+[03:08:07] TomCat:     0 uniform buffers
+[03:08:07] TomCat:     0 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.ColorGrade
+[03:08:07] TomCat:     1 uniform buffers
+[03:08:07] TomCat:     1 resources
+[03:08:07] TomCat: Uniform buffers:
+[03:08:07] TomCat:   _25_27
+[03:08:07] TomCat:     Size = 16
+[03:08:07] TomCat:     Binding = 2
+[03:08:07] TomCat:     Members = 1
+[03:08:07] TomCat: OpenGL shader path (TomCat.ColorGrade): native SPIR-V
+[03:08:08] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.ColorGrade
+[03:08:08] TomCat:     0 uniform buffers
+[03:08:08] TomCat:     0 resources
+[03:08:08] TomCat: Uniform buffers:
+[03:08:08] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.ColorGrade
+[03:08:08] TomCat:     1 uniform buffers
+[03:08:08] TomCat:     1 resources
+[03:08:08] TomCat: Uniform buffers:
+[03:08:08] TomCat:   _25_27
+[03:08:08] TomCat:     Size = 16
+[03:08:08] TomCat:     Binding = 2
+[03:08:08] TomCat:     Members = 1
+[03:08:08] TomCat: OpenGL shader path (TomCat.ColorGrade): native SPIR-V
+[03:08:08] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.PaletteSwap
+[03:08:08] TomCat:     0 uniform buffers
+[03:08:08] TomCat:     0 resources
+[03:08:08] TomCat: Uniform buffers:
+[03:08:08] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.PaletteSwap
+[03:08:08] TomCat:     1 uniform buffers
+[03:08:08] TomCat:     1 resources
+[03:08:08] TomCat: Uniform buffers:
+[03:08:08] TomCat:   _23_25
+[03:08:08] TomCat:     Size = 144
+[03:08:08] TomCat:     Binding = 2
+[03:08:08] TomCat:     Members = 9
+[03:08:08] TomCat: OpenGL shader path (TomCat.PaletteSwap): native SPIR-V
+[03:08:08] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.MaskTransition
+[03:08:08] TomCat:     0 uniform buffers
+[03:08:08] TomCat:     0 resources
+[03:08:08] TomCat: Uniform buffers:
+[03:08:08] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.MaskTransition
+[03:08:08] TomCat:     1 uniform buffers
+[03:08:08] TomCat:     2 resources
+[03:08:08] TomCat: Uniform buffers:
+[03:08:08] TomCat:   _30_32
+[03:08:08] TomCat:     Size = 32
+[03:08:08] TomCat:     Binding = 2
+[03:08:08] TomCat:     Members = 2
+[03:08:08] TomCat: OpenGL shader path (TomCat.MaskTransition): native SPIR-V
+P1 large scene author
+P1 large scene serialize
+P1 large scene decode
+P1 large scene parsed
+P1 decode frames=1000
+P1 decode frames=2000
+[03:08:19] TomCat: Validated scene 'Untitled' (schema 11)
+[03:08:19] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Quad
+[03:08:19] TomCat:     1 uniform buffers
+[03:08:19] TomCat:     0 resources
+[03:08:19] TomCat: Uniform buffers:
+[03:08:19] TomCat:   _61_63
+[03:08:19] TomCat:     Size = 64
+[03:08:19] TomCat:     Binding = 0
+[03:08:19] TomCat:     Members = 1
+[03:08:19] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Quad
+[03:08:19] TomCat:     1 uniform buffers
+[03:08:19] TomCat:     1 resources
+[03:08:19] TomCat: Uniform buffers:
+[03:08:19] TomCat:   _63_65
+[03:08:19] TomCat:     Size = 3616
+[03:08:19] TomCat:     Binding = 1
+[03:08:19] TomCat:     Members = 7
+[03:08:19] TomCat: OpenGL shader path (TomCat.Renderer2D.Quad): native SPIR-V
+[03:08:19] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Circle
+[03:08:19] TomCat:     1 uniform buffers
+[03:08:19] TomCat:     0 resources
+[03:08:19] TomCat: Uniform buffers:
+[03:08:19] TomCat:   _47_49
+[03:08:19] TomCat:     Size = 64
+[03:08:19] TomCat:     Binding = 0
+[03:08:19] TomCat:     Members = 1
+[03:08:19] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Circle
+[03:08:19] TomCat:     0 uniform buffers
+[03:08:19] TomCat:     0 resources
+[03:08:19] TomCat: Uniform buffers:
+[03:08:19] TomCat: OpenGL shader path (TomCat.Renderer2D.Circle): native SPIR-V
+[03:08:19] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Line
+[03:08:19] TomCat:     1 uniform buffers
+[03:08:19] TomCat:     0 resources
+[03:08:19] TomCat: Uniform buffers:
+[03:08:19] TomCat:   _30_32
+[03:08:19] TomCat:     Size = 64
+[03:08:19] TomCat:     Binding = 0
+[03:08:19] TomCat:     Members = 1
+[03:08:19] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Line
+[03:08:19] TomCat:     0 uniform buffers
+[03:08:19] TomCat:     0 resources
+[03:08:19] TomCat: Uniform buffers:
+[03:08:19] TomCat: OpenGL shader path (TomCat.Renderer2D.Line): native SPIR-V
+[03:08:19] TomCat: Validated scene 'Untitled' (schema 11)
+[03:08:19] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:19] TomCat: Failed to deserialize scene 'RuntimeUIRegression-v2.tomcat': Entities[2].Components: TomCat.UIButton SchemaVersion must be 3, got 2
+[03:08:19] TomCat: Failed to deserialize scene 'RuntimeUIRegression-v1.tomcat': Entities[2].Components: TomCat.UIButton SchemaVersion must be 3, got 1
+[03:08:20] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:08:20] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Quad
+[03:08:20] TomCat:     1 uniform buffers
+[03:08:20] TomCat:     0 resources
+[03:08:20] TomCat: Uniform buffers:
+[03:08:20] TomCat:   _61_63
+[03:08:20] TomCat:     Size = 64
+[03:08:20] TomCat:     Binding = 0
+[03:08:20] TomCat:     Members = 1
+[03:08:20] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Quad
+[03:08:20] TomCat:     1 uniform buffers
+[03:08:20] TomCat:     1 resources
+[03:08:20] TomCat: Uniform buffers:
+[03:08:20] TomCat:   _63_65
+[03:08:20] TomCat:     Size = 3616
+[03:08:20] TomCat:     Binding = 1
+[03:08:20] TomCat:     Members = 7
+[03:08:20] TomCat: OpenGL shader path (TomCat.Renderer2D.Quad): native SPIR-V
+[03:08:20] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Circle
+[03:08:20] TomCat:     1 uniform buffers
+[03:08:20] TomCat:     0 resources
+[03:08:20] TomCat: Uniform buffers:
+[03:08:20] TomCat:   _47_49
+[03:08:20] TomCat:     Size = 64
+[03:08:20] TomCat:     Binding = 0
+[03:08:20] TomCat:     Members = 1
+[03:08:20] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Circle
+[03:08:20] TomCat:     0 uniform buffers
+[03:08:20] TomCat:     0 resources
+[03:08:20] TomCat: Uniform buffers:
+[03:08:20] TomCat: OpenGL shader path (TomCat.Renderer2D.Circle): native SPIR-V
+[03:08:20] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Line
+[03:08:20] TomCat:     1 uniform buffers
+[03:08:20] TomCat:     0 resources
+[03:08:20] TomCat: Uniform buffers:
+[03:08:20] TomCat:   _30_32
+[03:08:20] TomCat:     Size = 64
+[03:08:20] TomCat:     Binding = 0
+[03:08:20] TomCat:     Members = 1
+[03:08:20] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Line
+[03:08:20] TomCat:     0 uniform buffers
+[03:08:20] TomCat:     0 resources
+[03:08:20] TomCat: Uniform buffers:
+[03:08:20] TomCat: OpenGL shader path (TomCat.Renderer2D.Line): native SPIR-V
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Deserialized scene 'level' (schema 11)
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Deserialized scene 'level' (schema 11)
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Deserialized scene 'level' (schema 11)
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Deserialized scene 'level' (schema 11)
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Square.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736130: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+[03:08:20] TomCat: Failed to read texture 'E:/Github/TomCat_Engine/Tests/bin/Release-windows-x86_64/PhysicsRegression/Packages/Resources/Sprites/TomCat/Circle.tga'
+[03:08:20] TomCat: Using the missing texture for asset 6071781742850736129: engine Sprite source is missing or invalid
+P1 large scene: entities=5000 frames=2468 peak_ms=8.259 overrun_frames=2468
+PASS HarfBuzz Indic/Arabic shaping, glyph atlas and caret mapping
+PASS rich-text color tags, spans and per-glyph mapping
+PASS sprite flip and rich-text color pixel readback (red=274 white=363)
+PASS sprite flip and rich-text color pixel readback
+PASS CoinRunner HUD pixels, unchanged source polls, Scene/Game undo restore and explicit invalidation
+[03:08:21] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:21] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:21] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:21] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:21] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:21] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:21] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:21] TomCat: Deserialized scene 'Runtime UI regression' (schema 11)
+[03:08:21] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Quad
+[03:08:21] TomCat:     1 uniform buffers
+[03:08:21] TomCat:     0 resources
+[03:08:21] TomCat: Uniform buffers:
+[03:08:21] TomCat:   _61_63
+[03:08:21] TomCat:     Size = 64
+[03:08:21] TomCat:     Binding = 0
+[03:08:21] TomCat:     Members = 1
+[03:08:21] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Quad
+[03:08:21] TomCat:     1 uniform buffers
+[03:08:21] TomCat:     1 resources
+[03:08:21] TomCat: Uniform buffers:
+[03:08:21] TomCat:   _63_65
+[03:08:21] TomCat:     Size = 3616
+[03:08:21] TomCat:     Binding = 1
+[03:08:21] TomCat:     Members = 7
+[03:08:21] TomCat: OpenGL shader path (TomCat.Renderer2D.Quad): native SPIR-V
+[03:08:21] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Circle
+[03:08:21] TomCat:     1 uniform buffers
+[03:08:21] TomCat:     0 resources
+[03:08:21] TomCat: Uniform buffers:
+[03:08:21] TomCat:   _47_49
+[03:08:21] TomCat:     Size = 64
+[03:08:21] TomCat:     Binding = 0
+[03:08:21] TomCat:     Members = 1
+[03:08:21] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Circle
+[03:08:21] TomCat:     0 uniform buffers
+[03:08:21] TomCat:     0 resources
+[03:08:21] TomCat: Uniform buffers:
+[03:08:21] TomCat: OpenGL shader path (TomCat.Renderer2D.Circle): native SPIR-V
+[03:08:21] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Line
+[03:08:21] TomCat:     1 uniform buffers
+[03:08:21] TomCat:     0 resources
+[03:08:21] TomCat: Uniform buffers:
+[03:08:21] TomCat:   _30_32
+[03:08:21] TomCat:     Size = 64
+[03:08:21] TomCat:     Binding = 0
+[03:08:21] TomCat:     Members = 1
+[03:08:21] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Line
+[03:08:21] TomCat:     0 uniform buffers
+[03:08:21] TomCat:     0 resources
+[03:08:21] TomCat: Uniform buffers:
+[03:08:21] TomCat: OpenGL shader path (TomCat.Renderer2D.Line): native SPIR-V
+[03:08:22] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Quad
+[03:08:22] TomCat:     1 uniform buffers
+[03:08:22] TomCat:     0 resources
+[03:08:22] TomCat: Uniform buffers:
+[03:08:22] TomCat:   _61_63
+[03:08:22] TomCat:     Size = 64
+[03:08:22] TomCat:     Binding = 0
+[03:08:22] TomCat:     Members = 1
+[03:08:22] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Quad
+[03:08:22] TomCat:     1 uniform buffers
+[03:08:22] TomCat:     1 resources
+[03:08:22] TomCat: Uniform buffers:
+[03:08:22] TomCat:   _63_65
+[03:08:22] TomCat:     Size = 3616
+[03:08:22] TomCat:     Binding = 1
+[03:08:22] TomCat:     Members = 7
+[03:08:22] TomCat: OpenGL shader path (TomCat.Renderer2D.Quad): native SPIR-V
+[03:08:22] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Circle
+[03:08:22] TomCat:     1 uniform buffers
+[03:08:22] TomCat:     0 resources
+[03:08:22] TomCat: Uniform buffers:
+[03:08:22] TomCat:   _47_49
+[03:08:22] TomCat:     Size = 64
+[03:08:22] TomCat:     Binding = 0
+[03:08:22] TomCat:     Members = 1
+[03:08:22] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Circle
+[03:08:22] TomCat:     0 uniform buffers
+[03:08:22] TomCat:     0 resources
+[03:08:22] TomCat: Uniform buffers:
+[03:08:22] TomCat: OpenGL shader path (TomCat.Renderer2D.Circle): native SPIR-V
+[03:08:22] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Line
+[03:08:22] TomCat:     1 uniform buffers
+[03:08:22] TomCat:     0 resources
+[03:08:22] TomCat: Uniform buffers:
+[03:08:22] TomCat:   _30_32
+[03:08:22] TomCat:     Size = 64
+[03:08:22] TomCat:     Binding = 0
+[03:08:22] TomCat:     Members = 1
+[03:08:22] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Line
+[03:08:22] TomCat:     0 uniform buffers
+[03:08:22] TomCat:     0 resources
+[03:08:22] TomCat: Uniform buffers:
+[03:08:22] TomCat: OpenGL shader path (TomCat.Renderer2D.Line): native SPIR-V
+[03:08:22] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:22] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:22] TomCat: Validated scene 'Runtime UI regression' (schema 11)
+[03:08:22] TomCat: Rejected cooked asset 13118110993547819755: SHA-256 no longer matches its tcpak index entry
+[03:08:22] TomCat: Rejected cooked asset 15775656225443182678: SHA-256 no longer matches its tcpak index entry
+[03:08:22] TomCat: Rejected cooked asset 2021279725752024239: SHA-256 no longer matches its tcpak index entry
+[03:08:22] TomCat: Rejected cooked asset 13118110993547819755: SHA-256 no longer matches its tcpak index entry
+[03:08:22] TomCat: Rejected cooked asset 15775656225443182678: SHA-256 no longer matches its tcpak index entry
+[03:08:22] TomCat: Rejected cooked asset 2021279725752024239: SHA-256 no longer matches its tcpak index entry
+[03:08:22] TomCat: Font 13118110993547819755 prepared with fallback glyphs: font chain entry 0 is unavailable; font chain entry 1 is unavailable; font chain entry 2 is unavailable
+PASS published font source reuse, chain indices, integrity, invalidation and missing-source retry
+PASS Font, Text and Runtime UI P0

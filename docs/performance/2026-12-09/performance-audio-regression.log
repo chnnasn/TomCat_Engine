@@ -1,0 +1,8 @@
+[03:14:47] TomCat: Audio backend 'FailingAudioDevice' was lost; active voices were rebuilt on 'NullAudioDevice'
+[03:14:47] TomCat: Validated scene 'Untitled' (schema 11)
+[03:14:47] TomCat: Validated scene 'PrefabArchive' (schema 11)
+[03:14:47] TomCat: Could not reconcile AudioSource settings on entity 'Transactional audio'
+[03:14:47] TomCat: Could not reconcile AudioSource spatial settings on entity 'Transactional audio'
+[03:14:47] TomCat: Renderer: Vulkan (automatic)
+[03:14:49] TomCat: Auto-streaming audio asset 13072937354475296100 failed (streaming is not supported by this backend); decoding a resident clip instead
+AudioRegression: PASS

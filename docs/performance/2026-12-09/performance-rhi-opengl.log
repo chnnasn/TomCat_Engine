@@ -1,0 +1,113 @@
+[03:07:42] TomCat: Create window TomCat RHI regression 320 240
+[03:07:42] TomCat: Renderer: OpenGL (TC_RENDERER=opengl)
+[03:07:42] TomCat: OpenGL Info
+[03:07:42] TomCat: Vendor: Intel
+[03:07:42] TomCat: Renderer: Intel(R) RaptorLake-S Mobile Graphics Controller
+[03:07:42] TomCat: Version: 4.6.0 - Build 32.0.101.7076
+[03:07:42] TomCat: Fragment texture units: 32
+[03:07:43] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Quad
+[03:07:43] TomCat:     1 uniform buffers
+[03:07:43] TomCat:     0 resources
+[03:07:43] TomCat: Uniform buffers:
+[03:07:43] TomCat:   _61_63
+[03:07:43] TomCat:     Size = 64
+[03:07:43] TomCat:     Binding = 0
+[03:07:43] TomCat:     Members = 1
+[03:07:43] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Quad
+[03:07:43] TomCat:     1 uniform buffers
+[03:07:43] TomCat:     1 resources
+[03:07:43] TomCat: Uniform buffers:
+[03:07:43] TomCat:   _63_65
+[03:07:43] TomCat:     Size = 3616
+[03:07:43] TomCat:     Binding = 1
+[03:07:43] TomCat:     Members = 7
+[03:07:43] TomCat: OpenGL shader path (TomCat.Renderer2D.Quad): native SPIR-V
+[03:07:43] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Circle
+[03:07:43] TomCat:     1 uniform buffers
+[03:07:43] TomCat:     0 resources
+[03:07:43] TomCat: Uniform buffers:
+[03:07:43] TomCat:   _47_49
+[03:07:43] TomCat:     Size = 64
+[03:07:43] TomCat:     Binding = 0
+[03:07:43] TomCat:     Members = 1
+[03:07:43] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Circle
+[03:07:43] TomCat:     0 uniform buffers
+[03:07:43] TomCat:     0 resources
+[03:07:43] TomCat: Uniform buffers:
+[03:07:43] TomCat: OpenGL shader path (TomCat.Renderer2D.Circle): native SPIR-V
+[03:07:43] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.Renderer2D.Line
+[03:07:43] TomCat:     1 uniform buffers
+[03:07:43] TomCat:     0 resources
+[03:07:43] TomCat: Uniform buffers:
+[03:07:43] TomCat:   _30_32
+[03:07:43] TomCat:     Size = 64
+[03:07:43] TomCat:     Binding = 0
+[03:07:43] TomCat:     Members = 1
+[03:07:43] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.Renderer2D.Line
+[03:07:43] TomCat:     0 uniform buffers
+[03:07:43] TomCat:     0 resources
+[03:07:43] TomCat: Uniform buffers:
+[03:07:43] TomCat: OpenGL shader path (TomCat.Renderer2D.Line): native SPIR-V
+[03:07:43] TomCat: Invalid framebuffer pixel read (attachment 1, position -1,0)
+[03:07:45] TomCat: Ignoring invalid framebuffer resize: 0x64
+[03:07:45] TomCat: OpenGL shader path (RHI.Artifact): native SPIR-V
+[03:07:45] TomCat: Using the missing texture for asset 16148318680893545787: source image header is invalid: unknown image type
+[03:07:45] TomCat: Using the missing texture for asset 16148318680893545787: source image header is invalid: unknown image type
+[03:07:45] TomCat: Validated scene 'Untitled' (schema 11)
+[03:07:45] TomCat: Validated scene 'Untitled' (schema 11)
+[03:07:45] TomCat: Validated scene 'Untitled' (schema 11)
+[03:07:45] TomCat: Validated scene 'Untitled' (schema 11)
+[03:07:46] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.ColorGrade
+[03:07:46] TomCat:     0 uniform buffers
+[03:07:46] TomCat:     0 resources
+[03:07:46] TomCat: Uniform buffers:
+[03:07:46] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.ColorGrade
+[03:07:46] TomCat:     1 uniform buffers
+[03:07:46] TomCat:     1 resources
+[03:07:46] TomCat: Uniform buffers:
+[03:07:46] TomCat:   _25_27
+[03:07:46] TomCat:     Size = 16
+[03:07:46] TomCat:     Binding = 2
+[03:07:46] TomCat:     Members = 1
+[03:07:46] TomCat: OpenGL shader path (TomCat.ColorGrade): native SPIR-V
+[03:07:46] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.PaletteSwap
+[03:07:46] TomCat:     0 uniform buffers
+[03:07:46] TomCat:     0 resources
+[03:07:46] TomCat: Uniform buffers:
+[03:07:46] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.PaletteSwap
+[03:07:46] TomCat:     1 uniform buffers
+[03:07:46] TomCat:     1 resources
+[03:07:46] TomCat: Uniform buffers:
+[03:07:46] TomCat:   _23_25
+[03:07:46] TomCat:     Size = 144
+[03:07:46] TomCat:     Binding = 2
+[03:07:46] TomCat:     Members = 9
+[03:07:46] TomCat: OpenGL shader path (TomCat.PaletteSwap): native SPIR-V
+[03:07:46] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.MaskTransition
+[03:07:46] TomCat:     0 uniform buffers
+[03:07:46] TomCat:     0 resources
+[03:07:46] TomCat: Uniform buffers:
+[03:07:46] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.MaskTransition
+[03:07:46] TomCat:     1 uniform buffers
+[03:07:46] TomCat:     2 resources
+[03:07:46] TomCat: Uniform buffers:
+[03:07:46] TomCat:   _30_32
+[03:07:46] TomCat:     Size = 32
+[03:07:46] TomCat:     Binding = 2
+[03:07:46] TomCat:     Members = 2
+[03:07:46] TomCat: OpenGL shader path (TomCat.MaskTransition): native SPIR-V
+[03:07:46] TomCat: OpenGLShader::Reflect - GL_VERTEX_SHADER TomCat.TestInvert
+[03:07:46] TomCat:     0 uniform buffers
+[03:07:46] TomCat:     0 resources
+[03:07:46] TomCat: Uniform buffers:
+[03:07:46] TomCat: OpenGLShader::Reflect - GL_FRAGMENT_SHADER TomCat.TestInvert
+[03:07:46] TomCat:     1 uniform buffers
+[03:07:46] TomCat:     1 resources
+[03:07:46] TomCat: Uniform buffers:
+[03:07:46] TomCat:   _30_32
+[03:07:46] TomCat:     Size = 16
+[03:07:46] TomCat:     Binding = 2
+[03:07:46] TomCat:     Members = 1
+[03:07:46] TomCat: OpenGL shader path (TomCat.TestInvert): native SPIR-V
+Selected backend: opengl
+RHI regression passed: OpenGL
