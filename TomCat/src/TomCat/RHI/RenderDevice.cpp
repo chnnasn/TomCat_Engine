@@ -14,6 +14,7 @@
 #ifndef TC_PLATFORM_WEB
 #include "platform/Vulkan/VulkanRendererAPI.h"
 #endif
+#include <cstring>
 #include <stdexcept>
 
 namespace TomCat::RHI {
@@ -23,13 +24,39 @@ class OpenGLDevice final : public RenderDevice {
 public:
     void WaitIdle() override { glFinish(); }
     DeviceCapabilities Capabilities() const override {
+        // Explicit field assignment rather than positional aggregate init: the
+        // previous 3- and 4-value initializers silently depended on field order.
+        DeviceCapabilities caps;
 #ifdef TC_PLATFORM_WEB
         // WebGL2 guarantees 16 fragment texture units; WebShader shrinks the
         // embedded engine shaders to match.
-        return {"WebGL2", 16, false, false};
+        caps.Name = "WebGL2";
+        caps.MaxTextureSlots = 16;
+        caps.GpuTimestamps = false;
+        // Rendering into RGBA16F/RG16F needs EXT_color_buffer_float. This used to
+        // be hardcoded false, which also disabled baked IBL and spot shadows on
+        // browsers that do support the extension.
+        const char* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+        caps.FloatRenderTargets = extensions && std::strstr(extensions, "EXT_color_buffer_float") != nullptr;
+        caps.MaxSampleCount = 1;   // WebFramebuffer rejects Samples != 1.
+        caps.ComputeShaders = false; // WebGL2 has no compute stage.
+        caps.AsyncPixelReadback = false;
+        caps.NativeCompressedTextureUpload = false;
+        caps.IndependentTransferQueue = false;
 #else
-        return {"OpenGL", OpenGLContext::GetMaxTextureImageUnits(), OpenGLProfiler::IsSupported()};
+        caps.Name = "OpenGL";
+        caps.MaxTextureSlots = OpenGLContext::GetMaxTextureImageUnits();
+        caps.GpuTimestamps = OpenGLProfiler::IsSupported();
+        caps.FloatRenderTargets = true;
+        GLint maxSamples = 1;
+        glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+        caps.MaxSampleCount = maxSamples > 1 ? static_cast<uint32_t>(maxSamples) : 1u;
+        caps.ComputeShaders = true;
+        caps.AsyncPixelReadback = true;
+        caps.NativeCompressedTextureUpload = false; // BC/ETC2/ASTC still CPU-decoded.
+        caps.IndependentTransferQueue = false;
 #endif
+        return caps;
     }
     Scope<RendererAPI> CreateCommands() override { return CreateScope<OpenGLRendererAPI>(); }
     Ref<VertexBuffer> CreateVertexBuffer(uint32_t size, const void* data) override {
@@ -69,7 +96,17 @@ public:
             vkGetPhysicalDeviceFormatProperties(d->PhysicalDevice,format,&properties);
             floating &= (properties.optimalTilingFeatures & required)==required;
         }
-        return {d->Properties.deviceName, slots, d->SupportsProfiling(),floating};
+        DeviceCapabilities caps;
+        caps.Name = d->Properties.deviceName;
+        caps.MaxTextureSlots = slots;
+        caps.GpuTimestamps = d->SupportsProfiling();
+        caps.FloatRenderTargets = floating;
+        caps.MaxSampleCount = 1; // VulkanFramebuffer and the swapchain require one sample.
+        caps.ComputeShaders = true;
+        caps.AsyncPixelReadback = true;
+        caps.NativeCompressedTextureUpload = false; // BC/ETC2/ASTC still CPU-decoded.
+        caps.IndependentTransferQueue = false;
+        return caps;
     }
     Scope<RendererAPI> CreateCommands() override { return CreateScope<VulkanRendererAPI>(); }
     Ref<VertexBuffer> CreateVertexBuffer(uint32_t size, const void* data) override {

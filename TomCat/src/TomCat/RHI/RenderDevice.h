@@ -17,6 +17,17 @@ struct DeviceCapabilities {
     uint32_t MaxTextureSlots = 0;
     bool GpuTimestamps = false;
     bool FloatRenderTargets = true;
+
+    // The fields below used to be absent, so backends expressed these
+    // differences by throwing at runtime (VulkanResources.cpp rejects
+    // Samples != 1, WebFramebuffer rejects multisampling and float mip chains)
+    // or by silently taking a weaker path. Consumers should query them and
+    // degrade explicitly instead of relying on a throw.
+    uint32_t MaxSampleCount = 1;             // 1 means no MSAA support.
+    bool ComputeShaders = false;             // GpuScene culling requires this.
+    bool AsyncPixelReadback = false;         // RequestPixelReadback/TryConsume.
+    bool NativeCompressedTextureUpload = false; // BC/ETC2/ASTC without CPU decode.
+    bool IndependentTransferQueue = false;   // Separate queue for uploads.
 };
 
 // Backend-neutral resource/command factory. Renderer2D owns batching and scene
