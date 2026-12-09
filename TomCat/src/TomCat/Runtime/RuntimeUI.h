@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -192,8 +193,14 @@ namespace TomCat {
 		static constexpr float EditorCanvasPixelsPerUnit = 100.0f;
 		static glm::mat4 GetEditorCanvasTransform(
 			const glm::vec2& referenceResolution);
-		// Diagnostics: total BuildLayout calls in this process.
+		// Diagnostics: actual layout builds, excluding snapshot reuse.
 		static uint64_t GetLayoutBuildCount();
+		// Registry-owned cache. Direct component writes are detected before reuse.
+		// Shared ownership keeps a caller's snapshot valid across nested callbacks.
+		static std::shared_ptr<const RuntimeUILayoutSnapshot> AcquireLayout(Scene& scene,
+			entt::registry& registry, uint32_t viewportWidth, uint32_t viewportHeight,
+			float dpi = 96.0f,
+			RuntimeUIVisibilityMode visibility = RuntimeUIVisibilityMode::Gameplay);
 		static RuntimeUILayoutSnapshot BuildLayout(Scene& scene,
 			entt::registry& registry, uint32_t viewportWidth,
 			uint32_t viewportHeight, float dpi = 96.0f,
@@ -262,6 +269,10 @@ namespace TomCat {
 		static uint64_t GetButtonClickSerial(Entity entity);
 		static bool FocusButton(Scene& scene, entt::registry& registry, Entity entity);
 		static bool FocusButton(Scene& scene, Entity entity);
+	private:
+		static RuntimeUILayoutSnapshot BuildLayoutUncached(Scene& scene,
+			entt::registry& registry, uint32_t viewportWidth, uint32_t viewportHeight,
+			float dpi, RuntimeUIVisibilityMode visibility);
 	};
 
 }

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <unordered_map>
 #include <mutex>
 #include <list>
@@ -1315,8 +1316,9 @@ namespace TomCat {
 				|| !input.WindowFocused)
 				return false;
 
-			const RuntimeUILayoutSnapshot layout = RuntimeUISystem::BuildLayout(
+			const auto layoutSnapshot = RuntimeUISystem::AcquireLayout(
 				scene, registry, viewportWidth, viewportHeight, dpi);
+			const auto& layout = *layoutSnapshot;
 
 			for (UUID id : layout.RenderOrder)
 			{
@@ -1776,7 +1778,99 @@ namespace TomCat {
 	namespace { std::atomic<uint64_t> s_LayoutBuildCount = 0; }
 	uint64_t RuntimeUISystem::GetLayoutBuildCount() { return s_LayoutBuildCount.load(std::memory_order_relaxed); }
 
+	namespace {
+		struct LayoutCache {
+			Scene* Owner = nullptr;
+			std::vector<uint64_t> Inputs, Scratch;
+			std::shared_ptr<const RuntimeUILayoutSnapshot> Snapshot;
+		};
+
+		// Compare exact scalar bits, not hashes or struct padding. This intentionally
+		// remains O(N): native and managed callers can mutate raw components without
+		// passing a setter. Only layout-relevant state participates; text, color and
+		// focus changes do not invalidate geometry. Reuse avoids recursive layout,
+		// sorting and allocation of the maps/clip stacks, not this safety scan.
+		void CaptureLayoutInputs(Scene& scene, entt::registry& registry,
+			uint32_t width, uint32_t height, float dpi, RuntimeUIVisibilityMode visibility,
+			std::vector<uint64_t>& out)
+		{
+			out.clear();
+			auto scalar = [&](auto value) { out.push_back(static_cast<uint64_t>(value)); };
+			auto number = [&](float value) { scalar(std::bit_cast<uint32_t>(value)); };
+			auto v2 = [&](glm::vec2 value) { number(value.x); number(value.y); };
+			auto v4 = [&](glm::vec4 value) { number(value.x); number(value.y); number(value.z); number(value.w); };
+			scalar(width); scalar(height); number(dpi); scalar(visibility);
+			for (auto value : registry.view<ID>()) {
+				const auto* rect = registry.try_get<RectTransform>(value);
+				const auto* canvas = registry.try_get<Canvas>(value);
+				if (!rect && !canvas) continue;
+				Entity entity(value, &scene);
+				scalar(entt::to_integral(value)); scalar(entity.GetUUID());
+				scalar(IsVisible(scene, entity, visibility));
+				const auto& children = scene.GetChildrenUUIDs(entity);
+				scalar(children.size());
+				for (UUID child : children) scalar(child);
+				scalar(rect != nullptr);
+				if (rect) {
+					v2(rect->AnchorMin); v2(rect->AnchorMax); v2(rect->Pivot);
+					v2(rect->AnchoredPosition); v2(rect->SizeDelta); scalar(rect->ClipChildren);
+					// Also detect replaced/reset output components. These are captured
+					// after a build, so the builder's own writes do not invalidate it.
+					v4(rect->RuntimeRect); v4(rect->RuntimeClipRect); number(rect->RuntimeScale);
+				}
+				scalar(canvas != nullptr);
+				if (canvas) {
+					scalar(canvas->Enabled); scalar(canvas->ScaleMode); v2(canvas->ReferenceResolution);
+					number(canvas->MatchWidthOrHeight); number(canvas->ScaleFactor);
+					number(canvas->ReferenceDPI); scalar(canvas->SortingOrder); scalar(canvas->ScaleWithDPI);
+				}
+				const auto* transform = registry.try_get<Transform>(value);
+				scalar(transform != nullptr);
+				if (transform) { number(transform->_LocalRotation.z); v2(glm::vec2(transform->_LocalScale)); }
+				const auto* scroll = registry.try_get<UIScrollView>(value);
+				scalar(scroll != nullptr);
+				if (scroll) {
+					scalar(scroll->Enabled); scalar(scroll->Horizontal); scalar(scroll->Vertical);
+					v2(scroll->ContentSize); v2(scroll->Offset); scalar(scroll->Virtualized);
+					scalar(scroll->VirtualItemCount); number(scroll->VirtualItemHeight); scalar(scroll->VirtualOverscan);
+					scalar(scroll->RuntimeFirstVisibleIndex); scalar(scroll->RuntimeVisibleCount);
+				}
+				const auto* group = registry.try_get<UILayoutGroup>(value);
+				scalar(group != nullptr);
+				if (group) {
+					scalar(group->Enabled); scalar(group->Direction); number(group->Spacing); v4(group->Padding);
+					scalar(group->ControlChildSize); v2(group->ChildSize); scalar(group->GridColumns);
+				}
+			}
+		}
+	}
+
+	std::shared_ptr<const RuntimeUILayoutSnapshot> RuntimeUISystem::AcquireLayout(Scene& scene,
+		entt::registry& registry, uint32_t width, uint32_t height, float dpi,
+		RuntimeUIVisibilityMode visibility)
+	{
+		auto* cache = registry.ctx().find<LayoutCache>();
+		if (!cache) cache = &registry.ctx().emplace<LayoutCache>();
+		CaptureLayoutInputs(scene, registry, width, height, dpi, visibility, cache->Scratch);
+		if (cache->Owner == &scene && cache->Snapshot && cache->Inputs == cache->Scratch)
+			return cache->Snapshot;
+		auto snapshot = std::make_shared<RuntimeUILayoutSnapshot>(
+			BuildLayoutUncached(scene, registry, width, height, dpi, visibility));
+		// Virtualized lists normalize their offsets/content during layout.
+		CaptureLayoutInputs(scene, registry, width, height, dpi, visibility, cache->Inputs);
+		cache->Owner = &scene;
+		cache->Snapshot = std::move(snapshot);
+		return cache->Snapshot;
+	}
+
 	RuntimeUILayoutSnapshot RuntimeUISystem::BuildLayout(Scene& scene,
+		entt::registry& registry, uint32_t width, uint32_t height, float dpi,
+		RuntimeUIVisibilityMode visibility)
+	{
+		return *AcquireLayout(scene, registry, width, height, dpi, visibility);
+	}
+
+	RuntimeUILayoutSnapshot RuntimeUISystem::BuildLayoutUncached(Scene& scene,
 		entt::registry& registry, uint32_t viewportWidth, uint32_t viewportHeight,
 		float dpi, RuntimeUIVisibilityMode visibility)
 	{
@@ -2185,9 +2279,7 @@ namespace TomCat {
 		input.GamepadSubmitHeld = source.IsGamepadButtonHeld(0, 0);
 		input.GamepadSubmitReleased = source.WasGamepadButtonReleased(0, 0);
 		UpdateWithInput(scene, registry, viewportWidth, viewportHeight, dpi, input);
-        // The IME candidate position needs a second layout pass that reflects any
-        // UI changes made by this frame's callbacks. Skip it when no field is
-        // focused, which is the common case.
+        // Recheck after callbacks: reuse geometry unless layout inputs changed.
         bool anyFocused = false;
         for (auto value : registry.view<UIInputField>())
             if (registry.get<UIInputField>(value).RuntimeFocused) { anyFocused = true; break; }
@@ -2195,7 +2287,8 @@ namespace TomCat {
             Input::SetRuntimeIMEEnabled(false);
             return;
         }
-        const auto candidateLayout = BuildLayout(scene, registry, viewportWidth, viewportHeight, dpi);
+        const auto candidateSnapshot = AcquireLayout(scene, registry, viewportWidth, viewportHeight, dpi);
+        const auto& candidateLayout = *candidateSnapshot;
         bool hasInput = false;
         for (auto value : registry.view<UIInputField, ID>()) {
             const auto& field = registry.get<UIInputField>(value);
@@ -2248,8 +2341,9 @@ namespace TomCat {
 			ClearPointerCapture();
 		if (s_ControlOwnershipScene != &scene)
 			ClearControlOwnership();
-		const RuntimeUILayoutSnapshot layout = BuildLayout(scene, registry,
+		const auto layoutSnapshot = AcquireLayout(scene, registry,
 			viewportWidth, viewportHeight, dpi);
+		const auto& layout = *layoutSnapshot;
 		UIEventSystem* eventSystem = nullptr;
 		uint64_t eventSystemID = (std::numeric_limits<uint64_t>::max)();
 		for (const entt::entity value : registry.view<UIEventSystem, ID>())
@@ -2626,8 +2720,9 @@ namespace TomCat {
 	{
 		if (viewportWidth == 0 || viewportHeight == 0)
 			return;
-		const RuntimeUILayoutSnapshot layout = BuildLayout(scene, registry,
+		const auto layoutSnapshot = AcquireLayout(scene, registry,
 			viewportWidth, viewportHeight, dpi, visibility);
+		const auto& layout = *layoutSnapshot;
 		RenderUILayout(scene, layout, visibility,
 			glm::ortho(0.0f, static_cast<float>(viewportWidth), 0.0f,
 				static_cast<float>(viewportHeight), -1.0f, 1.0f));

@@ -3573,8 +3573,7 @@ namespace TomCat::Tests {
 
 	void TestUpdateLayoutBuildCount()
 	{
-		// Without a focused input field one Update builds the layout once; the
-		// IME candidate pass runs only while a field is focused.
+		// Input, focused IME and drawing acquire the same immutable geometry.
 		UIFixture fixture = BuildUIFixture();
 		auto& registry = fixture.Scene->GetRegistry();
 		const uint64_t before = TomCat::RuntimeUISystem::GetLayoutBuildCount();
@@ -3585,9 +3584,46 @@ namespace TomCat::Tests {
 		field.RuntimeFocused = true;
 		const uint64_t focusedBefore = TomCat::RuntimeUISystem::GetLayoutBuildCount();
 		TomCat::RuntimeUISystem::Update(*fixture.Scene, registry, 1280, 720, 96.0f);
-		RequireUI(TomCat::RuntimeUISystem::GetLayoutBuildCount() - focusedBefore == 2,
-			"Runtime UI skipped the IME layout for a focused input field");
+		RequireUI(TomCat::RuntimeUISystem::GetLayoutBuildCount() == focusedBefore,
+			"Focused IME rebuilt unchanged geometry");
 		TomCat::Input::SetRuntimeIMEEnabled(false);
+	}
+
+	void TestLayoutCacheInvalidation()
+	{
+		using namespace TomCat;
+		auto fixture = BuildUIFixture();
+		auto& scene = *fixture.Scene;
+		auto acquire = [&] { return RuntimeUISystem::AcquireLayout(scene, scene.GetRegistry(), 1280, 720); };
+		auto first = acquire();
+		RequireUI(acquire() == first, "unchanged layout did not reuse its snapshot");
+		fixture.First.GetComponent<RectTransform>().AnchoredPosition.x += 17;
+		auto moved = acquire();
+		RequireUI(moved != first, "direct RectTransform write used stale layout");
+		RequireUI(acquire() == moved, "layout output writes invalidated their own snapshot");
+		fixture.Panel.GetComponent<Transform>()._LocalRotation.z += 0.2f;
+		auto rotated = acquire();
+		RequireUI(rotated != moved, "ancestor rotation used stale layout");
+		RequireUI(scene.SetParent(fixture.First, fixture.Canvas), "cache fixture reparent failed");
+		auto reparented = acquire();
+		RequireUI(reparented != rotated, "reparent used stale layout");
+		fixture.Canvas.GetComponent<Canvas>().ScaleFactor = 1.5f;
+		auto scaled = acquire();
+		RequireUI(scaled != reparented, "canvas scale used stale layout");
+		auto& scroll = fixture.Panel.AddComponent<UIScrollView>();
+		scroll.Virtualized = true; scroll.VirtualItemCount = 100; scroll.Offset.y = 100000;
+		auto virtualized = acquire();
+		RequireUI(acquire() == virtualized, "normalized virtual list failed to stabilize");
+		scroll.Offset.y = 0;
+		RequireUI(acquire() != virtualized, "scroll used stale layout");
+		auto viewport = RuntimeUISystem::AcquireLayout(scene, scene.GetRegistry(), 640, 360, 144);
+		RequireUI(viewport->ViewportWidth == 640 && viewport->DPI == 144, "viewport/DPI was omitted from layout inputs");
+		RequireUI(first->ViewportWidth == 1280, "replacement mutated an in-flight snapshot");
+		auto restored = acquire();
+		RequireUI(restored->ViewportWidth == 1280 && acquire() == restored, "viewport switch failed to stabilize");
+		const UUID deleted = fixture.Second.GetUUID();
+		scene.DestroyEntity(fixture.Second);
+		RequireUI(acquire()->Rectangles.count(deleted) == 0, "deleted entity retained cached geometry");
 	}
 
 	void RunRuntimeUIRegression()
@@ -3614,6 +3650,7 @@ namespace TomCat::Tests {
 		TestSceneCameraFrustumCorners();
 		TestFixedInputCaptureSnapshot();
 		TestUpdateLayoutBuildCount();
+		TestLayoutCacheInvalidation();
 		TestFragmentLighting();
         TestLargeSceneDecodeBudget();
         TestUnicodeProduction();
