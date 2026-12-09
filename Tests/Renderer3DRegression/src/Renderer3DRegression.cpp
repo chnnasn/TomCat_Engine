@@ -1568,8 +1568,14 @@ static void TestParticleEmitter(const Ref<Framebuffer>& buffer) {
     RenderCameraView camera;camera.Position={0,0,-2};
     scene.OnUpdateEditor(Timestep(.016f),camera);
     auto stats=Renderer3D::GetStatsBlocking();
+    const int pick = buffer->ReadPixel(1,64,64);
     Check(e.Runtime.Live.size()==64 && stats.MainDrawCalls==1 && stats.MainVisibleCount==64
-        && stats.ShadowDrawCalls==0 && buffer->ReadPixel(1,64,64)==71,"3D emitter batching or picking failed");
+        && stats.ShadowDrawCalls==0 && pick==71,
+        "3D emitter batching or picking failed (live=" + std::to_string(e.Runtime.Live.size())
+        + " mainDraws=" + std::to_string(stats.MainDrawCalls)
+        + " mainVisible=" + std::to_string(stats.MainVisibleCount)
+        + " shadowDraws=" + std::to_string(stats.ShadowDrawCalls)
+        + " pick=" + std::to_string(pick) + ")");
 
     const auto sprites=GetBuiltInSpriteAssets();
     Check(sprites.size()>=2,"Expected built-in sprites for emitter cache regression");

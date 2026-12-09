@@ -159,7 +159,7 @@ namespace TomCat {
 
 	struct PreparedProjectAssets
 	{
-		Ref<Project> Project;
+		Ref<TomCat::Project> Project;
 		AssetScanManifest SharedManifest;
 		AssetRegistry StagedRegistry;
 		AssetDatabaseMetrics BackgroundDatabaseMetrics;
