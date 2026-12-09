@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TomCat.Interop;
 
 namespace TomCat.ScriptHost;
 
@@ -41,8 +42,9 @@ public sealed class ScriptDomain : IDisposable
     }
 
     public ScriptDomainKind Kind { get; }
-    public ScriptManifest Manifest { get; private set; } = new() { Version = 1 };
-    public string ManifestJson { get; private set; } = "{\"version\":1,\"scripts\":[]}";
+    public ScriptManifest Manifest { get; private set; } = new() { Version = ManagedAbi.ScriptManifestVersion };
+    public string ManifestJson { get; private set; } =
+        $"{{\"version\":{ManagedAbi.ScriptManifestVersion},\"scripts\":[]}}";
 	public bool IsLoaded => _assembly is not null;
 	internal CancellationToken DomainCancellationToken =>
 		_domainCancellation?.Token ?? default;
@@ -143,7 +145,7 @@ public sealed class ScriptDomain : IDisposable
 			}
 		}
 		_descriptors.Clear();
-        Manifest = new ScriptManifest { Version = 1 };
+        Manifest = new ScriptManifest { Version = ManagedAbi.ScriptManifestVersion };
         ManifestJson = "{\"version\":1,\"scripts\":[]}";
         _assembly = null;
 

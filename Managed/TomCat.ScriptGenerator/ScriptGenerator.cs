@@ -533,6 +533,12 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
 
     private static void EmitManifest(SourceProductionContext context, List<ManifestScript> scripts)
     {
+        // This project references only Roslyn, so it cannot read
+        // ManagedAbi.ScriptManifestVersion and has to hardcode the version.
+        // ScriptHost/Manifest.cs compares the emitted value against that constant
+        // and throws on mismatch, and Program.cs asserts the generator's output
+        // equals ManagedAbi.ScriptManifestVersion, so a bump that misses this line
+        // fails the Managed regression rather than shipping silently.
         string json = JsonSerializer.Serialize(
             new ManifestRoot { Version = 1, Scripts = scripts },
             ManifestJsonContext.Default.ManifestRoot);

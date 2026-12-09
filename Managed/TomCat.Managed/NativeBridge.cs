@@ -180,6 +180,7 @@ internal static unsafe partial class NativeBridge
 			if (hasInputCandidate && !s_inputBound)
 			{
 				s_inputApi = inputCandidate;
+			Input.SetMaximumGamepads(s_inputApi.MaximumGamepads);
 				Volatile.Write(ref s_inputBound, true);
 			}
 			if (hasInputEventsCandidate && !s_inputEventsBound)

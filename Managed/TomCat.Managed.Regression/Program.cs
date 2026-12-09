@@ -1044,7 +1044,7 @@ internal static unsafe partial class Program
 		CancellationToken domainCancellation = domain.DomainCancellationToken;
         domain.LoadProjectAssembly(assembly, pdb);
 
-        Equal(1u, domain.Manifest.Version, "manifest version");
+        Equal(ManagedAbi.ScriptManifestVersion, domain.Manifest.Version, "manifest version");
         Equal(2, domain.Manifest.Scripts.Count, "script count");
         ScriptTypeManifest good = domain.Manifest.Scripts.Single(script => script.AssetHandle == 1001);
         ScriptTypeManifest faulty = domain.Manifest.Scripts.Single(script => script.AssetHandle == 1002);

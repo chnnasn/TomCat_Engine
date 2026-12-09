@@ -492,7 +492,7 @@ if(BUILD_TESTING)
         set_tests_properties(ProfilerRegression PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
 
         function(tc_add_windows_regression name)
-            cmake_parse_arguments(ARG "" "" "LIBS;EXTRA_SOURCES;EXTRA_INCLUDES" ${ARGN})
+            cmake_parse_arguments(ARG "NO_TEST" "" "LIBS;EXTRA_SOURCES;EXTRA_INCLUDES" ${ARGN})
             file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/${name}/src/*.cpp")
             add_executable(${name} ${sources} ${ARG_EXTRA_SOURCES})
             target_link_libraries(${name} PRIVATE ${ARG_LIBS} TomCat)
@@ -501,11 +501,13 @@ if(BUILD_TESTING)
             endif()
             tc_set_target_output_dir(${name} Tests)
             tc_stage_windows_shaderc(${name})
-            add_test(NAME ${name} COMMAND ${name})
-            set_tests_properties(${name} PROPERTIES
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-                TIMEOUT 300
-                ENVIRONMENT "TC_RENDERER=opengl")
+            if(NOT ARG_NO_TEST)
+                add_test(NAME ${name} COMMAND ${name})
+                set_tests_properties(${name} PROPERTIES
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                    TIMEOUT 300
+                    ENVIRONMENT "TC_RENDERER=opengl")
+            endif()
         endfunction()
 
         tc_add_windows_regression(Advanced2DRegression)
@@ -520,7 +522,13 @@ if(BUILD_TESTING)
         tc_add_windows_regression(ModuleSdkRegression)
         add_dependencies(ModuleSdkRegression TestModule)
         tc_add_windows_regression(P0SafetyRegression LIBS tc_editor)
-        tc_add_windows_regression(PerformanceBaseline)
+        # PerformanceBaseline is a measurement tool, not a pass/fail regression: it
+        # requires an output CSV path (PerformanceBaseline.cpp:26 rejects argc != 2),
+        # opens a hidden window and rewrites the working directory. Registering it
+        # through tc_add_windows_regression made ctest fail on Windows with a usage
+        # error, because add_test passes no arguments. It is still built as part of
+        # tc_tests so the benchmark stays available.
+        tc_add_windows_regression(PerformanceBaseline NO_TEST)
         tc_add_windows_regression(Physics3DRegression)
         tc_add_windows_regression(PhysicsRegression LIBS tc_editor)
         add_custom_target(PhysicsRegression_assets

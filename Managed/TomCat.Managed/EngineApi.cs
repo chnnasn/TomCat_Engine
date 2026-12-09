@@ -260,7 +260,17 @@ public static unsafe class Input
 	public static void ReleaseSimulatedMouse() => NativeBridge.InputReleaseInjectedMouse();
     public static bool GetKeyDown(KeyCode key) => WasKeyPressed(key);
     public static bool GetKeyUp(KeyCode key) => WasKeyReleased(key);
-    public const uint MaximumGamepads = 16;
+    // The native input capability table reports the real limit, but it used to be
+    // range-checked in NativeBridge and then discarded, so binding validation and
+    // script code only ever saw this compile-time 16. A host reporting fewer
+    // gamepads therefore still accepted indices up to 15.
+    private static uint s_maximumGamepads = 16;
+    public static uint MaximumGamepads => s_maximumGamepads;
+    internal static void SetMaximumGamepads(uint value)
+    {
+        if (value > 0)
+            s_maximumGamepads = value;
+    }
 	public static InputEventBatch EventBatch => NativeBridge.GetInputEventBatch();
 
     public static bool IsKeyHeld(KeyCode key) => NativeBridge.InputBoolean(key,
