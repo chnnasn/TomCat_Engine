@@ -32,7 +32,7 @@ void VulkanContext::Init() {
 VulkanContext::~VulkanContext() {
     if (!m_Device) return;
     try { m_Device->SubmitAndWait(); } catch (...) {}
-    vkDeviceWaitIdle(m_Device->Device);
+    m_Device->WaitDeviceIdle();
     if (m_ImGui) ShutdownImGui();
     m_Default.reset();
     DestroySwapchain();
@@ -52,7 +52,7 @@ void VulkanContext::DestroySwapchain() {
 }
 void VulkanContext::Recreate(uint32_t width, uint32_t height) {
     m_Device->SubmitAndWait();
-    VulkanCheck(vkDeviceWaitIdle(m_Device->Device), "Wait before swapchain recreation");
+    VulkanCheck(m_Device->WaitDeviceIdle(), "Wait before swapchain recreation");
     VkSurfaceCapabilitiesKHR caps{};
     VulkanCheck(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_Device->PhysicalDevice, m_Surface, &caps), "Query surface capabilities");
     VkExtent2D extent = caps.currentExtent;
@@ -161,7 +161,11 @@ uint64_t VulkanContext::SubmitFrameCommands(VkSemaphore signal) {
 }
 void VulkanContext::BlitDefault() {
     m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
-    m_Device->Barrier();
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_TRANSFER_READ_BIT);
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -196,7 +200,7 @@ void VulkanContext::InitImGui() {
 void VulkanContext::RebuildImGuiFonts() {
     if (!m_ImGui) return;
     m_Device->SubmitAndWait();
-    VulkanCheck(vkDeviceWaitIdle(m_Device->Device), "Wait before rebuilding UI fonts");
+    VulkanCheck(m_Device->WaitDeviceIdle(), "Wait before rebuilding UI fonts");
     ImGui_ImplVulkan_DestroyFontsTexture();
     if (!ImGui_ImplVulkan_CreateFontsTexture(m_Device->Commands())) throw std::runtime_error("Cannot upload ImGui font atlas");
     m_Device->SubmitAndWait();
@@ -205,13 +209,23 @@ void VulkanContext::RebuildImGuiFonts() {
 void VulkanContext::ShutdownImGui() {
     if (!m_ImGui) return;
     m_Device->SubmitAndWait();
-    VulkanCheck(vkDeviceWaitIdle(m_Device->Device), "Wait for UI shutdown");
+    VulkanCheck(m_Device->WaitDeviceIdle(), "Wait for UI shutdown");
     ImGui_ImplVulkan_Shutdown(); m_ImGui = false;
 }
 void VulkanContext::RenderImGui(ImDrawData* data) {
-    if (!Acquire()) { m_Device->Barrier(); m_Device->Submit(); return; }
+    if (!Acquire()) { m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_SHADER_READ_BIT); m_Device->Submit(); return; }
     BlitDefault();
-    m_Device->Barrier();
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_SHADER_READ_BIT);
     VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     pass.renderPass = m_RenderPass; pass.framebuffer = m_Framebuffers.at(m_Image); pass.renderArea.extent = {m_Width, m_Height};
     vkCmdBeginRenderPass(m_Device->Commands(), &pass, VK_SUBPASS_CONTENTS_INLINE);
@@ -221,7 +235,12 @@ void VulkanContext::RenderImGui(ImDrawData* data) {
     if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
         // Platform windows submit to the same queue after this call. Publish
         // offscreen writes before their samples without blocking the CPU.
-        m_Device->Barrier();
+        m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_SHADER_READ_BIT);
         SubmitFrameCommands();
     }
 }

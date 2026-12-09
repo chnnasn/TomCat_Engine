@@ -175,9 +175,7 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
         (m_Device->Blending ? 1u << 6 : 0u) |
         (m_Device->CullFaces ? 1u << 7 : 0u) |
         (m_Device->FrontClockwise ? 1u << 8 : 0u);
-    key.DepthFormat = target.Depth() ? target.Depth()->Format : VK_FORMAT_UNDEFINED;
-    key.ColorCount = static_cast<uint8_t>(colors.size());
-    for (uint8_t i = 0; i < key.ColorCount; ++i) key.ColorFormats[i] = colors[i]->Format;
+    key.Pass = target.Compatibility();
     key.VertexBufferCount = static_cast<uint8_t>(vbs.size());
     for (uint8_t i = 0; i < key.VertexBufferCount; ++i) {
         const auto& layout = vbs[i]->GetLayout();
@@ -222,7 +220,7 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     // A positive-height Vulkan viewport reverses the OpenGL window-space winding.
     raster.frontFace = m_Device->FrontClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE; raster.lineWidth = 1;
     VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisample.rasterizationSamples = key.Pass.Samples;
     VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     depth.depthTestEnable = !colorOnly && m_Device->DepthTest && target.Depth();
     depth.depthWriteEnable = depth.depthTestEnable && m_Device->DepthWrite;

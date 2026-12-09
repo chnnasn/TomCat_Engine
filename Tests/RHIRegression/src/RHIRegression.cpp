@@ -12,6 +12,7 @@
 #include "TomCat/Scene/SceneSerializer.h"
 #include "TomCat/Scene/Entity.h"
 #include "platform/Vulkan/VulkanDevice.h"
+#include "platform/Vulkan/VulkanResources.h"
 #include <fstream>
 #include <functional>
 #include <imgui.h>
@@ -27,6 +28,32 @@
 using namespace TomCat;
 namespace {
 void Require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
+void TestPassCompatibility() {
+    VkAttachmentDescription attachment{};
+    attachment.format = VK_FORMAT_R8G8B8A8_UNORM;
+    attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    VkAttachmentReference reference{0, VK_IMAGE_LAYOUT_GENERAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1; subpass.pColorAttachments = &reference;
+    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    info.attachmentCount = 1; info.pAttachments = &attachment;
+    info.subpassCount = 1; info.pSubpasses = &subpass;
+    const auto original = VulkanPassCompatibility::From(info);
+    attachment.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    Require(original != VulkanPassCompatibility::From(info), "Incompatible formats shared a pipeline key");
+    auto rejected = [&] {
+        try { (void)VulkanPassCompatibility::From(info); return false; }
+        catch (const std::invalid_argument&) { return true; }
+    };
+    attachment.samples = VK_SAMPLE_COUNT_4_BIT;
+    Require(rejected(), "Unsupported multisampling silently reused a pipeline key");
+    attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    subpass.pResolveAttachments = &reference;
+    Require(rejected(), "Resolve topology silently reused a pipeline key");
+    subpass.pResolveAttachments = nullptr; info.subpassCount = 2;
+    Require(rejected(), "Multiple subpasses silently reused a pipeline key");
+}
 struct BackendOptions {
     std::string Expected;
     bool SelectionOnly = false;
@@ -862,6 +889,7 @@ int main(int argc, char** argv) {
     Log::Init();
     try {
         const auto options = ParseBackendOptions(argc, argv);
+        TestPassCompatibility();
         if (options.SimulateLateVulkanUnavailable) {
             Require(RendererAPI::GetAPI() == RendererAPI::API::Vulkan,
                 "Late Vulkan unavailability test requires a supported Vulkan device");

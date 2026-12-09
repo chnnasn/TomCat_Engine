@@ -42,26 +42,19 @@ private:
     void Destroy();
     void SetUniform(const std::string& name, const void* value, size_t size);
     VkPipeline Pipeline(const VertexArray& array, VulkanFramebuffer& target, bool indexed, bool colorOnly) const;
-    // Every VulkanFramebuffer render pass comes from one template (single
-    // subpass, one sample, GENERAL layouts), so two passes are compatible exactly
-    // when their color formats and depth format match. The key therefore omits
-    // the VkRenderPass handle: resizing or recreating a target reuses pipelines.
+    // Compatibility is validated against the actual pass creation descriptor.
+    // Native handles and extent do not participate, allowing reuse on resize.
     struct PipelineKey {
         uint32_t OutputMask = 0;
         uint32_t StateBits = 0;
-        VkFormat DepthFormat = VK_FORMAT_UNDEFINED;
-        uint8_t ColorCount = 0;
+        VulkanPassCompatibility Pass;
         uint8_t VertexBufferCount = 0;
-        std::array<VkFormat, 4> ColorFormats{};
         std::array<uint64_t, 4> VertexLayoutHashes{};
         std::array<BufferLayout, 4> VertexLayouts{};
         bool operator==(const PipelineKey& o) const {
             if (OutputMask != o.OutputMask || StateBits != o.StateBits
-                || DepthFormat != o.DepthFormat
-                || ColorCount != o.ColorCount || VertexBufferCount != o.VertexBufferCount)
+                || Pass != o.Pass || VertexBufferCount != o.VertexBufferCount)
                 return false;
-            for (uint8_t i = 0; i < ColorCount; ++i)
-                if (ColorFormats[i] != o.ColorFormats[i]) return false;
             for (uint8_t i = 0; i < VertexBufferCount; ++i) {
                 if (VertexLayoutHashes[i] != o.VertexLayoutHashes[i]) return false;
                 if (!(VertexLayouts[i] == o.VertexLayouts[i])) return false;
@@ -75,9 +68,9 @@ private:
             auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ULL; };
             mix(k.OutputMask);
             mix(k.StateBits);
-            mix(static_cast<uint64_t>(k.DepthFormat));
-            mix((uint64_t(k.ColorCount) << 8) | k.VertexBufferCount);
-            for (uint8_t i = 0; i < k.ColorCount; ++i) mix(static_cast<uint64_t>(k.ColorFormats[i]));
+            mix(static_cast<uint64_t>(k.Pass.Depth)); mix(k.Pass.Samples);
+            mix((uint64_t(k.Pass.ColorCount) << 8) | k.VertexBufferCount);
+            for (uint32_t i = 0; i < k.Pass.ColorCount; ++i) mix(static_cast<uint64_t>(k.Pass.Colors[i]));
             for (uint8_t i = 0; i < k.VertexBufferCount; ++i) mix(k.VertexLayoutHashes[i]);
             return static_cast<size_t>(h);
         }

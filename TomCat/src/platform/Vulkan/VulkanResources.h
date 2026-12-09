@@ -9,6 +9,17 @@
 
 namespace TomCat {
 
+// Derived from the actual render pass creation descriptor. Unsupported pass
+// topologies fail closed until this contract and the pipeline builder agree.
+struct VulkanPassCompatibility {
+    std::array<VkFormat, 4> Colors{};
+    VkFormat Depth = VK_FORMAT_UNDEFINED;
+    uint32_t ColorCount = 0;
+    VkSampleCountFlagBits Samples = VK_SAMPLE_COUNT_1_BIT;
+    bool operator==(const VulkanPassCompatibility&) const = default;
+    static VulkanPassCompatibility From(const VkRenderPassCreateInfo& info);
+};
+
 class VulkanVertexBuffer final : public VertexBuffer {
 public:
     explicit VulkanVertexBuffer(uint32_t size);
@@ -94,6 +105,7 @@ private:
 
 class VulkanFramebuffer final : public Framebuffer {
 public:
+    const VulkanPassCompatibility& Compatibility() const { return m_Compatibility; }
     explicit VulkanFramebuffer(const FramebufferSpecification& spec);
     void PresentToWindow(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
     ~VulkanFramebuffer() override;
@@ -144,6 +156,7 @@ private:
     std::shared_ptr<VulkanImageAllocation> m_Depth, m_ColorMipChain;
     mutable std::vector<VkDescriptorSet> m_UI;
     VkRenderPass m_RenderPass = VK_NULL_HANDLE;
+    VulkanPassCompatibility m_Compatibility;
     VkFramebuffer m_Framebuffer = VK_NULL_HANDLE;
     uint64_t m_ProfileBytes = 0;
 };

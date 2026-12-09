@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <cstring>
 #include <limits>
+#include <chrono>
 
 
 namespace TomCat {
@@ -209,7 +210,7 @@ void VulkanDevice::Initialize(GLFWwindow* window) {
     TC_Core_Info("Vulkan device: {0}", Properties.deviceName);
 }
 VulkanDevice::~VulkanDevice() {
-    if (Device) vkDeviceWaitIdle(Device);
+    if (Device) WaitDeviceIdle();
     RunDeferredReleases(true);
     SavePipelineCache();
     if (PipelineCache) vkDestroyPipelineCache(Device, PipelineCache, nullptr);
@@ -251,7 +252,9 @@ bool VulkanDevice::CompleteSlot(SubmissionSlot& slot, bool wait) {
     if (status == VK_NOT_READY) {
         if (!wait) return false;
         ++m_Stats.SlotWaitCount;
+        const auto waitStart = std::chrono::steady_clock::now();
         VulkanCheck(vkWaitForFences(Device, 1, &slot.Fence, true, UINT64_MAX), "Wait for submission slot");
+        m_Stats.SlotWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count();
     } else VulkanCheck(status, "Query submission fence");
     if (slot.ProfileFrame) {
         uint64_t timestamps[2]{};
@@ -400,6 +403,7 @@ void VulkanDevice::FinishDraw() {
     if (!m_GroupDraws) EndGraphicsPass();
 }
 void VulkanDevice::Barrier() {
+    ++m_Stats.BroadBarriers;
     EndGraphicsPass();
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
@@ -409,6 +413,7 @@ void VulkanDevice::Barrier() {
 }
 void VulkanDevice::ScopedBarrier(VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage,
     VkAccessFlags srcAccess, VkAccessFlags dstAccess) {
+    ++m_Stats.ScopedBarriers;
     EndGraphicsPass();
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     barrier.srcAccessMask = srcAccess;
@@ -483,8 +488,18 @@ void VulkanDevice::SubmitAndWait(VkSemaphore signal) {
     ++m_Stats.ExplicitWaitCount;
     // ImGui platform windows submit directly to this queue. A queue drain also
     // covers them when there is no engine command buffer currently recording.
-    VulkanCheck(vkQueueWaitIdle(Queue), "Wait for graphics queue");
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = vkQueueWaitIdle(Queue);
+    m_Stats.QueueWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    VulkanCheck(result, "Wait for graphics queue");
     CollectCompleted();
+}
+VkResult VulkanDevice::WaitDeviceIdle() noexcept {
+    ++m_Stats.DeviceWaitCount;
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = vkDeviceWaitIdle(Device);
+    m_Stats.DeviceWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    return result;
 }
 void VulkanDevice::Keep(std::shared_ptr<void> object) {
     if (!object) return;
@@ -498,7 +513,7 @@ void VulkanDevice::DrainForDestruction() noexcept {
     m_Draining = true;
     try { SubmitAndWait(); }
     catch (const std::exception& e) { std::fprintf(stderr, "Vulkan cleanup: %s\n", e.what()); }
-    if (Device) vkDeviceWaitIdle(Device);
+    if (Device) WaitDeviceIdle();
     RunDeferredReleases(true);
     m_Draining = false;
 }

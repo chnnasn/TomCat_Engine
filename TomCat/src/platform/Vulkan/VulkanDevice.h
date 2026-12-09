@@ -45,6 +45,8 @@ struct VulkanBufferSlice {
 
 struct VulkanSubmissionStats {
     uint64_t SubmissionCount = 0, ExplicitWaitCount = 0, SlotWaitCount = 0;
+    uint64_t DeviceWaitCount = 0, BroadBarriers = 0, ScopedBarriers = 0;
+    double QueueWaitMs = 0, SlotWaitMs = 0, DeviceWaitMs = 0;
     uint64_t UploadPageAllocations = 0, UploadBytes = 0, PeakInFlight = 0;
     uint64_t PipelineHits = 0, PipelineCreates = 0;
     uint64_t UniformUploadHits = 0, DescriptorCacheHits = 0, DescriptorUpdates = 0;
@@ -151,6 +153,7 @@ public:
     void WaitForReadback(uint64_t serial) { if (serial > m_NextSerial) Submit(); WaitForSubmission(serial); }
     void WaitForSubmission(uint64_t serial);
     void SubmitAndWait(VkSemaphore signal = VK_NULL_HANDLE);
+    VkResult WaitDeviceIdle() noexcept;
     void DrainForDestruction() noexcept;
     void Keep(std::shared_ptr<void> object);
     // Runs `release` once the GPU has finished every submission that may still

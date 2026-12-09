@@ -125,13 +125,22 @@ class VKStream final : public GpuDrawStream {
         // Staging comes from the submission's upload pages, which are recycled
         // once that submission completes, instead of a new allocation per update.
         const auto stage = Device->Upload(data.size_bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data.data(), 16);
-        Device->Barrier();
+        // Replacing object bytes must wait for previous culling/vertex reads.
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT);
         VkBufferCopy copy{stage.Offset, first * sizeof(GpuObject), data.size_bytes()};
         vkCmdCopyBuffer(Device->Commands(), stage.Buffer, Objects->Buffer, 1, &copy);
         Device->Keep(Objects);
     }
     GpuCountReadback Dispatch(const GpuCullView &view) override {
-        Device->Barrier();
+        // Object uploads feed compute; indirect commands and the pyramid may
+        // be reused after the preceding view's draw/cull has consumed them.
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         const auto params = Device->Upload(sizeof(view), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &view);
         GpuCullCounts zero{};
         Allocation stats;
@@ -164,10 +173,16 @@ class VKStream final : public GpuDrawStream {
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Layout, 0, 1, &set, 0, nullptr);
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Pyramid);
         vkCmdDispatch(cb, 1, 1, 1);
-        Device->Barrier();
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Cull);
         vkCmdDispatch(cb, (view.Info.z + 63) / 64, 1, 1);
-        Device->Barrier();
+        // Generated commands feed indirect draw. Stats become host-visible
+        // only after this submission's fence; object uploads feed vertex input.
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_HOST_READ_BIT);
         std::weak_ptr<std::vector<Allocation>> poolWeak = StatsPool;
         return [device = Device, stats, poolWeak,
                 serial = Device->CurrentSubmissionSerial()](bool wait) -> std::optional<GpuCullCounts> {

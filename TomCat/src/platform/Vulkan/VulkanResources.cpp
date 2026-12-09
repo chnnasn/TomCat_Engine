@@ -182,6 +182,32 @@ void VulkanTexture2D::Bind(uint32_t slot) const {
     m_Device->SampledAttachments[slot].reset();
 }
 
+VulkanPassCompatibility VulkanPassCompatibility::From(const VkRenderPassCreateInfo& info) {
+    if (info.pNext || info.flags || info.subpassCount != 1 || !info.pSubpasses || info.dependencyCount)
+        throw std::invalid_argument("Unsupported render pass compatibility topology");
+    const auto& pass = info.pSubpasses[0];
+    if (pass.flags || pass.pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS
+        || pass.inputAttachmentCount || pass.pResolveAttachments || pass.preserveAttachmentCount
+        || pass.colorAttachmentCount > 4 || (pass.colorAttachmentCount && !pass.pColorAttachments))
+        throw std::invalid_argument("Unsupported subpass compatibility topology");
+    VulkanPassCompatibility key;
+    key.ColorCount = pass.colorAttachmentCount;
+    const uint32_t expected = key.ColorCount + (pass.pDepthStencilAttachment ? 1u : 0u);
+    if (info.attachmentCount != expected || (expected && !info.pAttachments))
+        throw std::invalid_argument("Unsupported render pass attachment topology");
+    auto format = [&](const VkAttachmentReference& ref, uint32_t index) {
+        if (ref.attachment != index || ref.layout != VK_IMAGE_LAYOUT_GENERAL)
+            throw std::invalid_argument("Unsupported render pass attachment reference");
+        const auto& attachment = info.pAttachments[index];
+        if (attachment.flags || attachment.samples != key.Samples)
+            throw std::invalid_argument("Unsupported render pass sample count or attachment flags");
+        return attachment.format;
+    };
+    for (uint32_t i = 0; i < key.ColorCount; ++i) key.Colors[i] = format(pass.pColorAttachments[i], i);
+    if (pass.pDepthStencilAttachment) key.Depth = format(*pass.pDepthStencilAttachment, key.ColorCount);
+    return key;
+}
+
 VulkanFramebuffer::VulkanFramebuffer(const FramebufferSpecification& spec)
     : m_Device(VulkanDevice::Current()), m_Spec(spec) {
     try { Create(); } catch (...) { m_Device->DrainForDestruction(); Destroy(); throw; }
@@ -249,6 +275,7 @@ void VulkanFramebuffer::Create() {
     VkRenderPassCreateInfo create{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     create.attachmentCount = static_cast<uint32_t>(attachments.size()); create.pAttachments = attachments.data();
     create.subpassCount = 1; create.pSubpasses = &subpass;
+    m_Compatibility = VulkanPassCompatibility::From(create);
     VulkanCheck(vkCreateRenderPass(m_Device->Device, &create, nullptr, &m_RenderPass), "Create render pass");
     VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     framebuffer.renderPass = m_RenderPass; framebuffer.attachmentCount = static_cast<uint32_t>(views.size());
@@ -305,7 +332,13 @@ void VulkanFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t w, uint
     auto* target = m_Device->DefaultTarget;
     target->Bind();
     target->Clear({0.f, 0.f, 0.f, 1.f});
-    m_Device->Barrier();
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+            | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT
+            | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
     VkImageBlit rect{};
     rect.srcSubresource = rect.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     rect.srcOffsets[1] = {int32_t(m_Spec.Width), int32_t(m_Spec.Height), 1};
@@ -313,7 +346,9 @@ void VulkanFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t w, uint
     rect.dstOffsets[1] = {int32_t(x+w), int32_t(y+h), 1};
     vkCmdBlitImage(m_Device->Commands(), m_Colors.front()->Image, VK_IMAGE_LAYOUT_GENERAL,
         target->Colors().front()->Image, VK_IMAGE_LAYOUT_GENERAL, 1, &rect, VK_FILTER_NEAREST);
-    m_Device->Barrier();
+    m_Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 }
 void VulkanFramebuffer::Unbind() { m_Device->Target = m_Device->DefaultTarget; }
 void VulkanFramebuffer::BindColorAttachment(uint32_t slot) const {
@@ -328,7 +363,13 @@ void VulkanFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>& lo
         m_ColorMipChain = m_Device->Image(m_Spec.Width, m_Spec.Height, VK_FORMAT_R16G16B16A16_SFLOAT,
             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, levels, sampling);
     }
-    m_Device->Barrier();
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+            | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT
+            | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
     for (uint32_t i = 0; i < levels; ++i) {
         const auto& source = i ? dynamic_cast<VulkanFramebuffer&>(*lowerLevels.at(i-1)).m_Colors.at(0) : m_Colors.at(0);
         VkImageCopy region{};
@@ -340,7 +381,9 @@ void VulkanFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>& lo
         m_Device->Keep(source);
     }
     m_Device->Keep(m_ColorMipChain);
-    m_Device->Barrier();
+    m_Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 }
 void VulkanFramebuffer::BindDepthAttachment(uint32_t slot) const {
     if (!m_Depth || !m_Depth->Sampler) throw std::logic_error("Framebuffer has no sampleable depth attachment");
@@ -382,17 +425,21 @@ bool VulkanFramebuffer::Resize(uint32_t width, uint32_t height) {
         std::swap(m_Spec, replacement.m_Spec); std::swap(m_Colors, replacement.m_Colors);
         std::swap(m_Depth, replacement.m_Depth); std::swap(m_UI, replacement.m_UI);
         std::swap(m_RenderPass, replacement.m_RenderPass); std::swap(m_Framebuffer, replacement.m_Framebuffer);
+        std::swap(m_Compatibility, replacement.m_Compatibility);
         std::swap(m_ProfileBytes, replacement.m_ProfileBytes);
         for (auto& slot : m_ReadbackRing) slot.Pending = false;
         return true;
     } catch (const std::exception& e) { TC_Core_Error("Vulkan resize: {0}", e.what()); return false; }
 }
 void VulkanFramebuffer::BeginPass() {
+    // Attachment/image hazards only. Static-buffer uploads and GPU culling
+    // publish their vertex/indirect dependencies at their producer boundary.
+    // Include shader reads for write-after-sample hazards on reused targets.
     m_Device->ScopedBarrier(
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-        VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = m_RenderPass; begin.framebuffer = m_Framebuffer;
     begin.renderArea.extent = {m_Spec.Width, m_Spec.Height};
@@ -526,13 +573,25 @@ bool VulkanFramebuffer::ReadColorAttachment(uint32_t attachment, std::vector<uin
         VkImageBlit blit{};
         blit.srcSubresource=blit.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
         blit.srcOffsets[1]=blit.dstOffsets[1]={int32_t(m_Spec.Width),int32_t(m_Spec.Height),1};
-        m_Device->Barrier();
+        m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+            | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT
+            | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
         vkCmdBlitImage(m_Device->Commands(),image->Image,VK_IMAGE_LAYOUT_GENERAL,converted->Image,VK_IMAGE_LAYOUT_GENERAL,1,&blit,VK_FILTER_NEAREST);
         image=converted;
     }
     const size_t bytes = size_t(m_Spec.Width) * m_Spec.Height * 4;
     auto staging = m_Device->Buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-    m_Device->Barrier();
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+            | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT
+            | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
     VkBufferImageCopy copy{};
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {m_Spec.Width, m_Spec.Height, 1};
