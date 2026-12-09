@@ -6,7 +6,10 @@
 #include "TomCat/Utils/PathUtils.h"
 
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <exception>
 #include <fstream>
 #include <mutex>
@@ -16,6 +19,8 @@
 #ifdef TC_PLATFORM_WINDOWS
 	#include <DbgHelp.h>
 	#include <Windows.h>
+#elif !defined(__EMSCRIPTEN__)
+	#include <unistd.h>
 #endif
 
 namespace TomCat {
@@ -59,8 +64,27 @@ namespace TomCat {
 			files.Report = directory / (std::wstring(stem) + L".txt");
 			files.Dump = directory / (std::wstring(stem) + L".dmp");
 #else
-			files.Timestamp = "unknown";
-			files.Report = directory / "Crash.txt";
+			// Windows names each report by timestamp + PID + TID. The previous fixed
+			// "Crash.txt" made every Linux crash overwrite the previous report, and
+			// the "unknown" timestamp made reports impossible to correlate with logs.
+			const auto now = std::chrono::system_clock::now();
+			const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+			const std::tm* brokenPointer = std::localtime(&seconds);
+			const std::tm broken = brokenPointer ? *brokenPointer : std::tm{};
+			char timestamp[64]{};
+			std::snprintf(timestamp, sizeof(timestamp), "%04d-%02d-%02d %02d:%02d:%02d",
+				broken.tm_year + 1900, broken.tm_mon + 1, broken.tm_mday,
+				broken.tm_hour, broken.tm_min, broken.tm_sec);
+			files.Timestamp = timestamp;
+			unsigned long processID = 0;
+#if !defined(__EMSCRIPTEN__)
+			processID = static_cast<unsigned long>(::getpid());
+#endif
+			char stem[128]{};
+			std::snprintf(stem, sizeof(stem), "Crash-%04d%02d%02d-%02d%02d%02d-%lu",
+				broken.tm_year + 1900, broken.tm_mon + 1, broken.tm_mday,
+				broken.tm_hour, broken.tm_min, broken.tm_sec, processID);
+			files.Report = directory / (std::string(stem) + ".txt");
 #endif
 			return files;
 		}

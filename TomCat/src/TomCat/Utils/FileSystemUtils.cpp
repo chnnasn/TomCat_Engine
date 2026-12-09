@@ -11,6 +11,11 @@
 #include <mutex>
 #include <vector>
 
+#if !defined(TC_PLATFORM_WINDOWS) && !defined(__EMSCRIPTEN__)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace TomCat::FileSystem {
 
 	namespace {
@@ -692,9 +697,15 @@ namespace TomCat::FileSystem {
 
 #ifdef TC_PLATFORM_WINDOWS
 		const uint64_t processID = static_cast<uint64_t>(GetCurrentProcessId());
-#else
+#elif defined(__EMSCRIPTEN__)
+		// MEMFS runs a single process, so the clock-based fallback is sufficient.
 		const uint64_t processID = static_cast<uint64_t>(
 			std::chrono::steady_clock::now().time_since_epoch().count());
+#else
+		// The previous steady_clock value was not a process identifier: two
+		// processes starting in the same clock tick could derive the same
+		// temporary name and race on the same destination.
+		const uint64_t processID = static_cast<uint64_t>(::getpid());
 #endif
 		for (uint32_t attempt = 0; attempt < 10000; ++attempt)
 		{
@@ -842,6 +853,28 @@ namespace TomCat::FileSystem {
 			output.close();
 			if (errorMessage.empty() && output.fail())
 				errorMessage = "failed while closing the temporary file";
+#ifndef __EMSCRIPTEN__
+			// Match the Windows FILE_FLAG_WRITE_THROUGH + FlushFileBuffers contract.
+			// std::ofstream only flushes into the page cache, so without this the
+			// rename below can publish an empty or truncated file after a crash or
+			// power loss. Emscripten's MEMFS has no durable backing store, so the
+			// sync is skipped there.
+			if (errorMessage.empty())
+			{
+				const int descriptor = ::open(temporary.c_str(), O_WRONLY);
+				if (descriptor < 0)
+				{
+					errorMessage = "could not open the temporary file for syncing";
+				}
+				else
+				{
+					const int syncResult = ::fsync(descriptor);
+					::close(descriptor);
+					if (syncResult != 0)
+						errorMessage = "failed while syncing the temporary file";
+				}
+			}
+#endif
 		}
 #endif
 

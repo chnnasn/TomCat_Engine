@@ -26,6 +26,15 @@ namespace TomCat {
 		std::mutex s_RuntimePackageRootMutex;
 		std::optional<std::filesystem::path> s_RuntimePackageRoot;
 
+		// Deliberately platform-independent. Company/product names become save,
+		// log and crash directory segments, and those directories must stay
+		// creatable on Windows so a project authored on Linux does not produce a
+		// save layout that fails when the game is opened on Windows. The cost is
+		// that Linux-legal names such as "Studio: North" or "CON" are rejected on
+		// every platform; the caller reports this as a game-data initialization
+		// failure rather than naming the rule, which is what makes it confusing.
+		// Relaxing this to per-platform rules would trade cross-platform save
+		// portability for Linux-only convenience.
 		bool IsSafeIdentitySegment(std::string_view value)
 		{
 			if (value.empty())

@@ -1286,6 +1286,12 @@ void main() {
         const uint32_t maxTextureSlots=capabilities.MaxTextureSlots;
         if (maxTextureSlots <= reservedTextureSlots)
             throw std::runtime_error("Renderer3D requires at least 4 texture slots for shadow, environment, skinning and albedo");
+        // Spot shadows currently share this gate: the TC_SPOT_SHADOWS define and the
+        // u_SpotMap binding are emitted only inside the bakedIBL branch below, so a
+        // device without float render targets or with fewer than 11 texture slots
+        // silently loses spot shadows while Light3D still exposes CastShadows.
+        // Decoupling them requires reworking the hardcoded +2/+3/+4/+5 binding
+        // offsets used at Init, and in the draw paths around SetInt("u_SpotMap", ...).
         bool bakedIBL = capabilities.FloatRenderTargets && maxTextureSlots >= 11;
 #ifdef __EMSCRIPTEN__
         bakedIBL = false;
@@ -1435,7 +1441,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             const auto& light=s.Lights[i];
             if(!light.CastShadows || light.Intensity<=0) continue;
             if(light.Type==0 && !directional) directional=true;
-            else if(light.Type==2 && spots<2) ++spots;
+            else if(light.Type==2 && s.SpotTarget && spots<2) ++spots;
             else continue;
             auto views=BuildShadowViews(light);
             projections.insert(projections.end(),views.Matrices.begin(),views.Matrices.end());
@@ -1462,7 +1468,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                             projections.push_back(views.Matrices[c]);
                     }
                 }
-            } else if (light.Type == 2 && spots < 2) {
+            } else if (light.Type == 2 && s.SpotTarget && spots < 2) {
                 const int spotIdx = spots++;
                 auto views = BuildShadowViews(light);
                 if (!views.Matrices.empty()) {
