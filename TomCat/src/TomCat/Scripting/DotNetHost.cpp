@@ -10,6 +10,8 @@
 #include <charconv>
 #include <cstdlib>
 #include <mutex>
+#include <chrono>
+#include <thread>
 #include <sstream>
 #include <system_error>
 #include <vector>
@@ -250,6 +252,29 @@ namespace TomCat {
 		SetError("CoreCLR hosting is currently available on Windows and Linux");
 		return false;
 #endif
+	}
+
+	std::future<DotNetHost::BootstrapResult> DotNetHost::BootstrapAsync(Configuration configuration)
+	{
+		// packaged_task futures never wait in their destructor. Cancelling an
+		// editor open discards its result without joining a CoreCLR startup.
+		std::packaged_task<BootstrapResult()> task([configuration = std::move(configuration)] {
+			BootstrapResult result;
+			const auto start = std::chrono::steady_clock::now();
+			try {
+				DotNetHost host;
+				result.Succeeded = host.Initialize(configuration)
+					&& host.GetUnmanagedFunction("TomCat.ScriptHost.EntryPoint, TomCat.ScriptHost", "GetManagedApi");
+				if (!result.Succeeded) result.Error = host.GetLastError();
+			} catch (const std::exception& e) { result.Error = e.what(); }
+			catch (...) { result.Error = "Unknown CoreCLR bootstrap failure"; }
+			result.Milliseconds = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - start).count();
+			return result;
+		});
+		auto result = task.get_future();
+		std::thread(std::move(task)).detach();
+		return result;
 	}
 
 	bool DotNetHost::Initialize(const Configuration& configuration)

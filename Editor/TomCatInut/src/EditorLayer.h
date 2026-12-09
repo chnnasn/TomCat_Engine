@@ -15,6 +15,7 @@
 #include "panels/ConsolePanel.h"
 #include "panels/ProfilerPanel.h"
 #include "Scripting/ScriptProjectCompiler.h"
+#include "TomCat/Scripting/DotNetHost.h"
 #include "Scripting/ScriptMetadataCache.h"
 #include "EditorViewportHandles.h"
 #include "EditorBuildController.h"
@@ -407,9 +408,10 @@ namespace TomCat {
 			PreparingProject,
 			PreparingAssetIndex,
 			CommittingProject,
-			// Script compiler configuration and managed runtime start run on their
-			// own frame so the commit and the .NET load never share one pause.
+			// Configure on the owner thread, bootstrap CoreCLR off-thread, then
+			// publish script state on the owner thread before loading the scene.
 			ConfiguringScripts,
+			StartingRuntime,
 			LoadingStartupScene,
 			Editable,
 			Failed
@@ -439,6 +441,8 @@ namespace TomCat {
 			std::shared_ptr<std::atomic<uint64_t>> TotalItems;
 			std::shared_ptr<std::atomic<int>> WorkerStage;
 			std::future<std::unique_ptr<PreparedOpenWorkerResult>> WorkerFuture;
+			std::future<DotNetHost::BootstrapResult> RuntimeBootstrap;
+			uint64_t RuntimeGeneration = 0;
 			EditorProjectLock CandidateLock;
 			bool AlreadyOwnsLock = false;
 			bool Committing = false;

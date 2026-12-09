@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <future>
 #include <string>
 
 namespace TomCat {
@@ -26,6 +27,14 @@ namespace TomCat {
 		DotNetHost& operator=(const DotNetHost&) = delete;
 
 		bool Initialize(const Configuration& configuration);
+		struct BootstrapResult {
+			bool Succeeded = false;
+			double Milliseconds = 0;
+			std::string Error;
+		};
+		// Only initializes CoreCLR and resolves the host entry point. Does not
+		// install native callbacks, load project scripts or publish a runtime.
+		static std::future<BootstrapResult> BootstrapAsync(Configuration configuration);
 		void* GetUnmanagedFunction(const char* assemblyQualifiedType,
 			const char* methodName);
 

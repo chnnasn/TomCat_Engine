@@ -176,7 +176,7 @@ namespace {
     const std::map<std::string, std::set<std::string>> Arguments{
         {"automation_get_capabilities", {}},
         {"project_create", {"path", "name", "template"}},
-        {"project_open", {"path"}},
+        {"project_open", {"path", "async"}},
         {"scene_new", {}},
         {"scene_open", {"path"}},
         {"scene_save_as", {"path"}},
@@ -374,6 +374,9 @@ std::string EditorLayer::ExecuteAutomation(const std::string& request)
         Require(spec != Arguments.end(), "UNKNOWN_TOOL", "Unknown automation tool.");
         for (const auto& field : args)
             Require(spec->second.contains(field.first.as<std::string>()), "INVALID_ARGUMENT", "Unknown argument: " + field.first.as<std::string>());
+        Require(!IsProjectOpenInProgress() || tool == "editor_get_status"
+            || tool == "automation_get_capabilities" || tool == "project_open",
+            "EDITOR_BUSY", "Wait for project_open_pending to become false before accessing project data.");
         static const std::set<std::string> ReadOnly{
             "editor_get_status",
             "scene_get_tree",
@@ -430,11 +433,21 @@ std::string EditorLayer::ExecuteAutomation(const std::string& request)
                 "EDITOR_BUSY", "Complete the active editor interaction or dialog first.");
         }
         std::string data = "{}";
-        if (tool == "editor_get_status")
+        if (tool == "editor_get_status") {
+            const auto& metrics = IsProjectOpenInProgress() ? m_ProjectOpen.Metrics : m_LastProjectOpenMetrics;
             data = Object({{"session_id", Quote(m_AutomationSession)}, {"project", Quote(project)},
                 {"scene_path", Quote(PathToUTF8(m_EditorScenePath))}, {"scene_version", Quote(revision())},
                 {"state", Quote(m_SceneState == Edit ? "edit" : m_SceneState == Play ? "play" : "pause")},
-                {"dirty", IsSceneDirty() ? "true" : "false"}, {"protocol_version", "1"}});
+                {"dirty", IsSceneDirty() ? "true" : "false"}, {"protocol_version", "1"},
+                {"project_open_pending", IsProjectOpenInProgress() ? "true" : "false"},
+                {"project_open_error", Quote(m_ProjectOpen.ErrorMessage)},
+                {"open_total_ms", std::to_string(metrics.TotalToEditableMs)},
+                {"open_first_response_ms", std::to_string(metrics.FirstResponseMs)},
+                {"open_main_max_ms", std::to_string(metrics.LongestMainThreadPauseMs)},
+                {"open_script_slice_ms", std::to_string(metrics.ScriptSliceMs)},
+                {"open_runtime_ms", std::to_string(metrics.ScriptRuntimeInitMs)},
+                {"open_scene_ms", std::to_string(metrics.StartupSceneMs)}});
+        }
         else if (tool == "runtime_start")
         {
             Require(m_SceneState == SceneState::Edit, "EDIT_MODE_REQUIRED", "Stop Play before starting a deterministic runtime.");
@@ -828,12 +841,13 @@ std::string EditorLayer::ExecuteAutomation(const std::string& request)
                     "Project was created, but its sample scene could not be installed.");
             }
             Require(bool(Project::Inspect(path)), "OPEN_FAILED", "Project metadata is invalid.");
-            OpenProject(path, true);
+            const bool asynchronous = tool == "project_open" && args["async"] && args["async"].as<bool>();
+            Require(OpenProject(path, !asynchronous), "OPEN_FAILED", "Editor rejected the project open request.");
             std::error_code ec;
-            Require(m_CurrentProject && std::filesystem::equivalent(path, m_CurrentProject->GetProjectPath(), ec) && !ec,
+            Require(asynchronous || (m_CurrentProject && std::filesystem::equivalent(path, m_CurrentProject->GetProjectPath(), ec) && !ec),
                 "OPEN_FAILED", "Editor could not open the project; inspect console diagnostics.");
             ++m_AutomationSceneEpoch;
-            data = Object({{"project", Quote(PathToUTF8(m_CurrentProject->GetProjectPath()))}});
+            data = Object({{"project", Quote(PathToUTF8(path))}, {"pending", IsProjectOpenInProgress() ? "true" : "false"}});
         }
         else if (tool == "script_get_status" || tool == "script_compile")
         {

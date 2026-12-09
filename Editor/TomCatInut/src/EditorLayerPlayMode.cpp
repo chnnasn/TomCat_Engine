@@ -88,7 +88,7 @@ namespace TomCat {
 		{
 			m_ScriptSourcePollCountdown = 0.35f;
 			TC_PROFILE_SCOPE("Script source polling");
-			if (m_ScriptCompiler.RefreshSourceState(false))
+			if (m_ScriptCompiler.PollSourceState())
 			{
 				const std::string& sourceHash =
 					m_ScriptCompiler.GetCurrentSourceHash();

@@ -415,6 +415,21 @@ namespace {
         Require(TomCat::AssetManager::Get().SetProject(project),"profile assets failed");
         TomCat::ScriptProjectCompiler development,production;
         Require(development.Configure(project) && production.Configure(project,{}, {},TomCat::ScriptBuildProfile::Production),"profile configuration failed");
+        TomCat::DotNetHost::Configuration bootstrap;
+        const auto runtimeDirectory = development.GetManagedRuntimeDirectory();
+        bootstrap.RuntimeConfigPath = runtimeDirectory / "TomCat.ScriptHost.runtimeconfig.json";
+        bootstrap.ScriptHostAssemblyPath = runtimeDirectory / "TomCat.ScriptHost.dll";
+        const auto started = TomCat::DotNetHost::BootstrapAsync(bootstrap).get();
+        Require(started.Succeeded, "background CoreCLR bootstrap failed: " + started.Error);
+        TomCat::DotNetHost publishedHost;
+        Require(publishedHost.Initialize(bootstrap) && publishedHost.GetUnmanagedFunction(
+            "TomCat.ScriptHost.EntryPoint, TomCat.ScriptHost", "GetManagedApi"),
+            "main-thread host could not reuse bootstrapped CoreCLR");
+        auto invalid = bootstrap;
+        invalid.RuntimeConfigPath = environment.Root / "missing.runtimeconfig.json";
+        const auto failed = TomCat::DotNetHost::BootstrapAsync(invalid).get();
+        Require(!failed.Succeeded && !failed.Error.empty(), "bootstrap swallowed a missing-host error");
+        std::cout << "PASS CoreCLR background bootstrap and main-thread adoption: " << started.Milliseconds << " ms\n";
         auto dev=development.CompileNow();auto prod=production.CompileNow();
         Require(dev.Succeeded && prod.Succeeded,"profile compilation failed: "+FormatDiagnostics(dev)+FormatDiagnostics(prod));
         Require(dev.SourceHash!=prod.SourceHash && dev.AssemblyPath!=prod.AssemblyPath,"build profiles shared their cache identity");
@@ -848,6 +863,23 @@ namespace {
 				"public sealed class LastGoodProbe : MonoBehaviour { public int Count = 19; }\n");
 			Require(compiler.RefreshSourceState(false) && compiler.GetCurrentSourceHash() == pollHash,
 				"polling did not return to the restored source hash");
+			const auto asyncReads = compiler.GetSourceHashContentReads();
+			const auto asyncHits = compiler.GetSourceHashCacheHits();
+			Require(!compiler.PollSourceState(), "background source check blocked until complete");
+			const auto pollDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (!compiler.PollSourceState()) {
+				Require(std::chrono::steady_clock::now() < pollDeadline, "background source check timed out");
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			Require(compiler.GetCurrentSourceHash() == pollHash
+				&& compiler.GetSourceHashContentReads() == asyncReads
+				&& compiler.GetSourceHashCacheHits() == asyncHits + 1,
+				"background idle check failed to reuse its stat cache");
+			Require(!compiler.PollSourceState(), "background source check did not start");
+			Require(compiler.RefreshSourceState(), "explicit source check failed during polling");
+			const auto strongHash = compiler.GetCurrentSourceHash();
+			Require(!compiler.PollSourceState() && compiler.GetCurrentSourceHash() == strongHash,
+				"obsolete background result overwrote a strong source check");
 		}
 		Require(compiler.StartCompile(),
 			"corrected source did not start a background rebuild");

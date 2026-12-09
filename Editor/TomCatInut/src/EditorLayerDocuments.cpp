@@ -951,6 +951,7 @@ namespace TomCat {
 			|| m_ProjectOpen.Stage == ProjectOpenStage::PreparingAssetIndex
 			|| m_ProjectOpen.Stage == ProjectOpenStage::CommittingProject
 			|| m_ProjectOpen.Stage == ProjectOpenStage::ConfiguringScripts
+			|| m_ProjectOpen.Stage == ProjectOpenStage::StartingRuntime
 			|| m_ProjectOpen.Stage == ProjectOpenStage::LoadingStartupScene;
 	}
 
@@ -1032,6 +1033,7 @@ namespace TomCat {
 			m_ProjectOpen.CandidateLock.Release();
 
 		const uint64_t generation = ++m_ProjectOpen.Generation;
+		m_ProjectOpen.RuntimeBootstrap = {};
 		auto cancelled = std::make_shared<std::atomic<bool>>(false);
 		auto processed = std::make_shared<std::atomic<uint64_t>>(0);
 		auto total = std::make_shared<std::atomic<uint64_t>>(0);
@@ -1241,6 +1243,16 @@ namespace TomCat {
 			const double closeLayoutMs = std::chrono::duration<double, std::milli>(
 				std::chrono::steady_clock::now() - closeOldStart).count();
 
+			// Commit spans frames (scripts/runtime/startup scene). Once the registry
+			// changes, the previous scene must no longer query or render its handles.
+			m_EditorScene = CreateRef<Scene>();
+			m_ActiveScene = m_EditorScene;
+			m_SceneHierarchyPanel.SetContext(m_ActiveScene);
+			m_EditorScenePath.clear();
+			m_ContentBrowserPanel.SetActiveScenePath({});
+			ResetSceneInteractionState();
+			InitializeSceneHistory(true); // internal placeholder, not an unsaved user scene
+
 			auto project = ProjectManager::Get().ActivateLoadedProject(result.PreparedAssets.Project);
 			if (!m_ProjectOpen.AlreadyOwnsLock)
 				m_ProjectLock = std::move(m_ProjectOpen.CandidateLock);
@@ -1308,6 +1320,7 @@ namespace TomCat {
 			ProjectOpenMetrics& metrics = m_ProjectOpen.Metrics;
 			m_ProjectOpen.Committing = true;
 			const auto scriptStart = std::chrono::steady_clock::now();
+			bool startingRuntime = false;
 			m_ScriptMetadata.Clear();
 			Scripting::ScriptEngine::Get().SetRuntime({});
 			if (m_ScriptCompiler.Configure(m_CurrentProject))
@@ -1317,10 +1330,17 @@ namespace TomCat {
 				ResetScriptCompileTracking();
 				if (m_ScriptCompiler.IsCurrentSourceBuilt())
 				{
-					const auto rtStart = std::chrono::steady_clock::now();
-					PrepareManagedRuntime();
-					metrics.ScriptRuntimeInitMs = std::chrono::duration<double, std::milli>(
-						std::chrono::steady_clock::now() - rtStart).count();
+					const auto directory = m_ScriptCompiler.GetManagedRuntimeDirectory();
+					DotNetHost::Configuration configuration;
+					configuration.RuntimeConfigPath = directory / "TomCat.ScriptHost.runtimeconfig.json";
+					configuration.ScriptHostAssemblyPath = directory / "TomCat.ScriptHost.dll";
+					try {
+						m_ProjectOpen.RuntimeBootstrap = DotNetHost::BootstrapAsync(std::move(configuration));
+						m_ProjectOpen.RuntimeGeneration = m_ProjectOpen.Generation;
+						startingRuntime = true;
+					} catch (const std::exception& error) {
+						m_ConsolePanel.Push(ConsoleMessageSeverity::Error, error.what(), "Script Runtime");
+					}
 				}
 			}
 			metrics.ScriptConfigMs = std::chrono::duration<double, std::milli>(
@@ -1330,6 +1350,28 @@ namespace TomCat {
 			m_ProjectOpen.Committing = false;
 			m_ProjectOpen.LongestMainThreadPauseMs =
 				(std::max)(m_ProjectOpen.LongestMainThreadPauseMs, metrics.ScriptSliceMs);
+			m_ProjectOpen.Stage = startingRuntime ? ProjectOpenStage::StartingRuntime : ProjectOpenStage::LoadingStartupScene;
+			return;
+		}
+
+		if (m_ProjectOpen.Stage == ProjectOpenStage::StartingRuntime)
+		{
+			if (!m_ProjectOpen.RuntimeBootstrap.valid()
+				|| m_ProjectOpen.RuntimeBootstrap.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
+				return;
+			const auto result = m_ProjectOpen.RuntimeBootstrap.get();
+			if (m_ProjectOpen.RuntimeGeneration != m_ProjectOpen.Generation) return;
+			const auto publishStart = std::chrono::steady_clock::now();
+			if (result.Succeeded) PrepareManagedRuntime();
+			else m_ConsolePanel.Push(ConsoleMessageSeverity::Error, result.Error, "Script Runtime");
+			const double publishMs = std::chrono::duration<double, std::milli>(
+				std::chrono::steady_clock::now() - publishStart).count();
+			auto& metrics = m_ProjectOpen.Metrics;
+			metrics.ScriptRuntimeInitMs = result.Milliseconds + publishMs;
+			metrics.ScriptConfigMs += metrics.ScriptRuntimeInitMs;
+			metrics.ScriptSliceMs = (std::max)(metrics.ScriptSliceMs, publishMs);
+			m_ProjectOpen.LongestMainThreadPauseMs = (std::max)(m_ProjectOpen.LongestMainThreadPauseMs, publishMs);
+			TC_Core_Info("[OpenProject] CoreCLR bootstrap worker={0:.1f}ms runtime publish main={1:.1f}ms", result.Milliseconds, publishMs);
 			m_ProjectOpen.Stage = ProjectOpenStage::LoadingStartupScene;
 			return;
 		}

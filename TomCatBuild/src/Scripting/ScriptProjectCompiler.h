@@ -81,6 +81,10 @@ namespace TomCat {
 		// UI polling uses the registry maintained by the import watcher. Explicit
 		// builds still request a synchronous refresh before collecting sources.
 		bool RefreshSourceState(bool refreshRegistry = true);
+		// Nonblocking editor polling. Copies registry paths on the owner thread;
+		// file enumeration/stat/content checks use an isolated worker snapshot.
+		// True means a completed result was published, false means still pending.
+		bool PollSourceState();
 		ScriptBuildResult CompileNow();
 		bool EnsureCurrentBuild();
 		// Starts an isolated worker build from a main-thread source snapshot. The
@@ -131,7 +135,13 @@ namespace TomCat {
 			std::vector<ScriptSource> Sources;
 		};
 
-		bool EnumerateSources(std::vector<ScriptSource>& sources) const;
+		bool EnumerateSources(std::vector<ScriptSource>& sources, bool checkFiles = true) const;
+		struct SourceCheckJob {
+			std::atomic<bool> Complete = false;
+			std::shared_ptr<ScriptProjectCompiler> Worker;
+			std::vector<ScriptSource> Sources;
+			std::string Error;
+		};
 		// allowStatCache reuses the previous content hash when the size and write time
 		// of every input are unchanged; explicit builds always rehash contents.
 		std::string ComputeSourceHash(const std::vector<ScriptSource>& sources,
@@ -173,6 +183,7 @@ namespace TomCat {
 		double m_LastSourceCheckMs = 0.0;
 		DiagnosticCallback m_DiagnosticCallback;
 		std::shared_ptr<AsyncCompileJob> m_AsyncJob;
+		std::shared_ptr<SourceCheckJob> m_SourceCheckJob;
 		uint64_t m_ConfigurationGeneration = 0;
 		mutable std::string m_SourceStatSignature;
 		mutable std::string m_SourceStatHash;

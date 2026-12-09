@@ -824,6 +824,7 @@ namespace TomCat {
 
 	void ScriptProjectCompiler::Reset()
 	{
+		m_SourceCheckJob.reset();
 		m_AsyncJob.reset();
 		++m_ConfigurationGeneration;
 		if (m_ConfigurationGeneration == 0)
@@ -1109,7 +1110,7 @@ namespace TomCat {
 		return false;
 	}
 
-	bool ScriptProjectCompiler::EnumerateSources(std::vector<ScriptSource>& sources) const
+	bool ScriptProjectCompiler::EnumerateSources(std::vector<ScriptSource>& sources, bool checkFiles) const
 	{
 		sources.clear();
 		if (!m_Project)
@@ -1121,13 +1122,13 @@ namespace TomCat {
 			if (metadata.Type != AssetType::CSharpScript || metadata.IsMissing ||
 				static_cast<uint64_t>(handle) == 0)
 				continue;
-			const AssetMetadata* current = registry.GetMetadata(metadata.FilePath);
-			if (!current || current->Handle != handle || current->IsMissing ||
-				current->Type != AssetType::CSharpScript)
+			// IsCurrentAsset reads the registry index only. Path-based GetMetadata
+			// normalizes against the filesystem and must not run on the UI poll.
+			if (!registry.IsCurrentAsset(handle))
 				continue;
 
 			const std::filesystem::path absolute = registry.GetFileSystemPath(handle);
-			if (!IsRegularFile(absolute))
+			if (checkFiles && !IsRegularFile(absolute))
 				continue;
 			ScriptSource source;
 			source.Handle = static_cast<uint64_t>(handle);
@@ -1284,6 +1285,9 @@ namespace TomCat {
 
 	bool ScriptProjectCompiler::RefreshSourceState(bool refreshRegistry)
 	{
+		// A synchronous check supersedes any older polling result. Workers own
+		// their snapshot and can finish safely after this compiler resets.
+		m_SourceCheckJob.reset();
 		if (!m_Project)
 		{
 			m_State = ScriptBuildState::Unconfigured;
@@ -1320,6 +1324,82 @@ namespace TomCat {
 		else
 			m_State = ScriptBuildState::Dirty;
 		return true;
+	}
+
+	bool ScriptProjectCompiler::PollSourceState()
+	{
+		if (!m_Project || IsCompileInProgress()) return false;
+		if (const auto job = m_SourceCheckJob) {
+			if (!job->Complete.load(std::memory_order_acquire)) return false;
+			m_SourceCheckJob.reset();
+			std::vector<ScriptSource> current;
+			if (!EnumerateSources(current, false) || current.size() != job->Sources.size()) return false;
+			for (size_t i = 0; i < current.size(); ++i)
+				if (current[i].Handle != job->Sources[i].Handle
+					|| current[i].AbsolutePath != job->Sources[i].AbsolutePath
+					|| current[i].ProjectRelativePath != job->Sources[i].ProjectRelativePath) return false;
+			if (!job->Error.empty()) {
+				ScriptCompilerDiagnostic diagnostic;
+				diagnostic.Level = ScriptCompilerDiagnostic::Severity::Warning;
+				diagnostic.Code = "TCSP0021";
+				diagnostic.Message = "Background script source check failed: " + job->Error;
+				Emit(diagnostic);
+				return false;
+			}
+			const auto& worker = *job->Worker;
+			const auto previousHash = m_CurrentSourceHash;
+			m_CurrentSourceHash = worker.m_CurrentSourceHash;
+			m_SourceStatSignature = worker.m_SourceStatSignature;
+			m_SourceStatHash = worker.m_SourceStatHash;
+			m_SourceHashCacheHits += worker.m_SourceHashCacheHits;
+			m_SourceHashContentReads += worker.m_SourceHashContentReads;
+			m_LastSourceCheckMs = worker.m_LastSourceCheckMs;
+			if (worker.m_State == ScriptBuildState::Succeeded) m_State = ScriptBuildState::Succeeded;
+			else if (m_State != ScriptBuildState::Failed || previousHash != m_CurrentSourceHash)
+				m_State = ScriptBuildState::Dirty;
+			return true;
+		}
+		auto job = std::make_shared<SourceCheckJob>();
+		if (!EnumerateSources(job->Sources, false)) return false;
+		// A value copy prevents project settings, registry and compiler mutations
+		// on the UI thread from racing the source scanner.
+		job->Worker = std::make_shared<ScriptProjectCompiler>();
+		auto& worker = *job->Worker;
+		worker.m_Project = CreateRef<Project>(*m_Project);
+		worker.m_Profile = m_Profile;
+		worker.m_ManagedApiReference = m_ManagedApiReference;
+		worker.m_GeneratorReference = m_GeneratorReference;
+		worker.m_SourceStatSignature = m_SourceStatSignature;
+		worker.m_SourceStatHash = m_SourceStatHash;
+		worker.m_LastGoodAssemblyPath = m_LastGoodAssemblyPath;
+		worker.m_LastGoodSourceHash = m_LastGoodSourceHash;
+		m_SourceCheckJob = job;
+		try {
+			std::thread([job] {
+				try {
+					const auto start = std::chrono::steady_clock::now();
+					auto sources = job->Sources;
+					std::erase_if(sources, [](const ScriptSource& source) { return !IsRegularFile(source.AbsolutePath); });
+					auto& worker = *job->Worker;
+					worker.m_CurrentSourceHash = worker.ComputeSourceHash(sources, true);
+					worker.m_State = !worker.m_LastGoodSourceHash.empty()
+						&& worker.m_CurrentSourceHash == worker.m_LastGoodSourceHash
+						&& IsRegularFile(worker.m_LastGoodAssemblyPath)
+						? ScriptBuildState::Succeeded : ScriptBuildState::Dirty;
+					worker.m_LastSourceCheckMs = std::chrono::duration<double, std::milli>(
+						std::chrono::steady_clock::now() - start).count();
+				} catch (const std::exception& e) { job->Error = e.what(); }
+				catch (...) { job->Error = "unknown exception"; }
+				job->Complete.store(true, std::memory_order_release);
+			}).detach();
+		} catch (const std::exception& e) {
+			job->Error = e.what();
+			job->Complete.store(true, std::memory_order_release);
+		} catch (...) {
+			job->Error = "could not start source check worker";
+			job->Complete.store(true, std::memory_order_release);
+		}
+		return false;
 	}
 
 	bool ScriptProjectCompiler::WriteScriptAssetMap(
