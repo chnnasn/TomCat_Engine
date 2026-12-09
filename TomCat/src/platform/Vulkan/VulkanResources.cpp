@@ -466,18 +466,17 @@ void VulkanFramebuffer::Clear(const std::array<float, 4>& color) {
     }
 }
 void VulkanFramebuffer::ClearAttachment(uint32_t attachment, int value) {
-    m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass
     auto& image = m_Colors.at(attachment);
-    m_Device->ScopedBarrier(
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-        VK_ACCESS_TRANSFER_WRITE_BIT);
-    VkClearColorValue clear{};
-    if (image->Format == VK_FORMAT_R32_SINT) clear.int32[0] = value;
-    else for (auto& component : clear.float32) component = float(std::clamp(value, 0, 255)) / 255.0f;
-    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdClearColorImage(m_Device->Commands(), image->Image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+    m_Device->BeginGraphicsPass(*this);
+    VkClearAttachment clear{};
+    clear.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    clear.colorAttachment = attachment;
+    if (image->Format == VK_FORMAT_R32_SINT) clear.clearValue.color.int32[0] = value;
+    else for (auto& component : clear.clearValue.color.float32) component = float(std::clamp(value, 0, 255)) / 255.0f;
+    VkClearRect rect{{{0, 0}, {m_Spec.Width, m_Spec.Height}}, 0, 1};
+    vkCmdClearAttachments(m_Device->Commands(), 1, &clear, 1, &rect);
+    m_Device->Keep(image);
+    m_Device->FinishDraw();
 }
 bool VulkanFramebuffer::RequestPixelReadback(uint32_t attachment, int x, int y,
     uint64_t sceneToken, uint64_t requestSeq) {

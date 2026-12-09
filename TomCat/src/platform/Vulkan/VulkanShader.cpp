@@ -228,7 +228,10 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
     std::vector<VkPipelineColorBlendAttachmentState> blends;
     for (auto& color : colors) {
         VkPipelineColorBlendAttachmentState blend{};
-        blend.colorWriteMask = (colorOnly && !blends.empty()) || !(m_Device->OutputMask & (1u<<blends.size())) ? 0 : 0xf;
+        const VkColorComponentFlags fullMask = color->Format == VK_FORMAT_R32_SINT
+            ? VK_COLOR_COMPONENT_R_BIT
+            : (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT);
+        blend.colorWriteMask = (colorOnly && !blends.empty()) || !(m_Device->OutputMask & (1u<<blends.size())) ? 0 : fullMask;
         blend.blendEnable = !colorOnly && m_Device->Blending && color->Format != VK_FORMAT_R32_SINT;
         blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;

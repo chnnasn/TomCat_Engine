@@ -1575,7 +1575,8 @@ static void TestParticleEmitter(const Ref<Framebuffer>& buffer) {
         + " mainDraws=" + std::to_string(stats.MainDrawCalls)
         + " mainVisible=" + std::to_string(stats.MainVisibleCount)
         + " shadowDraws=" + std::to_string(stats.ShadowDrawCalls)
-        + " pick=" + std::to_string(pick) + ")");
+        + " pick=" + std::to_string(pick)
+        + " corner=" + std::to_string(buffer->ReadPixel(1,0,0)) + ")");
 
     const auto sprites=GetBuiltInSpriteAssets();
     Check(sprites.size()>=2,"Expected built-in sprites for emitter cache regression");
