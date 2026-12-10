@@ -666,6 +666,9 @@ namespace {
 		Require(resolve(TomCat::Key::S, control) == Action::None
 			&& resolve(TomCat::Key::Delete) == Action::None,
 			"open popup did not suspend editor shortcuts");
+		Require(resolve(TomCat::Key::Z, control) == Action::Undo
+			&& resolve(TomCat::Key::Y, control) == Action::Redo,
+			"open popup blocked the history shortcuts");
 		context.PopupOpen = false;
 
 		context.RepeatCount = 1;

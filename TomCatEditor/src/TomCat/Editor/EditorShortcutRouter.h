@@ -51,7 +51,7 @@ namespace TomCat {
 	inline EditorShortcutAction ResolveEditorShortcut(
 		const EditorShortcutContext& context)
 	{
-		if (context.RepeatCount > 0 || context.PopupOpen)
+		if (context.RepeatCount > 0)
 			return EditorShortcutAction::None;
 
 		const bool control = context.Modifiers.Control;
@@ -61,6 +61,15 @@ namespace TomCat {
 		const bool controlOnly = control && !shift && !alt && !super;
 		const bool controlWithOptionalShift = control && !alt && !super;
 		const bool unmodified = !control && !shift && !alt && !super;
+
+		// A popup owns the keyboard while it is open, so panel and tool
+		// shortcuts stay disabled. Undo and redo are the exception: reverting
+		// a colour change must not require closing the picker first. Text
+		// fields still win below, so their own undo keeps working.
+		const bool historyCommand = controlOnly
+			&& (context.KeyCode == Key::Z || context.KeyCode == Key::Y);
+		if (context.PopupOpen && !historyCommand)
+			return EditorShortcutAction::None;
 
 		// File and window commands are editor-global, including while a property
 		// text field owns input. Entity and history commands below yield to text.
