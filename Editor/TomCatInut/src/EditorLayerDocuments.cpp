@@ -1291,7 +1291,16 @@ namespace TomCat {
 			m_SceneHierarchyPanel.SetProject(m_CurrentProject);
 			if (m_ShowProjectSettingsPanel)
 				m_ProjectSettings.LoadProjectSettingsDraft();
-			m_Is2DMode = project->GetConfig().Template == "2D";
+			// The project template only seeds the Scene view mode the first time
+			// a project is opened. Every later session follows the persisted
+			// field, so the "2" shortcut survives closing the editor.
+			bool twoDMode = false;
+			if (!LoadSceneViewMode(twoDMode))
+			{
+				twoDMode = project->GetConfig().Template == "2D";
+				SaveSceneViewMode(twoDMode);
+			}
+			m_Is2DMode = twoDMode;
 			m_EditorCamera.Set2DMode(m_Is2DMode);
 
 			LoadImGuiSettings(GetDefaultEditorLayoutPath());

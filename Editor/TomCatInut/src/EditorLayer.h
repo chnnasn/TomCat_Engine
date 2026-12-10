@@ -168,6 +168,11 @@ namespace TomCat {
 		// Persist the Scene toolbar arrangement alongside ImGui's window layout.
 		void LoadSceneToolbarLayout();
 		void SaveSceneToolbarLayout();
+		// Persist the Scene view projection mode (2D / 3D) per project. The
+		// project template only seeds the value the first time a project is
+		// opened; later sessions follow the stored field.
+		bool LoadSceneViewMode(bool& twoDMode) const;
+		void SaveSceneViewMode(bool twoDMode);
 		void LoadEditorPanelLayout();
 		bool SaveEditorPanelLayout();
 		void SaveEditorLayoutIfNeeded();

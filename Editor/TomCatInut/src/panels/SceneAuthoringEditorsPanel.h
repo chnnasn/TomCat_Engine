@@ -36,6 +36,14 @@ namespace TomCat {
 		void OnAnimatorGraphImGuiRender(bool* open = nullptr);
 		void OnAnimationImGuiRender(bool* open = nullptr);
 		void OnTilePaletteImGuiRender(bool* open = nullptr);
+		// Advances the Animation preview timeline outside the ImGui pass. The
+		// timeline used to advance while the Animation window was drawn, so
+		// playback stalled as soon as another panel took the focus. Driving it
+		// from the editor update keeps the preview running while the editor is
+		// in the foreground, no matter which window owns the focus.
+		void UpdateAnimationPreviews(double deltaSeconds, bool animationPanelOpen);
+		// True while a timeline is advancing and the Scene view must redraw.
+		bool IsAnimationPreviewActive() const { return m_AnimationPreviewActive; }
 		// Loads a standalone 2D authoring asset into its matching dockable editor.
 		// Content Browser double-clicks use this instead of editing an entity's
 		// embedded animator snapshot.
@@ -192,6 +200,10 @@ namespace TomCat {
 		bool SaveAnimationClipAsset();
 		bool SaveAnimatorControllerAsset();
 		bool SaveTilePaletteAsset();
+		// Preview helpers shared by the ImGui pass and the per-frame update.
+		void RestoreAnimationPreview(uint64_t entityID, AnimationTimelineState& state);
+		void ApplyAnimationPreview(uint64_t entityID, SpriteAnimator& animator,
+			AnimationTimelineState& state);
 
 	private:
 		HierarchyPanelShared& m_Shared;
@@ -211,5 +223,6 @@ namespace TomCat {
 		bool m_AnimatorGraphDocked = true;
 		bool m_AnimationDocked = true;
 		bool m_TilePaletteDocked = true;
+		bool m_AnimationPreviewActive = false;
 	};
 }

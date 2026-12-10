@@ -150,6 +150,105 @@ namespace TomCat {
 		loadFrom(GetEditorLayoutPath(m_CurrentProject));
 	}
 
+	bool EditorLayer::LoadSceneViewMode(bool& twoDMode) const
+	{
+		const std::filesystem::path iniPath = GetEditorLayoutPath(m_CurrentProject);
+		std::ifstream fin(iniPath);
+		if (!fin)
+			return false;
+
+		bool inSection = false;
+		bool found = false;
+		std::string line;
+		while (std::getline(fin, line))
+		{
+			if (!line.empty() && line.back() == '\r')
+				line.pop_back();
+			if (line == "[SceneView]")
+			{
+				inSection = true;
+				continue;
+			}
+			if (!inSection)
+				continue;
+			if (!line.empty() && line.front() == '[')
+				break;
+			const std::string::size_type equals = line.find('=');
+			if (equals == std::string::npos)
+				continue;
+			const std::string key = line.substr(0, equals);
+			const std::string value = line.substr(equals + 1);
+			if (key != "TwoDMode")
+				continue;
+			if (value == "1" || value == "true" || value == "True")
+			{
+				twoDMode = true;
+				found = true;
+			}
+			else if (value == "0" || value == "false" || value == "False")
+			{
+				twoDMode = false;
+				found = true;
+			}
+		}
+		return found;
+	}
+
+	void EditorLayer::SaveSceneViewMode(bool twoDMode)
+	{
+		const std::filesystem::path iniPath = GetEditorLayoutPath(m_CurrentProject);
+		if (!EnsureSettingsDirectory(iniPath))
+			return;
+
+		std::string ini;
+		{
+			std::error_code existsError;
+			const bool exists = std::filesystem::exists(iniPath, existsError);
+			if (existsError)
+			{
+				TC_Core_Error("Could not inspect Scene view settings '{0}': {1}",
+					PathToUTF8(iniPath), existsError.message());
+				return;
+			}
+			std::ifstream fin(iniPath, std::ios::binary);
+			if (exists && !fin)
+			{
+				TC_Core_Error("Could not read Scene view settings '{0}'", PathToUTF8(iniPath));
+				return;
+			}
+			if (fin)
+			{
+				std::stringstream contents;
+				contents << fin.rdbuf();
+				if (fin.bad())
+				{
+					TC_Core_Error("Failed while reading Scene view settings '{0}'",
+						PathToUTF8(iniPath));
+					return;
+				}
+				ini = contents.str();
+			}
+		}
+
+		const std::string sectionName = "[SceneView]";
+		const std::string::size_type sectionPos = FindIniSectionHeader(ini, sectionName);
+		if (sectionPos != std::string::npos)
+		{
+			const std::string::size_type nextSection = ini.find("\n[", sectionPos + sectionName.size());
+			ini.erase(sectionPos, nextSection == std::string::npos ? std::string::npos
+				: nextSection - sectionPos);
+		}
+		if (!ini.empty() && ini.back() != '\n')
+			ini.push_back('\n');
+		ini += "\n" + sectionName + "\n";
+		ini += std::string("TwoDMode=") + (twoDMode ? "1" : "0") + "\n";
+
+		std::string writeError;
+		if (!FileSystem::WriteFileAtomically(iniPath, ini, writeError))
+			TC_Core_Error("Failed to save Scene view settings '{0}': {1}",
+				PathToUTF8(iniPath), writeError);
+	}
+
 	void EditorLayer::SaveSceneToolbarLayout()
 	{
 		const std::filesystem::path iniPath = GetEditorLayoutPath(m_CurrentProject);

@@ -53,6 +53,13 @@ namespace TomCat {
 			bool sceneDirty = false);
 		void OnAnimatorGraphImGuiRender(bool* open = nullptr) { m_Authors.OnAnimatorGraphImGuiRender(open); }
 		void OnAnimationImGuiRender(bool* open = nullptr) { m_Authors.OnAnimationImGuiRender(open); }
+		// Drives the Animation preview from the editor update instead of the
+		// ImGui pass, so playback does not depend on the focused window.
+		void UpdateAnimationPreviews(double deltaSeconds, bool animationPanelOpen)
+		{
+			m_Authors.UpdateAnimationPreviews(deltaSeconds, animationPanelOpen);
+		}
+		bool IsAnimationPreviewActive() const { return m_Authors.IsAnimationPreviewActive(); }
 		void OnTilePaletteImGuiRender(bool* open = nullptr) { m_Authors.OnTilePaletteImGuiRender(open); }
 		bool OpenAuthoringAsset(AssetHandle handle, AssetType type) { return m_Authors.OpenAuthoringAsset(handle, type); }
 		bool ConsumeAnimatorGraphOpenRequest() { return m_Authors.ConsumeAnimatorGraphOpenRequest(); }

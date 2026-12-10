@@ -554,6 +554,12 @@ namespace TomCat {
 				runtimeUIDPIScale, gameScreenToFramebufferScale);
 		UpdateScriptCompilation(ts);
 
+		// Advance the Animation preview outside the ImGui pass. Playback must
+		// keep running while the editor is in the foreground, even when the
+		// Animation window is not the focused or active dock tab.
+		m_SceneHierarchyPanel.UpdateAnimationPreviews(ts.GetSeconds(),
+			m_ShowAnimationPanel);
+
 		// Resize Scene Framebuffer
 		const uint32_t sceneWidth = ToFramebufferExtent(m_ViewportSize.x,
 			screenToFramebufferScale.x);
@@ -633,7 +639,8 @@ namespace TomCat {
         // Particle previews and custom materials may depend on time even in Edit.
         const auto& registry = m_ActiveScene->GetConstRegistry();
         const auto sprites = registry.view<const SpriteRenderer>();
-        const bool animated = m_ShowAnimationPanel || !registry.view<const ParticleSystem2D>().empty()
+        const bool animated = m_ShowAnimationPanel || m_SceneHierarchyPanel.IsAnimationPreviewActive()
+            || !registry.view<const ParticleSystem2D>().empty()
             || !registry.view<const TilemapRenderer2D>().empty()
             || std::any_of(sprites.begin(), sprites.end(), [&](auto entity) {
                     const auto& sprite = sprites.get<const SpriteRenderer>(entity);
@@ -914,6 +921,9 @@ namespace TomCat {
 			case EditorShortcutAction::ToggleScene2D:
 				m_Is2DMode = !m_Is2DMode;
 				m_EditorCamera.Set2DMode(m_Is2DMode);
+				// Persist the switch so the next session opens in the same
+				// projection mode instead of falling back to the template.
+				SaveSceneViewMode(m_Is2DMode);
 				return true;
 			case EditorShortcutAction::NewScene:
 				NewScene();

@@ -150,6 +150,10 @@ void WebEditorUI::OnUpdate(Timestep delta) {
     if (ImGuiLayer* layer = Application::Get().GetImGuiLayer()) layer->SetUiScale(displayScale);
   }
   if (!m_Context) return;
+  // Drive the Animation preview from the frame update so playback keeps
+  // running while the browser window is in the foreground, independent of
+  // which panel currently owns the focus.
+  m_Hierarchy.UpdateAnimationPreviews(delta.GetSeconds(), m_ShowAnimation);
   m_Session.AdvancePreview(float(delta));
   const uint32_t width = uint32_t(std::clamp(m_ViewportSize.x,1.0f,4096.0f));
   const uint32_t height = uint32_t(std::clamp(m_ViewportSize.y,1.0f,4096.0f));

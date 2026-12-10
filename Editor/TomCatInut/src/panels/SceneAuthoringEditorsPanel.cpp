@@ -274,15 +274,10 @@ namespace TomCat {
             { editor.SelectedFrame = selected; editor.PreviewPlaying = false; editor.PreviewTime = 0; }
             if (editor.PreviewPlaying)
             {
-                editor.PreviewTime += ImGui::GetIO().DeltaTime;
-                size_t advances = 0;
-                while (editor.PreviewTime >= editor.Asset.Clip.Frames[editor.SelectedFrame].DurationSeconds && advances++ < editor.Asset.Clip.Frames.size())
-                {
-                    editor.PreviewTime -= std::max(0.001f, editor.Asset.Clip.Frames[editor.SelectedFrame].DurationSeconds);
-                    if (editor.SelectedFrame+1 < editor.Asset.Clip.Frames.size()) ++editor.SelectedFrame;
-                    else if(editor.Asset.Clip.Loop) editor.SelectedFrame=0;
-                    else { editor.PreviewPlaying=false; editor.PreviewTime=0; break; }
-                }
+                // The preview clock advances in UpdateAnimationPreviews so it
+                // keeps running while another panel owns the focus.
+                editor.SelectedFrame = std::min(editor.SelectedFrame,
+                    editor.Asset.Clip.Frames.size()-1);
             }
             DrawSpritePaletteTile(editor.Asset.Clip.Frames[editor.SelectedFrame].SpriteHandle, "Preview", false, 120);
             ImGui::BeginChild("ClipFrameStrip", ImVec2(0, 105), true, ImGuiWindowFlags_HorizontalScrollbar);
@@ -1015,6 +1010,142 @@ namespace TomCat {
 		m_Shared.FinishModificationGesture();
 	}
 
+	void SceneAuthoringEditorsPanel::RestoreAnimationPreview(uint64_t entityID,
+		AnimationTimelineState& state)
+	{
+		state.Playing = false;
+		if (!m_Shared.Context)
+			return;
+		Entity entity = m_Shared.Context->FindEntityByUUID(UUID(entityID));
+		if (!entity || !entity.HasComponent<SpriteRenderer>())
+			return;
+		auto& renderer = entity.GetComponent<SpriteRenderer>();
+		renderer.RuntimeSpriteOverrideActive = false;
+		renderer.RuntimeSpriteOverrideHandle = AssetHandle(0);
+		renderer.Sprite = static_cast<uint64_t>(renderer.SpriteHandle) != 0
+			? AssetManager::Get().LoadTexture(renderer.SpriteHandle) : Ref<Texture2D>{};
+	}
+
+	void SceneAuthoringEditorsPanel::ApplyAnimationPreview(uint64_t entityID,
+		SpriteAnimator& animator, AnimationTimelineState& state)
+	{
+		if (!m_Shared.Context)
+			return;
+		Entity entity = m_Shared.Context->FindEntityByUUID(UUID(entityID));
+		if (!entity || !entity.HasComponent<SpriteRenderer>())
+			return;
+		auto& renderer = entity.GetComponent<SpriteRenderer>();
+		const std::optional<size_t> clipIndex =
+			SpriteAnimatorAuthoring::FindClipIndex(animator, state.SelectedClip);
+		if (!clipIndex)
+		{
+			renderer.RuntimeSpriteOverrideActive = false;
+			renderer.RuntimeSpriteOverrideHandle = AssetHandle(0);
+			return;
+		}
+		const SpriteAnimationClip& clip = animator.Clips[*clipIndex];
+		if (clip.Frames.empty())
+		{
+			renderer.RuntimeSpriteOverrideActive = false;
+			renderer.RuntimeSpriteOverrideHandle = AssetHandle(0);
+			return;
+		}
+		state.SelectedFrame = std::min(state.SelectedFrame, clip.Frames.size() - 1);
+		const AssetHandle frameSprite = clip.Frames[state.SelectedFrame].SpriteHandle;
+		renderer.RuntimeSpriteOverrideActive = true;
+		renderer.RuntimeSpriteOverrideHandle = frameSprite;
+		renderer.Sprite = AssetManager::Get().LoadTexture(frameSprite);
+	}
+
+	void SceneAuthoringEditorsPanel::UpdateAnimationPreviews(double deltaSeconds,
+		bool animationPanelOpen)
+	{
+		using namespace SpriteAnimatorAuthoring;
+		m_AnimationPreviewActive = false;
+
+		const Entity selection = m_Shared.SelectionContext;
+		const bool selectionUsable = selection && selection.HasComponent<SpriteAnimator>();
+		const uint64_t selectionID = selectionUsable
+			? static_cast<uint64_t>(selection.GetUUID()) : 0;
+
+		for (auto& [entityID, state] : m_AnimationTimelineStates)
+		{
+			// Only the currently selected entity keeps a live preview. Every
+			// other timeline restores its authored sprite, which also stops a
+			// timeline that belonged to a closed Animation panel.
+			const bool active = animationPanelOpen && selectionUsable
+				&& entityID == selectionID;
+			if (!active)
+			{
+				RestoreAnimationPreview(entityID, state);
+				continue;
+			}
+
+			Entity entity = m_Shared.Context
+				? m_Shared.Context->FindEntityByUUID(UUID(entityID)) : Entity{};
+			if (!entity || !entity.HasComponent<SpriteAnimator>())
+			{
+				RestoreAnimationPreview(entityID, state);
+				continue;
+			}
+			SpriteAnimator& animator = entity.GetComponent<SpriteAnimator>();
+			if (state.SelectedClip.empty() && !animator.Clips.empty())
+				state.SelectedClip = animator.Clips.front().Name;
+			const std::optional<size_t> clipIndex =
+				FindClipIndex(animator, state.SelectedClip);
+			if (!clipIndex)
+				continue;
+
+			const SpriteAnimationClip& clip = animator.Clips[*clipIndex];
+			const double duration = ClipDuration(clip);
+			if (state.Playing && duration > 0.0)
+			{
+				state.Time += deltaSeconds;
+				if (clip.Loop)
+					state.Time = std::fmod(state.Time, duration);
+				else if (state.Time >= duration)
+				{
+					state.Time = std::nextafter(duration, 0.0);
+					state.Playing = false;
+				}
+				state.SelectedFrame = FrameAtTime(clip, state.Time);
+				m_AnimationPreviewActive = true;
+			}
+            if (state.Preview)
+				ApplyAnimationPreview(entityID, animator, state);
+		}
+
+		// The standalone Animation Clip asset editor previews a sprite strip.
+		// It advances on the same frame clock so the preview keeps playing
+		// while the editor is in the foreground.
+		AnimationClipAssetEditorState& clipEditor = m_AnimationClipAssetEditor;
+		if (animationPanelOpen && clipEditor.PreviewPlaying
+			&& !clipEditor.Asset.Clip.Frames.empty())
+		{
+			clipEditor.SelectedFrame = std::min(clipEditor.SelectedFrame,
+				clipEditor.Asset.Clip.Frames.size() - 1);
+			clipEditor.PreviewTime += static_cast<float>(deltaSeconds);
+			size_t advances = 0;
+			while (clipEditor.PreviewTime
+				>= clipEditor.Asset.Clip.Frames[clipEditor.SelectedFrame].DurationSeconds
+				&& advances++ < clipEditor.Asset.Clip.Frames.size())
+			{
+				clipEditor.PreviewTime -= std::max(0.001f,
+					clipEditor.Asset.Clip.Frames[clipEditor.SelectedFrame].DurationSeconds);
+				if (clipEditor.SelectedFrame + 1 < clipEditor.Asset.Clip.Frames.size())
+					++clipEditor.SelectedFrame;
+				else if (clipEditor.Asset.Clip.Loop)
+					clipEditor.SelectedFrame = 0;
+				else
+				{
+					clipEditor.PreviewPlaying = false;
+					clipEditor.PreviewTime = 0;
+					break;
+				}
+			}
+		}
+	}
+
 	void SceneAuthoringEditorsPanel::OnAnimationImGuiRender(bool* open)
 	{
 		using namespace SpriteAnimatorAuthoring;
@@ -1024,18 +1155,7 @@ namespace TomCat {
 
 		auto restorePreview = [this](uint64_t entityID, AnimationTimelineState& state)
 		{
-			if (!m_Shared.Context)
-				return;
-			Entity entity = m_Shared.Context->FindEntityByUUID(UUID(entityID));
-			if (entity && entity.HasComponent<SpriteRenderer>())
-			{
-				auto& renderer = entity.GetComponent<SpriteRenderer>();
-				renderer.RuntimeSpriteOverrideActive = false;
-				renderer.RuntimeSpriteOverrideHandle = AssetHandle(0);
-				renderer.Sprite = static_cast<uint64_t>(renderer.SpriteHandle) != 0
-					? AssetManager::Get().LoadTexture(renderer.SpriteHandle) : Ref<Texture2D>{};
-			}
-			state.Playing = false;
+			RestoreAnimationPreview(entityID, state);
 		};
 
 		PrepareEditorToolWindow(ImVec2(1040,620),ImVec2(420,300));
@@ -1191,18 +1311,8 @@ namespace TomCat {
 		{
 			SpriteAnimationClip& clip = animator.Clips[*clipIndex];
 			const double duration = ClipDuration(clip);
-			if (timeline.Playing && duration > 0.0)
-			{
-				timeline.Time += static_cast<double>(ImGui::GetIO().DeltaTime);
-				if (clip.Loop)
-					timeline.Time = std::fmod(timeline.Time, duration);
-				else if (timeline.Time >= duration)
-				{
-					timeline.Time = std::nextafter(duration, 0.0);
-					timeline.Playing = false;
-				}
-				timeline.SelectedFrame = FrameAtTime(clip, timeline.Time);
-			}
+			// The timeline advances in UpdateAnimationPreviews, so the scrub
+			// slider only reacts to direct user input here.
 			double scrubTime = timeline.Time;
 			const double minimumTime = 0.0;
 			ImGui::SetNextItemWidth(-1.0f);
@@ -1214,26 +1324,6 @@ namespace TomCat {
 					std::nextafter(duration, 0.0));
 				timeline.SelectedFrame = FrameAtTime(clip, timeline.Time);
 				timeline.Playing = false;
-			}
-
-			if (timeline.Preview && entity.HasComponent<SpriteRenderer>())
-			{
-				auto& renderer = entity.GetComponent<SpriteRenderer>();
-				if (clip.Frames.empty())
-				{
-					renderer.RuntimeSpriteOverrideActive = false;
-					renderer.RuntimeSpriteOverrideHandle = AssetHandle(0);
-				}
-				else
-				{
-					timeline.SelectedFrame = std::min(timeline.SelectedFrame,
-						clip.Frames.size() - 1);
-					const AssetHandle frameSprite =
-						clip.Frames[timeline.SelectedFrame].SpriteHandle;
-					renderer.RuntimeSpriteOverrideActive = true;
-					renderer.RuntimeSpriteOverrideHandle = frameSprite;
-					renderer.Sprite = AssetManager::Get().LoadTexture(frameSprite);
-				}
 			}
 
 			ImGui::Separator();
