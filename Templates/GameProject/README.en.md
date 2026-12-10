@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md) · Reviewed 2026-12-07 · [Documentation index](../../docs/README.en.md)
 
-Copy this entire template folder (including hidden `.gitignore` and `.gitattributes`) into a new game directory, then add and open its `Project.tcproj` in TomCat Hub. By default the template targets TomCat 0.7.0 in 2D mode with entry scene `Assets/Scene/Main.tomcat`.
+Copy this entire template folder (including hidden `.gitignore` and `.gitattributes`) into a new game directory, then add and open its `Project.tcproj` in TomCat Hub. By default the template targets TomCat 0.8.0 in 2D mode with entry scene `Assets/Scene/Main.tomcat`.
 
 ## Starting a New Game
 

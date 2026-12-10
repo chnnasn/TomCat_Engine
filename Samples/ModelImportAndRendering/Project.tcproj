@@ -2,7 +2,7 @@ Project:
   Name: 模型导入与渲染
   Version: 1.0.0
   Description: "3D FBX model import (>128-bone GPU skinning), Clukay NPR/PBR hybrid shader, orbiting 3-point studio lighting & normal-map showcase"
-  EditorVersion: 0.7.0
+  EditorVersion: 0.8.0
   Template: 3D
   AssetDirectory: Assets
 SchemaVersion: 4

@@ -1,6 +1,6 @@
 # TomCat Engine 项目系统
 
-中文文档 · 状态与格式说明核对：2026-12-09，产品版本更新至 0.7.0：2026-11-28 · [文档索引](docs/README.md) · [项目状态](docs/PROJECT_STATUS.zh-CN.md)
+中文文档 · 状态与格式说明核对：2026-12-10，产品版本更新至 0.8.0：2026-12-10 · [文档索引](docs/README.md) · [项目状态](docs/PROJECT_STATUS.zh-CN.md)
 
 ## 文件与职责
 
@@ -25,7 +25,7 @@ Project:
   Name: MyGame
   Version: 1.0.0
   Description: 示例游戏项目
-  EditorVersion: 0.7.0
+  EditorVersion: 0.8.0
   Template: 2D
   AssetDirectory: Assets
 ```

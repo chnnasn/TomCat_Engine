@@ -68,7 +68,7 @@ git show <original-commit>
 
 ## 发布标签
 
-`v0.1.0` 至 `v0.6.0` 已重新关联到 `main` 可达的发布节点。每个目标的 Git tree 与原标签完全一致；这些 Release 的名称、说明和二进制附件保持原样，不把更新的源码重新标记为旧版本。`v0.7.0` 是当前产品版本，指向包含本节发布说明的 `main` 提交。
+`v0.1.0` 至 `v0.6.0` 已重新关联到 `main` 可达的发布节点。每个目标的 Git tree 与原标签完全一致；这些 Release 的名称、说明和二进制附件保持原样，不把更新的源码重新标记为旧版本。`v0.8.0` 是当前产品版本，指向包含本节发布说明的 `main` 提交。
 
 | 标签 | 主线可达提交 | 发布内容概要 |
 | --- | --- | --- |
@@ -78,7 +78,29 @@ git show <original-commit>
 | `v0.4.0` | `8071d64d` | 托管工具链、Web 脚本与编辑器服务拆分 |
 | `v0.5.0` | `0cf7db30` | 资源拖放与场景性能修复 |
 | `v0.6.0` | `454f13b5` | 0.6.0 发布基线；编辑器图片场景卡顿与面板开销 |
-| `v0.7.0` | 本记录所在提交 | 0.6.0 之后的播放、像素风、Linux、Vulkan 与静态 3D；见下方发布说明 |
+| `v0.7.0` | `ba336028` | 0.6.0 之后的播放、像素风、Linux、Vulkan 与静态 3D |
+| `v0.8.0` | 本记录所在提交 | CMake 桌面构建统一、RHI 能力集与三端 MSAA / Vulkan 深度 resolve、C# 图形能力查询、3D 物理容量旋钮、Web 存档持久化与系统级性能优化 |
+
+## v0.8.0 发布说明
+
+TomCat v0.8.0
+
+本版整合了 0.7.0 之后的跨平台能力收敛、CMake 构建统一、Vulkan/OpenGL/WebGL2 多采样渲染、3D 物理容量可配置化、Web 存档持久化及多项编辑器与运行时性能优化。版本常量以 `TomCat/src/TomCat/Core/Version.h` 为准。
+
+### 主要新增与改进
+
+- **构建体系统一**：Windows 与 Linux 桌面构建统一到 CMake，移除旧 Premake 配置；Linux 端补齐 5 项共享回归测试（共 23 项 CTest）。
+- **RHI 能力集与三端 MSAA**：扩展 `DeviceCapabilities` 显式上报多采样、浮点目标、计算着色器、异步拾取等能力；Vulkan 1.2 实现多采样 Framebuffer 与 `vkCreateRenderPass2` + `VkSubpassDescriptionDepthStencilResolve` 深度 resolve；OpenGL 与 WebGL2 均实现多采样 resolve 与按脏标记避免重复 blit。
+- **C# 图形能力查询与严格 UTF-8**：新增可选 `TomCat.GraphicsApiV1`（`GraphicsSystem.BackendName` / `DeviceName` / `Capabilities`）；统一托管侧 UTF-8 严格解码；修复 `Input.MaximumGamepads` 遵循宿主上限及 `ScriptDomain` 清单版本常量化。
+- **3D 物理容量与音频能力**：新增 Physics3D 容量旋钮（`WorkerThreads`、`MaxBodies`、`MaxBodyPairs`、`MaxContactConstraints`），支持 `ProjectSettings.json`、TCPAK `TP32` 载荷与编辑器 `Project Settings > 3D Dynamics > Capacity & Threading` 界面配置，并在超限/耗尽时输出可读日志；音频新增 `IAudioDevice::SupportsStreaming()` 显式能力查询与降级告警。
+- **Web Player 存档持久化**：浏览器 Player 将 `/UserData` 挂载到 IndexedDB（兼容 Emscripten IDBFS 布局），支持启动恢复、按帧落盘、关闭排队 flush、排除原子写入临时文件与跨会话恢复，并由 Chromium 回归 `Web/tests/web-persistence.cjs` 验证。
+- **性能与跨平台稳定性**：涵盖 Vulkan RenderPass 合并与资源延迟回收、OpenGL 异步 PBO 悬停拾取、UI 文本布局缓存与 IME 跳过、资产增量重导与异步快照、POSIX 原子写入 `fsync` / `getpid` 与按时间戳命名的 Linux 崩溃报告。
+
+### 验证与边界
+
+- 合入主线前，Windows、Linux（23 项 CTest）与 Managed Web 三套云端 CI 已全部通过。
+- 原生模块需针对 `TomCat-0.8.0` 重新编译；持久化格式策略仍为仅读写当前版本，升级前请备份项目。
+- Web 目标仍为实验性；Linux 覆盖 X11/XWayland（Wayland 原生后端与完整 Editor 发行包仍在后续范围）。
 
 ## v0.7.0 发布说明
 

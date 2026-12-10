@@ -7,8 +7,8 @@ namespace TomCat::Version {
 
 	// This is the single checked-in source for product, persistent format, and
 	// runtime compatibility versions. Native code and release scripts consume it.
-	inline constexpr std::string_view ProductVersion = "0.7.0";
-	inline constexpr std::string_view EngineBuildID = "TomCat-0.7.0";
+	inline constexpr std::string_view ProductVersion = "0.8.0";
+	inline constexpr std::string_view EngineBuildID = "TomCat-0.8.0";
 
 	// Read and write only current formats; minimum fields are retained for product-info consumers.
 	// The "oldest" values are the lower bound of the window the readers enforce,

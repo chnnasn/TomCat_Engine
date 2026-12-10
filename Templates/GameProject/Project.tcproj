@@ -3,6 +3,6 @@ Project:
   Name: MyGame
   Version: 1.0.0
   Description: "TomCat game starter"
-  EditorVersion: 0.7.0
+  EditorVersion: 0.8.0
   Template: 2D
   AssetDirectory: Assets
