@@ -1515,6 +1515,74 @@ void Scene::SynchronizeRuntimeTransforms()
 		Renderer2D::EndScene();
 	}
 
+	bool Scene::HasEditorAnimatedContent()
+	{
+		// The editor Scene view is only redrawn when it is marked dirty, and every
+		// time-dependent system advances inside that redraw. Content that is not
+		// reported here therefore freezes until the user interacts with the
+		// viewport (mouse press, camera move, ...).
+		auto& registry = m_Registry;
+		for (const auto raw : registry.view<Animator3DComponent>())
+		{
+			const auto& animator = registry.get<Animator3DComponent>(raw);
+			if (!animator.Enabled || !animator.Playing)
+				continue;
+			if (!IsVisibleInEditorScene(Entity(raw, this)))
+				continue;
+			return true;
+		}
+		for (const auto raw : registry.view<AnimatorComponent>())
+		{
+			const auto& animator = registry.get<AnimatorComponent>(raw);
+			if (!animator.Enabled)
+				continue;
+			if (animator.BindingKind == AnimatorTargetKind::Skeletal
+				&& !IsVisibleInEditorScene(Entity(raw, this)))
+				continue;
+			return true;
+		}
+		for (const auto raw : registry.view<ParticleSystem3D>())
+		{
+			const auto& system = registry.get<ParticleSystem3D>(raw);
+			if (!system.Enabled || !system.Emitting)
+				continue;
+			const Entity entity(raw, this);
+			if (!system.Preview && entity.GetUUID() != m_EditorPreviewEntity)
+				continue;
+			if (!IsVisibleInEditorScene(entity))
+				continue;
+			return true;
+		}
+		for (const auto raw : registry.view<ParticleSystem2D>())
+		{
+			const auto& system = registry.get<ParticleSystem2D>(raw);
+			if (!system.RuntimeInitialized)
+				continue;
+			if (!IsVisibleInEditorScene(Entity(raw, this)))
+				continue;
+			return true;
+		}
+		for (const auto raw : registry.view<ParticleSystemComponent>())
+		{
+			const auto& system = registry.get<ParticleSystemComponent>(raw);
+			if (!system.Runtime.EditorPreviewActive)
+				continue;
+			if (!IsVisibleInEditorScene(Entity(raw, this)))
+				continue;
+			return true;
+		}
+		if (!registry.view<TilemapRenderer2D>().empty())
+			return true;
+		for (const auto raw : registry.view<SpriteRenderer>())
+		{
+			const auto& sprite = registry.get<SpriteRenderer>(raw);
+			if (sprite.RuntimeSpriteOverrideActive
+				|| static_cast<uint64_t>(sprite.MaterialHandle) != 0)
+				return true;
+		}
+		return false;
+	}
+
 	void Scene::OnUpdateEditor(Timestep ts, const RenderCameraView& view)
 	{
 		TC_PROFILE_SCOPE("Scene Editor Render");

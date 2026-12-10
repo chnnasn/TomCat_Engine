@@ -225,6 +225,11 @@ namespace TomCat {
 		// Game view rendering continue to map the same content to the real viewport.
 		void SetEditorPreviewEntity(UUID entity) { m_EditorPreviewEntity=entity; }
 		void OnUpdateEditor(Timestep ts, const RenderCameraView& view);
+		// True when the Scene holds content that advances with time in the
+		// editor (3D animation, particle previews, ...). The editor Scene view
+		// is redrawn on demand, so this query decides whether the viewport has
+		// to redraw every frame instead of waiting for user interaction.
+		bool HasEditorAnimatedContent();
 		// Accumulates display-frame time and advances scripts and physics in fixed
 		// increments. Rendering occurs once per display frame unless a headless
 		// runtime explicitly disables it.

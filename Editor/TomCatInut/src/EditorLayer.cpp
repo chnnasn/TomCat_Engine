@@ -636,25 +636,16 @@ namespace TomCat {
             || importRevision != m_LastRenderImport || selection != m_LastRenderSelection
             || viewProjection != m_LastEditorViewProjection || sceneRenderSize != m_LastSceneRenderSize
             || gameRenderSize != m_LastGameRenderSize || interacting || m_SceneHistory.HasActiveTransaction();
-        // Particle previews and custom materials may depend on time even in Edit.
-        const auto& registry = m_ActiveScene->GetConstRegistry();
-        const auto sprites = registry.view<const SpriteRenderer>();
+        // Animation, particle previews and custom materials may depend on time
+        // even in Edit. The Scene advances those systems inside the redraw, so
+        // the viewport has to redraw every frame while they are active.
         const bool animated = m_ShowAnimationPanel || m_SceneHierarchyPanel.IsAnimationPreviewActive()
-            || !registry.view<const ParticleSystem2D>().empty()
-            || !registry.view<const TilemapRenderer2D>().empty()
-            || std::any_of(sprites.begin(), sprites.end(), [&](auto entity) {
-                    const auto& sprite = sprites.get<const SpriteRenderer>(entity);
-                    return sprite.RuntimeSpriteOverrideActive || static_cast<uint64_t>(sprite.MaterialHandle) != 0;
-                });
+            || m_ActiveScene->HasEditorAnimatedContent();
         m_LastRenderedScene = m_ActiveScene.get(); m_LastRenderHistory = history;
         m_LastRenderImport = importRevision; m_LastRenderSelection = selection;
         m_LastEditorViewProjection = viewProjection; m_LastSceneRenderSize = sceneRenderSize; m_LastGameRenderSize = gameRenderSize;
         m_ActiveScene->SetEditorPreviewEntity(UUID(selection));
-        const auto emitters = registry.view<const ParticleSystem3D>();
-        const bool particlePreview = (selected && selected.HasComponent<ParticleSystem3D>()) ||
-            std::any_of(emitters.begin(), emitters.end(),
-                [&](auto raw) { return emitters.get<const ParticleSystem3D>(raw).Preview; });
-        m_SceneViewDirty |= changed || animated || particlePreview || IsSceneRunning();
+        m_SceneViewDirty |= changed || animated || IsSceneRunning();
         m_GameViewDirty |= changed || animated || IsSceneRunning();
         const bool sceneVisible = m_ShowScenePanel && m_SceneViewVisible;
         const bool renderGame = m_ShowGamePanel && m_GameViewVisible && m_GameViewDirty;
