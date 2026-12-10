@@ -3,6 +3,6 @@ Project:
   Version: 1.0.0
   Description: "Animated rig, glass, particle emitter and spatial sound"
   EditorVersion: 0.3.0
-  Template: 2D
+  Template: 3D
   AssetDirectory: Assets
 SchemaVersion: 4
