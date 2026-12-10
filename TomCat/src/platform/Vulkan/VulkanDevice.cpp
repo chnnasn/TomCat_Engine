@@ -171,6 +171,10 @@ void VulkanDevice::Initialize(GLFWwindow* window) {
     } catch (...) { vkDestroySurfaceKHR(Instance, surface, nullptr); throw; }
     vkDestroySurfaceKHR(Instance, surface, nullptr);
     if (!PhysicalDevice) throw VulkanUnsupportedError("Vulkan requires a 1.2 graphics/present device with independent blend, 32 texture slots and a compatible window surface");
+    DepthStencilResolveProperties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES};
+    VkPhysicalDeviceProperties2 properties2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    properties2.pNext = &DepthStencilResolveProperties;
+    vkGetPhysicalDeviceProperties2(PhysicalDevice, &properties2);
     float priority = 1;
     VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     queue.queueFamilyIndex = QueueFamily; queue.queueCount = 1; queue.pQueuePriorities = &priority;

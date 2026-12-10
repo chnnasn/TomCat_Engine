@@ -78,6 +78,39 @@ void TestPassCompatibility() {
     info.attachmentCount = 1; info.pAttachments = &attachment;
     info.subpassCount = 2;
     Require(rejected(), "Multiple subpasses silently reused a pipeline key");
+
+    // Verify Vulkan 1.2 depth-stencil resolve compatibility key.
+    VkAttachmentDescription2 dsAttachments[2]{};
+    dsAttachments[0].sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2;
+    dsAttachments[0].format = VK_FORMAT_D32_SFLOAT;
+    dsAttachments[0].samples = VK_SAMPLE_COUNT_4_BIT;
+    dsAttachments[0].initialLayout = dsAttachments[0].finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+    dsAttachments[1].sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2;
+    dsAttachments[1].format = VK_FORMAT_D32_SFLOAT;
+    dsAttachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
+    dsAttachments[1].initialLayout = dsAttachments[1].finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkAttachmentReference2 depthRef{VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, 0, VK_IMAGE_LAYOUT_GENERAL, 0};
+    VkAttachmentReference2 depthResolveRef{VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, 1, VK_IMAGE_LAYOUT_GENERAL, 0};
+    VkSubpassDescriptionDepthStencilResolve dsResolve{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE};
+    dsResolve.depthResolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+    dsResolve.stencilResolveMode = VK_RESOLVE_MODE_NONE;
+    dsResolve.pDepthStencilResolveAttachment = &depthResolveRef;
+    VkSubpassDescription2 subpass2{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2};
+    subpass2.pNext = &dsResolve;
+    subpass2.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass2.pDepthStencilAttachment = &depthRef;
+    VkRenderPassCreateInfo2 info2{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+    info2.attachmentCount = 2; info2.pAttachments = dsAttachments;
+    info2.subpassCount = 1; info2.pSubpasses = &subpass2;
+    const auto depthResolved = VulkanPassCompatibility::From(info2);
+    Require(depthResolved.Samples == VK_SAMPLE_COUNT_4_BIT
+        && depthResolved.Depth == VK_FORMAT_D32_SFLOAT
+        && depthResolved.DepthResolve == VK_FORMAT_D32_SFLOAT,
+        "Depth-stencil resolve compatibility key lost sample count or resolve format");
+    dsAttachments[1].samples = VK_SAMPLE_COUNT_4_BIT;
+    bool rejected2 = false;
+    try { (void)VulkanPassCompatibility::From(info2); } catch (const std::invalid_argument&) { rejected2 = true; }
+    Require(rejected2, "A multisampled depth resolve attachment was not rejected");
 }
 struct BackendOptions {
     std::string Expected;
@@ -331,6 +364,15 @@ void CheckMultisampling(const Camera& camera) {
     Require(pixels[center] > 200 && pixels[center + 1] > 200 && pixels[center + 2] > 200,
         "Multisampled draw did not reach the resolved color attachment");
     Require(pixels[0] < 40, "Multisampled clear did not reach the resolved color attachment");
+    if (RendererAPI::GetAPI() == RendererAPI::API::Vulkan) {
+        // Vulkan 1.2 resolves the multisampled depth target into a sampleable single-sample copy.
+        target->BindDepthAttachment(0);
+        FramebufferSpecification badSpec = spec;
+        badSpec.Samples = 3;
+        bool rejectedNonPow2 = false;
+        try { (void)Framebuffer::Create(badSpec); } catch (const std::invalid_argument&) { rejectedNonPow2 = true; }
+        Require(rejectedNonPow2, "Non-power-of-two Vulkan sample count was not rejected");
+    }
 }
 class UILayer final : public Layer {
 public:

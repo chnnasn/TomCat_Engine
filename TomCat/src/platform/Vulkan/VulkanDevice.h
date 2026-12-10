@@ -117,6 +117,7 @@ public:
     uint32_t QueueFamily = 0;
     VkPhysicalDeviceProperties Properties{};
     VkPhysicalDeviceFeatures Features{};
+    VkPhysicalDeviceDepthStencilResolveProperties DepthStencilResolveProperties{};
     bool ComputeQueue = false;
     VkDescriptorPool ImGuiPool = VK_NULL_HANDLE;
     // Shared by every graphics and compute pipeline creation. Loaded from and

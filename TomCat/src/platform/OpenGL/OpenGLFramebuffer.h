@@ -61,6 +61,7 @@ namespace TomCat {
 		// A multisampled color texture cannot carry mip levels, so a multisampled
 		// framebuffer keeps its chain in a separate single-sample texture.
 		uint32_t m_ColorMipChain = 0;
+		mutable bool m_ResolveDirty = false;
 		uint64_t m_ProfileBytes = 0;
 #ifndef __EMSCRIPTEN__
 		struct PixelReadbackSlot

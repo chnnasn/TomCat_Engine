@@ -61,6 +61,10 @@ const path = require('node:path');
             // destination. The staging file must never reach IndexedDB.
             FS.writeFile('/UserData/Saves/slot1.json.tmp-1-2', '{"score":');
             if (!Module.tomcatPersistence.poll()) throw new Error('the save write did not start a flush');
+            // A second save + shutdown flush while the first sync is still in
+            // flight must queue and persist the newer save instead of dropping it.
+            FS.writeFile('/UserData/Saves/slot1.json', '{"score":9}');
+            if (!Module.tomcatPersistence.flush()) throw new Error('the queued flush did not schedule');
             await delay(300);
             const idle = Module.tomcatPersistence.poll();
             const records = await new Promise((resolve, reject) => {
@@ -85,7 +89,7 @@ const path = require('node:path');
         assert.equal(written.idle, 0, 'an unchanged save directory started another flush');
         const persisted = written.records.find(record => record.key === '/UserData/Saves/slot1.json');
         assert.ok(persisted, 'the save was not persisted: ' + JSON.stringify(written.records));
-        assert.equal(Buffer.from(persisted.contents).toString('utf8'), '{"score":7}');
+        assert.equal(Buffer.from(persisted.contents).toString('utf8'), '{"score":9}');
         assert.ok(!written.records.some(record => record.key.includes('.tmp-')), 'the staging file reached IndexedDB');
 
         // The second session restores the persisted save into a fresh file system.
@@ -111,7 +115,7 @@ const path = require('node:path');
             return { contents, error: Module.tomcatPersistence.hasError() ? Module.tomcatPersistence.takeError() : '' };
         });
         assert.equal(restored.error, '', 'the restore reported a diagnostic');
-        assert.equal(restored.contents, '{"score":7}', 'the persisted save was not restored');
+        assert.equal(restored.contents, '{"score":9}', 'the persisted save was not restored');
         assert.deepEqual(errors, []);
         console.log('PASS WebPersistence: IndexedDB mount, save flush, staging file exclusion and restore across sessions');
     } finally {

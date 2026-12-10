@@ -110,8 +110,10 @@ internal static unsafe partial class NativeBridge
         byte[] bytes = new byte[count];
         fixed (byte* pointer = bytes)
         {
-            Check(s_sceneApi.GetLastError(pointer, count, &count), "SceneManager.LastError");
-            return CopyUtf8(pointer, (ulong)bytes.Length, "SceneManager.LastError");
+            uint actual = count;
+            Check(s_sceneApi.GetLastError(pointer, count, &actual), "SceneManager.LastError");
+            if (actual > count) throw new TomCatException("SceneManager.LastError changed length while being read.");
+            return CopyUtf8(pointer, actual, "SceneManager.LastError");
         }
     }
 }

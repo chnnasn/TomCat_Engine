@@ -33,12 +33,13 @@ public:
         caps.Name = "WebGL2";
         caps.MaxTextureSlots = 16;
         caps.GpuTimestamps = false;
-        // Rendering into RGBA16F/RG16F needs EXT_color_buffer_float. This used to
-        // be hardcoded false, which also disabled baked IBL and spot shadows on
-        // browsers that do support the extension.
-        const char* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
-        caps.FloatRenderTargets = extensions && std::strstr(extensions, "EXT_color_buffer_float") != nullptr;
-        caps.MaxSampleCount = 1;   // WebFramebuffer rejects Samples != 1.
+        // WebFramebuffer currently allocates RGBA8 for non-integer color
+        // targets and rejects float mip chains, and Renderer3D disables baked
+        // IBL on Web. Report false honestly until float attachments are wired.
+        caps.FloatRenderTargets = false;
+        GLint maxSamples = 1;
+        glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+        caps.MaxSampleCount = maxSamples > 1 ? static_cast<uint32_t>(maxSamples) : 1u;
         caps.ComputeShaders = false; // WebGL2 has no compute stage.
         caps.AsyncPixelReadback = false;
         caps.NativeCompressedTextureUpload = false;

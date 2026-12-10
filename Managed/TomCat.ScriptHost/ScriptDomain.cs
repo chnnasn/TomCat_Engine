@@ -146,7 +146,7 @@ public sealed class ScriptDomain : IDisposable
 		}
 		_descriptors.Clear();
         Manifest = new ScriptManifest { Version = ManagedAbi.ScriptManifestVersion };
-        ManifestJson = "{\"version\":1,\"scripts\":[]}";
+        ManifestJson = $"{{\"version\":{ManagedAbi.ScriptManifestVersion},\"scripts\":[]}}";
         _assembly = null;
 
         // The constructor always creates the context and it is cleared only after

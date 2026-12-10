@@ -29,6 +29,8 @@
     mounted: false,
     restored: false,
     pending: false,
+    flushQueued: false,
+    dirtyDuringRestore: false,
     watch: '',
     signature: '',
     error: ''
@@ -144,6 +146,7 @@
       try {
         const stat = FS.stat(path);
         if (stat.mtime.getTime() > new Date(entry.timestamp).getTime()) {
+          state.dirtyDuringRestore = true;
           cursor.continue();
           return;
         }
@@ -201,11 +204,18 @@
             callback(error);
             return;
           }
+          let settled = false;
+          const done = (syncError) => {
+            if (settled) return;
+            settled = true;
+            try { db.close(); } catch (closeError) {}
+            callback(syncError);
+          };
           try {
-            if (populate) restore(mount, db, callback);
-            else store(mount, db, callback);
+            if (populate) restore(mount, db, done);
+            else store(mount, db, done);
           } catch (failure) {
-            callback(failure);
+            done(failure);
           }
         });
       }
@@ -255,16 +265,29 @@
       FS.syncfs(populate, (error) => {
         state.pending = false;
         if (error) {
+          state.flushQueued = false;
+          state.dirtyDuringRestore = false;
           fail('IndexedDB sync failed: ' + describe(error));
           return;
         }
         if (populate) {
           state.restored = true;
+          const needsFlush = state.flushQueued || state.dirtyDuringRestore;
+          state.flushQueued = false;
+          state.dirtyDuringRestore = false;
           state.signature = signatureOf(state.watch);
+          if (needsFlush) startSync(false);
+          return;
+        }
+        if (state.flushQueued) {
+          state.flushQueued = false;
+          state.signature = signatureOf(state.watch);
+          startSync(false);
         }
       });
     } catch (error) {
       state.pending = false;
+      state.flushQueued = false;
       return fail('IndexedDB sync could not start: ' + describe(error));
     }
     return 1;
@@ -288,7 +311,7 @@
   }
 
   function poll() {
-    if (!state.mounted || state.pending) return 0;
+    if (!state.mounted || !state.restored || state.pending) return 0;
     const signature = signatureOf(state.watch);
     if (signature === state.signature) return 0;
     state.signature = signature;
@@ -297,6 +320,18 @@
 
   function flush() {
     if (!state.mounted) return 0;
+    if (!state.restored) {
+      if (state.pending) {
+        state.flushQueued = true;
+        return 1;
+      }
+      return 0;
+    }
+    if (state.pending) {
+      state.flushQueued = true;
+      return 1;
+    }
+    state.signature = signatureOf(state.watch);
     return startSync(false);
   }
 

@@ -17,11 +17,13 @@ struct VulkanPassCompatibility {
     // copy; those copies are the images the engine samples and reads back.
     std::array<VkFormat, 4> Resolves{};
     VkFormat Depth = VK_FORMAT_UNDEFINED;
+    VkFormat DepthResolve = VK_FORMAT_UNDEFINED;
     uint32_t ColorCount = 0;
     uint32_t ResolveCount = 0;
     VkSampleCountFlagBits Samples = VK_SAMPLE_COUNT_1_BIT;
     bool operator==(const VulkanPassCompatibility&) const = default;
     static VulkanPassCompatibility From(const VkRenderPassCreateInfo& info);
+    static VulkanPassCompatibility From(const VkRenderPassCreateInfo2& info);
 };
 
 class VulkanVertexBuffer final : public VertexBuffer {
@@ -161,9 +163,10 @@ private:
     size_t m_ReadbackCursor = 0;
     std::shared_ptr<VulkanBufferAllocation> m_SyncReadbackBuffer;
     std::shared_ptr<VulkanImageAllocation> m_Depth, m_ColorMipChain;
-    // Multisampled color targets. `m_Colors` holds their single-sample
-    // resolve copies, which are the images the engine samples and reads.
+    // Multisampled color and depth targets. `m_Colors` and `m_Depth` hold their
+    // single-sample resolve copies, which are the images the engine samples and reads.
     std::vector<std::shared_ptr<VulkanImageAllocation>> m_MultisampleColors;
+    std::shared_ptr<VulkanImageAllocation> m_MultisampleDepth;
     mutable std::vector<VkDescriptorSet> m_UI;
     VkRenderPass m_RenderPass = VK_NULL_HANDLE;
     VulkanPassCompatibility m_Compatibility;

@@ -69,8 +69,8 @@ namespace TomCat {
 			// the "unknown" timestamp made reports impossible to correlate with logs.
 			const auto now = std::chrono::system_clock::now();
 			const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
-			const std::tm* brokenPointer = std::localtime(&seconds);
-			const std::tm broken = brokenPointer ? *brokenPointer : std::tm{};
+			std::tm broken{};
+			::localtime_r(&seconds, &broken);
 			char timestamp[64]{};
 			std::snprintf(timestamp, sizeof(timestamp), "%04d-%02d-%02d %02d:%02d:%02d",
 				broken.tm_year + 1900, broken.tm_mon + 1, broken.tm_mday,

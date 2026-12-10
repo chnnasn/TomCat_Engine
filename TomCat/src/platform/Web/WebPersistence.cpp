@@ -19,7 +19,8 @@ EM_JS(int, tc_web_persistence_boot, (const char* dataRoot, const char* watchDire
 	const decode = (ptr) => {
 		let end = ptr;
 		while (HEAPU8[end]) ++end;
-		return new TextDecoder('utf-8').decode(HEAPU8.subarray(ptr, end));
+		// Copy out of the WASM heap so TextDecoder works even on SharedArrayBuffer (pthreads).
+		return new TextDecoder('utf-8').decode(HEAPU8.slice(ptr, end));
 	};
 	return api.boot(decode(dataRoot), decode(watchDirectory));
 });

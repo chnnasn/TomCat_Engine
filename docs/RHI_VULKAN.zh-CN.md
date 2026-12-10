@@ -182,7 +182,7 @@ Remove-Item Env:TC_RENDERER, Env:TC_VULKAN_VALIDATION
 
 - 已实现两帧在途呈现、按 fence 回收的提交槽、持久映射上传页、`DEVICE_LOCAL` 静态顶点/索引常驻显存缓存（`VulkanDevice::DeviceBuffer`）与异步像素拾取（`RequestPixelReadback` / `TryConsumePixelReadback`）；仍使用 GENERAL 离屏布局与保守的全局内存 barrier。未实现独立传输队列；不据此声称性能优于 OpenGL。
 - 要求 Vulkan 1.2、独立 attachment 混合和至少 32 个采样纹理槽。宽线与 timestamp 按能力降级；默认优先独显，可手动指定设备。
-- 当前 framebuffer 支持单采样 RGBA8、R32_SINT 与深度模板；MSAA、compute、storage image/buffer 和 push constant 不在现有前端迁移范围。
+- 当前 framebuffer 支持单采样与多采样 RGBA8/RGBA16F/RG16F 及深度模板（Vulkan 1.2 深度 resolve 支持多采样深度采样；整数拾取附件 R32_SINT 仅单采样）；storage image/buffer 与 push constant 不在现有前端迁移范围。
 - shader 转换支持现有引擎 GLSL 约定，使用 set 0 UBO、set 1 sampler、set 2 命名 uniform；不保证任意第三方 GLSL 能自动转换。自定义 shader 应遵循该布局。
 - BC1、BC3、BC5、ETC2RGBA8 与 ASTC4x4 导入产物通过 CPU 解压后上传 RGBA，保留 mipmap 和 sRGB 语义，尚未启用设备原生压缩纹理上传。
 - 编辑器维持原来的单主窗口输入策略。`TC_IMGUI_VIEWPORTS=1` 可开启已验证的辅助窗口渲染，但未新增分离 Scene 窗口的完整输入路由，默认关闭。

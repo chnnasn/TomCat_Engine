@@ -463,9 +463,9 @@ if(BUILD_TESTING)
         #   Samples/PBRLighting/preview.png (Editor3DRegression.cpp:33,44,147);
         #   the Linux ctest run has no display.
         # - ImporterRegression and PhysicsRegression require an OpenGL 4.6
-        #   context with SPIR-V specialization (ImporterRegression.cpp:66-67,80
-        #   and RuntimeUIRegression.cpp:276-277), while the Linux desktop
-        #   window only requests OpenGL 4.5 (WindowsWindow.cpp:35-42).
+        #   context with SPIR-V specialization (ImporterRegression.cpp:66-67,80),
+        #   while the Linux desktop window only requests OpenGL 4.5
+        #   (WindowsWindow.cpp:35-42).
         # - ModuleSdkRegression loads the Windows fixture TestModule.dll
         #   (ModuleSdkRegression.cpp:73,79,101).
         # - P0SafetyRegression asserts Win32 semantics such as

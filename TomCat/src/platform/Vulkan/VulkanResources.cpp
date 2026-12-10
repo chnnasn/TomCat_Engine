@@ -227,9 +227,83 @@ VulkanPassCompatibility VulkanPassCompatibility::From(const VkRenderPassCreateIn
     }
     if (pass.pDepthStencilAttachment) {
         const auto& attachment = reference(*pass.pDepthStencilAttachment, key.ColorCount + key.ResolveCount);
-        if (attachment.samples != key.Samples)
+        if (key.ColorCount == 0) key.Samples = attachment.samples;
+        else if (attachment.samples != key.Samples)
             throw std::invalid_argument("Mismatched depth attachment sample count");
         key.Depth = attachment.format;
+    }
+    return key;
+}
+
+VulkanPassCompatibility VulkanPassCompatibility::From(const VkRenderPassCreateInfo2& info) {
+    if (info.pNext || info.flags || info.subpassCount != 1 || !info.pSubpasses || info.dependencyCount || info.correlatedViewMaskCount)
+        throw std::invalid_argument("Unsupported render pass compatibility topology");
+    const auto& pass = info.pSubpasses[0];
+    if (pass.flags || pass.pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS || pass.viewMask
+        || pass.inputAttachmentCount || pass.preserveAttachmentCount
+        || pass.colorAttachmentCount > 4 || (pass.colorAttachmentCount && !pass.pColorAttachments))
+        throw std::invalid_argument("Unsupported subpass compatibility topology");
+    const VkSubpassDescriptionDepthStencilResolve* depthResolve = nullptr;
+    for (const auto* next = static_cast<const VkBaseInStructure*>(pass.pNext); next; next = next->pNext) {
+        if (next->sType == VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE && !depthResolve)
+            depthResolve = reinterpret_cast<const VkSubpassDescriptionDepthStencilResolve*>(next);
+        else
+            throw std::invalid_argument("Unsupported subpass extension in render pass compatibility");
+    }
+    const bool hasDepthResolve = depthResolve && depthResolve->pDepthStencilResolveAttachment;
+    if (hasDepthResolve && !pass.pDepthStencilAttachment)
+        throw std::invalid_argument("Depth resolve attachment requires a depth attachment");
+    VulkanPassCompatibility key;
+    key.ColorCount = pass.colorAttachmentCount;
+    key.ResolveCount = pass.pResolveAttachments ? key.ColorCount : 0;
+    const uint32_t expected = key.ColorCount + key.ResolveCount
+        + (pass.pDepthStencilAttachment ? 1u : 0u) + (hasDepthResolve ? 1u : 0u);
+    if (info.attachmentCount != expected || (expected && !info.pAttachments))
+        throw std::invalid_argument("Unsupported render pass attachment topology");
+    auto reference = [&](const VkAttachmentReference2& ref, uint32_t expectedIndex) -> const VkAttachmentDescription2& {
+        if (ref.pNext || ref.attachment != expectedIndex || ref.layout != VK_IMAGE_LAYOUT_GENERAL)
+            throw std::invalid_argument("Unsupported render pass attachment reference");
+        const auto& attachment = info.pAttachments[ref.attachment];
+        if (attachment.pNext || attachment.flags)
+            throw std::invalid_argument("Unsupported render pass attachment flags");
+        return attachment;
+    };
+    for (uint32_t i = 0; i < key.ColorCount; ++i) {
+        const auto& attachment = reference(pass.pColorAttachments[i], i);
+        if (!i) key.Samples = attachment.samples;
+        else if (attachment.samples != key.Samples)
+            throw std::invalid_argument("Mismatched color attachment sample counts");
+        key.Colors[i] = attachment.format;
+    }
+    if (key.Samples == VK_SAMPLE_COUNT_1_BIT && key.ResolveCount)
+        throw std::invalid_argument("Resolve attachments require a multisampled color attachment");
+    for (uint32_t i = 0; i < key.ResolveCount; ++i) {
+        const auto& attachment = reference(pass.pResolveAttachments[i], key.ColorCount + i);
+        if (attachment.samples != VK_SAMPLE_COUNT_1_BIT)
+            throw std::invalid_argument("A resolve attachment must be single-sampled");
+        if (attachment.format != key.Colors[i])
+            throw std::invalid_argument("A resolve attachment must match its color attachment format");
+        key.Resolves[i] = attachment.format;
+    }
+    if (pass.pDepthStencilAttachment) {
+        const auto& attachment = reference(*pass.pDepthStencilAttachment, key.ColorCount + key.ResolveCount);
+        if (key.ColorCount == 0) key.Samples = attachment.samples;
+        else if (attachment.samples != key.Samples)
+            throw std::invalid_argument("Mismatched depth attachment sample count");
+        key.Depth = attachment.format;
+    }
+    if (hasDepthResolve) {
+        if (key.Samples == VK_SAMPLE_COUNT_1_BIT)
+            throw std::invalid_argument("Depth resolve attachment requires a multisampled depth attachment");
+        if (depthResolve->depthResolveMode == VK_RESOLVE_MODE_NONE)
+            throw std::invalid_argument("Depth resolve attachment requires a depth resolve mode");
+        const auto& attachment = reference(*depthResolve->pDepthStencilResolveAttachment,
+            key.ColorCount + key.ResolveCount + 1);
+        if (attachment.samples != VK_SAMPLE_COUNT_1_BIT)
+            throw std::invalid_argument("A depth resolve attachment must be single-sampled");
+        if (attachment.format != key.Depth)
+            throw std::invalid_argument("A depth resolve attachment must match its depth attachment format");
+        key.DepthResolve = attachment.format;
     }
     return key;
 }
@@ -247,6 +321,8 @@ void VulkanFramebuffer::Create() {
     if (!m_Spec.Width || !m_Spec.Height || m_Spec.Width > MaxFramebufferSize || m_Spec.Height > MaxFramebufferSize)
         throw std::invalid_argument("Invalid framebuffer extent");
     if (!m_Spec.Samples) m_Spec.Samples = 1;
+    if ((m_Spec.Samples & (m_Spec.Samples - 1)) != 0 || m_Spec.Samples > VK_SAMPLE_COUNT_64_BIT)
+        throw std::invalid_argument("Vulkan framebuffer sample count must be a power of two up to 64");
     const bool multisample = m_Spec.Samples > 1;
     const VkSampleCountFlagBits sampleCount = static_cast<VkSampleCountFlagBits>(m_Spec.Samples);
     bool hasDepth = false;
@@ -266,11 +342,11 @@ void VulkanFramebuffer::Create() {
         if (hasDepth && !(limits.framebufferDepthSampleCounts & sampleCount))
             throw std::invalid_argument("The Vulkan device does not support the requested depth sample count");
     }
-    // A multisampled depth target is not sampleable: Vulkan resolves depth only
-    // through VK_KHR_depth_stencil_resolve, which this device does not enable.
-    const VkImageUsageFlags depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-        | (multisample ? VkImageUsageFlags(0)
-                       : (VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));
+    // Single-sample depth is always sampleable; when multisampling is enabled,
+    // `m_MultisampleDepth` receives rasterized samples and resolves into
+    // `m_Depth` via Vulkan 1.2 depth-stencil resolve at subpass end.
+    const VkImageUsageFlags resolvedDepthUsage =
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     for (auto attachment : m_Spec.Attachments.Attachments) {
         if (attachment.TextureFormat == FramebufferTextureFormat::DEPTH32F) {
             if (m_Depth) throw std::invalid_argument("Duplicate depth attachment");
@@ -278,11 +354,19 @@ void VulkanFramebuffer::Create() {
             sampling.Filter = TextureFilterMode::Nearest;
             sampling.WrapU = sampling.WrapV = TextureWrapMode::Clamp;
             m_Depth = m_Device->Image(m_Spec.Width, m_Spec.Height, VK_FORMAT_D32_SFLOAT,
-                depthUsage, VK_IMAGE_ASPECT_DEPTH_BIT, 1, sampling, sampleCount);
+                resolvedDepthUsage, VK_IMAGE_ASPECT_DEPTH_BIT, 1, sampling);
+            if (multisample)
+                m_MultisampleDepth = m_Device->Image(m_Spec.Width, m_Spec.Height, VK_FORMAT_D32_SFLOAT,
+                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, 1, {}, sampleCount);
         } else if (attachment.TextureFormat == FramebufferTextureFormat::DEPTH24STENCIL8) {
             if (m_Depth) throw std::invalid_argument("Duplicate depth attachment");
-            m_Depth = m_Device->Image(m_Spec.Width, m_Spec.Height, m_Device->DepthFormat(),
-                depthUsage, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 1, {}, sampleCount);
+            const VkFormat depthFormat = m_Device->DepthFormat();
+            m_Depth = m_Device->Image(m_Spec.Width, m_Spec.Height, depthFormat,
+                resolvedDepthUsage, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
+            if (multisample)
+                m_MultisampleDepth = m_Device->Image(m_Spec.Width, m_Spec.Height, depthFormat,
+                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 1, {}, sampleCount);
         } else {
             VkFormat format;
             switch (attachment.TextureFormat) {
@@ -302,53 +386,127 @@ void VulkanFramebuffer::Create() {
         }
     }
     if (m_Colors.size() > m_Device->Properties.limits.maxColorAttachments) throw std::invalid_argument("Too many framebuffer attachments");
-    std::vector<VkAttachmentDescription> attachments;
-    std::vector<VkAttachmentReference> references;
-    std::vector<VkAttachmentReference> resolves;
     std::vector<VkImageView> views;
-    // Canonical order: color targets, their resolve copies, then depth.
-    for (size_t i = 0; i < m_Colors.size(); ++i) {
-        const auto& target = multisample ? m_MultisampleColors[i] : m_Colors[i];
-        VkAttachmentDescription desc{}; desc.format = target->Format;
-        desc.samples = multisample ? sampleCount : VK_SAMPLE_COUNT_1_BIT;
-        desc.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        desc.initialLayout = desc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-        references.push_back({static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_GENERAL});
-        attachments.push_back(desc); views.push_back(target->View);
-    }
-    if (multisample) {
+    if (multisample && m_Depth) {
+        // Use Vulkan 1.2 vkCreateRenderPass2 + depth-stencil resolve so the
+        // multisampled depth target resolves into sampleable single-sample `m_Depth`.
+        std::vector<VkAttachmentDescription2> attachments;
+        std::vector<VkAttachmentReference2> references;
+        std::vector<VkAttachmentReference2> resolves;
+        for (size_t i = 0; i < m_Colors.size(); ++i) {
+            const auto& target = m_MultisampleColors[i];
+            VkAttachmentDescription2 desc{VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2};
+            desc.format = target->Format; desc.samples = sampleCount;
+            desc.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            desc.initialLayout = desc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+            VkAttachmentReference2 ref{VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+            ref.attachment = static_cast<uint32_t>(attachments.size()); ref.layout = VK_IMAGE_LAYOUT_GENERAL;
+            references.push_back(ref); attachments.push_back(desc); views.push_back(target->View);
+        }
         for (auto& color : m_Colors) {
-            VkAttachmentDescription desc{}; desc.format = color->Format; desc.samples = VK_SAMPLE_COUNT_1_BIT;
-            // A resolve target starts empty; the pass writes the resolved value.
+            VkAttachmentDescription2 desc{VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2};
+            desc.format = color->Format; desc.samples = VK_SAMPLE_COUNT_1_BIT;
             desc.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
             desc.initialLayout = desc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-            resolves.push_back({static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_GENERAL});
-            attachments.push_back(desc); views.push_back(color->View);
+            VkAttachmentReference2 ref{VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+            ref.attachment = static_cast<uint32_t>(attachments.size()); ref.layout = VK_IMAGE_LAYOUT_GENERAL;
+            resolves.push_back(ref); attachments.push_back(desc); views.push_back(color->View);
         }
+        VkAttachmentReference2 depthRef{VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+        depthRef.attachment = static_cast<uint32_t>(attachments.size()); depthRef.layout = VK_IMAGE_LAYOUT_GENERAL;
+        VkAttachmentDescription2 depthDesc{VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2};
+        depthDesc.format = m_MultisampleDepth->Format; depthDesc.samples = sampleCount;
+        depthDesc.loadOp = depthDesc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        depthDesc.storeOp = depthDesc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+        depthDesc.initialLayout = depthDesc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+        attachments.push_back(depthDesc); views.push_back(m_MultisampleDepth->View);
+
+        const bool hasStencil = (m_Depth->Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+        const VkResolveModeFlagBits stencilMode = (hasStencil
+            && (m_Device->DepthStencilResolveProperties.supportedStencilResolveModes & VK_RESOLVE_MODE_SAMPLE_ZERO_BIT))
+            ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT : VK_RESOLVE_MODE_NONE;
+        VkAttachmentReference2 depthResolveRef{VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+        depthResolveRef.attachment = static_cast<uint32_t>(attachments.size()); depthResolveRef.layout = VK_IMAGE_LAYOUT_GENERAL;
+        VkAttachmentDescription2 depthResolveDesc{VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2};
+        depthResolveDesc.format = m_Depth->Format; depthResolveDesc.samples = VK_SAMPLE_COUNT_1_BIT;
+        depthResolveDesc.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; depthResolveDesc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        depthResolveDesc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        depthResolveDesc.stencilStoreOp = stencilMode != VK_RESOLVE_MODE_NONE
+            ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depthResolveDesc.initialLayout = depthResolveDesc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+        attachments.push_back(depthResolveDesc); views.push_back(m_Depth->View);
+
+        VkSubpassDescriptionDepthStencilResolve dsResolve{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE};
+        dsResolve.depthResolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+        dsResolve.stencilResolveMode = stencilMode;
+        dsResolve.pDepthStencilResolveAttachment = &depthResolveRef;
+
+        VkSubpassDescription2 subpass{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2};
+        subpass.pNext = &dsResolve;
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.colorAttachmentCount = static_cast<uint32_t>(references.size());
+        subpass.pColorAttachments = references.empty() ? nullptr : references.data();
+        subpass.pResolveAttachments = resolves.empty() ? nullptr : resolves.data();
+        subpass.pDepthStencilAttachment = &depthRef;
+
+        VkRenderPassCreateInfo2 create2{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+        create2.attachmentCount = static_cast<uint32_t>(attachments.size());
+        create2.pAttachments = attachments.data();
+        create2.subpassCount = 1;
+        create2.pSubpasses = &subpass;
+        m_Compatibility = VulkanPassCompatibility::From(create2);
+        VulkanCheck(vkCreateRenderPass2(m_Device->Device, &create2, nullptr, &m_RenderPass), "Create render pass2");
+    } else {
+        std::vector<VkAttachmentDescription> attachments;
+        std::vector<VkAttachmentReference> references;
+        std::vector<VkAttachmentReference> resolves;
+        // Canonical order: color targets, their resolve copies, then depth.
+        for (size_t i = 0; i < m_Colors.size(); ++i) {
+            const auto& target = multisample ? m_MultisampleColors[i] : m_Colors[i];
+            VkAttachmentDescription desc{}; desc.format = target->Format;
+            desc.samples = multisample ? sampleCount : VK_SAMPLE_COUNT_1_BIT;
+            desc.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            desc.initialLayout = desc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+            references.push_back({static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_GENERAL});
+            attachments.push_back(desc); views.push_back(target->View);
+        }
+        if (multisample) {
+            for (auto& color : m_Colors) {
+                VkAttachmentDescription desc{}; desc.format = color->Format; desc.samples = VK_SAMPLE_COUNT_1_BIT;
+                // A resolve target starts empty; the pass writes the resolved value.
+                desc.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; desc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                desc.initialLayout = desc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+                resolves.push_back({static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_GENERAL});
+                attachments.push_back(desc); views.push_back(color->View);
+            }
+        }
+        VkAttachmentReference depth{};
+        if (m_Depth) {
+            depth = {static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_GENERAL};
+            VkAttachmentDescription desc{}; desc.format = m_Depth->Format;
+            desc.samples = VK_SAMPLE_COUNT_1_BIT;
+            desc.loadOp = desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            desc.storeOp = desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+            desc.initialLayout = desc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+            attachments.push_back(desc); views.push_back(m_Depth->View);
+        }
+        VkSubpassDescription subpass{}; subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.colorAttachmentCount = static_cast<uint32_t>(references.size());
+        subpass.pColorAttachments = references.empty() ? nullptr : references.data();
+        if (multisample && !resolves.empty()) {
+            subpass.pResolveAttachments = resolves.data();
+        }
+        subpass.pDepthStencilAttachment = m_Depth ? &depth : nullptr;
+        VkRenderPassCreateInfo create{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        create.attachmentCount = static_cast<uint32_t>(attachments.size()); create.pAttachments = attachments.data();
+        create.subpassCount = 1; create.pSubpasses = &subpass;
+        m_Compatibility = VulkanPassCompatibility::From(create);
+        VulkanCheck(vkCreateRenderPass(m_Device->Device, &create, nullptr, &m_RenderPass), "Create render pass");
     }
-    VkAttachmentReference depth{};
-    if (m_Depth) {
-        depth = {static_cast<uint32_t>(attachments.size()), VK_IMAGE_LAYOUT_GENERAL};
-        VkAttachmentDescription desc{}; desc.format = m_Depth->Format;
-        desc.samples = multisample ? sampleCount : VK_SAMPLE_COUNT_1_BIT;
-        desc.loadOp = desc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        desc.storeOp = desc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
-        desc.initialLayout = desc.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-        attachments.push_back(desc); views.push_back(m_Depth->View);
-    }
-    VkSubpassDescription subpass{}; subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = static_cast<uint32_t>(references.size()); subpass.pColorAttachments = references.data();
-    if (multisample) {
-        subpass.pResolveAttachments = resolves.data();
-    }
-    subpass.pDepthStencilAttachment = m_Depth ? &depth : nullptr;
-    VkRenderPassCreateInfo create{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-    create.attachmentCount = static_cast<uint32_t>(attachments.size()); create.pAttachments = attachments.data();
-    create.subpassCount = 1; create.pSubpasses = &subpass;
-    m_Compatibility = VulkanPassCompatibility::From(create);
-    VulkanCheck(vkCreateRenderPass(m_Device->Device, &create, nullptr, &m_RenderPass), "Create render pass");
     VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     framebuffer.renderPass = m_RenderPass; framebuffer.attachmentCount = static_cast<uint32_t>(views.size());
     framebuffer.pAttachments = views.data(); framebuffer.width = m_Spec.Width; framebuffer.height = m_Spec.Height; framebuffer.layers = 1;
@@ -378,6 +536,7 @@ void VulkanFramebuffer::Destroy() {
     for (auto& color : m_Colors) retired->Objects.push_back(std::move(color));
     for (auto& color : m_MultisampleColors) retired->Objects.push_back(std::move(color));
     if (m_Depth) retired->Objects.push_back(std::move(m_Depth));
+    if (m_MultisampleDepth) retired->Objects.push_back(std::move(m_MultisampleDepth));
     if (m_ColorMipChain) retired->Objects.push_back(std::move(m_ColorMipChain));
     if (retired->Framebuffer || retired->RenderPass || !retired->UI.empty() || !retired->Objects.empty())
         m_Device->DeferRelease([device = m_Device->Device, pool = m_Device->ImGuiPool, retired]() {
@@ -392,7 +551,7 @@ void VulkanFramebuffer::Destroy() {
     m_UI.clear();
     m_Framebuffer = VK_NULL_HANDLE; m_RenderPass = VK_NULL_HANDLE;
     m_ColorMipChain.reset();
-    m_Colors.clear(); m_MultisampleColors.clear(); m_Depth.reset();
+    m_Colors.clear(); m_MultisampleColors.clear(); m_Depth.reset(); m_MultisampleDepth.reset();
     if (m_ProfileBytes) ProfileResourceTracker::Get().Framebuffer(-1, -static_cast<int64_t>(m_ProfileBytes));
     m_ProfileBytes = 0;
 }
@@ -509,7 +668,8 @@ bool VulkanFramebuffer::Resize(uint32_t width, uint32_t height) {
         VulkanFramebuffer replacement(spec);
         std::swap(m_Spec, replacement.m_Spec); std::swap(m_Colors, replacement.m_Colors);
         std::swap(m_MultisampleColors, replacement.m_MultisampleColors);
-        std::swap(m_Depth, replacement.m_Depth); std::swap(m_UI, replacement.m_UI);
+        std::swap(m_Depth, replacement.m_Depth); std::swap(m_MultisampleDepth, replacement.m_MultisampleDepth);
+        std::swap(m_UI, replacement.m_UI);
         std::swap(m_RenderPass, replacement.m_RenderPass); std::swap(m_Framebuffer, replacement.m_Framebuffer);
         std::swap(m_Compatibility, replacement.m_Compatibility);
         std::swap(m_ProfileBytes, replacement.m_ProfileBytes);
@@ -552,6 +712,7 @@ void VulkanFramebuffer::Clear(const std::array<float, 4>& color) {
             clear.clearValue.depthStencil = {1.0f, 0};
             clears.push_back(clear);
         }
+        if (clears.empty()) return;
         VkClearRect rect{{{0, 0}, {m_Spec.Width, m_Spec.Height}}, 0, 1};
         vkCmdClearAttachments(m_Device->Commands(), static_cast<uint32_t>(clears.size()), clears.data(), 1, &rect);
         m_Device->FinishDraw();

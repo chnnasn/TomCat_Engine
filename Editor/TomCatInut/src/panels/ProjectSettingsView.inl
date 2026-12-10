@@ -285,6 +285,33 @@
 				PersistProjectSettingsDraft();
 
 			ImGui::Spacing();
+			if (ImGui::CollapsingHeader("Capacity & Threading"))
+			{
+				int workerThreads = m_ProjectSettingsDraft.Physics3D.WorkerThreads;
+				const char* workerFormat = workerThreads == 0 ? "0 (Auto)" : "%d";
+				if (InspectorUI::SliderInt(settingRow("Worker Threads").c_str(), &workerThreads,
+					0, Physics3DMaximumWorkerThreads, workerFormat, ImGuiSliderFlags_AlwaysClamp))
+					m_ProjectSettingsDraft.Physics3D.WorkerThreads = workerThreads;
+				if (ImGui::IsItemDeactivatedAfterEdit())
+					PersistProjectSettingsDraft();
+
+				auto editCapacity = [&](const char* label, uint32_t& field, uint32_t maximum)
+				{
+					int value = static_cast<int>(std::min<uint32_t>(field, maximum));
+					if (ImGui::InputInt(settingRow(label).c_str(), &value, 0, 0))
+						field = static_cast<uint32_t>(std::clamp(value, 0, static_cast<int>(maximum)));
+					if (ImGui::IsItemDeactivatedAfterEdit())
+						PersistProjectSettingsDraft();
+				};
+				editCapacity("Max Bodies", m_ProjectSettingsDraft.Physics3D.MaxBodies, Physics3DMaximumBodies);
+				editCapacity("Max Body Pairs", m_ProjectSettingsDraft.Physics3D.MaxBodyPairs, Physics3DMaximumBodyPairs);
+				editCapacity("Max Contact Constraints", m_ProjectSettingsDraft.Physics3D.MaxContactConstraints, Physics3DMaximumContactConstraints);
+				ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextDisabled("0 uses the platform default (Desktop: 65536 bodies / 65536 pairs / 10240 contacts; Web: 8192 / 8192 / 2048, single-threaded). Applied when Play starts.");
+				ImGui::PopTextWrapPos();
+			}
+
+			ImGui::Spacing();
 			ImGui::TextUnformatted("Physics 3D Layer Collision Matrix");
 			ImGui::Separator();
 			std::vector<uint8_t> namedLayers3D;

@@ -7,14 +7,17 @@ namespace TomCat {
 
 #ifdef TC_PLATFORM_WEB
 		// The web build keeps the conservative defaults so a low-memory
-		// device never allocates a desktop-sized simulation.
+		// device never allocates a desktop-sized simulation, and runs Jolt on
+		// a single-threaded job system.
 		constexpr uint32_t kDefaultMaxBodies = 8192u;
 		constexpr uint32_t kDefaultMaxBodyPairs = 8192u;
 		constexpr uint32_t kDefaultMaxContactConstraints = 2048u;
+		constexpr uint32_t kMaxWorkerThreads = 1u;
 #else
 		constexpr uint32_t kDefaultMaxBodies = 65536u;
 		constexpr uint32_t kDefaultMaxBodyPairs = 65536u;
 		constexpr uint32_t kDefaultMaxContactConstraints = 10240u;
+		constexpr uint32_t kMaxWorkerThreads = static_cast<uint32_t>(Physics3DMaximumWorkerThreads);
 #endif
 
 	}
@@ -42,7 +45,7 @@ namespace TomCat {
 		clamp(capacity.MaxBodies, Physics3DMaximumBodies);
 		clamp(capacity.MaxBodyPairs, Physics3DMaximumBodyPairs);
 		clamp(capacity.MaxContactConstraints, Physics3DMaximumContactConstraints);
-		clamp(capacity.WorkerThreads, static_cast<uint32_t>(Physics3DMaximumWorkerThreads));
+		clamp(capacity.WorkerThreads, kMaxWorkerThreads);
 		return capacity;
 	}
 

@@ -27,8 +27,11 @@ uint64_t frames = 0;
 // tc_web_player_error() and the core logger keeps the diagnostic.
 void RecordError(const std::string& message) {
   if (message.empty()) return;
-  if (!lastError.empty()) lastError += "; ";
-  lastError += message;
+  if (lastError.find(message) == std::string::npos) {
+    if (lastError.size() > 2048) lastError.clear();
+    if (!lastError.empty()) lastError += "; ";
+    lastError += message;
+  }
   if (auto logger = TomCat::Log::GetCoreLogger())
     logger->error("Web persistence: {0}", message);
 }
