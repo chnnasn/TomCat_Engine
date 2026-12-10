@@ -121,6 +121,11 @@ tc_add_assimp()
 if(MSVC)
     # Apply /utf-8 after third-party add_subdirectory targets (Assimp sets /source-charset:utf-8).
     add_compile_options(/utf-8)
+    # Raise the COFF section limit for every engine target. Debug builds of the
+    # templated editor panels and the regression tests exceed the default
+    # 65,279-section cap (C1128); the old Premake build applied /bigobj to the
+    # engine, so targets without it here fail to compile in Debug.
+    add_compile_options(/bigobj)
 endif()
 
 file(GLOB_RECURSE TC_BOX2D CONFIGURE_DEPENDS "${TC_VENDOR}/Box2D/src/*.cpp")
@@ -132,8 +137,6 @@ add_library(tc_jolt STATIC ${TC_JOLT})
 target_include_directories(tc_jolt PUBLIC "${TC_VENDOR}/JoltPhysics")
 if(UNIX)
     target_link_libraries(tc_jolt PUBLIC Threads::Threads)
-elseif(MSVC)
-    target_compile_options(tc_jolt PRIVATE /bigobj)
 endif()
 
 file(GLOB TC_YAML CONFIGURE_DEPENDS "${TC_VENDOR}/yaml-cpp/src/*.cpp")
@@ -204,7 +207,6 @@ elseif(WIN32)
         "$<$<CONFIG:Release>:TC_RELEASE>"
         "$<$<CONFIG:Dist>:TC_DIST>")
     if(MSVC)
-        target_compile_options(TomCat PRIVATE /bigobj)
         set_source_files_properties(${TC_VENDOR_EMBEDDED} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
         target_precompile_headers(TomCat PRIVATE "${TC_SRC}/tcpch.h")
     endif()
