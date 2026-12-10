@@ -135,20 +135,51 @@ jobs:
         shell: pwsh
         run: .\Scripts\Test-ReleaseScripts.ps1
 
+      - name: Cache pinned Enigma Virtual Box installer
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/evb-cache
+          key: evb-${{ hashFiles('Scripts/ReleaseToolVersions.json') }}
+
       - name: Install pinned Enigma Virtual Box
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           . "$env:GITHUB_WORKSPACE\Scripts\ReleaseArtifactTools.ps1"
           $pins = Get-Content "$env:GITHUB_WORKSPACE\Scripts\ReleaseToolVersions.json" -Raw | ConvertFrom-Json
-          $exe = Join-Path $env:RUNNER_TEMP "enigmavb-$($pins.enigmaVirtualBox.version).exe"
+          $cacheDir = Join-Path $env:RUNNER_TEMP 'evb-cache'
+          New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+          $exe = Join-Path $cacheDir "enigmavb-$($pins.enigmaVirtualBox.version).exe"
           $expectedEvbHash = $pins.enigmaVirtualBox.sha256
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            if ($attempt -gt 1) { Start-Sleep -Seconds (10 * $attempt) }
-            Invoke-WebRequest -Uri $pins.enigmaVirtualBox.url -OutFile $exe -UseBasicParsing
-            $actualEvbHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-            if ($actualEvbHash -eq $expectedEvbHash) { break }
-            Write-Warning "EVB download attempt $attempt SHA-256 was $actualEvbHash; expected $expectedEvbHash."
+          $haveValidInstaller = $false
+          if (Test-Path -LiteralPath $exe -PathType Leaf) {
+            $cachedHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+            if ($cachedHash -eq $expectedEvbHash) {
+              Write-Host "Using cached EVB $($pins.enigmaVirtualBox.version) installer."
+              $haveValidInstaller = $true
+            } else {
+              Remove-Item -LiteralPath $exe -Force
+            }
+          }
+          if (-not $haveValidInstaller) {
+            for ($attempt = 1; $attempt -le 6; $attempt++) {
+              if ($attempt -gt 1) { Start-Sleep -Seconds (5 * $attempt) }
+              & curl.exe --fail --silent --show-error --location --http1.1 `
+                --retry 5 --retry-delay 5 --retry-all-errors --continue-at - `
+                --output $exe $pins.enigmaVirtualBox.url
+              $curlExit = $LASTEXITCODE
+              if (Test-Path -LiteralPath $exe -PathType Leaf) {
+                $size = (Get-Item -LiteralPath $exe).Length
+                $actualEvbHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+                if ($actualEvbHash -eq $expectedEvbHash) { break }
+                Write-Warning "EVB download attempt $attempt (curl exit $curlExit, $size bytes) SHA-256 was $actualEvbHash; expected $expectedEvbHash."
+                if ($curlExit -eq 33 -or $size -ge 10485760) {
+                  Remove-Item -LiteralPath $exe -Force
+                }
+              } else {
+                Write-Warning "EVB download attempt $attempt failed (curl exit $curlExit) without producing '$exe'."
+              }
+            }
           }
           [void](Assert-TomCatFileSha256 -Path $exe -ExpectedHash $expectedEvbHash)
           $signature = Get-AuthenticodeSignature -LiteralPath $exe
