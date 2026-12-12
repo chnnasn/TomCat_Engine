@@ -12,6 +12,7 @@
 #include "TomCat/Physics3D/Physics3DWorld.h"
 #include "SceneRenderCache.h"
 #include "SceneChunkCache.h"
+#include "Cinematics.h"
 
 #include <cstdint>
 #include <functional>
@@ -561,6 +562,7 @@ namespace TomCat {
 			float CurrentAngle = 0.0f;
 		};
 		std::unordered_map<UUID, RuntimePhysicsPose> m_RuntimePhysicsPoses;
+		TimelineOutputs m_TimelineOutputs;
 		struct RenderTransformEntry {
             uint64_t Generation = 0;
             glm::mat4 World{1}, Parent{1};

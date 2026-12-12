@@ -1162,6 +1162,7 @@ namespace TomCat::Scripting {
 									if (it==slots.end() ||
 										(it->Type==Kind::Brain && (!bound.HasComponent<CameraBrain>() || !bound.HasComponent<C_Camera>())) ||
 										(it->Type==Kind::Camera && !bound.HasComponent<VirtualCamera>()) ||
+										(it->Type==Kind::Transform && !bound.HasComponent<Transform>()) ||
 										(it->Type==Kind::Animator && (!bound.HasComponent<AnimatorComponent>() ||
 											bound.ReadComponent<AnimatorComponent>().BindingKind!=AnimatorTargetKind::Skeletal)))
 										return Code(ScriptStatus::InvalidArgument);

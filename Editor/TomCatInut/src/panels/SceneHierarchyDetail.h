@@ -1963,6 +1963,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 		auto valid=[&](Entity e) {
 			if (!e) return false;
 			if (!kind) return true;
+			if (*kind==TimelineAsset::Kind::Transform) return e.HasComponent<Transform>();
 			if (*kind==TimelineAsset::Kind::Camera) return e.HasComponent<VirtualCamera>();
 			if (*kind==TimelineAsset::Kind::Brain) return e.HasComponent<C_Camera>() && e.HasComponent<CameraBrain>();
 			return e.HasComponent<AnimatorComponent>() && e.ReadComponent<AnimatorComponent>().BindingKind==AnimatorTargetKind::Skeletal;

@@ -46,6 +46,21 @@ namespace TomCat {
 		}
 		const std::vector<uint8_t>& GetPcmBytes() const { return m_PcmBytes; }
 
+		// Timeline seek for resident clips. Return a frame-aligned suffix.
+		Ref<AudioClip> FromFrame(uint64_t frame) const
+		{
+			if (frame>=GetFrameCount()) return {};
+			auto clip=CreateRef<AudioClip>();
+			clip->m_Channels=m_Channels;
+			clip->m_SampleRate=m_SampleRate;
+			clip->m_BitsPerSample=m_BitsPerSample;
+			clip->m_BlockAlign=m_BlockAlign;
+			clip->m_AverageBytesPerSecond=m_AverageBytesPerSecond;
+			clip->m_FloatingPoint=m_FloatingPoint;
+			clip->m_PcmBytes.assign(m_PcmBytes.begin()+frame*m_BlockAlign,m_PcmBytes.end());
+			return clip;
+		}
+
 	private:
 		uint16_t m_Channels = 0;
 		uint32_t m_SampleRate = 0;

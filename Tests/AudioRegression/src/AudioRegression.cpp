@@ -285,6 +285,12 @@ namespace {
 			"decoded WAV metadata is wrong");
 		Require(std::abs(clip->GetDurationSeconds() - 0.1) < 1.0e-9,
 			"decoded WAV duration is wrong");
+		auto tail=clip->FromFrame(320);
+		Require(tail && tail->GetFrameCount()==480 && tail->GetChannels()==2 &&
+			tail->GetSampleRate()==8000 && tail->GetBlockAlign()==clip->GetBlockAlign() &&
+			std::equal(tail->GetPcmBytes().begin(),tail->GetPcmBytes().end(),
+				clip->GetPcmBytes().begin()+320*clip->GetBlockAlign()) &&
+			!clip->FromFrame(800),"Timeline seek must preserve complete interleaved frames");
 
 		auto truncated = MakeWave();
 		truncated.pop_back();

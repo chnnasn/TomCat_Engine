@@ -1819,6 +1819,33 @@ static void TestCinematics(const char* samplePath)
 	v.AllowGameplay=false;
 	auto director=scene->CreateEntity("Director");
 	auto& d=director.AddComponent<TimelineDirector>();
+	{
+		auto extra=CreateRef<TimelineAsset>();
+		extra->Slots={{10,"Local",K::Transform}};
+		extra->Tracks={{1,"TRS",K::Transform,10,false,{{11,0,120000}}},
+			{2,"Music",K::Audio,0,false,{{12,0,120000,0,AssetHandle(19)}}},
+			{3,"Marker",K::Signal,0,false,{},{{1,30000,"Test"}}}};
+		auto& track=extra->Tracks[0];
+		track.Locked=track.Solo=true;
+		track.Clips.front().Poses={{0},{120000,{4,0,0},{0,90,0},{2,2,2}}};
+		Require(extra->Encode(text,error) && TimelineAsset::Decode(text,*extra,error),"Transform/audio round trip");
+		Require(extra->Tracks[0].Locked && extra->HasSolo(),"Solo/lock lost");
+		auto target=scene->CreateEntity("Moving");
+		d.Bindings={{10,target.GetUUID()}};
+		d.Runtime.Asset=extra;
+		d.Runtime.Play(); d.Runtime.Advance(1);
+		Require(d.Runtime.Events.empty(),"Non-solo signal fired");
+		scene->SampleCinematicPreview();
+		const auto& tr=target.ReadComponent<Transform>();
+		Require(Near(tr._Translation.x,2) && Near(tr._Scale.x,1.5f) && Near(tr._Rotation.y,glm::radians(45.f)),"Local pose");
+		d.Runtime.Seek(.25); scene->SampleCinematicPreview();
+		Require(Near(tr._Translation.x,.5f),"Reverse Transform seek");
+		d.Runtime.Stop(); scene->SampleCinematicPreview();
+		Require(Near(tr._Translation.x,0) && Near(tr._Scale.x,1),"Transform release");
+		extra->Tracks[0].Clips[0].Poses[0].Scale.x=0;
+		Require(!extra->Validate(error),"Zero Transform scale accepted");
+	}
+
 	d.Timeline=AssetHandle(21);
 	d.Bindings={{1,main.GetUUID()},{2,101},{3,102}};
 	d.Runtime.Asset=sequence;

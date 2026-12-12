@@ -298,12 +298,13 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 	if (ImGui::Button("+ Track")) ImGui::OpenPopup("Add Track");
 	if (ImGui::BeginPopup("Add Track"))
 	{
-		for (auto kind : {Kind::Brain,Kind::Animator,Kind::Signal})
+		for (auto kind : {Kind::Brain,Kind::Animator,Kind::Audio,Kind::Transform,Kind::Signal})
 		{
-			const char* label=kind==Kind::Brain ? "Camera Shot" : kind==Kind::Animator ? "Animation" : "Signal";
+			const char* label=kind==Kind::Brain ? "Camera Shot" : kind==Kind::Animator ? "Animation" :
+				kind==Kind::Audio ? "Audio" : kind==Kind::Transform ? "Transform" : "Signal";
 			if (!ImGui::MenuItem(label)) continue;
 			std::string name=std::string(label)+" "+std::to_string(asset.Tracks.size()+1);
-			uint64_t slot=kind==Kind::Signal ? 0 : addSlot(kind,name);
+			uint64_t slot=(kind==Kind::Signal || kind==Kind::Audio) ? 0 : addSlot(kind,name);
 			if (kind==Kind::Brain) addSlot(Kind::Camera,"Camera "+std::to_string(asset.Slots.size()));
 			draft.Track=UUID(); draft.Clip=draft.Marker=0;
 			asset.Tracks.push_back({draft.Track,name,kind,slot});
@@ -328,8 +329,13 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 		for (auto& slot : asset.Slots)
 		{
 			ImGui::PushID(std::to_string(slot.Id).c_str());
+			bool locked=std::any_of(asset.Tracks.begin(),asset.Tracks.end(),[&](auto& tr){
+				return tr.Locked && (tr.SlotId==slot.Id || std::any_of(tr.Clips.begin(),tr.Clips.end(),[&](auto& clip){return clip.CameraSlot==slot.Id;}));
+			});
+			ImGui::BeginDisabled(locked);
 			changed |= EditCinematicText(("Slot "+std::to_string(slot.Id)).c_str(),slot.Name);
 			if (slot.Type==Kind::Camera && ImGui::SmallButton("Remove camera slot")) erase=slot.Id;
+			ImGui::EndDisabled();
 			ImGui::PopID();
 		}
 		if (erase) { std::erase_if(asset.Slots,[&](auto& s){return s.Id==erase;}); changed=true; }
@@ -374,6 +380,7 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 		draw->AddText({x(t)+3,origin.y+3},color(ImGuiCol_TextDisabled),label);
 	}
 	draw->PopClipRect();
+	const bool solo=asset.HasSolo();
 	for (size_t i=0;i<asset.Tracks.size();++i)
 	{
 		auto& track=asset.Tracks[i];
@@ -383,7 +390,9 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 		draw->AddLine({origin.x,y},{right,y},color(ImGuiCol_Border));
 		draw->PushClipRect({origin.x,y},{left,y+row},true);
 		draw->AddRectFilled({origin.x,y},{left,y+row},color(draft.Track==track.Id ? ImGuiCol_Header : ImGuiCol_TitleBg));
-		draw->AddText({origin.x+4,y+4},color(track.Muted ? ImGuiCol_TextDisabled : ImGuiCol_Text),track.Name.c_str());
+		auto title=std::string(track.Locked ? "[L] " : "")+(track.Solo ? "[S] " : "")+(track.Muted ? "[M] " : "")+track.Name;
+		draw->AddText({origin.x+4,y+4},color(track.Muted || (solo && !track.Solo) ? ImGuiCol_TextDisabled : ImGuiCol_Text),title.c_str());
+		if (hovered && mouse.x<left && mouse.y>=y && mouse.y<y+row) ImGui::SetTooltip("%s",title.c_str());
 		draw->PopClipRect();
 		draw->PushClipRect({left,y},{right,y+row},true);
 		for (auto& c : track.Clips)
@@ -393,7 +402,7 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 			if (onRow && mouse.x>=std::max(left,start) && mouse.x<=end)
 			{
 				draft.Clip=c.Id;
-				if (writable)
+				if (writable && !track.Locked)
 				{
 					draft.DragStart=c; draft.DragX=mouse.x;
 					draft.DragMode=mouse.x-start<6 ? 1 : end-mouse.x<6 ? 3 : 2;
@@ -403,7 +412,7 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 			draw->AddRectFilled({start,y+2},{end,y+row-2},color(selected ? ImGuiCol_HeaderActive : ImGuiCol_Button));
 			draw->AddRect({start,y+2},{end,y+row-2},color(selected ? ImGuiCol_Text : ImGuiCol_PlotLines));
 			draw->PushClipRect({start,y},{end,y+row},true);
-			const char* title=track.Type==Kind::Brain ? slotName(c.CameraSlot) : c.TreeId ? "Blend Tree" : "Clip";
+			const char* title=track.Type==Kind::Brain ? slotName(c.CameraSlot) : track.Type==Kind::Audio ? "Audio" : track.Type==Kind::Transform ? "Local TRS" : c.TreeId ? "Blend Tree" : "Clip";
 			draw->AddText({start+5,y+4},color(ImGuiCol_Text),title);
 			draw->PopClipRect();
 		}
@@ -423,9 +432,11 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 	for (auto& track : asset.Tracks)
 	{
 		if (track.Id!=draft.Track) continue;
-		changed|=EditCinematicText("Track",track.Name);
 		changed|=InspectorUI::Checkbox("Mute",&track.Muted);
-		ImGui::SameLine();
+		changed|=InspectorUI::Checkbox("Solo",&track.Solo);
+		changed|=InspectorUI::Checkbox("Edit lock",&track.Locked);
+		if (track.Locked) { ImGui::TextDisabled("Unlock to edit clips and track settings."); continue; }
+		changed|=EditCinematicText("Track",track.Name);
 		if (ImGui::SmallButton("Remove track")) removeTrack=track.Id;
 		if (track.SlotId) ImGui::TextDisabled("Output  %s",slotName(track.SlotId));
 		if (track.Type==Kind::Signal)
@@ -455,6 +466,8 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 			draft.Clip=clip.Id=UUID();
 			clip.Start=std::min(asset.DurationTicks-1,snap(draft.Tick));
 			clip.Duration=std::min(Asset::Ticks,asset.DurationTicks-clip.Start);
+			if (track.Type==Kind::Audio) clip.Loop=false;
+			if (track.Type==Kind::Transform) clip.Poses.push_back({0});
 			if (track.Type==Kind::Brain)
 				for (auto& s : asset.Slots) if (s.Type==Kind::Camera) {clip.CameraSlot=s.Id; break;}
 			changed=true;
@@ -485,7 +498,7 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 				else
 				{
 					c.Start=std::min(snapEdge(old.Start+delta),old.End()-1);
-					if (track.Type==Kind::Animator)
+					if (track.Type==Kind::Animator || track.Type==Kind::Audio)
 					{
 						c.Start=std::max(c.Start,old.Start-int64_t(std::min(double(old.Start),old.SourceIn/double(c.Rate))));
 						c.SourceIn=old.SourceIn+std::llround((c.Start-old.Start)*double(c.Rate));
@@ -508,6 +521,46 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 					{ c.CameraSlot=s.Id; changed=true; }
 					ImGui::EndCombo();
 				}
+			}
+			else if (track.Type==Kind::Audio)
+			{
+				changed|=DrawTypedAuthoringAssetField("Audio clip",AssetType::Audio,c.Source);
+				field("Source in",c.SourceIn);
+				field("Fade in",c.FadeIn);
+				field("Fade out",c.FadeOut);
+				changed|=InspectorUI::SliderFloat("Volume",&c.Volume,0.f,1.f,"%.2f");
+				changed|=InspectorUI::Checkbox("Loop",&c.Loop);
+				ImGui::TextWrapped("Resident audio on the Music bus. Silent during editor preview.");
+			}
+			else if (track.Type==Kind::Transform)
+			{
+				field("Fade in",c.FadeIn);
+				field("Fade out",c.FadeOut);
+				ImGui::TextWrapped("Local space. Rotation uses degrees. Physics bodies and bone attachments cannot be driven.");
+				int erase=-1;
+				if (c.Poses.size()>2) ImGui::BeginChild("Pose keys",ImVec2(0,row*9));
+				for (int i=0;i<int(c.Poses.size());++i)
+				{
+					auto& k=c.Poses[i];
+					ImGui::PushID(i);
+					field("Local tick",k.Tick);
+					changed|=InspectorUI::DragFloat3("Position",&k.Position.x,0.01f);
+					changed|=InspectorUI::DragFloat3("Rotation",&k.RotationDegrees.x,0.5f);
+					changed|=InspectorUI::DragFloat3("Scale",&k.Scale.x,0.01f,0.001f,10000.f);
+					if (c.Poses.size()>1 && ImGui::SmallButton("Remove pose")) erase=i;
+					ImGui::PopID();
+				}
+				if (c.Poses.size()>2) ImGui::EndChild();
+				if (erase>=0) {c.Poses.erase(c.Poses.begin()+erase);changed=true;}
+				auto local=std::clamp<int64_t>(snap(draft.Tick)-c.Start,0,c.Duration);
+				auto keys=InspectorUI::ListFooter("PoseKeys",std::none_of(c.Poses.begin(),c.Poses.end(),[&](auto& k){return k.Tick==local;}),
+					c.Poses.size()>1,"Insert pose at cursor","Remove last pose");
+				if (keys==InspectorUI::ListAction::Add)
+				{
+					auto k=c.Pose(local); k.Tick=local; c.Poses.push_back(k); changed=true;
+				}
+				if (keys==InspectorUI::ListAction::Remove) {c.Poses.pop_back();changed=true;}
+				if (changed) std::stable_sort(c.Poses.begin(),c.Poses.end(),[](auto& a,auto& b){return a.Tick<b.Tick;});
 			}
 			else
 			{

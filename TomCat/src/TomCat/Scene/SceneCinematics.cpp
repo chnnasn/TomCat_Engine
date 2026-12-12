@@ -4,6 +4,8 @@
 #include "TomCat/Asset/TimelineAsset.h"
 #include "TomCat/Asset/AssetManager.h"
 #include <algorithm>
+#include <set>
+#include "TomCat/Audio/AudioEngine.h"
 #include <cmath>
 
 namespace TomCat {
@@ -34,8 +36,10 @@ namespace TomCat {
 	void TimelineDirector::State::Play()
 	{
 		Stop();
-		if (!Asset || std::none_of(Asset->Tracks.begin(),Asset->Tracks.end(),[](const auto& t) {
-			return !t.Muted && (!t.Clips.empty() || !t.Markers.empty());
+		++Restart;
+		bool solo=Asset && Asset->HasSolo();
+		if (!Asset || std::none_of(Asset->Tracks.begin(),Asset->Tracks.end(),[solo](const auto& t) {
+			return (!solo || t.Solo) && !t.Muted && (!t.Clips.empty() || !t.Markers.empty());
 		}))
 		{
 			Diagnostic = "Empty or unloaded Timeline";
@@ -56,6 +60,7 @@ namespace TomCat {
 	void TimelineDirector::State::Seek(double seconds)
 	{
 		if (!Asset || !std::isfinite(seconds)) return;
+		++Restart;
 		Tick = std::llround(std::clamp(seconds*TimelineAsset::Ticks,0.,double(Asset->DurationTicks)));
 		Fraction = 0;
 		First = false;
@@ -80,6 +85,7 @@ namespace TomCat {
 		std::vector<Hit> hits;
 		int64_t cursor = Tick;
 		bool includeZero = First;
+		const bool solo=Asset->HasSolo();
 		// Collect transactionally so an over-budget step can be retried without losing signals.
 		for (;;)
 		{
@@ -88,7 +94,7 @@ namespace TomCat {
 			for (size_t i=0; i<Asset->Tracks.size(); ++i)
 			{
 				const auto& track = Asset->Tracks[i];
-				if (track.Muted || track.Type != Kind::Signal) continue;
+				if (track.Muted || (solo && !track.Solo) || track.Type != Kind::Signal) continue;
 				for (auto& m : track.Markers)
 					if ((m.Tick > cursor || (includeZero && m.Tick == 0)) && m.Tick <= next)
 					{
@@ -116,8 +122,65 @@ namespace TomCat {
 		}
 	}
 
+	static void ReleaseVoice(TimelineOutputs::Voice& v)
+	{
+		auto& audio=AudioEngine::Get();
+		if (v.Handle && v.Generation==audio.GetDeviceGeneration()) audio.DestroyVoice(v.Handle);
+		v={};
+	}
+
+	static void UpdateVoice(TimelineOutputs::Voice& v,const TimelineAsset::Clip& clip,
+		TimelineDirector::State& rt,float weight)
+	{
+		auto& engine=AudioEngine::Get();
+		if (!engine.IsInitialized()) { rt.Diagnostic="Audio device unavailable"; return; }
+		double time=(double(rt.Tick-clip.Start)+clip.SourceIn)/TimelineAsset::Ticks;
+		float speed=Scene::GetRuntimeTimeScale();
+		bool paused=rt.Paused || speed<=0;
+		if (v.Generation!=engine.GetDeviceGeneration() || v.Restart!=rt.Restart || time<v.LastTime ||
+			(clip.Loop && v.Duration>0 && std::floor(time/v.Duration)!=std::floor(v.LastTime/v.Duration)))
+			ReleaseVoice(v);
+		if (!v.Handle && !paused)
+		{
+			auto pcm=engine.LoadClip(clip.Source,rt.Diagnostic);
+			if (!pcm || pcm->GetDurationSeconds()<=0) return;
+			v.Duration=pcm->GetDurationSeconds();
+			const double offset=clip.Loop ? std::fmod(time,v.Duration) : time;
+			if (offset>=v.Duration) return;
+			const auto frame=uint64_t(offset*pcm->GetSampleRate());
+			AudioVoiceSettings settings;
+			settings.Volume=clip.Volume*weight;
+			settings.Pitch=std::clamp(speed,MinimumAudioPitch,MaximumAudioPitch);
+			v.Handle=engine.CreateVoice(frame ? pcm->FromFrame(frame) : pcm,AudioMixerGroup::Music,settings,rt.Diagnostic);
+			v.Generation=engine.GetDeviceGeneration();
+			v.Restart=rt.Restart;
+			if (!v.Handle || !engine.Play(v.Handle)) { ReleaseVoice(v); return; }
+		}
+		if (!v.Handle) return;
+		if (paused!=v.Paused)
+		{
+			if (paused) engine.Pause(v.Handle);
+			else engine.Play(v.Handle);
+			v.Paused=paused;
+		}
+		engine.SetVolume(v.Handle,clip.Volume*weight);
+		engine.SetPitch(v.Handle,std::clamp(speed,MinimumAudioPitch,MaximumAudioPitch));
+		v.LastTime=time;
+	}
+
+	static void RestorePose(Scene& scene,uint64_t id,const TimelineOutputs::Original& original)
+	{
+		auto entity=scene.FindEntityByUUID(UUID(id));
+		if (entity && !entity.HasComponent<Rigidbody2D>() && !entity.HasComponent<Rigidbody3D>() &&
+			!entity.HasComponent<CharacterController3D>())
+			scene.SetLocalTransform(entity,original.Position,original.Rotation,original.Scale);
+	}
+
 	void Scene::ResetCinematics()
 	{
+		for (auto& [id,v] : m_TimelineOutputs.Audio) ReleaseVoice(v);
+		for (auto& [id,pose] : m_TimelineOutputs.Transforms) RestorePose(*this,id,pose);
+		m_TimelineOutputs={};
 		for (auto raw : m_Registry.view<CameraBrain>()) m_Registry.get<CameraBrain>(raw).Runtime = {};
 		for (auto raw : m_Registry.view<TimelineDirector>()) m_Registry.get<TimelineDirector>(raw).Runtime = {};
 		for (auto raw : m_Registry.view<AnimatorComponent>())
@@ -218,6 +281,8 @@ namespace TomCat {
 			return x!=y ? x>y : uint64_t(a.GetUUID())<uint64_t(b.GetUUID());
 		});
 		const auto primary=GetPrimaryCameraEntity();
+		std::set<uint64_t> claimed;
+		std::set<std::pair<uint64_t,uint64_t>> playing;
 		for (Entity e : active)
 		{
 			auto& d=e.GetComponent<TimelineDirector>();
@@ -228,6 +293,9 @@ namespace TomCat {
 				Entity target=it==d.Bindings.end() ? Entity{} : FindEntityByUUID(UUID(it->second));
 				if (target && IsActiveInHierarchy(target))
 				{
+					if (kind==Kind::Transform && target.HasComponent<Transform>() && !target.HasComponent<Rigidbody2D>() &&
+						!target.HasComponent<Rigidbody3D>() && !target.HasComponent<CharacterController3D>() &&
+						!target.HasComponent<BoneAttachmentComponent>()) return target;
 					if (kind==Kind::Camera && target.HasComponent<VirtualCamera>() && target.ReadComponent<VirtualCamera>().Enabled) return target;
 					if (kind==Kind::Brain && target==primary && target.HasComponent<CameraBrain>() && target.ReadComponent<CameraBrain>().Enabled) return target;
 					if (kind==Kind::Animator && target.HasComponent<AnimatorComponent>() &&
@@ -237,13 +305,47 @@ namespace TomCat {
 				return {};
 			};
 			const auto tick=std::min(rt.Tick,rt.Asset->DurationTicks-1);
+			const bool solo=rt.Asset->HasSolo();
 			for (const auto& track : rt.Asset->Tracks)
 			{
+				if (solo && !track.Solo) continue;
 				auto range=track.At(tick);
 				if (!range.A) continue;
+				if (track.Type==Kind::Audio)
+				{
+					if (preview) continue;
+					auto play=[&](const TimelineAsset::Clip& clip,float gain) {
+						auto key=std::make_pair(uint64_t(e.GetUUID()),clip.Id);
+						playing.insert(key);
+						UpdateVoice(m_TimelineOutputs.Audio[key],clip,rt,gain);
+					};
+					play(*range.A,range.B ? 1-range.Mix : range.Weight);
+					if (range.B) play(*range.B,range.Mix);
+					continue;
+				}
 				Entity output=resolve(track.SlotId,track.Type);
 				if (!output) continue;
-				if (track.Type==Kind::Brain)
+				if (track.Type==Kind::Transform)
+				{
+					uint64_t id=output.GetUUID();
+					if (!claimed.insert(id).second) {rt.Diagnostic="Transform already controlled";continue;}
+					auto& tr=output.ReadComponent<Transform>();
+					auto& original=m_TimelineOutputs.Transforms.try_emplace(id,TimelineOutputs::Original{
+						tr._LocalTranslation,tr._LocalRotation,tr._LocalScale}).first->second;
+					auto pose=range.A->Pose(tick-range.A->Start);
+					glm::quat rotation(glm::radians(pose.RotationDegrees));
+					if (range.B)
+					{
+						auto b=range.B->Pose(tick-range.B->Start);
+						pose.Position=glm::mix(pose.Position,b.Position,range.Mix);
+						pose.Scale=glm::mix(pose.Scale,b.Scale,range.Mix);
+						rotation=glm::slerp(rotation,glm::quat(glm::radians(b.RotationDegrees)),range.Mix);
+					}
+					if (!SetLocalTransform(output,glm::mix(original.Position,pose.Position,range.Weight),
+						glm::eulerAngles(glm::slerp(glm::quat(original.Rotation),rotation,range.Weight)),
+						glm::mix(original.Scale,pose.Scale,range.Weight))) rt.Diagnostic="Transform write rejected";
+				}
+				else if (track.Type==Kind::Brain)
 				{
 					auto& dst=output.GetComponent<CameraBrain>().Runtime;
 					if (dst.Owner) { rt.Diagnostic="Camera owned by "+std::to_string(dst.Owner); continue; }
@@ -274,6 +376,16 @@ namespace TomCat {
 			}
 			rt.Cut=false;
 		}
+		for (auto it=m_TimelineOutputs.Audio.begin();it!=m_TimelineOutputs.Audio.end();)
+			if (!playing.contains(it->first)) { ReleaseVoice(it->second);it=m_TimelineOutputs.Audio.erase(it); }
+			else ++it;
+		for (auto it=m_TimelineOutputs.Transforms.begin();it!=m_TimelineOutputs.Transforms.end();)
+			if (!claimed.contains(it->first))
+			{
+				RestorePose(*this,it->first,it->second);
+				it=m_TimelineOutputs.Transforms.erase(it);
+			}
+			else ++it;
 	}
 
 	CameraPose ResolveVirtualPose(Scene& scene, Entity e, Entity main, const CameraPose* previous, double delta)

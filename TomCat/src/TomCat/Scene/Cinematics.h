@@ -78,6 +78,7 @@ namespace TomCat {
 			};
 			std::map<uint64_t,ControllerCache> Controllers;
 			bool Loop = false;
+			uint64_t Restart=0;
 			size_t Delivered = 0;
 			bool Playing = false, Paused = false, First = false, Cut = false;
 			std::vector<TimelineEvent> Events;
@@ -88,6 +89,19 @@ namespace TomCat {
 			void Seek(double seconds);
 			void Advance(double delta);
 		} Runtime;
+	};
+
+	struct TimelineOutputs
+	{
+		struct Voice
+		{
+			uint64_t Handle=0, Generation=0, Restart=0;
+			double LastTime=0, Duration=0;
+			bool Paused=false;
+		};
+		std::map<std::pair<uint64_t,uint64_t>,Voice> Audio;
+		struct Original { glm::vec3 Position, Rotation, Scale; };
+		std::map<uint64_t,Original> Transforms;
 	};
 
 	struct DirectedAnimation
