@@ -181,6 +181,7 @@ namespace TomCat {
 		for (auto& [id,v] : m_TimelineOutputs.Audio) ReleaseVoice(v);
 		for (auto& [id,pose] : m_TimelineOutputs.Transforms) RestorePose(*this,id,pose);
 		m_TimelineOutputs={};
+		for (auto raw : m_Registry.view<VirtualCamera>()) m_Registry.get<VirtualCamera>(raw).RuntimeTime=0;
 		for (auto raw : m_Registry.view<CameraBrain>()) m_Registry.get<CameraBrain>(raw).Runtime = {};
 		for (auto raw : m_Registry.view<TimelineDirector>()) m_Registry.get<TimelineDirector>(raw).Runtime = {};
 		for (auto raw : m_Registry.view<AnimatorComponent>())
@@ -356,6 +357,7 @@ namespace TomCat {
 					dst.ShotA=a ? uint64_t(a.GetUUID()) : 0;
 					dst.ShotB=b ? uint64_t(b.GetUUID()) : 0;
 					dst.ShotMix=range.Mix;
+					dst.ShotTime=double(tick)/TimelineAsset::Ticks;
 					dst.Cut |= rt.Cut;
 				}
 				else
@@ -402,6 +404,13 @@ namespace TomCat {
 		if (c.FollowEnabled)
 		{
 			auto desired=glm::vec3(scene.GetRuntimeRenderTransform(UUID(c.Follow))[3])+c.Offset;
+			if (!ortho && c.Orbit)
+			{
+				float azimuth=glm::radians(c.Azimuth+float(std::fmod(c.RuntimeTime*c.OrbitSpeed,360.)));
+				float elevation=glm::radians(c.Elevation);
+				desired+=c.Radius*glm::vec3(std::sin(azimuth)*std::cos(elevation),std::sin(elevation),
+					-std::cos(azimuth)*std::cos(elevation));
+			}
 			if (ortho) desired.z=result.Position.z;
 			if (previous && !c.ResetDamping)
 			{
@@ -420,9 +429,11 @@ namespace TomCat {
 			}
 			result.Position=desired;
 		}
-		if (!ortho && c.LookAtEnabled)
+		if (!ortho && (c.LookAtEnabled || (c.Orbit && c.FollowEnabled)))
 		{
-			auto dir=glm::vec3(scene.GetRuntimeRenderTransform(UUID(c.LookAt))[3])-result.Position;
+			auto aim=c.LookAtEnabled ? glm::vec3(scene.GetRuntimeRenderTransform(UUID(c.LookAt))[3]) :
+				glm::vec3(scene.GetRuntimeRenderTransform(UUID(c.Follow))[3])+c.Offset;
+			auto dir=aim-result.Position;
 			if (glm::length(dir)>1e-6f)
 			{
 				dir=glm::normalize(dir);
@@ -476,7 +487,8 @@ namespace TomCat {
 		for (auto raw : m_Registry.view<VirtualCamera>())
 		{
 			Entity candidate(raw,this);
-			const auto& config=candidate.ReadComponent<VirtualCamera>();
+			auto& config=candidate.GetComponent<VirtualCamera>();
+			if (config.Enabled) config.RuntimeTime+=delta;
 			if (!config.AllowGameplay || !IsActiveInHierarchy(candidate) || !valid(candidate)) continue;
 			auto id=uint64_t(candidate.GetUUID());
 			if (!game || config.Priority>game.ReadComponent<VirtualCamera>().Priority ||
@@ -486,9 +498,20 @@ namespace TomCat {
 		}
 		state.Gameplay=game ? uint64_t(game.GetUUID()) : 0;
 		auto pose = [&](Entity e,bool history) {
+			auto& v=e.GetComponent<VirtualCamera>();
+			const double saved=v.RuntimeTime;
+			if (state.Owner) v.RuntimeTime=state.ShotTime;
 			auto result=ResolveVirtualPose(*this,e,main,history ? &state.Destination : nullptr,delta);
+			v.RuntimeTime=saved;
 			e.GetComponent<VirtualCamera>().ResetDamping=false;
 			return result;
+		};
+		// Keep shake out of the damped destination to avoid integrating noise.
+		auto shake=[&](Entity e,double time) {
+			const auto& v=e.ReadComponent<VirtualCamera>();
+			double t=time*v.ShakeFrequency*6.28318530718;
+			return v.ShakeAmplitude*glm::vec3(std::sin(t)*0.7+std::sin(t*1.71)*0.3,
+				std::sin(t*1.29)*0.65+std::sin(t*2.33)*0.35,0);
 		};
 		Entity a=target(state.ShotA),b=target(state.ShotB);
 		if (!valid(a)) a={};
@@ -498,6 +521,9 @@ namespace TomCat {
 			state.Weight=a && b ? state.ShotMix : 1;
 			state.Output=a && b ? CameraPose::Mix(pose(a,false),pose(b,false),state.Weight) : pose(a ? a : b,false);
 			state.Current=(b && (!a || state.Weight>=0.5f) ? b : a).GetUUID();
+			auto offset=a && b ? glm::mix(shake(a,state.ShotTime),shake(b,state.ShotTime),state.Weight) :
+				shake(a ? a : b,state.ShotTime);
+			state.Output.Position+=state.Output.Rotation*offset;
 			state.Directed=state.Valid=true;
 			state.Elapsed=brain.DefaultBlend;
 			return;
@@ -508,6 +534,7 @@ namespace TomCat {
 			state.Diagnostic="No available virtual camera";
 			return;
 		}
+		state.Owner=0;
 		const bool changed=state.Current!=state.Gameplay;
 		if (changed || cut)
 		{
@@ -520,6 +547,7 @@ namespace TomCat {
 		float u=brain.DefaultBlend>0 ? std::clamp(state.Elapsed/brain.DefaultBlend,0.f,1.f) : 1.f;
 		state.Weight=brain.Smooth ? u*u*(3-2*u) : u;
 		state.Output=CameraPose::Mix(state.From,state.Destination,state.Weight);
+		state.Output.Position+=state.Output.Rotation*shake(game,game.ReadComponent<VirtualCamera>().RuntimeTime)*state.Weight;
 		state.Valid=true;
 		state.Directed=false;
 	}

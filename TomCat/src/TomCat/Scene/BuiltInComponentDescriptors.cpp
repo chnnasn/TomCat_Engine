@@ -71,7 +71,7 @@ namespace TomCat {
 		template<typename Component>
 		void ResetRuntime(Component&) {}
 		void ResetRuntime(CameraBrain& c) { c.Runtime = {}; }
-		void ResetRuntime(VirtualCamera& c) { c.ResetDamping = false; }
+		void ResetRuntime(VirtualCamera& c) { c.ResetDamping = false; c.RuntimeTime=0; }
 		void ResetRuntime(TimelineDirector& c) { c.Runtime = {}; }
         void ResetRuntime(ParticleSystem3D& p) {p.Runtime={};}
         void ResetRuntime(TrailRenderer3D& t) {t.Runtime={};}
@@ -3208,7 +3208,13 @@ namespace TomCat {
 				FloatProperty(3306,"Damping",&C::Damping,0),zone,
 				BoolProperty(3307,"LookAtEnabled",&C::LookAtEnabled),target(3308,"LookAt",&C::LookAt),
 				BoolProperty(3309,"OverrideLens",&C::OverrideLens),FloatProperty(3310,"FovDegrees",&C::FovDegrees,0.01f,179.99f),
-				FloatProperty(3312,"OrthoSize",&C::OrthoSize,0.0001f)};
+				FloatProperty(3312,"OrthoSize",&C::OrthoSize,0.0001f),
+				BoolProperty(3313,"Orbit",&C::Orbit),FloatProperty(3314,"Radius",&C::Radius,0.001f),
+				FloatProperty(3315,"Azimuth",&C::Azimuth,-3600.f,3600.f),
+				FloatProperty(3316,"Elevation",&C::Elevation,-89.9f,89.9f),
+				FloatProperty(3317,"OrbitSpeed",&C::OrbitSpeed,-3600.f,3600.f),
+				FloatProperty(3318,"ShakeAmplitude",&C::ShakeAmplitude,0.f,100.f),
+				FloatProperty(3319,"ShakeFrequency",&C::ShakeFrequency,0.01f,120.f)};
 			return d;
 		}
 

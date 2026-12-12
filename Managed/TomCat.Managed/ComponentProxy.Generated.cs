@@ -3324,6 +3324,55 @@ public sealed partial class VirtualCamera : IEntityComponent
         set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
             0x0000000000000cf0UL, value);
     }
+
+    public bool Orbit
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000cf1UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000cf1UL, value);
+    }
+
+    public float Radius
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000cf2UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000cf2UL, value);
+    }
+
+    public float Azimuth
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000cf3UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000cf3UL, value);
+    }
+
+    public float Elevation
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000cf4UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000cf4UL, value);
+    }
+
+    public float OrbitSpeed
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000cf5UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000cf5UL, value);
+    }
+
+    public float ShakeAmplitude
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000cf6UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000cf6UL, value);
+    }
+
+    public float ShakeFrequency
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000cf7UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000cf7UL, value);
+    }
 }
 
 [RegisteredComponent(0x9f00000000000032UL)]

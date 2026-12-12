@@ -2166,7 +2166,10 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					auto camera=entity.GetScene()->GetPrimaryCameraEntity();
 					bool ortho=camera && camera.ReadComponent<C_Camera>()._Camera.GetProjectionType()==SceneCamera::ProjectionType::Orthographic;
 					auto& key=property.StableName;
-					if ((!v.FollowEnabled && (key=="Follow" || key=="Offset" || key=="Damping" || key=="DeadZone")) ||
+					if ((key=="Orbit" && (!v.FollowEnabled || ortho)) ||
+						((key=="Radius" || key=="Elevation" || key=="Azimuth" || key=="OrbitSpeed") && (!v.Orbit || !v.FollowEnabled || ortho)) ||
+						(key=="ShakeFrequency" && v.ShakeAmplitude<=0) ||
+						(!v.FollowEnabled && (key=="Follow" || key=="Offset" || key=="Damping" || key=="DeadZone")) ||
 						(key=="DeadZone" && !ortho) || (key=="LookAt" && !v.LookAtEnabled) ||
 						(ortho && (key=="LookAtEnabled" || key=="LookAt")) ||
 						(key=="OrthoSize" && (!v.OverrideLens || !ortho)) ||

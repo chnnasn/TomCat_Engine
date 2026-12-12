@@ -33,6 +33,7 @@ namespace TomCat {
 			float Elapsed = 0, Weight = 1;
 			uint64_t Owner = 0, ShotA = 0, ShotB = 0;
 			float ShotMix = 0;
+			double ShotTime=0;
 			bool Cut = false;
 			std::string Diagnostic;
 		} Runtime;
@@ -47,7 +48,11 @@ namespace TomCat {
 		glm::vec3 Offset{0};
 		float Damping = 0, FovDegrees = 60, OrthoSize = 5;
 		glm::vec2 DeadZone{0};
+		bool Orbit=false;
+		float Radius=5, Azimuth=0, Elevation=15, OrbitSpeed=0;
+		float ShakeAmplitude=0, ShakeFrequency=8;
 		bool ResetDamping = false;
+		double RuntimeTime=0;
 	};
 
 	struct TimelineAsset;

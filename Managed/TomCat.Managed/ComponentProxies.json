@@ -1304,7 +1304,14 @@
         { "name": "OverrideLens", "propertyId": "3309", "kind": "Bool" },
         { "name": "FovDegrees", "propertyId": "3310", "kind": "Float" },
         { "name": "DeadZone", "propertyId": "3311", "kind": "Vector2" },
-        { "name": "OrthoSize", "propertyId": "3312", "kind": "Float" }
+        { "name": "OrthoSize", "propertyId": "3312", "kind": "Float" },
+        { "name": "Orbit", "propertyId": "3313", "kind": "Bool" },
+        { "name": "Radius", "propertyId": "3314", "kind": "Float" },
+        { "name": "Azimuth", "propertyId": "3315", "kind": "Float" },
+        { "name": "Elevation", "propertyId": "3316", "kind": "Float" },
+        { "name": "OrbitSpeed", "propertyId": "3317", "kind": "Float" },
+        { "name": "ShakeAmplitude", "propertyId": "3318", "kind": "Float" },
+        { "name": "ShakeFrequency", "propertyId": "3319", "kind": "Float" }
       ]
     },
     {

@@ -1801,6 +1801,14 @@ static void TestCinematics(const char* samplePath)
 	Require(Near(motion.At(6000).Weight,.5f) && Near(motion.At(354000).Weight,.5f),"Animation fades");
 	motion.Muted=true;
 	Require(!motion.At(6000).A,"Muted animation claimed pose");
+	// The original six-second fixture predates orbit, shake and root motion.
+	if (std::ifstream input{"Samples/Cinematics/Assets/Sprint.tomcat",std::ios::binary};input)
+	{
+		std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),{}};
+		auto original=CreateRef<Scene>();
+		Require(SceneArchiveCodec::Decode(bytes,original,"Sprint.tomcat",false),"Legacy virtual camera fields required");
+		Require(!original->FindEntityByUUID(UUID(902)).ReadComponent<VirtualCamera>().Orbit,"Legacy orbit default");
+	}
 	auto scene=CreateRef<Scene>();
 	auto main=scene->CreateEntity("Main");
 	auto& cam=main.AddComponent<C_Camera>();
@@ -1842,6 +1850,18 @@ static void TestCinematics(const char* samplePath)
 		Require(Near(tr._Translation.x,.5f),"Reverse Transform seek");
 		d.Runtime.Stop(); scene->SampleCinematicPreview();
 		Require(Near(tr._Translation.x,0) && Near(tr._Scale.x,1),"Transform release");
+		auto& orbit=wide.GetComponent<VirtualCamera>();
+		orbit.Orbit=orbit.FollowEnabled=true; orbit.Follow=target.GetUUID();
+		orbit.Elevation=0; orbit.Radius=4; orbit.OrbitSpeed=90;
+		scene->UpdateCameraBrains(1,true);
+		Require(Near(brain.Runtime.Output.Position.x,4,.001f),"Orbit angle");
+		orbit.ShakeAmplitude=.5f; orbit.ShakeFrequency=1;
+		scene->UpdateCameraBrains(.125,true);
+		auto shaken=brain.Runtime.Output.Position;
+		orbit.ShakeAmplitude=0;
+		scene->UpdateCameraBrains(0,true);
+		Require(glm::length(shaken-brain.Runtime.Output.Position)>.02f,"Camera shake");
+		orbit=VirtualCamera{};
 		extra->Tracks[0].Clips[0].Poses[0].Scale.x=0;
 		Require(!extra->Validate(error),"Zero Transform scale accepted");
 	}
