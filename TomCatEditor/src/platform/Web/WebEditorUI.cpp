@@ -120,10 +120,16 @@ void WebEditorUI::SyncContext() {
       m_Console.Push(ConsoleMessageSeverity::Error,error,"C# metadata");
   }
   m_Session.SyncSceneAssetName();
-  if (m_Project != m_Session.GetProject()) {
+  const bool projectChanged = m_Project != m_Session.GetProject();
+  if (projectChanged) {
     m_Project = m_Session.GetProject(); m_Hierarchy.SetProject(m_Project); m_Content.SetProject(m_Project);
     m_Is2DMode=!m_Project || m_Project->GetConfig().Template=="2D";
     m_Camera.Set2DMode(m_Is2DMode);
+  }
+  // Undo and preview may replace the Scene instance within the same document.
+  if (projectChanged || m_SceneHandle != m_Session.GetSceneHandle()) {
+    m_SceneHandle = m_Session.GetSceneHandle();
+    m_Camera.Reset3DView();
   }
   m_Content.SetActiveScenePath(m_Session.ActiveScenePath());
   const auto active = m_Session.GetPreviewScene() ? m_Session.GetPreviewScene() : m_Session.GetScene();

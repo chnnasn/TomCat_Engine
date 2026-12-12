@@ -48,6 +48,7 @@ private:
   ProfilerPanel m_Profiler;
   Ref<Scene> m_Context;
   Ref<Project> m_Project;
+  uint64_t m_SceneHandle = 0;
   Ref<Framebuffer> m_Framebuffer;
   Ref<Framebuffer> m_GameFramebuffer;
   WebProjectSettingsPanel m_Settings;

@@ -24,7 +24,7 @@ namespace TomCat {
 			NegativeZ
 		};
 
-		EditorCamera() = default;
+		EditorCamera() { Reset3DView(); }
 		EditorCamera(float fov, float aspectRatio, float nearClip, float farClip);
 
 		void OnUpdate(Timestep ts, bool inputEnabled = true);
@@ -33,6 +33,8 @@ namespace TomCat {
 		// distance that keeps the whole sphere inside the current viewport.
 		void FrameBounds(const glm::vec3& center, float radius);
 		void FrameBounds(const glm::vec3& minimum, const glm::vec3& maximum);
+		// Start a new scene in perspective. In 2D only reset the remembered 3D orientation.
+		void Reset3DView();
 		void Set2DMode(bool enabled);
 		bool Is2DMode() const { return m_Is2DMode; }
 		// TomCat's world basis follows the authoring convention used by scene
@@ -95,7 +97,8 @@ namespace TomCat {
 
 		glm::vec2 m_InitialMousePosition = { 0.0f, 0.0f };
 
-		float m_Distance = 10.0f;
+		static constexpr float DefaultDistance = 10.0f;
+		float m_Distance = DefaultDistance;
 		float m_Pitch = 0.0f, m_Yaw = 0.0f;
 
 		float m_ViewportWidth = 1280, m_ViewportHeight = 720;

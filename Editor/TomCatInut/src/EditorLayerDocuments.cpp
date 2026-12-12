@@ -446,6 +446,7 @@ namespace TomCat {
 			OnSceneStop();
 		m_EditorScene = CreateRef<Scene>();
 		m_EditorScene->SetSceneName("Untitled");
+		m_EditorCamera.Reset3DView();
 		m_ActiveScene = m_EditorScene;
 		AddDefaultMainCamera();
 		ResizeSceneForGameView(m_ActiveScene);
@@ -559,6 +560,7 @@ namespace TomCat {
 			OnSceneStop();
 		newScene->SetSceneName(PathToUTF8(path.stem()));
 		m_EditorScene = newScene;
+		m_EditorCamera.Reset3DView();
 		ResizeSceneForGameView(m_EditorScene);
 		m_SceneHierarchyPanel.SetContext(m_EditorScene);
 

@@ -18,6 +18,7 @@ public:
   ~WebEditorSession() { StopPreview(); }
   std::string Invoke(const std::string& request);
   Ref<Scene> GetScene() const { return m_Scene; }
+  uint64_t GetSceneHandle() const { return m_SceneHandle; }
   Ref<Project> GetProject() const { return m_Project; }
   uint64_t GetSelection() const { return m_Selected; }
   std::string Status() const;

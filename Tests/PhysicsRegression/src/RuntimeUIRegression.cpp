@@ -1586,8 +1586,35 @@ AAEAAAAKAIAAAwAgT1MvMkTfRfMAAAEoAAAAYGNtYXAAHuy0AAABkAAAAFBnbHlmMSMU6AAAAegAAABk
 			{ AxisView::NegativeZ, { 0.0f, 0.0f, -1.0f } }
 		} };
 
+		auto checkInitialView = [](const TomCat::EditorCamera& camera)
+		{
+			const auto& view = camera.GetViewMatrix();
+			RequireUI(!camera.IsOrthographic() && camera.GetProjection()[2][3] == 1.0f
+				&& Near(camera.GetPitch(), glm::radians(45.0f), 1.0e-5f)
+				&& Near(camera.GetYaw(), glm::radians(-45.0f), 1.0e-5f)
+				&& view[0].x > 0 && view[0].y < 0
+				&& std::abs(view[1].x) < 1.0e-5f && view[1].y > 0
+				&& view[2].x > 0 && view[2].y > 0,
+				"3D Scene view must start in 45-degree perspective with X down-right and Z up-right");
+		};
+		checkInitialView(TomCat::EditorCamera{});
 		TomCat::EditorCamera camera(45.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
 		camera.SetViewportSize(1600.0f, 900.0f);
+		checkInitialView(camera);
+		camera.SnapToAxis(AxisView::PositiveX);
+		camera.Set2DMode(true);
+		const auto view2D = camera.GetViewProjection();
+		camera.Reset3DView();
+		RequireUI(camera.GetViewProjection() == view2D, "3D reset changed the active 2D view");
+		camera.Set2DMode(false);
+		checkInitialView(camera);
+		camera.SnapToAxis(AxisView::NegativeZ);
+		camera.Reset3DView();
+		checkInitialView(camera);
+
+		// Start the mouse orbit test from an explicit, axis-aligned reference.
+		camera.SnapToAxis(AxisView::NegativeZ);
+		camera.SetOrthographic(false);
 		camera.SetDistance(27.0f);
 		RequireUI(glm::length(camera.GetForwardDirection()
 			- glm::vec3(0.0f, 0.0f, 1.0f)) <= 1.0e-5f

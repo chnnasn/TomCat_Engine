@@ -23,6 +23,22 @@ namespace TomCat {
 		// viewport size. UpdateProjection derives aspect from these dimensions.
 		m_ViewportHeight = 720.0f;
 		m_ViewportWidth = std::max(aspectRatio, 0.01f) * m_ViewportHeight;
+		Reset3DView();
+	}
+
+	void EditorCamera::Reset3DView()
+	{
+		// Look down from +X, +Y, -Z so +X points down-right and +Z up-right.
+		m_3DViewAngles = { glm::quarter_pi<float>(), -glm::quarter_pi<float>() };
+		m_3DOrthographic = false;
+		if (m_Is2DMode)
+			return;
+
+		m_Pitch = m_3DViewAngles.x;
+		m_Yaw = m_3DViewAngles.y;
+		m_IsOrthographic = false;
+		m_FocalPoint = glm::vec3(0.0f);
+		m_Distance = DefaultDistance;
 		UpdateView();
 	}
 
@@ -51,7 +67,6 @@ namespace TomCat {
 
 	void EditorCamera::UpdateView()
 	{
-		// m_Yaw = m_Pitch = 0.0f; // Lock the camera's rotation
 		m_Position = CalculatePosition();
 
 		glm::quat orientation = GetOrientation();
