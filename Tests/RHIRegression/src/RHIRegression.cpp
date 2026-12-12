@@ -16,6 +16,7 @@
 #include <fstream>
 #include <functional>
 #include <imgui.h>
+#include "../../../TomCatEditor/src/TomCat/Editor/EditorControls.h"
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -382,6 +383,8 @@ public:
     ImVec2 DetachedPosition{1000, 100};
     ImVec2 DetachedSize{180, 120};
     float RequestedUiScale = 0.0f;
+    bool CheckCinematicFields = false;
+    int TestedWidths = 0;
     std::function<void()> Update;
     void OnUpdate(Timestep) override { if (Update) Update(); }
     void OnImGuiRender() override {
@@ -398,6 +401,29 @@ public:
         }
         ImGui::TextUnformatted("Font atlas rebuild regression");
         ImGui::End();
+        if (CheckCinematicFields) {
+            float scale = EditorUI::Scale();
+            for (int width : {280, 360, 520}) {
+                ImGui::SetNextWindowPos(ImGui::GetMainViewport()->Pos, ImGuiCond_Always);
+                ImGui::SetNextWindowSize({width * scale, 260 * scale}, ImGuiCond_Always);
+                auto name = "Cinematic fields " + std::to_string(width);
+                ImGui::Begin(name.c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse);
+                float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+                bool enabled=true;
+                float amplitude=.25f, xyz[3]={0,0,0};
+                auto check=[&] {
+                    Require(ImGui::GetItemRectMax().x<=right+2.f, "Cinematic property exceeds inspector width");
+                    Require(ImGui::GetItemRectSize().y>=ImGui::GetFontSize(), "Cinematic property vertically clipped");
+                };
+                EditorUI::Checkbox("Edit lock",&enabled); check();
+                EditorUI::DragFloat("Shake Amplitude",&amplitude,.01f); check();
+                EditorUI::DragFloat3("Position",xyz,.01f); check();
+                EditorUI::DragFloat3("Rotation",xyz,.5f); check();
+                EditorUI::SliderFloat("Volume",&amplitude,0.f,1.f,"%.2f"); check();
+                ImGui::End();
+                ++TestedWidths;
+            }
+        }
         if (Detached) {
             ImGui::SetNextWindowPos(DetachedPosition, ImGuiCond_Always);
             ImGui::SetNextWindowSize(DetachedSize, ImGuiCond_Always);
@@ -788,16 +814,20 @@ void Run(const BackendOptions& options) {
     // then render again to use the new GPU font texture and its descriptors.
     auto* gui = app.GetImGuiLayer();
     const float originalUiScale = gui->GetUiScale();
-    for (float scale : {1.0f, 1.5f, 2.0f, 1.0f}) {
+    for (float scale : {1.0f, 1.25f, 1.5f, 2.0f, 1.0f}) {
         ui->RequestedUiScale = scale;
         app.Tick(1.0f / 60);
+        ui->CheckCinematicFields=true;
         app.Tick(1.0f / 60);
+        ui->CheckCinematicFields=false;
+        std::cout << "Cinematic controls 280/360/520 at " << scale << "x checked" << std::endl;
         const float expectedFontSize = std::round(gui->GetBaseFontSize() * scale);
         Require(std::abs(gui->GetBakedFontSize() - expectedFontSize) < 0.01f, "Display scale did not rebuild the font atlas");
         Require(ImGui::GetIO().Fonts->IsBuilt() && ImGui::GetIO().Fonts->TexID != 0, "Rebuilt font atlas has no GPU texture");
         Require(ImGui::GetIO().FontDefault && std::abs(ImGui::GetIO().FontDefault->FontSize - expectedFontSize) < 0.01f,
             "Default UI font did not follow display scale");
     }
+    Require(ui->TestedWidths==15, "Incomplete cinematic inspector matrix");
     gui->SetUiScale(originalUiScale);
     app.Tick(1.0f / 60);
     if (Renderer::SupportsGpuProfiling()) {

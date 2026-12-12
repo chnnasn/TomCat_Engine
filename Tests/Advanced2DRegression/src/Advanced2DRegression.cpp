@@ -1655,6 +1655,37 @@ namespace {
 		}
 	}
 
+static void BenchmarkCinematics()
+{
+	using namespace TomCat;
+	BlendTree1D tree;
+	tree.ParameterYId=2;
+	for (int i=0;i<9;++i) tree.Children.push_back({uint64_t(i+1),float(i%3),0,AssetHandle(0),"Take",float(i/3)});
+	for (int actors : {1,50,200}) for (int clips : {10,1000})
+	{
+		TimelineAsset::Track track;
+		for (int i=0;i<clips;++i) track.Clips.push_back({uint64_t(i+1),i*1000,1000});
+		double result=0;
+		std::vector<double> times;
+		for (int frame=0;frame<550;++frame)
+		{
+			auto start=std::chrono::steady_clock::now();
+			for (int i=0;i<actors;++i)
+			{
+				auto range=track.At(((frame*71+i*43)%clips)*1000+100);
+				auto w=tree.EvaluateWeights(float(range.A->Id%23)*.1f,float((frame+i)%21)*.1f);
+				result+=w[(frame+i)%9];
+			}
+			auto end=std::chrono::steady_clock::now();
+			if (frame>=50) times.push_back(std::chrono::duration<double,std::micro>(end-start).count());
+		}
+		std::sort(times.begin(),times.end());
+		Require(result>0,"Benchmark did not sample");
+		std::cout<<"Cinematic CPU lookup + 9-point weights actors="<<actors<<" clips="<<clips
+			<<" p50_us="<<times[249]<<" p95_us="<<times[474]<<" p99_us="<<times[494]<<" checksum="<<result<<std::endl;
+	}
+}
+
 static void TestCinematics(const char* samplePath)
 {
 	using namespace TomCat;
@@ -1977,6 +2008,7 @@ int main(int argc,char** argv)
 	try
 	{
 		TomCat::Log::Init();
+		if (argc==2 && std::string_view(argv[1])=="--benchmark-cinematics") BenchmarkCinematics();
 		TestCinematics(argc==3 && std::string_view(argv[1])=="--write-cinematics" ? argv[2] : nullptr);
 		TestMultiSelectionPropertyTransaction();
 		TestTilemapEditingAndTransform();

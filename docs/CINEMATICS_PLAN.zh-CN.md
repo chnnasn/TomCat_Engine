@@ -1,6 +1,6 @@
 # TomCat 镜头、动作混合与时间轴设计
 
-本文记录基于 `5e2ab0e` 制定的设计目标。首期已实现虚拟相机、1D 骨骼混合树和三轨 Timeline。可用编辑器打开[六秒演出工程](../Samples/Cinematics/Project.tcproj)，具体操作和已实现范围见[示例说明](../Samples/Cinematics/README.zh-CN.md)。
+本文记录基于 `5e2ab0e` 制定的设计目标。下文保留首期提案，后续实现和实际验证见第 8.2 节。可用编辑器打开[六秒演出工程](../Samples/Cinematics/Project.tcproj)，具体操作和已实现范围见[示例说明](../Samples/Cinematics/README.zh-CN.md)。
 
 ## 1. 先做一段能复用的六秒演出
 
@@ -195,3 +195,36 @@ CameraBrain 提供只读当前机位、混合进度和最终镜头。VirtualCame
 Windows x64 编辑器、CLI 和 Player 构建成功。Advanced2DRegression、SpriteAssetRegression 和托管回归测试通过。六秒示例完成 Cook，独立 Player 在 OpenGL 和 Vulkan 下各以 60 Hz 固定步长运行 366 帧。两个后端在 2 秒处均记录到 48.00° 视场角，Peak 和 Finished 各触发一次。
 
 上表列出完整验收目标。编辑器交互与 DPI 矩阵、大规模性能测试、Linux 和 Web 运行验证仍待完成。
+
+### 8.2 扩展实现与验证（2026-12-12）
+
+[Encore 操作说明](../Samples/Cinematics/README.zh-CN.md#五轨示例-encore)对应本轮实现。上文的阶段表与 2D 三角剖分属于最初设计目标。
+
+- **混合树**。Controller v3 增加 Cartesian2D 和子树 ID。实际采用笛卡尔梯度带算法。每个采样点沿指向其他点的轴计算线性衰减，取最小非负影响后归一化。允许共线点，拒绝坐标重复、非法参数、循环、缺失子树以及过深或过大的展开。根节点控制相位，子树可有独立参数。当前 Timeline 仅对根节点 X 提供参数曲线。
+- **Root Motion**。统一骨骼 Animator 可以按骨骼索引提取平移和旋转。空闲和直接播放路径、状态图与混合树使用局部变换。编辑器预览不累积位移。运行时跳过物理、骨骼挂接与 Timeline 接管的角色。用测试副本将 Pelvis 动作改为每周期沿 X 前进 1 个单位，在角色初始旋转 −32° 下以 60 Hz 连播，2 秒后的首次 Update 读数为 (1.7102, 0.0014, 1.0687)，水平位移约 2.017。跨循环位移已实测，旋转叠加与复杂重定向仍需更多用例。
+- **相机和编排**。透视相机支持围绕 Follow 目标旋转，震屏在平滑求解后施加，镜头轨用绝对时间求值。沿指定路径移动机位可给虚拟相机绑定 Transform 轨并关闭 Follow。当前曲线采用局部 TRS 线性关键帧。音频轨使用驻留 PCM，按固定步对齐起点和跳转，声部由音频设备播放，尚未验证音画的采样级同步。Solo 适用于所有轨道，锁定只限制编辑。
+- **兼容性**。旧场景缺少 Orbit 和 Shake 字段时按默认值读取。原 Sprint 与新增 Encore 均通过打包。高级演出副本在 Windows OpenGL Player 中以固定 60 Hz 播放，2 秒记录 48°，Peak 与 Finished 分别出现一次。
+- **界面检查**。在 Windows OpenGL 编辑器中打开五轨资产，检查锁定轨道、Solo、撤销、播放、定位至第 90 帧、Transform 关键帧以及控制器从一维切到二维、平面点选、权重和 Revert。RHIRegression 对 Edit lock、Shake Amplitude、Position、Rotation、Volume 控件组合执行 280、360、520 逻辑宽度和 100%、125%、150%、200% 缩放的越界与高度断言。覆盖范围限于这些操作和控件，未完成逐项人工验收、全主题语言或跨显示器实测。
+- **平台**。Windows Debug 构建和原生回归、托管 ABI 回归、Web Release 构建与 Chrome 冒烟测试通过。Web 用仓库内的标准夹具验证托管生命周期、播放器音频、渲染和编辑器状态。Encore 演出的 Web 端到端回放还未验证。当前机器未安装 WSL，也没有可用的本地 Linux 容器运行时，Linux 运行结果待取得。现有 Linux CTest 已包含 Advanced2DRegression。
+
+### 8.3 性能记录
+
+Windows x64 Debug、OpenGL、1280 × 720、固定模拟步长 1/60 秒。每个规模使用一条含 1000 个片段的动画轨，屏幕内 1 个角色，其余在视野外且 AlwaysUpdate 开启。复制的角色使用同一含二维子树的控制器。在脚本 Update 中用 Stopwatch 记录连续调用间的实际间隔，预热 30 帧后取 120 个样本。构建和编辑器仍在后台运行，以下单轮数据仅作为开发基线。
+
+| 总角色数 | P50 毫秒 | P95 毫秒 | P99 毫秒 |
+| ---: | ---: | ---: | ---: |
+| 1 | 17.239 | 21.733 | 24.069 |
+| 50 | 67.761 | 73.628 | 76.097 |
+| 200 | 204.643 | 229.992 | 250.529 |
+
+这组数据包含模拟、绘制、等待和调度。200 个角色的结果明显超过 16.67 毫秒预算。另用 Advanced2DRegression 单独测量轨道二分查找与九点二维权重，200 次查找和求值、每轨 1000 片段时 P50 为 355.1 微秒，P95 为 587.5 微秒。该测试不执行骨骼采样和绘制。尚未完成 Release 下的分阶段计时和分配测量。
+
+复查时使用新的输出目录，依次替换角色数 1、50、200。Player 需使用含引擎资源和托管宿主的运行目录。
+
+```powershell
+./build/windows/bin/Debug/Advanced2DRegression/Advanced2DRegression.exe --benchmark-cinematics
+python Tests/Advanced2DRegression/MakeCinematicsStress.py build/Stress200 --actors 200 --clips 1000
+./build/windows/bin/Debug/TomCatCLI/TomCatCLI.exe cook --project build/Stress200/Project.tcproj --output build/Stress200.tcpak
+# 在已准备的独立运行目录中指定包的绝对路径
+./TomCatPlayer.exe --package <绝对路径>/Stress200.tcpak --headless --fixed-delta 0.016666667 --frames 155
+```
