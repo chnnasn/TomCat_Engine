@@ -140,7 +140,7 @@ Inspector 标签栏                              锁定 / 菜单
 
 这些例子用于提醒后续设计者查源码，不是永远不变的功能清单：
 
-- 合并后的 Animator 使用统一 Controller，按 Sprite / Skeletal Binding 显示真实支持的字段；骨骼混合时长只对 Skeletal 显示。旧 SpriteAnimator / Animator3D 仍作为兼容数据处理，不能因此补出尚未支持的 Avatar 或 Root Motion 控件。
+- 合并后的 Animator 使用统一 Controller，按 Sprite / Skeletal Binding 显示真实支持的字段；骨骼混合时长只对 Skeletal 显示。Root Motion 仅用于统一 Animator 的 Skeletal 目标。旧 SpriteAnimator / Animator3D 仍作为兼容数据处理，不提供此入口。
 - BoxCollider 的现有 Size 表示半尺寸。可以直接标为 Half Size；若显示完整 Size，必须实现双向乘除二转换，不能只改标签。
 - 当前 2D 关节需要有效连接对象及双方刚体；3D 关节允许未连接端固定于世界。相同引用控件不代表相同空值行为。
 - Rigidbody3D 的 Mass ≤ 0 有自动计算语义；不能因套用通用正数输入而禁止。

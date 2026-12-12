@@ -116,6 +116,7 @@ namespace TomCat {
 			AnimatorMotionRef Motion;
 			Ref<const BlendTree1D> Tree;
 			float Parameter = 0;
+			Ref<const struct AnimatorControllerAsset> Controller;
 			double Time = 0;
 			bool Loop = true;
 		} A, B;

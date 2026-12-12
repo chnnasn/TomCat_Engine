@@ -211,7 +211,7 @@ namespace TomCat {
 			AnimatorControllerAsset Asset;
 			std::string Baseline;
 			uint64_t Tree=0, Leaf=0;
-			float Preview=0;
+			float Preview=0, PreviewY=0;
 			bool PreviewMotion=false;
 			int LastDraw=-1;
 			double PreviewTime=0;

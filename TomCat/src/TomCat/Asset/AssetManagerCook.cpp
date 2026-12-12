@@ -1587,11 +1587,15 @@ namespace TomCat {
 						TC_Core_Error("Timeline {0}, clip {1}: missing tree {2} or wrong parameter",handle,clip.Id,clip.TreeId);
 						return false;
 					}
-		auto checkModel=[&](Entity actor,const BlendTree1D& tree) {
+		auto checkModel=[&](auto&& self,Entity actor,const BlendTree1D& tree,const AnimatorControllerAsset& controller)->bool {
 			if (!actor || !actor.HasComponent<SkinnedMeshComponent>()) return true;
 			const auto mesh=m_Database.GetMetadataSnapshot(actor.ReadComponent<SkinnedMeshComponent>().MeshHandle);
 			if (!mesh) return true;
 			for (const auto& leaf : tree.Children)
+			{
+				if (leaf.TreeId)
+					for (auto& nested : controller.BlendTrees)
+						if (nested.Id==leaf.TreeId && !self(self,actor,nested,controller)) return false;
 				if (!leaf.ClipName.empty() && std::none_of(mesh->SubAssets.begin(),mesh->SubAssets.end(),[&](const auto& sub) {
 					return sub.Type==AssetType::SkeletalClip && sub.Name==leaf.ClipName;
 				}))
@@ -1599,6 +1603,7 @@ namespace TomCat {
 					TC_Core_Error("Animator {0}, tree {1}: model has no clip {2}",actor.GetName(),tree.Id,leaf.ClipName);
 					return false;
 				}
+			}
 			return true;
 		};
 		if (std::any_of(controllers.begin(),controllers.end(),[](auto& pair){return !pair.second.BlendTrees.empty();}))
@@ -1616,7 +1621,7 @@ namespace TomCat {
 						if (it!=controllers.end())
 							for (const auto& state : it->second.States)
 								for (const auto& tree : it->second.BlendTrees)
-									if (tree.Id==state.TreeId && !checkModel(e,tree)) return false;
+									if (tree.Id==state.TreeId && !checkModel(checkModel,e,tree,it->second)) return false;
 					}
 					if (!e.HasComponent<TimelineDirector>()) continue;
 					const auto& director=e.ReadComponent<TimelineDirector>();
@@ -1627,7 +1632,7 @@ namespace TomCat {
 						auto binding=director.Bindings.find(track.SlotId);
 						if (binding==director.Bindings.end()) continue;
 						for (auto& clip : track.Clips)
-							if (clip.TreeId && !checkModel(scene->FindEntityByUUID(UUID(binding->second)),*treeFor(clip))) return false;
+							if (clip.TreeId && !checkModel(checkModel,scene->FindEntityByUUID(UUID(binding->second)),*treeFor(clip),controllers.at(clip.Source))) return false;
 					}
 				}
 			}

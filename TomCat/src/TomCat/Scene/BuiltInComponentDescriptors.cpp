@@ -1747,6 +1747,8 @@ namespace TomCat {
 					<< YAML::Key << "Speed" << YAML::Value << a.Speed
 					<< YAML::Key << "LoopOverride" << YAML::Value << static_cast<int32_t>(a.LoopOverride)
 					<< YAML::Key << "AlwaysUpdate" << YAML::Value << a.AlwaysUpdate
+					<< YAML::Key << "RootMotion" << YAML::Value << a.RootMotion
+					<< YAML::Key << "RootBone" << YAML::Value << a.RootBone
 					<< YAML::Key << "BlendDuration" << YAML::Value << a.BlendDuration
 					<< YAML::Key << "DefaultMotion" << YAML::Value << YAML::BeginMap
 						<< YAML::Key << "Kind" << YAML::Value << static_cast<int32_t>(a.DefaultMotion.Kind)
@@ -1865,6 +1867,8 @@ namespace TomCat {
 					if (lo < 0 || lo > 2) { error = "Animator.LoopOverride is unsupported"; return false; }
 					a.LoopOverride = static_cast<AnimatorLoopOverride>(lo);
 				}
+				if (node["RootMotion"]) a.RootMotion=node["RootMotion"].as<bool>();
+				if (node["RootBone"]) a.RootBone=node["RootBone"].as<int32_t>();
 				if (node["AlwaysUpdate"]) a.AlwaysUpdate = node["AlwaysUpdate"].as<bool>();
 				if (node["BlendDuration"])
 				{
@@ -2010,6 +2014,8 @@ namespace TomCat {
 						e.GetComponent<C>().LoopOverride = static_cast<AnimatorLoopOverride>(lo);
 						return true;
 					}, false, int32_t(0)),
+				BoolProperty<C>(P::RootMotion,"RootMotion",&C::RootMotion),
+				IntProperty<C>(P::RootBone,"RootBone",&C::RootBone),
 				BoolProperty<C>(P::AlwaysUpdate, "AlwaysUpdate", &C::AlwaysUpdate),
 				FloatProperty<C>(P::BlendDuration, "BlendDuration", &C::BlendDuration, 0.0f, 3600.0f),
 				Property(P::DefaultMotionKind, "DefaultMotionKind", PropertyKind::Int32,

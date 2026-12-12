@@ -663,16 +663,23 @@ namespace TomCat {
 			for (const auto& tree : asset.BlendTrees)
 			{
 				output << YAML::BeginMap << YAML::Key << "Id" << YAML::Value << tree.Id
-					<< YAML::Key << "Mode" << YAML::Value << "OneD"
+					<< YAML::Key << "Mode" << YAML::Value << (tree.ParameterYId ? "Cartesian2D" : "OneD");
+				if (tree.ParameterYId) output << YAML::Key << "ParameterYId" << YAML::Value << tree.ParameterYId;
+				output
 					<< YAML::Key << "ParameterXId" << YAML::Value << tree.ParameterXId
 					<< YAML::Key << "CycleSeconds" << YAML::Value << tree.CycleSeconds
 					<< YAML::Key << "Children" << YAML::Value << YAML::BeginSeq;
 				for (const auto& c : tree.Children)
+				{
 					output << YAML::BeginMap << YAML::Key << "Id" << YAML::Value << c.Id
 						<< YAML::Key << "Threshold" << YAML::Value << c.Threshold
 						<< YAML::Key << "PhaseOffset" << YAML::Value << c.PhaseOffset
 						<< YAML::Key << "ClipHandle" << YAML::Value << uint64_t(c.ClipHandle)
-						<< YAML::Key << "ClipName" << YAML::Value << c.ClipName << YAML::EndMap;
+						<< YAML::Key << "ClipName" << YAML::Value << c.ClipName;
+					if (tree.ParameterYId) output << YAML::Key << "Y" << YAML::Value << c.Y;
+					if (c.TreeId) output << YAML::Key << "TreeId" << YAML::Value << c.TreeId;
+					output << YAML::EndMap;
+				}
 				output << YAML::EndSeq << YAML::EndMap;
 			}
 			output << YAML::EndSeq;
@@ -860,18 +867,23 @@ namespace TomCat {
 				if (!RequireSequence(node["BlendTrees"], kMaximumControllerItems, "BlendTrees", error)) return false;
 				for (const auto& t : node["BlendTrees"])
 				{
-					if (!HasExactKeys(t, {"Id","Mode","ParameterXId","CycleSeconds","Children"}, "BlendTree",error)
+					if (!HasAllowedKeys(t, {"Id","Mode","ParameterXId","CycleSeconds","Children"},{"ParameterYId"}, "BlendTree",error)
 						|| !RequireSequence(t["Children"],32,"Children",error)) return false;
-					if (t["Mode"].as<std::string>() != "OneD") { error = "Unsupported Blend Tree mode"; return false; }
+					const bool xy=t["Mode"].as<std::string>()=="Cartesian2D";
+					if ((!xy && t["Mode"].as<std::string>() != "OneD") || xy!=bool(t["ParameterYId"]) ||
+						(xy && !t["ParameterYId"].as<uint64_t>())) { error = "Unsupported Blend Tree mode"; return false; }
 					BlendTree1D tree;
 					tree.Id = t["Id"].as<uint64_t>();
+					if (xy) tree.ParameterYId=t["ParameterYId"].as<uint64_t>();
 					tree.ParameterXId = t["ParameterXId"].as<uint64_t>();
 					tree.CycleSeconds = t["CycleSeconds"].as<float>();
 					for (const auto& c : t["Children"])
 					{
-						if (!HasAllowedKeys(c,{"Id","Threshold"},{"ClipHandle","ClipName","PhaseOffset"},"Child",error)) return false;
+						if (!HasAllowedKeys(c,{"Id","Threshold"},{"ClipHandle","ClipName","PhaseOffset","Y","TreeId"},"Child",error)) return false;
+						if (xy!=bool(c["Y"])) {error="Y coordinate must match tree mode";return false;}
 						tree.Children.push_back({c["Id"].as<uint64_t>(), c["Threshold"].as<float>(),
-							c["PhaseOffset"].as<float>(0), AssetHandle(c["ClipHandle"].as<uint64_t>(0)), c["ClipName"].as<std::string>("")});
+							c["PhaseOffset"].as<float>(0), AssetHandle(c["ClipHandle"].as<uint64_t>(0)), c["ClipName"].as<std::string>(""),
+							xy ? c["Y"].as<float>() : 0.f,c["TreeId"] ? c["TreeId"].as<uint64_t>() : 0});
 					}
 					decoded.BlendTrees.push_back(std::move(tree));
 				}

@@ -386,6 +386,16 @@ namespace TomCat {
 			ImGui::Separator();
 			ImGui::TextDisabled("SKELETAL SETTINGS");
 			changed |= InspectorUI::Checkbox("Always Update", &animator.AlwaysUpdate);
+			changed |= InspectorUI::Checkbox("Root Motion", &animator.RootMotion);
+			if (animator.RootMotion)
+			{
+				if (InspectorUI::InputInt("Root Bone Index",&animator.RootBone))
+				{
+					animator.RootBone=std::max(0,animator.RootBone);
+					changed=true;
+				}
+				ImGui::TextWrapped("Extract local translation and rotation. Physics and Timeline take priority.");
+			}
 			float blendDuration = animator.BlendDuration;
 			if (InspectorUI::DragFloat("Blend Duration", &blendDuration, 0.01f, 0.0f, 10.0f,
 				"%.2f s", ImGuiSliderFlags_AlwaysClamp) && std::isfinite(blendDuration))

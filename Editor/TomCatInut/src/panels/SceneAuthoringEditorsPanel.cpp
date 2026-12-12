@@ -403,7 +403,7 @@ namespace TomCat {
 		if (editor.Tree)
 		{
 			for (auto& state : asset.States)
-				if (state.TreeId==editor.Tree && state.Name==editor.Graph.SelectedState)
+				if (state.TreeId && state.Name==editor.Graph.SelectedState)
 				{
 					DrawBlendTree(state);
 					return;
@@ -465,7 +465,7 @@ namespace TomCat {
 			const char* types[] = { "Bool", "Int", "Float", "Trigger" };
 			int type = static_cast<int>(parameter.Type);
 			const bool used = std::any_of(asset.BlendTrees.begin(),asset.BlendTrees.end(),
-				[&](auto& tree){return tree.ParameterXId==parameter.Id;}) || std::any_of(asset.Transitions.begin(), asset.Transitions.end(),
+				[&](auto& tree){return tree.ParameterXId==parameter.Id || tree.ParameterYId==parameter.Id;}) || std::any_of(asset.Transitions.begin(), asset.Transitions.end(),
 				[&](const AnimatorTransition& transition)
 				{
 					return std::any_of(transition.Conditions.begin(),
@@ -500,7 +500,7 @@ namespace TomCat {
 		if (parameterAction == InspectorUI::ListAction::Remove) removeParameter = asset.Parameters.size() - 1;
 		if (removeParameter)
 			for (auto& tree : asset.BlendTrees)
-				if (tree.ParameterXId==asset.Parameters[*removeParameter].Id)
+				if (tree.ParameterXId==asset.Parameters[*removeParameter].Id || tree.ParameterYId==asset.Parameters[*removeParameter].Id)
 				{
 					editor.Message="Parameter used by Blend Tree "+std::to_string(tree.Id);
 					removeParameter.reset();
@@ -555,14 +555,17 @@ namespace TomCat {
 			{
 				if (state.TreeId)
 				{
-					if (ImGui::Button("Edit 1D Blend Tree")) editor.Tree=state.TreeId;
+					if (ImGui::Button("Edit Blend Tree")) editor.Tree=state.TreeId;
 					ImGui::Text("Tree ID %llu",static_cast<unsigned long long>(state.TreeId));
 					if (ImGui::Button("Use Single Clip"))
 					{
 						auto id=state.TreeId;
 						state.TreeId=0;
 						state.ClipName=state.Name;
-						if (std::none_of(asset.States.begin(),asset.States.end(),[&](auto& st){return st.TreeId==id;}))
+						if (std::none_of(asset.States.begin(),asset.States.end(),[&](auto& st){return st.TreeId==id;}) &&
+							std::none_of(asset.BlendTrees.begin(),asset.BlendTrees.end(),[&](auto& t){
+								return std::any_of(t.Children.begin(),t.Children.end(),[&](auto& c){return c.TreeId==id;});
+							}))
 							std::erase_if(asset.BlendTrees,[&](auto& tree){return tree.Id==id;});
 						AnimatorControllerAssetCodec::UpgradeToV2(asset);
 						editor.Dirty=true;
@@ -669,8 +672,11 @@ namespace TomCat {
 			asset.InitialStateId = asset.States.empty() ? 0 : asset.States.front().Id;
 			if (!asset.BlendTrees.empty())
 			{
+				std::unordered_set<uint64_t> nested;
+				for (auto& tree : asset.BlendTrees)
+					for (auto& child : tree.Children) if (child.TreeId) nested.insert(child.TreeId);
 				std::erase_if(asset.BlendTrees,[&](auto& tree) {
-					return std::none_of(asset.States.begin(),asset.States.end(),[&](auto& st){return st.TreeId==tree.Id;});
+					return !nested.contains(tree.Id) && std::none_of(asset.States.begin(),asset.States.end(),[&](auto& st){return st.TreeId==tree.Id;});
 				});
 				AnimatorControllerAssetCodec::UpgradeToV2(asset);
 			}

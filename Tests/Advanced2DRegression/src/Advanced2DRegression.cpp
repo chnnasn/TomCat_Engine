@@ -16,6 +16,8 @@
 #include <yaml-cpp/yaml.h>
 
 #include <array>
+#include <chrono>
+#include <numeric>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -1681,6 +1683,30 @@ static void TestCinematics(const char* samplePath)
 	auto bad=controller;
 	bad.BlendTrees[0].Children[1].Threshold=0;
 	Require(!AnimatorControllerAssetCodec::Validate(bad,error),"Duplicate threshold accepted");
+
+	auto nested=controller;
+	nested.Parameters.push_back({"Direction",AnimatorParameterType::Float,false,0,0,11});
+	auto sub=tree;
+	sub.Id=40; sub.ParameterYId=11;
+	sub.Children[2].Threshold=0; sub.Children[2].Y=2;
+	nested.BlendTrees.push_back(sub);
+	auto& branch=nested.BlendTrees[0].Children[1];
+	branch.TreeId=40; branch.ClipName.clear();
+	Require(AnimatorControllerAssetCodec::Encode(nested,text,error) &&
+		AnimatorControllerAssetCodec::Decode(text,nested,error),"2D nested round trip");
+	Require(nested.BlendTrees[0].Children[1].TreeId==40 && nested.BlendTrees[1].ParameterYId==11,"Lost nested tree");
+	auto weights=sub.EvaluateWeights(0,2);
+	Require(weights[2]==1 && weights[0]==0,"Cartesian endpoint");
+	for (float x=-3;x<5;x+=.125f)
+	{
+		auto w=sub.EvaluateWeights(x,.25f);
+		Require(*std::min_element(w.begin(),w.end())>=0 && Near(std::accumulate(w.begin(),w.end(),0.f),1),"2D weights");
+	}
+	auto cyclic=nested;
+	auto& back=cyclic.BlendTrees[1].Children[0]; back.TreeId=30; back.ClipName.clear();
+	Require(!AnimatorControllerAssetCodec::Validate(cyclic,error),"Cycle accepted");
+	nested.BlendTrees[1].Children[2].Y=0;
+	Require(!AnimatorControllerAssetCodec::Validate(nested,error),"Duplicate 2D point accepted");
 
 	auto sequence=CreateRef<TimelineAsset>();
 	sequence->Slots={{1,"Brain",K::Brain},{2,"Wide",K::Camera},{3,"Close",K::Camera},{4,"Actor",K::Animator}};

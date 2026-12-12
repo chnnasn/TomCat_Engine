@@ -628,32 +628,154 @@ namespace TomCat {
 		}
 
 		bool SampleMotion(const SkeletonArtifact& rig, AssetHandle mesh, const AnimatorMotionRef& motion,
-			const BlendTree1D* tree, float x, double time, bool loop, std::vector<BonePose>& out)
+			const BlendTree1D* tree, float x, double time, bool loop, std::vector<BonePose>& out,
+			const AnimatorGraphInstance* graph=nullptr,const AnimatorControllerAsset* controller=nullptr,
+			int extract=-1,double step=0)
 		{
 			TC_PROFILE_SCOPE("Skeletal motion sampling");
-			auto sample = [&](const AnimatorMotionRef& ref, double phase, std::vector<BonePose>& result) {
+			auto sample = [&](const AnimatorMotionRef& ref,double phase,std::vector<BonePose>& result) {
 				const auto clip = ResolveMotionRefForSkeleton(rig,mesh,ref);
 				if (!clip.Valid) return false;
 				const float duration = clip.Rig->Clips[clip.ClipIndex].Duration;
 				if (!(duration > 0)) return false;
-				float t = tree ? float(phase * duration) : ClipTime(*clip.Rig,clip.ClipIndex,float(time),loop);
-				if (clip.External) rig.SampleFrom(*clip.Rig,clip.ClipIndex,t,result);
-				else rig.Sample(clip.ClipIndex,t,result);
+				const double period=tree ? tree->CycleSeconds : duration;
+				if (!(period>0)) return false;
+				auto at=[&](double u,std::vector<BonePose>& dst){
+					float t=float(std::clamp(u,0.,1.)*duration);
+					if (clip.External) rig.SampleFrom(*clip.Rig,clip.ClipIndex,t,dst);
+					else rig.Sample(clip.ClipIndex,t,dst);
+				};
+				double end=time/period+phase;
+				at(loop ? end-std::floor(end) : end,result);
+				if (extract<0) return true;
+				// Compute a per-leaf delta before blending, so changing weights cannot
+				// move the actor between unrelated absolute root positions.
+				double begin=std::max(0.,time-step)/period+phase;
+				std::vector<BonePose> previous;
+				at(loop ? begin-std::floor(begin) : begin,previous);
+				auto& root=result[extract];
+				const auto& start=previous[extract];
+				glm::vec3 delta=root.Translation-start.Translation;
+				auto rotation=root.Rotation*glm::inverse(start.Rotation);
+				if (loop && std::floor(end)>std::floor(begin))
+				{
+					double cycles=std::floor(end)-std::floor(begin);
+					std::vector<BonePose> first,last;
+					at(0,first); at(1,last);
+					delta+=float(cycles)*(last[extract].Translation-first[extract].Translation);
+					auto cycle=last[extract].Rotation*glm::inverse(first[extract].Rotation);
+					auto power=glm::quat(1,0,0,0);
+					for (;cycles>=1;cycles=std::floor(cycles/2))
+					{
+						if (std::fmod(cycles,2.)>=1) power=glm::normalize(power*cycle);
+						cycle=glm::normalize(cycle*cycle);
+					}
+					rotation=root.Rotation*glm::inverse(first[extract].Rotation)*power*first[extract].Rotation*glm::inverse(start.Rotation);
+				}
+				root.Translation=delta;
+				root.Rotation=glm::normalize(rotation);
 				return true;
 			};
 			if (!tree) return sample(motion,0,out);
-			TC_PROFILE_SCOPE("Blend Tree 1D");
-			const auto w = tree->Evaluate(x);
-			auto leaf = [&](size_t index, std::vector<BonePose>& result) {
-				const auto& child = tree->Children[index];
-				const auto kind = uint64_t(child.ClipHandle) ? AnimatorMotionKind::SkeletalClipAsset : AnimatorMotionKind::SkeletalClipName;
-				double phase = time/tree->CycleSeconds + child.PhaseOffset;
-				return sample({kind,child.ClipHandle,child.ClipName},loop ? std::fmod(phase,1.) : std::min(phase,1.),result);
+			TC_PROFILE_SCOPE("Blend Tree");
+			auto value=[&](uint64_t id){
+				if (graph && graph->Graph)
+				{
+					auto i=graph->Graph->FindParameterById(id);
+					if (i<graph->Parameters.size()) return graph->Parameters[i].FloatValue;
+				}
+				if (controller) for (auto& p : controller->Parameters) if (p.Id==id) return p.FloatValue;
+				return 0.f;
 			};
-			if (!leaf(w.Left,out)) return w.Right != w.Left && leaf(w.Right,out);
-			std::vector<BonePose> second;
-			if (w.Right != w.Left && leaf(w.Right,second)) BlendPose(out,second,w.Mix);
-			return true;
+			int budget=256;
+			auto visit=[&](auto&& self,const BlendTree1D& node,double phase,int level,std::vector<BonePose>& dst)->bool {
+				if (level>8 || node.Children.size()>32) return false;
+				auto weights=node.EvaluateWeights(node.ParameterXId==tree->ParameterXId ? x : value(node.ParameterXId),
+					node.ParameterYId ? value(node.ParameterYId) : 0.f);
+				float total=0;
+				std::vector<BonePose> scratch;
+				for (size_t i=0;i<node.Children.size();++i)
+				{
+					if (weights[i]<=0) continue;
+					if (--budget<0) return false;
+					auto& child=node.Children[i];
+					auto& result=total>0 ? scratch : dst;
+					if (child.TreeId)
+					{
+						const BlendTree1D* nested=nullptr;
+						if (graph && graph->Graph)
+						{
+							auto it=graph->Graph->BlendTrees.find(child.TreeId);
+							if (it!=graph->Graph->BlendTrees.end()) nested=&it->second;
+						}
+						if (controller) for (auto& t : controller->BlendTrees) if (t.Id==child.TreeId) nested=&t;
+						if (!nested || !self(self,*nested,phase+child.PhaseOffset,level+1,result)) continue;
+					}
+					else
+					{
+						auto kind=uint64_t(child.ClipHandle) ? AnimatorMotionKind::SkeletalClipAsset : AnimatorMotionKind::SkeletalClipName;
+						if (!sample({kind,child.ClipHandle,child.ClipName},phase+child.PhaseOffset,result)) continue;
+					}
+					if (total>0) BlendPose(dst,result,weights[i]/(total+weights[i]));
+					total+=weights[i];
+				}
+				return total>0;
+			};
+			return visit(visit,*tree,0,1,out);
+		}
+
+		void ApplyRootMotion(Scene& scene,Entity entity,SkinnedMeshComponent& mesh,AnimatorComponent& a,float delta)
+		{
+			auto& state=a.Runtime;
+			auto& g=state.Graph;
+			auto& rig=mesh.Model->GetSkeleton();
+			if (a.RootBone<0 || size_t(a.RootBone)>=rig.Bones.size())
+			{
+				g.LastDiagnostic="Invalid root motion bone index";
+				state.ExtractBone=-1;
+				return;
+			}
+			state.ExtractBone=a.RootBone;
+			if (!g.Initialized || g.Paused || g.Stopped || delta<=0 || a.Speed<=0) return;
+			std::vector<BonePose> roots;
+			bool graph=g.Graph && !state.DirectSkeletalOverrideActive;
+			auto evaluate=[&](const AnimatorMotionRef& m,double time,bool loop,float speed,std::vector<BonePose>& dst) {
+				const BlendTree1D* tree=nullptr;
+				float x=0;
+				if (graph && m.Kind==AnimatorMotionKind::BlendTree)
+				{
+					auto it=g.Graph->BlendTrees.find(m.EntryId);
+					if (it==g.Graph->BlendTrees.end()) return false;
+					tree=&it->second;
+					x=g.Parameters[g.Graph->FindParameterById(tree->ParameterXId)].FloatValue;
+				}
+				return SampleMotion(rig,mesh.MeshHandle,m,tree,x,time,loop,dst,&g,nullptr,a.RootBone,
+					delta*std::clamp(a.Speed,0.f,100.f)*speed);
+			};
+			if (graph)
+			{
+				float speed=g.CurrentStateIndex<g.Graph->States.size() ? g.Graph->States[g.CurrentStateIndex].Speed : 1;
+				if (!evaluate(g.ActiveMotion,g.Clock.CumulativeSeconds,g.ActiveLoop,speed,roots)) return;
+				if (g.TransitionActive && g.TransitionBlendDuration>0)
+				{
+					std::vector<BonePose> from;
+					if (evaluate(g.TransitionSourceMotion,g.TransitionSourceClock.CumulativeSeconds,g.TransitionSourceLoop,g.TransitionSourceSpeed,from))
+						BlendPose(roots,from,1-std::clamp(float(g.TransitionBlendElapsed/g.TransitionBlendDuration),0.f,1.f));
+				}
+			}
+			else
+			{
+				if (!g.Playing || !state.CurrentRig || state.Current<0 || size_t(state.Current)>=state.CurrentRig->Clips.size()) return;
+				auto asset=state.DirectSkeletalOverrideActive ? state.DirectSkeletalClip : a.DefaultMotion.Asset;
+				AnimatorMotionRef m{uint64_t(asset) ? AnimatorMotionKind::SkeletalClipAsset : AnimatorMotionKind::SkeletalClipName,
+					asset,state.CurrentRig->Clips[state.Current].Name};
+				if (!evaluate(m,state.Time,a.LoopOverride!=AnimatorLoopOverride::Once,1,roots)) return;
+			}
+			const auto& root=roots[a.RootBone];
+			auto& tr=entity.ReadComponent<Transform>();
+			glm::quat q(tr._LocalRotation);
+			scene.SetLocalTransform(entity,tr._LocalTranslation+q*(root.Translation*tr._LocalScale),
+				glm::eulerAngles(glm::normalize(q*root.Rotation)),tr._LocalScale);
 		}
 
 		void EvaluateUnifiedSkeletalPose(SkinnedMeshComponent& mesh, AnimatorComponent& a)
@@ -683,7 +805,7 @@ namespace TomCat {
 							tree = &it->second;
 							parameter = state.Graph.Parameters[graph.FindParameterById(tree->ParameterXId)].FloatValue;
 						}
-						return SampleMotion(rig, mesh.MeshHandle, motion, tree, parameter, time, loop, out);
+						return SampleMotion(rig, mesh.MeshHandle, motion, tree, parameter, time, loop, out,&state.Graph);
 					};
 					if (!sample(state.Graph.ActiveMotion, state.Graph.Clock.LoopTime, state.Graph.ActiveLoop, pose))
 					{
@@ -735,7 +857,7 @@ namespace TomCat {
 				if (request.Owner && request.Weight > 0)
 				{
 					auto sample = [&](const DirectedAnimation::Sample& src, std::vector<BonePose>& out) {
-						return SampleMotion(rig,mesh.MeshHandle,src.Motion,src.Tree.get(),src.Parameter,src.Time,src.Loop,out);
+						return SampleMotion(rig,mesh.MeshHandle,src.Motion,src.Tree.get(),src.Parameter,src.Time,src.Loop,out,nullptr,src.Controller.get());
 					};
 					std::vector<BonePose> base, next;
 					bool valid = sample(request.A,base);
@@ -747,6 +869,13 @@ namespace TomCat {
 					}
 					if (valid) BlendPose(pose,base,request.Weight);
 					else state.Graph.LastDiagnostic = "Timeline motion missing on actor";
+				}
+
+				if (state.ExtractBone>=0 && size_t(state.ExtractBone)<pose.size())
+				{
+					auto i=state.ExtractBone;
+					pose[i].Translation=rig.Bones[i].Rest.Translation;
+					pose[i].Rotation=rig.Bones[i].Rest.Rotation;
 				}
 
 				// Overlay layer
@@ -871,8 +1000,21 @@ namespace TomCat {
 				m_RenderCache.ResolveGeometry(*mesh);
 				hasValidMesh = ResolveSkinnedMeshSkeleton(*mesh);
 			}
+			auto before=a.Runtime.Graph.Clock.CumulativeSeconds;
+			auto oldRevision=a.Runtime.PoseRevision;
 			SynchronizeUnifiedSkeletalAnimator(a, hasValidMesh ? mesh : nullptr,
 				validDelta ? delta : 0.0f, validDelta);
+			int oldBone=a.Runtime.ExtractBone;
+			a.Runtime.ExtractBone=-1;
+			if (!editor && hasValidMesh && a.RootMotion && !a.Runtime.Directed.Owner &&
+				!m_TimelineOutputs.Transforms.contains(entity.GetUUID()) && !entity.HasComponent<Rigidbody2D>() &&
+				!entity.HasComponent<Rigidbody3D>() && !entity.HasComponent<CharacterController3D>() &&
+				!entity.HasComponent<BoneAttachmentComponent>())
+			{
+				bool moved=oldRevision!=a.Runtime.PoseRevision && a.Runtime.Graph.Clock.CumulativeSeconds!=before;
+				ApplyRootMotion(*this,entity,*mesh,a,moved && validDelta ? delta : 0.f);
+			}
+			if (oldBone!=a.Runtime.ExtractBone) ++a.Runtime.PoseRevision;
 			if (hasValidMesh && (a.AlwaysUpdate || sockets.contains(entity.GetUUID()))
 				&& (a.Runtime.EvaluatedPoseRevision != a.Runtime.PoseRevision || !mesh->Palette || mesh->Bones.empty()))
 			{

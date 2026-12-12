@@ -18,6 +18,39 @@ namespace TomCat {
 		return {i-1,i,float((x-start)/(right->Threshold-start))};
 	}
 
+	// Cartesian gradient bands. Each neighbour clips the influence of this point
+	// along their connecting axis. Normalize the surviving bands, including outside the hull.
+	std::array<float,32> BlendTree1D::EvaluateWeights(float x,float y) const
+	{
+		std::array<float,32> weights{};
+		if (Children.empty() || Children.size()>weights.size()) return weights;
+		if (!ParameterYId)
+		{
+			auto w=Evaluate(x);
+			weights[w.Left]=1-w.Mix;
+			weights[w.Right]+=w.Mix;
+			return weights;
+		}
+		double total=0;
+		for (size_t i=0;i<Children.size();++i)
+		{
+			const auto& p=Children[i];
+			double band=1;
+			for (auto& q : Children)
+			{
+				double dx=double(q.Threshold)-p.Threshold, dy=double(q.Y)-p.Y;
+				double length2=dx*dx+dy*dy;
+				if (!length2) continue;
+				band=std::min(band,1-((double(x)-p.Threshold)*dx+(double(y)-p.Y)*dy)/length2);
+				if (band<=0) break;
+			}
+			weights[i]=float(std::max(0.,band));
+			total+=weights[i];
+		}
+		if (total>0) for (auto& w : weights) w=float(w/total);
+		return weights;
+	}
+
 	static AnimatorMotionMetrics QueryMotion(const AnimatorGraphInstance& instance,
 		const AnimatorMotionRef& motion, const AnimatorCore::MotionQueryFn& query)
 	{
@@ -304,8 +337,10 @@ namespace TomCat {
 		for (const auto& tree : input.BlendTrees)
 		{
 			const auto index = compiled.FindParameterById(tree.ParameterXId);
+			const auto y = compiled.FindParameterById(tree.ParameterYId);
 			if (input.TargetKind != AnimatorTargetKind::Skeletal || !tree.Id ||
 				index == InvalidIndex || compiled.Parameters[index].Type != AnimatorParameterType::Float ||
+				(tree.ParameterYId && (y==InvalidIndex || index==y || compiled.Parameters[y].Type!=AnimatorParameterType::Float)) ||
 				!std::isfinite(tree.CycleSeconds) || tree.CycleSeconds <= 0 ||
 				tree.Children.size() < 2 || tree.Children.size() > 32 ||
 				!compiled.BlendTrees.emplace(tree.Id, tree).second)
@@ -318,13 +353,34 @@ namespace TomCat {
 			for (const auto& c : tree.Children)
 			{
 				if (!c.Id || !ids.emplace(c.Id,true).second || !std::isfinite(c.Threshold) ||
-					c.Threshold <= previous || !(c.PhaseOffset >= 0 && c.PhaseOffset < 1) ||
-					(bool(uint64_t(c.ClipHandle)) == !c.ClipName.empty()))
+					(!tree.ParameterYId && c.Threshold <= previous) || !std::isfinite(c.Y) ||
+					(tree.ParameterYId && std::any_of(tree.Children.data(),&c,[&](const auto& other){
+						return c.Threshold==other.Threshold && c.Y==other.Y;
+					})) || !(c.PhaseOffset >= 0 && c.PhaseOffset < 1) ||
+					(int(bool(uint64_t(c.ClipHandle))) + int(!c.ClipName.empty()) + int(c.TreeId!=0) != 1))
 				{
 					outError = "Invalid Blend Tree child " + std::to_string(c.Id) + " (clip, threshold or phase)";
 					return false;
 				}
 				previous = c.Threshold;
+			}
+		}
+
+		// Bound the *expanded* graph too. A small acyclic DAG can repeat a subtree exponentially.
+		for (auto& [id,tree] : compiled.BlendTrees)
+		{
+			int remaining=256;
+			auto check=[&](auto&& self,uint64_t key,int depth)->bool {
+				auto it=compiled.BlendTrees.find(key);
+				if (it==compiled.BlendTrees.end() || depth>8) return false;
+				for (auto& child : it->second.Children)
+					if (--remaining<0 || (child.TreeId && !self(self,child.TreeId,depth+1))) return false;
+				return true;
+			};
+			if (!check(check,id,1))
+			{
+				outError="Missing or cyclic nested tree, or exceeded 8 levels / 256 children in tree "+std::to_string(id);
+				return false;
 			}
 		}
 

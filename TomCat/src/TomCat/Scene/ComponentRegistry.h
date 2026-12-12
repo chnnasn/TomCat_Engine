@@ -324,6 +324,7 @@ namespace TomCat {
 			inline constexpr uint64_t DefaultMotionAsset = 4009;
 			inline constexpr uint64_t DefaultMotionName = 4010;
 			inline constexpr uint64_t DefaultMotionEntryId = 4011;
+			inline constexpr uint64_t RootMotion = 4012, RootBone = 4013;
 		}
 		namespace ParticleSystemProperties {
 			inline constexpr uint64_t Enabled = 4100;

@@ -18,13 +18,34 @@ void SceneAuthoringEditorsPanel::DrawBlendTree(AnimatorControllerAsset::State& s
 	auto& tree=*it;
 	if (ImGui::Button("< Controller")) editor.Tree=0;
 	ImGui::SameLine();
-	ImGui::Text("%s / Blend Tree 1D",state.Name.c_str());
+	ImGui::Text("%s / Tree %llu",state.Name.c_str(),static_cast<unsigned long long>(tree.Id));
+	if (state.TreeId!=tree.Id)
+	{
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Root tree")) {editor.Tree=state.TreeId;editor.Leaf=0;return;}
+	}
 	auto& params=editor.Asset.Parameters;
+	auto yParam=std::find_if(params.begin(),params.end(),[&](auto& p){return p.Id==tree.ParameterYId;});
+	if (InspectorUI::BeginCombo("Y parameter",!tree.ParameterYId ? "None (1D)" : yParam==params.end() ? "Missing" : yParam->Name.c_str()))
+	{
+		if (ImGui::Selectable("None (1D)",!tree.ParameterYId)) {tree.ParameterYId=0;editor.Dirty=true;}
+		for (auto& p : params)
+			if (p.Type==AnimatorParameterType::Float && p.Id!=tree.ParameterXId && ImGui::Selectable(p.Name.c_str(),p.Id==tree.ParameterYId))
+			{tree.ParameterYId=p.Id;editor.Dirty=true;}
+		if (ImGui::Selectable("+ New Float for 2D"))
+		{
+			auto name=SpriteAnimatorAuthoring::MakeUniqueName(params,std::string("Direction"),[](auto& p){return p.Name;});
+			tree.ParameterYId=UUID();
+			params.push_back({name,AnimatorParameterType::Float,false,0,0,tree.ParameterYId});
+			editor.Dirty=true;
+		}
+		ImGui::EndCombo();
+	}
 	auto param=std::find_if(params.begin(),params.end(),[&](auto& p){return p.Id==tree.ParameterXId;});
-	if (InspectorUI::BeginCombo("Float",param==params.end() ? "Missing" : param->Name.c_str()))
+	if (InspectorUI::BeginCombo("X parameter",param==params.end() ? "Missing" : param->Name.c_str()))
 	{
 		for (auto& p : params)
-			if (p.Type==AnimatorParameterType::Float && ImGui::Selectable(p.Name.c_str(),p.Id==tree.ParameterXId))
+			if (p.Type==AnimatorParameterType::Float && p.Id!=tree.ParameterYId && ImGui::Selectable(p.Name.c_str(),p.Id==tree.ParameterXId))
 			{ tree.ParameterXId=p.Id; editor.Dirty=true; }
 		ImGui::EndCombo();
 	}
@@ -37,7 +58,25 @@ void SceneAuthoringEditorsPanel::DrawBlendTree(AnimatorControllerAsset::State& s
 	auto draw=ImGui::GetWindowDrawList();
 	ImGui::InvisibleButton("Weights",ImVec2(width,height));
 	draw->AddRectFilled(origin,ImVec2(origin.x+width,origin.y+height),ImGui::GetColorU32(ImGuiCol_FrameBg));
-	if (high>low)
+	if (tree.ParameterYId)
+	{
+		float xmin=low-0.25f,xmax=high+0.25f,ymin=leaves.front().Y,ymax=ymin;
+		for (auto& ch : leaves) {ymin=std::min(ymin,ch.Y);ymax=std::max(ymax,ch.Y);}
+		ymin-=0.25f; ymax+=0.25f;
+		if (ImGui::IsItemActive())
+		{
+			editor.Preview=std::lerp(xmin,xmax,std::clamp((ImGui::GetMousePos().x-origin.x)/width,0.f,1.f));
+			editor.PreviewY=std::lerp(ymax,ymin,std::clamp((ImGui::GetMousePos().y-origin.y)/height,0.f,1.f));
+		}
+		editor.Preview=std::clamp(editor.Preview,xmin,xmax);
+		editor.PreviewY=std::clamp(editor.PreviewY,ymin,ymax);
+		auto point=[&](float x,float y){return ImVec2(origin.x+width*(x-xmin)/(xmax-xmin),origin.y+height*(ymax-y)/(ymax-ymin));};
+		for (auto& ch : leaves) draw->AddCircleFilled(point(ch.Threshold,ch.Y),4*InspectorUI::Scale(),ImGui::GetColorU32(ImGuiCol_PlotLines));
+		draw->AddCircle(point(editor.Preview,editor.PreviewY),6*InspectorUI::Scale(),ImGui::GetColorU32(ImGuiCol_Text),0,2);
+		InspectorUI::SliderFloat("Preview X",&editor.Preview,xmin,xmax,"%.2f");
+		InspectorUI::SliderFloat("Preview Y",&editor.PreviewY,ymin,ymax,"%.2f");
+	}
+	else if (high>low)
 	{
 		if (ImGui::IsItemActive()) editor.Preview=std::lerp(low,high,std::clamp((ImGui::GetMousePos().x-origin.x)/width,0.f,1.f));
 		editor.Preview=std::clamp(editor.Preview,low,high);
@@ -74,7 +113,10 @@ void SceneAuthoringEditorsPanel::DrawBlendTree(AnimatorControllerAsset::State& s
 				auto& rt=target.GetComponent<AnimatorComponent>().Runtime;
 				rt.Directed.Owner=actor.GetUUID();
 				rt.Directed.Weight=1;
-				rt.Directed.A.Tree=CreateRef<BlendTree1D>(tree);
+				auto controller=CreateRef<AnimatorControllerAsset>(editor.Asset);
+				for (auto& p : controller->Parameters) if (p.Id==tree.ParameterYId) p.FloatValue=editor.PreviewY;
+				rt.Directed.A.Controller=controller;
+				rt.Directed.A.Tree=Ref<const BlendTree1D>(controller,&controller->BlendTrees[it-trees.begin()]);
 				rt.Directed.A.Parameter=editor.Preview;
 				editor.PreviewTime+=ImGui::GetIO().DeltaTime;
 				rt.Directed.A.Time=editor.PreviewTime;
@@ -84,10 +126,14 @@ void SceneAuthoringEditorsPanel::DrawBlendTree(AnimatorControllerAsset::State& s
 		}
 	}
 	else ImGui::TextDisabled("Select a Skeletal Animator to preview motion.");
-	auto weights=tree.Evaluate(editor.Preview);
-	if (ImGui::BeginTable("Leaves",4,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_Resizable|ImGuiTableFlags_RowBg))
+	auto weights=tree.EvaluateWeights(editor.Preview,editor.PreviewY);
+	if (ImGui::BeginTable("Leaves",tree.ParameterYId ? 5 : 4,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_Resizable|ImGuiTableFlags_RowBg))
 	{
-		for (auto title : {"Motion","Threshold","Phase","Weight"}) ImGui::TableSetupColumn(title);
+		ImGui::TableSetupColumn("Motion");
+		ImGui::TableSetupColumn(tree.ParameterYId ? "X" : "Threshold");
+		if (tree.ParameterYId) ImGui::TableSetupColumn("Y");
+		ImGui::TableSetupColumn("Phase");
+		ImGui::TableSetupColumn("Weight");
 		ImGui::TableHeadersRow();
 		for (size_t i=0;i<leaves.size();++i)
 		{
@@ -95,16 +141,22 @@ void SceneAuthoringEditorsPanel::DrawBlendTree(AnimatorControllerAsset::State& s
 			ImGui::PushID(std::to_string(c.Id).c_str());
 			ImGui::TableNextColumn();
 			auto child=AssetManager::Get().GetRegistry().GetSubAsset(c.ClipHandle);
-			auto label=uint64_t(c.ClipHandle) ? child ? child->Name : std::string("Missing") : c.ClipName;
+			auto label=c.TreeId ? "Tree "+std::to_string(c.TreeId) : uint64_t(c.ClipHandle) ? child ? child->Name : std::string("Missing") : c.ClipName;
 			if (ImGui::Selectable((label.empty() ? "Select motion" : label.c_str()),editor.Leaf==c.Id)) editor.Leaf=c.Id;
 			ImGui::TableNextColumn();
 			ImGui::SetNextItemWidth(-1);
 			editor.Dirty|=ImGui::DragFloat("##Threshold",&c.Threshold,0.01f);
+			if (tree.ParameterYId)
+			{
+				ImGui::TableNextColumn();
+				ImGui::SetNextItemWidth(-1);
+				editor.Dirty|=ImGui::DragFloat("##Y",&c.Y,0.01f);
+			}
 			ImGui::TableNextColumn();
 			ImGui::SetNextItemWidth(-1);
 			editor.Dirty|=ImGui::DragFloat("##Phase",&c.PhaseOffset,0.005f,0,0.9999f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
 			ImGui::TableNextColumn();
-			float weight=i==weights.Left ? 1-weights.Mix : i==weights.Right ? weights.Mix : 0;
+			float weight=weights[i];
 			ImGui::ProgressBar(weight,ImVec2(-1,ImGui::GetFrameHeight()));
 			ImGui::PopID();
 		}
@@ -123,12 +175,31 @@ void SceneAuthoringEditorsPanel::DrawBlendTree(AnimatorControllerAsset::State& s
 	else
 	{
 		ImGui::TextDisabled("Selected motion");
-		if (DrawTypedAuthoringAssetField("Clip",AssetType::SkeletalClip,selected->ClipHandle))
+		if (InspectorUI::BeginCombo("Child",selected->TreeId ? std::to_string(selected->TreeId).c_str() : "Clip"))
+		{
+			if (ImGui::Selectable("Clip",!selected->TreeId)) {selected->TreeId=0;editor.Dirty=true;}
+			for (auto& t : trees)
+			{
+				if (t.Id==tree.Id) continue;
+				auto st=std::find_if(editor.Asset.States.begin(),editor.Asset.States.end(),[&](auto& item){return item.TreeId==t.Id;});
+				auto name=(st==editor.Asset.States.end() ? std::string("Tree") : st->Name)+" / "+std::to_string(t.Id);
+				if (ImGui::Selectable(name.c_str(),selected->TreeId==t.Id))
+				{selected->TreeId=t.Id;selected->ClipHandle=AssetHandle(0);selected->ClipName.clear();editor.Dirty=true;}
+			}
+			ImGui::EndCombo();
+		}
+		if (selected->TreeId && ImGui::Button("Edit child tree"))
+		{
+			editor.Tree=selected->TreeId;
+			editor.Leaf=0;
+			return;
+		}
+		if (!selected->TreeId && DrawTypedAuthoringAssetField("Clip",AssetType::SkeletalClip,selected->ClipHandle))
 		{
 			selected->ClipName.clear();
 			editor.Dirty=true;
 		}
-		if (!uint64_t(selected->ClipHandle)) editor.Dirty|=EditCinematicText("Embedded clip",selected->ClipName);
+		if (!selected->TreeId && !uint64_t(selected->ClipHandle)) editor.Dirty|=EditCinematicText("Embedded clip",selected->ClipName);
 	}
 	if (editor.Dirty)
 	{

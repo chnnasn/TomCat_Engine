@@ -330,6 +330,8 @@ namespace TomCat {
 
 		// Skeletal-only authoring settings (retained on mode switch; ignored on Sprite).
 		bool AlwaysUpdate = false;
+		bool RootMotion = false;
+		int32_t RootBone = 0;
 		float BlendDuration = 0.0f;
 
 		// Embedded Sprite clips/graph retained when migrated from legacy embedded SpriteAnimator.
@@ -368,6 +370,7 @@ namespace TomCat {
 			uint64_t Restart = 0;
 			uint64_t AppliedRestart = 0;
 			DirectedAnimation Directed;
+			int ExtractBone=-1;
 			uint64_t PoseRevision = 1;
 			uint64_t EvaluatedPoseRevision = 0;
 			uint32_t PoseEvaluations = 0;

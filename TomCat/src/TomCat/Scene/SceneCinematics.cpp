@@ -219,6 +219,7 @@ namespace TomCat {
 			for (const auto& param : cache.Asset->Parameters)
 				if (param.Id == tree.ParameterXId)
 				{
+					sample.Controller=cache.Asset;
 					sample.Tree = Ref<const BlendTree1D>(cache.Asset,&tree);
 					sample.Parameter = clip.Value(tick-clip.Start,param.FloatValue);
 					return true;

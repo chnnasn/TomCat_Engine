@@ -3,6 +3,7 @@
 #include "TomCat/Asset/Asset.h"
 #include "TomCat/Core/Base.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -103,10 +104,14 @@ namespace TomCat {
 			float Threshold = 0, PhaseOffset = 0;
 			AssetHandle ClipHandle{0};
 			std::string ClipName;
+			float Y = 0;
+			uint64_t TreeId = 0;
 		};
 		uint64_t Id = 0, ParameterXId = 0;
 		float CycleSeconds = 1;
 		std::vector<Child> Children;
+		uint64_t ParameterYId = 0; // Zero selects the original sorted 1D mode.
+		std::array<float,32> EvaluateWeights(float x,float y=0) const;
 
 		struct Weights { size_t Left, Right; float Mix; };
 		Weights Evaluate(float x) const;
