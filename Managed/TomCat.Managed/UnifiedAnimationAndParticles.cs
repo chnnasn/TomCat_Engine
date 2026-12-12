@@ -22,7 +22,8 @@ public enum AnimatorMotionKind
     SpriteClipAsset = 1,
     SkeletalClipAsset = 2,
     EmbeddedSpriteClip = 3,
-    SkeletalClipName = 4
+    SkeletalClipName = 4,
+    BlendTree = 5
 }
 
 public enum ParticleDimension

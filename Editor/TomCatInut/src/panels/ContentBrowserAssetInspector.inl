@@ -52,7 +52,7 @@ void ContentBrowserPanel::RefreshInspectorDetails(const std::filesystem::path& p
     std::vector<uint8_t> bytes;
     const bool text = type == AssetType::CSharpScript || type == AssetType::Shader ||
         type == AssetType::Scene || type == AssetType::Prefab || type == AssetType::Material ||
-        type == AssetType::AnimationClip || type == AssetType::AnimatorController || type == AssetType::TilePalette;
+        type == AssetType::AnimationClip || type == AssetType::AnimatorController || type == AssetType::Timeline || type == AssetType::TilePalette;
     if (type == AssetType::Other || type == AssetType::None) return;
     if (!ReadInspectorBytes(path, bytes, m_InspectorReadError, text ? 4 * 1024 * 1024 : 64 * 1024 * 1024)) return;
     if (text)
@@ -120,7 +120,7 @@ void ContentBrowserPanel::RefreshInspectorDetails(const std::filesystem::path& p
         else m_InspectorReadError = "This font could not be decoded.";
     }
     else if (type == AssetType::Scene || type == AssetType::Prefab || type == AssetType::AnimationClip ||
-        type == AssetType::AnimatorController || type == AssetType::TilePalette)
+        type == AssetType::AnimatorController || type == AssetType::Timeline || type == AssetType::TilePalette)
     {
         try
         {
@@ -144,7 +144,7 @@ void ContentBrowserPanel::RefreshInspectorDetails(const std::filesystem::path& p
             else
             {
                 const char* root = type == AssetType::AnimationClip ? "TomCatAnimationClip" :
-                    type == AssetType::AnimatorController ? "TomCatAnimatorController" : "TomCatTilePalette";
+                    type == AssetType::AnimatorController ? "TomCatAnimatorController" : type == AssetType::Timeline ? "TomCatTimeline" : "TomCatTilePalette";
                 const auto content = document[root];
                 if (!content.IsMap()) throw std::runtime_error("The asset document is missing its type header.");
                 for (const auto& item : content)
@@ -250,7 +250,7 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
     {
         if (type == AssetType::CSharpScript) OpenCSharpScript(path);
         else if (directory || type == AssetType::Scene || type == AssetType::AnimationClip ||
-            type == AssetType::AnimatorController || type == AssetType::TilePalette)
+            type == AssetType::AnimatorController || type == AssetType::Timeline || type == AssetType::TilePalette)
             OpenAsset(path, directory);
         else
         {

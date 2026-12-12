@@ -105,7 +105,10 @@ namespace TomCat {
 				result.Primary = listener.Primary;
 				result.Position = transform._Translation;
 				result.Right = { std::cos(rotation), std::sin(rotation) };
-                const auto world=scene.GetRuntimeRenderTransform(entity.GetUUID());
+                const bool directed=entity.HasComponent<CameraBrain>() && entity.HasComponent<C_Camera>()
+					&& entity.ReadComponent<CameraBrain>().Runtime.Valid;
+				const auto world=directed ? scene.GetOutputCameraTransform(entity) : scene.GetRuntimeRenderTransform(entity.GetUUID());
+				if (directed) { result.Position=glm::vec3(world[3]); result.Right=glm::vec2(world[0]); }
                 result.WorldPosition=glm::vec3(world[3]);
                 result.WorldRight=glm::vec3(world[0]);
 			}

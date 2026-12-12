@@ -423,10 +423,17 @@ namespace TomCat {
 				return;
 			auto& assets = AssetManager::Get();
 			const uint64_t ctrlRev = assets.GetAssetImportRevision(a.ControllerHandle);
-			if (rt.BoundController == a.ControllerHandle
-				&& rt.BoundControllerRevision == ctrlRev
-				&& rt.Graph.Graph != nullptr)
+			if (rt.BoundController == a.ControllerHandle && rt.BoundControllerRevision == ctrlRev && rt.Graph.Graph)
+			{
+				// Resolve leaf indices against the live mesh at sampling time. Re-importing
+				// a clip invalidates the pose without restarting a compatible state clock.
+				if (rt.BoundDependencyRevision != assets.GetImportRevision())
+				{
+					rt.BoundDependencyRevision = assets.GetImportRevision();
+					++rt.PoseRevision;
+				}
 				return;
+			}
 
 			std::vector<uint8_t> bytes;
 			AssetType type = AssetType::None;
@@ -441,36 +448,8 @@ namespace TomCat {
 					? "Skeletal Animator Controller is missing, invalid, or wrong TargetKind" : err;
 				return;
 			}
-			AnimatorGraphBuildInput build;
-			build.TargetKind = AnimatorTargetKind::Skeletal;
-			build.SchemaVersion = controller.Version;
-			build.ContentRevision = ctrlRev;
-			build.InitialStateName = controller.InitialState;
-			build.InitialStateId = controller.InitialStateId;
-			build.Parameters = controller.Parameters;
-			build.Transitions = controller.Transitions;
-			uint64_t depRev = 0;
-			for (const auto& s : controller.States)
-			{
-				AnimatorState st;
-				st.Id = s.Id;
-				st.Name = s.Name;
-				st.Speed = s.Speed;
-				if (static_cast<uint64_t>(s.ClipHandle) != 0)
-				{
-					depRev ^= assets.GetAssetImportRevision(s.ClipHandle) + 0x9e3779b9ULL + (depRev << 6) + (depRev >> 2);
-					st.Motion.Kind = AnimatorMotionKind::SkeletalClipAsset;
-					st.Motion.Asset = s.ClipHandle;
-					st.Motion.Name = s.ClipName;
-				}
-				else
-				{
-					st.Motion.Kind = AnimatorMotionKind::SkeletalClipName;
-					st.Motion.Name = s.ClipName.empty() ? s.Name : s.ClipName;
-				}
-				st.Clip = st.Motion.Name;
-				build.States.push_back(std::move(st));
-			}
+			auto build = controller.BuildGraph(ctrlRev);
+			const auto depRev = assets.GetImportRevision();
 			build.DependencyRevision = depRev;
 			const AnimatorGraphCache::Key key{
 				static_cast<uint64_t>(a.ControllerHandle), build.SchemaVersion, ctrlRev, depRev
@@ -487,7 +466,11 @@ namespace TomCat {
 				AnimatorGraphCache::Store(key, fresh);
 				compiled = std::move(fresh);
 			}
-			AnimatorCore::BindGraph(rt.Graph, compiled);
+			if (rt.Graph.Graph != compiled)
+			{
+				AnimatorCore::BindGraph(rt.Graph, compiled);
+				++rt.PoseRevision;
+			}
 			rt.Graph.ClipOverrides = a.ClipOverrides;
 			rt.BoundController = a.ControllerHandle;
 			rt.BoundControllerRevision = ctrlRev;
@@ -634,6 +617,45 @@ namespace TomCat {
 			}
 		}
 
+		void BlendPose(std::vector<BonePose>& base, const std::vector<BonePose>& target, float weight)
+		{
+			for (size_t i = 0; i < std::min(base.size(),target.size()); ++i)
+			{
+				base[i].Translation = glm::mix(base[i].Translation,target[i].Translation,weight);
+				base[i].Scale = glm::mix(base[i].Scale,target[i].Scale,weight);
+				base[i].Rotation = glm::normalize(glm::slerp(base[i].Rotation,target[i].Rotation,weight));
+			}
+		}
+
+		bool SampleMotion(const SkeletonArtifact& rig, AssetHandle mesh, const AnimatorMotionRef& motion,
+			const BlendTree1D* tree, float x, double time, bool loop, std::vector<BonePose>& out)
+		{
+			TC_PROFILE_SCOPE("Skeletal motion sampling");
+			auto sample = [&](const AnimatorMotionRef& ref, double phase, std::vector<BonePose>& result) {
+				const auto clip = ResolveMotionRefForSkeleton(rig,mesh,ref);
+				if (!clip.Valid) return false;
+				const float duration = clip.Rig->Clips[clip.ClipIndex].Duration;
+				if (!(duration > 0)) return false;
+				float t = tree ? float(phase * duration) : ClipTime(*clip.Rig,clip.ClipIndex,float(time),loop);
+				if (clip.External) rig.SampleFrom(*clip.Rig,clip.ClipIndex,t,result);
+				else rig.Sample(clip.ClipIndex,t,result);
+				return true;
+			};
+			if (!tree) return sample(motion,0,out);
+			TC_PROFILE_SCOPE("Blend Tree 1D");
+			const auto w = tree->Evaluate(x);
+			auto leaf = [&](size_t index, std::vector<BonePose>& result) {
+				const auto& child = tree->Children[index];
+				const auto kind = uint64_t(child.ClipHandle) ? AnimatorMotionKind::SkeletalClipAsset : AnimatorMotionKind::SkeletalClipName;
+				double phase = time/tree->CycleSeconds + child.PhaseOffset;
+				return sample({kind,child.ClipHandle,child.ClipName},loop ? std::fmod(phase,1.) : std::min(phase,1.),result);
+			};
+			if (!leaf(w.Left,out)) return w.Right != w.Left && leaf(w.Right,out);
+			std::vector<BonePose> second;
+			if (w.Right != w.Left && leaf(w.Right,second)) BlendPose(out,second,w.Mix);
+			return true;
+		}
+
 		void EvaluateUnifiedSkeletalPose(SkinnedMeshComponent& mesh, AnimatorComponent& a)
 		{
 			const auto& rig = mesh.Model->GetSkeleton();
@@ -649,39 +671,32 @@ namespace TomCat {
 			{
 				if (useGraph)
 				{
-					const ResolvedSkeletalMotion dst = ResolveMotionRefForSkeleton(
-						rig, mesh.MeshHandle, state.Graph.ActiveMotion);
-					if (dst.Valid)
+					auto sample = [&](const AnimatorMotionRef& motion, double time, bool loop, std::vector<BonePose>& out)
 					{
-						const float t = ClipTime(*dst.Rig, dst.ClipIndex,
-							static_cast<float>(state.Graph.Clock.LoopTime), state.Graph.ActiveLoop);
-						if (dst.External) rig.SampleFrom(*dst.Rig, dst.ClipIndex, t, pose);
-						else rig.Sample(dst.ClipIndex, t, pose);
-					}
-					else rig.Sample(-1, 0.0f, pose);
-
-					if (state.Graph.TransitionActive && state.Graph.TransitionBlendDuration > 0.0)
-					{
-						const ResolvedSkeletalMotion src = ResolveMotionRefForSkeleton(
-							rig, mesh.MeshHandle, state.Graph.TransitionSourceMotion);
-						if (src.Valid)
+						const BlendTree1D* tree = nullptr;
+						float parameter = 0;
+						if (motion.Kind == AnimatorMotionKind::BlendTree)
 						{
-							std::vector<BonePose> from;
-							const float srcT = ClipTime(*src.Rig, src.ClipIndex,
-								static_cast<float>(state.Graph.TransitionSourceClock.LoopTime),
-								state.Graph.TransitionSourceLoop);
-							if (src.External) rig.SampleFrom(*src.Rig, src.ClipIndex, srcT, from);
-							else rig.Sample(src.ClipIndex, srcT, from);
-							const float mix = static_cast<float>(std::clamp(
-								state.Graph.TransitionBlendElapsed / state.Graph.TransitionBlendDuration,
-								0.0, 1.0));
-							for (size_t i = 0; i < pose.size() && i < from.size(); ++i)
-							{
-								pose[i].Translation = glm::mix(from[i].Translation, pose[i].Translation, mix);
-								pose[i].Scale = glm::mix(from[i].Scale, pose[i].Scale, mix);
-								pose[i].Rotation = glm::normalize(glm::slerp(from[i].Rotation, pose[i].Rotation, mix));
-							}
+							const auto& graph = *state.Graph.Graph;
+							auto it = graph.BlendTrees.find(motion.EntryId);
+							if (it == graph.BlendTrees.end()) return false;
+							tree = &it->second;
+							parameter = state.Graph.Parameters[graph.FindParameterById(tree->ParameterXId)].FloatValue;
 						}
+						return SampleMotion(rig, mesh.MeshHandle, motion, tree, parameter, time, loop, out);
+					};
+					if (!sample(state.Graph.ActiveMotion, state.Graph.Clock.LoopTime, state.Graph.ActiveLoop, pose))
+					{
+						state.Graph.LastDiagnostic = "Missing motion in " + std::string(AnimatorCore::CurrentStateName(state.Graph));
+						rig.Sample(-1,0,pose);
+					}
+					if (state.Graph.TransitionActive && state.Graph.TransitionBlendDuration > 0)
+					{
+						std::vector<BonePose> from;
+						if (sample(state.Graph.TransitionSourceMotion, state.Graph.TransitionSourceClock.LoopTime,
+							state.Graph.TransitionSourceLoop, from))
+							BlendPose(pose,from,1 - std::clamp(float(state.Graph.TransitionBlendElapsed /
+								state.Graph.TransitionBlendDuration),0.f,1.f));
 					}
 				}
 				else
@@ -714,6 +729,24 @@ namespace TomCat {
 						state.Previous = -1;
 						state.PreviousSkeleton.reset();
 					}
+				}
+
+				const auto& request = state.Directed;
+				if (request.Owner && request.Weight > 0)
+				{
+					auto sample = [&](const DirectedAnimation::Sample& src, std::vector<BonePose>& out) {
+						return SampleMotion(rig,mesh.MeshHandle,src.Motion,src.Tree.get(),src.Parameter,src.Time,src.Loop,out);
+					};
+					std::vector<BonePose> base, next;
+					bool valid = sample(request.A,base);
+					if (request.Mix > 0 && sample(request.B,next))
+					{
+						if (valid) BlendPose(base,next,request.Mix);
+						else base.swap(next);
+						valid = true;
+					}
+					if (valid) BlendPose(pose,base,request.Weight);
+					else state.Graph.LastDiagnostic = "Timeline motion missing on actor";
 				}
 
 				// Overlay layer
@@ -777,6 +810,21 @@ namespace TomCat {
 	{
 		const bool validDelta = std::isfinite(delta) && delta > 0.0f;
 
+		std::unordered_set<uint64_t> sockets;
+		for (auto raw : m_Registry.view<VirtualCamera>())
+		{
+			const auto& v = m_Registry.get<VirtualCamera>(raw);
+			if (!v.Enabled) continue;
+			for (uint64_t id : {v.FollowEnabled ? v.Follow : 0, v.LookAtEnabled ? v.LookAt : 0})
+			{
+				Entity e = id ? FindEntityByUUID(UUID(id)) : Entity{};
+				if (!e || !e.HasComponent<BoneAttachmentComponent>()) continue;
+				auto owner = e.ReadComponent<BoneAttachmentComponent>().Target;
+				if (!uint64_t(owner) && GetParent(e)) owner = GetParent(e).GetUUID();
+				sockets.insert(owner);
+			}
+		}
+
 		// Update animation state machines, clocks, clip resolutions, restart epochs,
 		// and AlwaysUpdate poses once per tick. Culled entities without AlwaysUpdate
 		// still advance their control graph & clocks so offscreen state transitions
@@ -800,7 +848,7 @@ namespace TomCat {
 			SynchronizeAnimator3DState(a, hasValidMesh ? mesh : nullptr,
 				validDelta ? delta : 0.0f, validDelta);
 
-			if (hasValidMesh && a.AlwaysUpdate
+			if (hasValidMesh && (a.AlwaysUpdate || sockets.contains(entity.GetUUID()))
 				&& (a.Runtime.EvaluatedPoseRevision != a.Runtime.PoseRevision || !mesh->Palette || mesh->Bones.empty()))
 			{
 				EvaluateSkeletalPose(*mesh, &a);
@@ -825,7 +873,7 @@ namespace TomCat {
 			}
 			SynchronizeUnifiedSkeletalAnimator(a, hasValidMesh ? mesh : nullptr,
 				validDelta ? delta : 0.0f, validDelta);
-			if (hasValidMesh && a.AlwaysUpdate
+			if (hasValidMesh && (a.AlwaysUpdate || sockets.contains(entity.GetUUID()))
 				&& (a.Runtime.EvaluatedPoseRevision != a.Runtime.PoseRevision || !mesh->Palette || mesh->Bones.empty()))
 			{
 				EvaluateUnifiedSkeletalPose(*mesh, a);
@@ -848,7 +896,7 @@ namespace TomCat {
 			const auto* unified = m_Registry.try_get<AnimatorComponent>(static_cast<entt::entity>(target));
 			const bool alwaysUpdate = (unified && unified->BindingKind == AnimatorTargetKind::Skeletal && unified->AlwaysUpdate)
 				|| (a3d && a3d->AlwaysUpdate);
-			if (!alwaysUpdate)
+			if (!alwaysUpdate && !sockets.contains(target.GetUUID()))
 				continue;
 			const auto& mesh = target.GetComponent<SkinnedMeshComponent>();
 			if (!mesh.Enabled || !mesh.Model)

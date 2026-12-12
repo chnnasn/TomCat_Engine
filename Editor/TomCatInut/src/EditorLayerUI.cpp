@@ -164,6 +164,7 @@ namespace TomCat {
 				{
 					if (ImGui::MenuItem("Animation"))
 						FocusEditorPanel("Animation", m_ShowAnimationPanel);
+					if (ImGui::MenuItem("Timeline")) FocusEditorPanel("Timeline",m_ShowTimelinePanel);
 					if (ImGui::MenuItem("Animator"))
 						FocusEditorPanel("Animator", m_ShowAnimatorPanel);
 					ImGui::EndMenu();
@@ -461,6 +462,7 @@ namespace TomCat {
 			if (m_SceneHierarchyPanel.IsAnimationFocused())
 				m_EditorPanelCycleIndex = 8;
 		}
+		m_SceneHierarchyPanel.DrawTimeline(m_ShowTimelinePanel, m_SceneState==SceneState::Edit);
 		if (m_ShowAnimatorPanel && ShouldRenderDockPanel("Animator"))
 		{
 			m_SceneHierarchyPanel.OnAnimatorGraphImGuiRender(&m_ShowAnimatorPanel);

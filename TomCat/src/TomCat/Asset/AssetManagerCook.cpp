@@ -6,6 +6,8 @@
 #include "SpriteAsset.h"
 #include "ShaderArtifact.h"
 #include "TextureArtifact.h"
+#include "TimelineAsset.h"
+#include "TomCat/Scene/Entity.h"
 
 #include "TomCat/Audio/AudioEngine.h"
 #include "TomCat/Module/ModuleSystem.h"
@@ -1552,6 +1554,83 @@ namespace TomCat {
 					enqueueAsset(square, 0, "C# runtime sprite");
 			}
 		}
+
+		// Check the actual bytes pinned for this package. A controller can change
+		// tree IDs without changing the referring Timeline's dependency handles.
+		std::unordered_map<uint64_t,TimelineAsset> timelines;
+		std::unordered_map<uint64_t,AnimatorControllerAsset> controllers;
+		for (auto& entry : entries)
+		{
+			std::string error;
+			if (entry.RawType==uint16_t(AssetType::Timeline))
+			{
+				if (!TimelineAsset::Decode({reinterpret_cast<const char*>(entry.CookedBytes.data()),entry.CookedBytes.size()},
+					timelines[entry.RawHandle],error))
+				{ TC_Core_Error("Invalid Timeline {0}: {1}",entry.RawHandle,error); return false; }
+			}
+			if (entry.RawType==uint16_t(AssetType::AnimatorController) &&
+				!AnimatorControllerAssetCodec::Decode(entry.CookedBytes,controllers[entry.RawHandle],error))
+			{ TC_Core_Error("Invalid Animator Controller {0}: {1}",entry.RawHandle,error); return false; }
+		}
+		auto treeFor=[&](const TimelineAsset::Clip& c)->const BlendTree1D* {
+			auto it=controllers.find(c.Source);
+			if (it!=controllers.end())
+				for (const auto& tree : it->second.BlendTrees)
+					if (tree.Id==c.TreeId && (!c.ParameterId || c.ParameterId==tree.ParameterXId)) return &tree;
+			return nullptr;
+		};
+		for (auto& [handle,timeline] : timelines)
+			for (auto& track : timeline.Tracks)
+				for (auto& clip : track.Clips)
+					if (clip.TreeId && !treeFor(clip))
+					{
+						TC_Core_Error("Timeline {0}, clip {1}: missing tree {2} or wrong parameter",handle,clip.Id,clip.TreeId);
+						return false;
+					}
+		auto checkModel=[&](Entity actor,const BlendTree1D& tree) {
+			if (!actor || !actor.HasComponent<SkinnedMeshComponent>()) return true;
+			const auto mesh=m_Database.GetMetadataSnapshot(actor.ReadComponent<SkinnedMeshComponent>().MeshHandle);
+			if (!mesh) return true;
+			for (const auto& leaf : tree.Children)
+				if (!leaf.ClipName.empty() && std::none_of(mesh->SubAssets.begin(),mesh->SubAssets.end(),[&](const auto& sub) {
+					return sub.Type==AssetType::SkeletalClip && sub.Name==leaf.ClipName;
+				}))
+				{
+					TC_Core_Error("Animator {0}, tree {1}: model has no clip {2}",actor.GetName(),tree.Id,leaf.ClipName);
+					return false;
+				}
+			return true;
+		};
+		if (std::any_of(controllers.begin(),controllers.end(),[](auto& pair){return !pair.second.BlendTrees.empty();}))
+			for (const auto& entry : entries)
+			{
+				if (entry.RawType!=uint16_t(AssetType::Scene)) continue;
+				auto scene=CreateRef<Scene>();
+				if (!SceneArchiveCodec::Decode(entry.CookedBytes,scene,entry.Path,false)) return false;
+				for (auto id : scene->GetEntityOrder())
+				{
+					Entity e=scene->FindEntityByUUID(id);
+					if (e.HasComponent<AnimatorComponent>())
+					{
+						auto it=controllers.find(e.ReadComponent<AnimatorComponent>().ControllerHandle);
+						if (it!=controllers.end())
+							for (const auto& state : it->second.States)
+								for (const auto& tree : it->second.BlendTrees)
+									if (tree.Id==state.TreeId && !checkModel(e,tree)) return false;
+					}
+					if (!e.HasComponent<TimelineDirector>()) continue;
+					const auto& director=e.ReadComponent<TimelineDirector>();
+					auto it=timelines.find(director.Timeline);
+					if (it==timelines.end()) continue;
+					for (auto& track : it->second.Tracks)
+					{
+						auto binding=director.Bindings.find(track.SlotId);
+						if (binding==director.Bindings.end()) continue;
+						for (auto& clip : track.Clips)
+							if (clip.TreeId && !checkModel(scene->FindEntityByUUID(UUID(binding->second)),*treeFor(clip))) return false;
+					}
+				}
+			}
 
 		if (!modulePayload.empty())
 		{

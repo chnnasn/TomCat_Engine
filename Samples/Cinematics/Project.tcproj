@@ -1,0 +1,8 @@
+Project:
+  Name: Cinematics
+  Version: 1.0.0
+  Description: "Six Second Sprint"
+  EditorVersion: 0.3.0
+  Template: 3D
+  AssetDirectory: Assets
+SchemaVersion: 4

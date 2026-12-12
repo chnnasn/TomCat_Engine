@@ -182,6 +182,7 @@ namespace TomCat {
 			Scene,
 			AnimationClip,
 			AnimatorController,
+			Timeline,
 			TilePalette
 		};
 		std::filesystem::path m_PendingCreateAuthoringAssetParent;

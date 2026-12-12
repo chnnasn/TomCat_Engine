@@ -24,6 +24,16 @@
 namespace TomCat {
 	using namespace HierarchyDetail;
 
+	static bool WritableCinematicAsset(const std::filesystem::path& path)
+	{
+		const auto& root=AssetManager::Get().GetRegistry().GetAssetDirectory();
+		std::error_code ec;
+		auto relative=std::filesystem::relative(path,root,ec);
+		return !root.empty() && !ec && !relative.empty() && *relative.begin()!="..";
+	}
+
+#include "CinematicEditors.inl"
+
 	bool SceneAuthoringEditorsPanel::OpenAuthoringAsset(AssetHandle handle, AssetType type)
 	{
 		if (static_cast<uint64_t>(handle) == 0)
@@ -45,6 +55,20 @@ namespace TomCat {
 		};
 		std::string document;
 		std::string error;
+		if (type == AssetType::Timeline)
+		{
+			m_TimelineHandle=handle;
+			auto& draft=m_Timelines[m_TimelineHandle];
+			m_TimelinePreview.reset();
+			m_PreviewPlaying=false;
+			if (!draft.Dirty)
+			{
+				draft={};
+				draft.Loaded=ReadAuthoringAssetDocument(path,draft.Baseline,draft.Message)
+					&& TimelineAsset::Decode(draft.Baseline,draft.Asset,draft.Message);
+			}
+			return true;
+		}
 		if (type == AssetType::AnimationClip)
 		{
 			auto& editor = m_AnimationClipAssetEditor;
@@ -77,6 +101,8 @@ namespace TomCat {
 			AnimatorControllerAsset decoded;
 			editor.Loaded = ReadAuthoringAssetDocument(path, document, error)
 				&& AnimatorControllerAssetCodec::Decode(document, decoded, error);
+			editor.Baseline=document;
+			editor.Tree=editor.Leaf=0;
 			if (editor.Loaded)
 			{
 				editor.Asset = std::move(decoded);
@@ -163,6 +189,14 @@ namespace TomCat {
 			return false;
 		}
 		editor.Path = currentPath;
+		std::string current;
+		if (!WritableCinematicAsset(currentPath) || !ReadAuthoringAssetDocument(currentPath,current,error)
+			|| current!=editor.Baseline)
+		{
+			editor.Message="Read-only or externally modified Controller. Revert to reload.";
+			return false;
+		}
+		if (!editor.Asset.BlendTrees.empty()) AnimatorControllerAssetCodec::UpgradeToV2(editor.Asset);
 		if (!editor.Loaded || !AnimatorControllerAssetCodec::Encode(editor.Asset,
 			document, error) || !FileSystem::WriteFileAtomically(editor.Path,
 			document, error))
@@ -170,6 +204,7 @@ namespace TomCat {
 			editor.Message = error.empty() ? "Animator Controller is not loaded." : error;
 			return false;
 		}
+		editor.Baseline=document;
 		const AssetHandle imported = AssetManager::Get().ImportAsset(editor.Path);
 		if (static_cast<uint64_t>(imported) == 0)
 		{
@@ -342,7 +377,9 @@ namespace TomCat {
 			return;
 		}
 		ImGui::TextDisabled(editor.Dirty ? "Unsaved changes - Save to write this asset" : "All changes saved");
-        if (ImGui::Button("Save")) SaveAnimatorControllerAsset();
+		ImGui::BeginDisabled(!WritableCinematicAsset(editor.Path));
+		if (ImGui::Button("Save")) SaveAnimatorControllerAsset();
+		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (ImGui::Button("Revert"))
 		{
@@ -363,6 +400,17 @@ namespace TomCat {
 			ImGui::SameLine();
 			ImGui::TextDisabled("%s", editor.Message.c_str());
 		}
+		if (editor.Tree)
+		{
+			for (auto& state : asset.States)
+				if (state.TreeId==editor.Tree && state.Name==editor.Graph.SelectedState)
+				{
+					DrawBlendTree(state);
+					return;
+				}
+			editor.Tree=0;
+		}
+		ImGui::BeginDisabled(!asset.BlendTrees.empty());
 		const char* targetKinds[] = { "Sprite", "Skeletal" };
 		int targetKind = static_cast<int>(asset.TargetKind);
 		if (InspectorUI::Combo("Target Kind", &targetKind, targetKinds, 2))
@@ -385,6 +433,7 @@ namespace TomCat {
 			editor.DraftClip = AssetHandle(0);
 			editor.Dirty = true;
 		}
+		ImGui::EndDisabled();
 		const bool isSkeletalController = asset.TargetKind == AnimatorTargetKind::Skeletal;
         std::vector<std::string> graphStates;
         std::vector<AnimatorGraphEdge> graphEdges;
@@ -400,6 +449,9 @@ namespace TomCat {
             ImGui::TableNextColumn();
         }
         DrawAnimatorGraphView(editor.Graph,graphStates,graphEdges,asset.InitialState,workspace);
+		if (std::exchange(editor.Graph.OpenSelected,false))
+			for (auto& st : asset.States)
+				if (st.Name==editor.Graph.SelectedState && st.TreeId) editor.Tree=st.TreeId;
         if(workspace) { ImGui::TableNextColumn(); ImGui::BeginChild("ControllerProperties",ImVec2(0,0)); }
         if(ImGui::CollapsingHeader("Parameters")) {
 
@@ -412,7 +464,8 @@ namespace TomCat {
 			ImGui::SameLine();
 			const char* types[] = { "Bool", "Int", "Float", "Trigger" };
 			int type = static_cast<int>(parameter.Type);
-			const bool used = std::any_of(asset.Transitions.begin(), asset.Transitions.end(),
+			const bool used = std::any_of(asset.BlendTrees.begin(),asset.BlendTrees.end(),
+				[&](auto& tree){return tree.ParameterXId==parameter.Id;}) || std::any_of(asset.Transitions.begin(), asset.Transitions.end(),
 				[&](const AnimatorTransition& transition)
 				{
 					return std::any_of(transition.Conditions.begin(),
@@ -446,6 +499,14 @@ namespace TomCat {
 			"Add parameter", "Remove last parameter and its conditions");
 		if (parameterAction == InspectorUI::ListAction::Remove) removeParameter = asset.Parameters.size() - 1;
 		if (removeParameter)
+			for (auto& tree : asset.BlendTrees)
+				if (tree.ParameterXId==asset.Parameters[*removeParameter].Id)
+				{
+					editor.Message="Parameter used by Blend Tree "+std::to_string(tree.Id);
+					removeParameter.reset();
+					break;
+				}
+		if (removeParameter)
 		{
 			const std::string removed = asset.Parameters[*removeParameter].Name;
 			asset.Parameters.erase(asset.Parameters.begin()
@@ -477,6 +538,7 @@ namespace TomCat {
 					if (ImGui::Selectable(state.Name.c_str(), state.Name == asset.InitialState))
 					{
 						asset.InitialState = state.Name;
+						asset.InitialStateId = state.Id;
 						editor.Dirty = true;
 					}
 				ImGui::EndCombo();
@@ -491,6 +553,56 @@ namespace TomCat {
 			ImGui::Text("%s", state.Name.c_str());
 			if (isSkeletalController)
 			{
+				if (state.TreeId)
+				{
+					if (ImGui::Button("Edit 1D Blend Tree")) editor.Tree=state.TreeId;
+					ImGui::Text("Tree ID %llu",static_cast<unsigned long long>(state.TreeId));
+					if (ImGui::Button("Use Single Clip"))
+					{
+						auto id=state.TreeId;
+						state.TreeId=0;
+						state.ClipName=state.Name;
+						if (std::none_of(asset.States.begin(),asset.States.end(),[&](auto& st){return st.TreeId==id;}))
+							std::erase_if(asset.BlendTrees,[&](auto& tree){return tree.Id==id;});
+						AnimatorControllerAssetCodec::UpgradeToV2(asset);
+						editor.Dirty=true;
+					}
+				}
+				else
+				{
+				if (ImGui::Button("Create 1D Blend Tree"))
+				{
+					auto param=std::find_if(asset.Parameters.begin(),asset.Parameters.end(),[](auto& p){return p.Type==AnimatorParameterType::Float;});
+					if (param==asset.Parameters.end())
+					{
+						auto name=SpriteAnimatorAuthoring::MakeUniqueName(asset.Parameters,std::string("Speed"),[](const AnimatorParameter& p){return p.Name;});
+						asset.Parameters.push_back({name,AnimatorParameterType::Float});
+						param=asset.Parameters.end()-1;
+					}
+					AnimatorControllerAssetCodec::UpgradeToV2(asset);
+					BlendTree1D tree;
+					tree.Id=UUID();
+					tree.ParameterXId=param->Id;
+					tree.Children={{UUID(),0,0,state.ClipHandle,uint64_t(state.ClipHandle) ? "" : state.ClipName},
+						{UUID(),1,0,AssetHandle(0),""}};
+					editor.Tree=state.TreeId=tree.Id;
+					asset.BlendTrees.push_back(std::move(tree));
+					state.MotionKind=AnimatorMotionKind::BlendTree;
+					state.ClipHandle=AssetHandle(0);
+					state.ClipName.clear();
+					asset.Version=3;
+					editor.Dirty=true;
+				}
+				if (!asset.BlendTrees.empty() && InspectorUI::BeginCombo("Reuse tree","Select"))
+				{
+					for (auto& tree : asset.BlendTrees)
+						if (ImGui::Selectable(std::to_string(tree.Id).c_str()))
+						{
+							state.TreeId=tree.Id; state.MotionKind=AnimatorMotionKind::BlendTree;
+							state.ClipHandle=AssetHandle(0); state.ClipName.clear(); editor.Dirty=true;
+						}
+					ImGui::EndCombo();
+				}
 				if (DrawTypedAuthoringAssetField("StateClip", AssetType::SkeletalClip,
 					state.ClipHandle))
 				{
@@ -508,6 +620,7 @@ namespace TomCat {
 					if (static_cast<uint64_t>(state.ClipHandle) == 0)
 						state.MotionKind = AnimatorMotionKind::SkeletalClipName;
 					editor.Dirty = true;
+				}
 				}
 			}
 			else
@@ -553,6 +666,14 @@ namespace TomCat {
 				return transition.ToState == removed
 					|| (!transition.AnyState && transition.FromState == removed);
 			});
+			asset.InitialStateId = asset.States.empty() ? 0 : asset.States.front().Id;
+			if (!asset.BlendTrees.empty())
+			{
+				std::erase_if(asset.BlendTrees,[&](auto& tree) {
+					return std::none_of(asset.States.begin(),asset.States.end(),[&](auto& st){return st.TreeId==tree.Id;});
+				});
+				AnimatorControllerAssetCodec::UpgradeToV2(asset);
+			}
 			asset.InitialState = asset.States.empty() ? std::string{}
 				: asset.States.front().Name;
 			editor.Dirty = true;

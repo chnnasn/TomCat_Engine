@@ -68,7 +68,8 @@ namespace TomCat {
 		SpriteClipAsset = 1,
 		SkeletalClipAsset = 2,
 		EmbeddedSpriteClip = 3,
-		SkeletalClipName = 4
+		SkeletalClipName = 4,
+		BlendTree = 5
 	};
 
 	struct AnimatorMotionRef
@@ -92,6 +93,23 @@ namespace TomCat {
 				&& EntryId == other.EntryId;
 		}
 		bool operator!=(const AnimatorMotionRef& other) const { return !(*this == other); }
+	};
+
+	struct BlendTree1D
+	{
+		struct Child
+		{
+			uint64_t Id = 0;
+			float Threshold = 0, PhaseOffset = 0;
+			AssetHandle ClipHandle{0};
+			std::string ClipName;
+		};
+		uint64_t Id = 0, ParameterXId = 0;
+		float CycleSeconds = 1;
+		std::vector<Child> Children;
+
+		struct Weights { size_t Left, Right; float Mix; };
+		Weights Evaluate(float x) const;
 	};
 
 	struct AnimatorState
@@ -155,6 +173,7 @@ namespace TomCat {
 		std::string InitialStateName;
 		uint64_t InitialStateId = 0;
 		std::vector<AnimatorParameter> Parameters;
+		std::vector<BlendTree1D> BlendTrees;
 		std::vector<AnimatorState> States;
 		std::vector<AnimatorTransition> Transitions;
 	};
@@ -209,6 +228,7 @@ namespace TomCat {
 		uint64_t DependencyRevision = 0;
 		uint32_t InitialStateIndex = InvalidIndex;
 		std::vector<Parameter> Parameters;
+		std::unordered_map<uint64_t, BlendTree1D> BlendTrees;
 		std::vector<State> States;
 		std::vector<Transition> Transitions;
 		std::unordered_map<std::string, uint32_t> NameToParamIndex;

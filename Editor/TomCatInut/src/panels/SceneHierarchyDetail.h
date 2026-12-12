@@ -1114,6 +1114,8 @@ namespace HierarchyDetail {
 			? PathToUTF8(current->FilePath.filename()) : "None";
 		if (static_cast<uint64_t>(handle) != 0 && (!current || current->IsMissing))
 			label = "Missing #" + std::to_string(static_cast<uint64_t>(handle));
+		if (expectedType==AssetType::SkeletalClip)
+			if (auto child=AssetManager::Get().GetRegistry().GetSubAsset(handle)) label=child->Name;
 		label += "###";
 		label += id;
 		const float pickerWidth = ImGui::GetFrameHeight();
@@ -1130,7 +1132,9 @@ namespace HierarchyDetail {
 						*static_cast<const uint64_t*>(payload->Data));
 					const AssetMetadata* metadata =
 						AssetManager::Get().GetRegistry().GetMetadata(candidate);
-					if (metadata && !metadata->IsMissing && metadata->Type == expectedType
+					const auto* child=AssetManager::Get().GetRegistry().GetSubAsset(candidate);
+					if (((metadata && !metadata->IsMissing && metadata->Type == expectedType) ||
+						(child && child->Type==expectedType && expectedType==AssetType::SkeletalClip))
 						&& payload->IsDelivery() && candidate != handle)
 					{
 						handle = candidate;
@@ -1166,6 +1170,11 @@ namespace HierarchyDetail {
 				AssetManager::Get().GetRegistry().GetAssets())
 			{
 				(void)assetHandle;
+				if (!metadata.IsMissing && expectedType==AssetType::SkeletalClip)
+					for (auto& child : metadata.SubAssets)
+						if (child.Type==expectedType && ImGui::Selectable((PathToUTF8(metadata.FilePath.filename())+
+							" / "+child.Name+"###"+std::to_string(uint64_t(child.Handle))).c_str(),child.Handle==handle))
+						{ handle=child.Handle; changed=true; }
 				if (!metadata.IsMissing && metadata.Type == expectedType)
 					candidates.push_back(&metadata);
 			}
@@ -1948,9 +1957,88 @@ inline void DrawComponent(const std::string& name, Entity entity,
 	}
 	}
 
+	inline bool DrawCinematicEntity(Scene& scene,uint64_t& value,
+		std::optional<TimelineAsset::Kind> kind={})
+	{
+		auto valid=[&](Entity e) {
+			if (!e) return false;
+			if (!kind) return true;
+			if (*kind==TimelineAsset::Kind::Camera) return e.HasComponent<VirtualCamera>();
+			if (*kind==TimelineAsset::Kind::Brain) return e.HasComponent<C_Camera>() && e.HasComponent<CameraBrain>();
+			return e.HasComponent<AnimatorComponent>() && e.ReadComponent<AnimatorComponent>().BindingKind==AnimatorTargetKind::Skeletal;
+		};
+		auto current=scene.FindEntityByUUID(UUID(value));
+		auto name=!value ? std::string("None") : valid(current) ? current.GetName() : "Missing #"+std::to_string(value);
+		bool changed=false;
+		if (InspectorUI::ReferenceButton((name+"###Target").c_str(),ImVec2(-1,0))) ImGui::OpenPopup("Targets");
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",name.c_str());
+		if (ImGui::BeginDragDropTarget())
+		{
+			if (auto payload=ImGui::AcceptDragDropPayload(SceneEntityDragDropPayloadID))
+				if (payload->DataSize==sizeof(uint64_t))
+				{
+					auto id=*static_cast<const uint64_t*>(payload->Data);
+					if (valid(scene.FindEntityByUUID(UUID(id)))) { value=id; changed=true; }
+				}
+			ImGui::EndDragDropTarget();
+		}
+		if (ImGui::BeginPopup("Targets"))
+		{
+			if (ImGui::Selectable("None",!value)) { value=0; changed=true; }
+			for (auto id : scene.GetEntityOrder())
+			{
+				auto e=scene.FindEntityByUUID(id);
+				if (valid(e) && ImGui::Selectable((e.GetName()+"###"+std::to_string(uint64_t(id))).c_str(),uint64_t(id)==value))
+				{ value=id; changed=true; }
+			}
+			ImGui::EndPopup();
+		}
+		return changed;
+	}
+
+	template<typename ModifiedFunction>
+	inline void DrawDirectorBindings(Entity entity,ModifiedFunction modified)
+	{
+		auto& d=entity.GetComponent<TimelineDirector>();
+		if (!uint64_t(d.Timeline)) { ImGui::TextDisabled("Assign a Timeline to bind its slots."); return; }
+		struct Cache { uint64_t Revision=0; TimelineAsset Asset; std::string Error; bool Read=false; };
+		static std::unordered_map<uint64_t,Cache> cache;
+		auto& c=cache[d.Timeline];
+		auto rev=AssetManager::Get().GetAssetImportRevision(d.Timeline);
+		if (!c.Read || c.Revision!=rev)
+		{
+			c={}; c.Revision=rev; c.Read=true;
+			std::string text;
+			if (ReadAuthoringAssetDocument(AssetManager::Get().ResolvePath(d.Timeline),text,c.Error))
+				TimelineAsset::Decode(text,c.Asset,c.Error);
+		}
+		if (!c.Error.empty()) ImGui::TextWrapped("%s",c.Error.c_str());
+		const bool scroll=c.Asset.Slots.size()>6;
+		if (scroll) ImGui::BeginChild("Bindings",ImVec2(0,6*ImGui::GetFrameHeightWithSpacing()));
+		for (const auto& slot : c.Asset.Slots)
+		{
+			ImGui::PushID(std::to_string(slot.Id).c_str());
+			bool narrow=ImGui::GetContentRegionAvail().x<300*InspectorUI::Scale();
+			if (narrow) ImGui::TextUnformatted(slot.Name.c_str());
+			else DrawProperty(slot.Name);
+			uint64_t id=d.Bindings.contains(slot.Id) ? d.Bindings.at(slot.Id) : 0;
+			if (DrawCinematicEntity(*entity.GetScene(),id,slot.Type))
+			{
+				if (id) d.Bindings[slot.Id]=id; else d.Bindings.erase(slot.Id);
+				modified();
+			}
+			if (!narrow) ImGui::Columns(1);
+			ImGui::PopID();
+		}
+		if (scroll) ImGui::EndChild();
+		if (!d.Runtime.Diagnostic.empty()) ImGui::TextWrapped("%s",d.Runtime.Diagnostic.c_str());
+		if (d.Runtime.Asset) ImGui::TextDisabled("%.3f s  %s",double(d.Runtime.Tick)/60000,
+			d.Runtime.Paused ? "Paused" : d.Runtime.Playing ? "Playing" : "Stopped");
+	}
+
 	template<typename ModifiedFunction>
 	inline void DrawRegisteredComponent(const ComponentDescriptor& descriptor,
-		Entity entity, ModifiedFunction onModified, bool editable, const std::vector<Entity>* targets = nullptr)
+		Entity entity, ModifiedFunction onModified, bool editable, const std::vector<Entity>* targets = nullptr, HierarchyPanelShared* shared=nullptr)
 	{
 		if (!entity || !descriptor.InspectorVisible || !descriptor.Has(entity))
 			return;
@@ -1988,6 +2076,36 @@ inline void DrawComponent(const std::string& name, Entity entity,
 			ImGui::BeginDisabled(!editable);
 			const uint64_t componentType = static_cast<uint64_t>(descriptor.TypeId);
             ImGui::PushTextWrapPos(0);
+			if (componentType==ComponentIds::VirtualCamera && shared && !entity.GetScene()->IsRuntimeRunning())
+			{
+				const auto& v=entity.ReadComponent<VirtualCamera>();
+				Entity primary=entity.GetScene()->GetPrimaryCameraEntity();
+				bool preview=shared->PreviewCamera==uint64_t(entity.GetUUID());
+				bool available=primary && primary.HasComponent<CameraBrain>() && primary.ReadComponent<CameraBrain>().Enabled && v.Enabled;
+				if (!available) ImGui::TextWrapped("Enable the virtual camera and primary Camera Brain to preview.");
+				if (v.FollowEnabled && !entity.GetScene()->FindEntityByUUID(UUID(v.Follow))) ImGui::TextWrapped("Missing Follow target.");
+				if (v.LookAtEnabled && !entity.GetScene()->FindEntityByUUID(UUID(v.LookAt))) ImGui::TextWrapped("Missing Look At target.");
+				ImGui::BeginDisabled(!available && !preview);
+				if (ImGui::Button(preview ? "Exit camera preview" : "View in Game"))
+				{
+					shared->PreviewCamera=preview ? 0 : uint64_t(entity.GetUUID());
+					shared->PreviewSource=shared->Context;
+					shared->CameraPreview=preview ? nullptr : Scene::Copy(shared->Context);
+				}
+				ImGui::EndDisabled();
+			}
+			if (componentType==ComponentIds::CameraBrain && !targets)
+			{
+				auto& r=entity.ReadComponent<CameraBrain>().Runtime;
+				if (!entity.HasComponent<C_Camera>()) ImGui::TextWrapped("Add Camera to this entity.");
+				else if (entity!=entity.GetScene()->GetPrimaryCameraEntity()) ImGui::TextWrapped("Standby. Only the primary camera outputs a view.");
+				else if (r.Valid)
+				{
+					auto live=entity.GetScene()->FindEntityByUUID(UUID(r.Current));
+					ImGui::TextDisabled("%s  %.0f%%",live ? live.GetName().c_str() : "Missing",r.Weight*100);
+				}
+				if (!r.Diagnostic.empty()) ImGui::TextWrapped("%s",r.Diagnostic.c_str());
+			}
 			if (componentType == ComponentIds::Canvas)
 				ImGui::TextDisabled("Screen Space - Overlay");
 			else if (componentType == ComponentIds::TextRenderer)
@@ -2036,6 +2154,25 @@ inline void DrawComponent(const std::string& name, Entity entity,
 			for (const PropertyDescriptor& property : descriptor.Properties)
 			{
 				if (&property == enabledProperty) continue;
+				if (componentType==ComponentIds::TimelineDirector && property.StableName=="Bindings")
+				{
+					if (!targets) DrawDirectorBindings(entity,onModified);
+					continue;
+				}
+				if (!targets && componentType==ComponentIds::VirtualCamera)
+				{
+					const auto& v=entity.ReadComponent<VirtualCamera>();
+					auto camera=entity.GetScene()->GetPrimaryCameraEntity();
+					bool ortho=camera && camera.ReadComponent<C_Camera>()._Camera.GetProjectionType()==SceneCamera::ProjectionType::Orthographic;
+					auto& key=property.StableName;
+					if ((!v.FollowEnabled && (key=="Follow" || key=="Offset" || key=="Damping" || key=="DeadZone")) ||
+						(key=="DeadZone" && !ortho) || (key=="LookAt" && !v.LookAtEnabled) ||
+						(ortho && (key=="LookAtEnabled" || key=="LookAt")) ||
+						(key=="OrthoSize" && (!v.OverrideLens || !ortho)) ||
+						(key=="FovDegrees" && (!v.OverrideLens || ortho))) continue;
+					if (key=="OrthoSize" && camera.HasComponent<PixelPerfectCamera2D>() && camera.ReadComponent<PixelPerfectCamera2D>().Enabled)
+					{ ImGui::TextWrapped("Pixel Perfect controls orthographic size."); continue; }
+				}
                 const char* section=nullptr;
                 if(componentType==ComponentIds::Environment3D) {
                     if(property.StableName=="ShowSky") section="Sky";
@@ -2215,7 +2352,9 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					case PropertyKind::UInt64:
 					{
 						uint64_t item = std::get<uint64_t>(value);
-						if (property.AssetReference)
+						if (componentType==ComponentIds::VirtualCamera && property.EntityReference)
+							changed=DrawCinematicEntity(*entity.GetScene(),item);
+						else if (property.AssetReference)
 						{
 							AssetHandle handle(item);
 							changed = DrawRegisteredAssetReference(property, handle);

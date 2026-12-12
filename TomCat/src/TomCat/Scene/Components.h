@@ -2,6 +2,7 @@
 
 #include "TomCat/Asset/Asset.h"
 #include "AnimatorCore.h"
+#include "Cinematics.h"
 #include "ParticleCore.h"
 #include "SceneCamera.h"
 #include "TomCat/Core/UUID.h"
@@ -366,6 +367,7 @@ namespace TomCat {
 			float BlendTime = 0.0f;
 			uint64_t Restart = 0;
 			uint64_t AppliedRestart = 0;
+			DirectedAnimation Directed;
 			uint64_t PoseRevision = 1;
 			uint64_t EvaluatedPoseRevision = 0;
 			uint32_t PoseEvaluations = 0;

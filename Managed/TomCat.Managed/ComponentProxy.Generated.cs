@@ -86,6 +86,12 @@ internal static class GeneratedRegisteredComponentProxies
                 static entity => new Animator(entity)),
             [typeof(ParticleSystem)] = new(0x9f0000000000002eUL,
                 static entity => new ParticleSystem(entity)),
+            [typeof(CameraBrain)] = new(0x9f00000000000030UL,
+                static entity => new CameraBrain(entity)),
+            [typeof(VirtualCamera)] = new(0x9f00000000000031UL,
+                static entity => new VirtualCamera(entity)),
+            [typeof(TimelineDirector)] = new(0x9f00000000000032UL,
+                static entity => new TimelineDirector(entity)),
             [typeof(TextRenderer)] = new(0x9f01000000000001UL,
                 static entity => new TextRenderer(entity)),
             [typeof(Canvas)] = new(0x9f01000000000002UL,
@@ -3187,6 +3193,180 @@ public sealed partial class ParticleSystem : IEntityComponent
         get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x000000000000102bUL);
         set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
             0x000000000000102bUL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000030UL)]
+public sealed partial class CameraBrain : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000030UL;
+
+    internal CameraBrain(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000c80UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000c80UL, value);
+    }
+
+    public float DefaultBlend
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000c81UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000c81UL, value);
+    }
+
+    public bool Smooth
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000c82UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000c82UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000031UL)]
+public sealed partial class VirtualCamera : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000031UL;
+
+    internal VirtualCamera(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000ce4UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000ce4UL, value);
+    }
+
+    public int Priority
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x0000000000000ce5UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x0000000000000ce5UL, value);
+    }
+
+    public bool AllowGameplay
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000ce6UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000ce6UL, value);
+    }
+
+    public bool FollowEnabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000ce7UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000ce7UL, value);
+    }
+
+    public ulong Follow
+    {
+        get => RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000ce8UL);
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000ce8UL, value);
+    }
+
+    public Vector3 Offset
+    {
+        get => RegisteredComponentProperties.GetVector3(Entity, RegisteredTypeId, 0x0000000000000ce9UL);
+        set => RegisteredComponentProperties.SetVector3(Entity, RegisteredTypeId,
+            0x0000000000000ce9UL, value);
+    }
+
+    public float Damping
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000ceaUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000ceaUL, value);
+    }
+
+    public bool LookAtEnabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000cebUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000cebUL, value);
+    }
+
+    public ulong LookAt
+    {
+        get => RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000cecUL);
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000cecUL, value);
+    }
+
+    public bool OverrideLens
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000cedUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000cedUL, value);
+    }
+
+    public float FovDegrees
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000ceeUL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000ceeUL, value);
+    }
+
+    public Vector2 DeadZone
+    {
+        get => RegisteredComponentProperties.GetVector2(Entity, RegisteredTypeId, 0x0000000000000cefUL);
+        set => RegisteredComponentProperties.SetVector2(Entity, RegisteredTypeId,
+            0x0000000000000cefUL, value);
+    }
+
+    public float OrthoSize
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000cf0UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000cf0UL, value);
+    }
+}
+
+[RegisteredComponent(0x9f00000000000032UL)]
+public sealed partial class TimelineDirector : IEntityComponent
+{
+    public const ulong RegisteredTypeId = 0x9f00000000000032UL;
+
+    internal TimelineDirector(Entity entity) => Entity = entity;
+    public Entity Entity { get; }
+
+    public bool Enabled
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000d48UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000d48UL, value);
+    }
+
+    public ulong Timeline
+    {
+        get => RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000d49UL);
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000d49UL, value);
+    }
+
+    public int Priority
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x0000000000000d4aUL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x0000000000000d4aUL, value);
+    }
+
+    public bool PlayOnStart
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000d4bUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000d4bUL, value);
+    }
+
+    public bool Loop
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000d4cUL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x0000000000000d4cUL, value);
     }
 }
 

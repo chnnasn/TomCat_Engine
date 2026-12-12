@@ -1,0 +1,73 @@
+TomCatTimeline:
+  Version: 1
+  DurationTicks: 360000
+  DisplayRate: 30
+  Slots:
+    - Id: 1
+      Name: Brain
+      Kind: 0
+    - Id: 2
+      Name: Wide
+      Kind: 1
+    - Id: 3
+      Name: Close
+      Kind: 1
+    - Id: 4
+      Name: Actor
+      Kind: 2
+  Tracks:
+    - Id: 1
+      Name: Shots
+      Kind: 0
+      SlotId: 1
+      Muted: false
+      Clips:
+        - Id: 1
+          StartTick: 0
+          DurationTicks: 150000
+          CameraSlot: 2
+        - Id: 2
+          StartTick: 90000
+          DurationTicks: 180000
+          CameraSlot: 3
+        - Id: 3
+          StartTick: 240000
+          DurationTicks: 120000
+          CameraSlot: 2
+    - Id: 2
+      Name: Motion
+      Kind: 2
+      SlotId: 4
+      Muted: false
+      Clips:
+        - Id: 4
+          StartTick: 0
+          DurationTicks: 360000
+          Source: 820000000000000007
+          TreeId: 30
+          ParameterId: 10
+          SourceIn: 0
+          Rate: 1
+          Loop: true
+          FadeIn: 12000
+          FadeOut: 12000
+          Keys:
+            - Tick: 0
+              Value: 0
+            - Tick: 60000
+              Value: 2
+            - Tick: 180000
+              Value: 6
+            - Tick: 300000
+              Value: 2
+            - Tick: 360000
+              Value: 0
+    - Id: 3
+      Name: Signal
+      Kind: 3
+      SlotId: 0
+      Muted: false
+      Markers:
+        - Id: 2
+          Tick: 180000
+          SignalKey: Peak

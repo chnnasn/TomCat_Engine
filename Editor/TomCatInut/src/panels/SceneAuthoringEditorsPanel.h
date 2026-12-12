@@ -1,5 +1,6 @@
 #pragma once
 #include "../AnimatorGraphView.h"
+#include "TomCat/Asset/TimelineAsset.h"
 
 // Animator Graph, Animation timeline and Tile Palette authoring editors,
 // extracted from SceneHierarchyPanel. Owns all standalone authoring window
@@ -11,6 +12,7 @@
 #include "TomCat/Scene/Components.h"
 
 #include <array>
+#include <optional>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -33,6 +35,12 @@ namespace TomCat {
 		explicit SceneAuthoringEditorsPanel(HierarchyPanelShared& shared)
 			: m_Shared(shared) {}
 
+		void DrawTimeline(bool& open, bool edit);
+		Ref<Scene> TimelinePreview() const
+		{
+			if (m_TimelinePreview && m_PreviewSource.lock()==m_Shared.Context) return m_TimelinePreview;
+			return m_Shared.PreviewSource.lock()==m_Shared.Context ? m_Shared.CameraPreview : nullptr;
+		}
 		void OnAnimatorGraphImGuiRender(bool* open = nullptr);
 		void OnAnimationImGuiRender(bool* open = nullptr);
 		void OnTilePaletteImGuiRender(bool* open = nullptr);
@@ -170,12 +178,43 @@ namespace TomCat {
 			std::string Message;
 		};
 
+		struct TimelineDraft
+		{
+			TimelineAsset Asset;
+			std::string Baseline, Message;
+			bool Edited=false, WasDirty=false;
+			std::string Validation;
+			bool Valid=true;
+			double LastPreviewTick=-1;
+			bool Loaded=false, Dirty=false, Snap=true, SnapEdges=true;
+			uint64_t Track=0, Clip=0, Marker=0, Director=0;
+			double Tick=0, Origin=0, Zoom=1;
+			std::vector<TimelineAsset> Undo, Redo;
+			std::optional<TimelineAsset> Before;
+			TimelineAsset::Clip DragStart;
+			float DragX=0;
+			int DragMode=0;
+		};
+		std::unordered_map<uint64_t,TimelineDraft> m_Timelines;
+		uint64_t m_TimelineHandle=0;
+		bool m_PreviewPlaying=false;
+		Ref<Scene> m_TimelinePreview;
+		std::weak_ptr<Scene> m_PreviewSource;
+		void DrawTimelineContent(bool edit);
+		void DrawBlendTree(AnimatorControllerAsset::State& state);
+
 		struct AnimatorControllerAssetEditorState
 		{
 			AnimatorGraphView Graph;
 			AssetHandle Handle = AssetHandle(0);
 			std::filesystem::path Path;
 			AnimatorControllerAsset Asset;
+			std::string Baseline;
+			uint64_t Tree=0, Leaf=0;
+			float Preview=0;
+			bool PreviewMotion=false;
+			int LastDraw=-1;
+			double PreviewTime=0;
 			AssetHandle DraftClip = AssetHandle(0);
 			bool Loaded = false;
 			bool Dirty = false;

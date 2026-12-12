@@ -969,7 +969,7 @@ namespace TomCat {
 		if (metadata && metadata->Type == AssetType::Scene && m_SceneOpenCallback)
 			m_SceneOpenCallback(handle);
 		else if (metadata && (metadata->Type == AssetType::AnimationClip
-			|| metadata->Type == AssetType::AnimatorController
+			|| metadata->Type == AssetType::AnimatorController || metadata->Type == AssetType::Timeline
 			|| metadata->Type == AssetType::TilePalette)
 			&& m_AuthoringAssetOpenCallback)
 			m_AuthoringAssetOpenCallback(handle, metadata->Type);
@@ -1379,6 +1379,11 @@ namespace TomCat {
 				extension = ".tccontroller";
 				contents = "TomCatAnimatorController:\n  Version: 1\n  InitialState: \"\"\n  Parameters: []\n  States: []\n  Transitions: []\n";
 				break;
+			case AuthoringAssetKind::Timeline:
+				baseName = "New Timeline";
+				extension = ".tctimeline";
+				contents = "TomCatTimeline:\n  Version: 1\n  DurationTicks: 360000\n  DisplayRate: 30\n  Slots: []\n  Tracks: []\n";
+				break;
 			case AuthoringAssetKind::TilePalette:
 				baseName = "New Tile Palette";
 				extension = ".tctilepalette";
@@ -1454,6 +1459,11 @@ namespace TomCat {
 			{
 				m_PendingCreateAuthoringAssetParent = createParent;
 				m_PendingCreateAuthoringAsset = AuthoringAssetKind::AnimationClip;
+			}
+			if (ImGui::MenuItem("Timeline"))
+			{
+				m_PendingCreateAuthoringAssetParent = createParent;
+				m_PendingCreateAuthoringAsset = AuthoringAssetKind::Timeline;
 			}
 			if (ImGui::MenuItem("Animator Controller"))
 			{

@@ -424,6 +424,7 @@ namespace TomCat {
 						SerializedAssetReferenceKind::UIImage, visitor, errorMessage)
 					|| !VisitRegisteredAssetProperty(registeredComponents,"TomCat.SkinnedMesh","Mesh",entityPath,AssetType::Mesh,SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.SkinnedMesh","Skeleton",entityPath,AssetType::Skeleton,SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.TimelineDirector","Timeline",entityPath,AssetType::Timeline,SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Animator3D","Clip",entityPath,AssetType::SkeletalClip,SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.ParticleSystem3D","MeshAsset",entityPath,AssetType::Mesh,
                         SerializedAssetReferenceKind::Particle,visitor,errorMessage)

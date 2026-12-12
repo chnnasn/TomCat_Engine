@@ -218,6 +218,12 @@ namespace TomCat {
 		bool StartRuntimeScripts();
 		// Advances scripts and physics by exactly one fixed 1/60 second step,
 		// independent of the most recent display-frame delta.
+		void EvaluateDirectors(double delta, bool preview = false);
+		void UpdateCameraBrains(double delta, bool cut = false);
+		void ResetCinematics();
+		void SamplePreviewPose() { AdvanceAnimations3D(0,true); UpdateCameraBrains(0,true); }
+		void SampleCinematicPreview() { EvaluateDirectors(0,true); SamplePreviewPose(); }
+		glm::mat4 GetOutputCameraTransform(Entity camera);
 		void OnRuntimeStep(bool render = true);
 
 		// Screen-space Canvas content is rendered on its reference-resolution

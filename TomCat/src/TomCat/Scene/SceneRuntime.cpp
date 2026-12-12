@@ -366,22 +366,11 @@ namespace TomCat {
 				rt.HydratedSpriteClips.clear();
 				rt.HydratedClipHandleToIndex.clear();
 
-				AnimatorGraphBuildInput build;
-				build.TargetKind = controller.TargetKind;
-				build.SchemaVersion = controller.Version;
-				build.ContentRevision = ctrlRev;
-				build.InitialStateName = controller.InitialState;
-				build.InitialStateId = controller.InitialStateId;
-				build.Parameters = controller.Parameters;
-				build.Transitions = controller.Transitions;
-				build.States.reserve(controller.States.size());
-
-				for (const auto& srcState : controller.States)
+				auto build = controller.BuildGraph(ctrlRev);
+				for (size_t i = 0; i < build.States.size(); ++i)
 				{
-					AnimatorState st;
-					st.Id = srcState.Id;
-					st.Name = srcState.Name;
-					st.Speed = srcState.Speed;
+					auto& st = build.States[i];
+					const auto& srcState = controller.States[i];
 					if (controller.TargetKind == AnimatorTargetKind::Sprite)
 					{
 						const uint64_t rawClip = static_cast<uint64_t>(srcState.ClipHandle);
@@ -407,23 +396,6 @@ namespace TomCat {
 						st.Motion.Name = rt.HydratedSpriteClips[rt.HydratedClipHandleToIndex[rawClip]].Name;
 						st.Clip = st.Motion.Name;
 					}
-					else
-					{
-						if (static_cast<uint64_t>(srcState.ClipHandle) != 0)
-						{
-							depRev ^= assets.GetAssetImportRevision(srcState.ClipHandle) + 0x9e3779b9ULL + (depRev << 6) + (depRev >> 2);
-							st.Motion.Kind = AnimatorMotionKind::SkeletalClipAsset;
-							st.Motion.Asset = srcState.ClipHandle;
-							st.Motion.Name = srcState.ClipName;
-						}
-						else
-						{
-							st.Motion.Kind = AnimatorMotionKind::SkeletalClipName;
-							st.Motion.Name = srcState.ClipName.empty() ? srcState.Name : srcState.ClipName;
-						}
-						st.Clip = st.Motion.Name;
-					}
-					build.States.push_back(std::move(st));
 				}
 				build.DependencyRevision = depRev;
 
@@ -556,7 +528,7 @@ namespace TomCat {
 			{
 				auto& anim = registry.get<AnimatorComponent>(entity);
 				anim.Runtime = {};
-				HydrateUnifiedAnimatorController(anim);
+				if (anim.BindingKind == AnimatorTargetKind::Sprite) HydrateUnifiedAnimatorController(anim);
 				if (!scene.IsActiveInHierarchy(Entity(entity, &scene)))
 					continue;
 				if (anim.BindingKind == AnimatorTargetKind::Sprite)
@@ -917,6 +889,10 @@ namespace TomCat {
 		RuntimeUISystem::Reset(m_Registry);
         co_yield 1;
 
+		ResetCinematics();
+		EvaluateDirectors(0);
+		AdvanceAnimations3D(0,false);
+		UpdateCameraBrains(0,true);
 		if (!StartRuntimeScripts())
 		{
 			OnRuntimeStop();
@@ -924,6 +900,8 @@ namespace TomCat {
 		}
 		// Audio preparation happened before scripts, but PlayOnStart must observe
 		// the hierarchy and source values after managed OnCreate/OnEnable.
+		EvaluateDirectors(0);
+		UpdateCameraBrains(0,true);
 		AudioSceneRuntime::Update(*this, 0.0);
 		co_return true;
 	}
@@ -942,6 +920,7 @@ namespace TomCat {
 		// OnDestroy may legally touch AudioSource while its Entity is alive. A final
 		// scene-wide sweep guarantees that no callback can leave a voice playing.
 		AudioSceneRuntime::Stop(*this);
+		ResetCinematics();
 		ResetSpriteAnimations(m_Registry);
 		ResetUnifiedAnimators(m_Registry);
 		ResetParticleSystems(m_Registry);
@@ -1175,6 +1154,19 @@ void Scene::SynchronizeRuntimeTransforms()
 		FlushPendingRuntimeEntityCreatesAtSafePoint();
 		if (!SynchronizeRuntimePhysicsDefinitions())
 			return false;
+		// The managed fixed/update entry points drain the preceding batch before advancing.
+		for (auto raw : m_Registry.view<TimelineDirector>())
+		{
+			auto& rt=m_Registry.get<TimelineDirector>(raw).Runtime;
+			if (rt.Events.empty()) continue;
+			// Skip can be requested from FixedUpdate after dispatch. Keep that
+			// notification for the next safe point, discarding unobserved markers.
+			bool skipped=rt.Delivered<rt.Events.size() && rt.Events.back().Skipped;
+			rt.Events.clear();
+			rt.Delivered=0;
+			if (skipped) rt.Events.push_back({0,{},true,true});
+		}
+		EvaluateDirectors(double(GetFixedTimestep())*GetRuntimeTimeScale());
 		UpdateSpriteAnimations(*this, m_Registry,
 			static_cast<double>(GetFixedTimestep()));
 		UpdateUnifiedSpriteAnimators(*this, m_Registry,
@@ -1258,6 +1250,7 @@ void Scene::SynchronizeRuntimeTransforms()
 			if (!SynchronizeRuntimePhysicsDefinitions())
 				return;
 			{
+				UpdateCameraBrains(frameDelta * GetRuntimeTimeScale());
 				TC_PROFILE_SCOPE("Audio Update");
 				AudioSceneRuntime::Update(*this, frameDelta);
 			}
@@ -1289,6 +1282,7 @@ void Scene::SynchronizeRuntimeTransforms()
 			m_ViewportHeight, 96.0f * m_RuntimeUIDPIScale,
 			m_RuntimeUIViewportOrigin,
 			m_RuntimeUIScreenToFramebufferScale);
+		UpdateCameraBrains(GetFixedTimestep() * GetRuntimeTimeScale());
 		AudioSceneRuntime::Update(*this, GetFixedTimestep());
 		if (render) RenderRuntimeScene();
 	}
@@ -1325,6 +1319,19 @@ void Scene::SynchronizeRuntimeTransforms()
 		auto& camera = cameraEntity.GetComponent<C_Camera>();
 		cameraTransform = GetRuntimeCameraTransform(cameraEntity.GetUUID());
 		projection = camera._Camera.GetProjection();
+		if (cameraEntity.HasComponent<CameraBrain>())
+		{
+			const auto& brain=cameraEntity.ReadComponent<CameraBrain>();
+			if (brain.Enabled && brain.Runtime.Valid)
+			{
+				const auto& pose=brain.Runtime.Output;
+				cameraTransform=pose.Transform();
+				auto lens=camera._Camera;
+				if (brain.Runtime.Ortho) lens.SetOrthographicSize(pose.Lens);
+				else lens.SetPerspectiveVerticalFOV(pose.Lens);
+				projection=lens.GetProjection();
+			}
+		}
 		PixelPerfectFrame pixelFrame;
 		if (cameraEntity.HasComponent<PixelPerfectCamera2D>()
 			&& camera._Camera.GetProjectionType()
@@ -1345,6 +1352,13 @@ void Scene::SynchronizeRuntimeTransforms()
 			}
 		}
 		return pixelFrame;
+	}
+
+	glm::mat4 Scene::GetOutputCameraTransform(Entity camera)
+	{
+		glm::mat4 projection(1),world(1);
+		(void)ResolveRuntimeCameraFrame(camera,projection,world);
+		return world;
 	}
 
 	bool Scene::GetRuntimeCameraViewProjection(Entity cameraEntity,
@@ -1391,13 +1405,15 @@ void Scene::SynchronizeRuntimeTransforms()
 			RenderCommand::Clear();
 			if (pixelFrame.Valid)
 				DrawPixelPerfectBackground(pixelFrame, camera.BackgroundColor);
-			if (pixelFrame.Valid)
+			const bool useView = pixelFrame.Valid || (mainCameraEntity.HasComponent<CameraBrain>()
+				&& mainCameraEntity.ReadComponent<CameraBrain>().Runtime.Valid);
+			if (useView)
 				Renderer3D::BeginScene(view);
 			else
 				Renderer3D::BeginScene(camera._Camera, cameraTransform);
 			Render3DComponents(false);
 			Renderer3D::EndScene();
-			if (pixelFrame.Valid)
+			if (useView)
 				Renderer2D::BeginScene(view);
 			else
 				Renderer2D::BeginScene(camera._Camera, cameraTransform);

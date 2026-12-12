@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "entrySceneHandle": 820000000000000001,
+  "scenes": [
+    {
+      "handle": 820000000000000001,
+      "enabled": true,
+      "pathHint": "Sprint.tomcat"
+    }
+  ]
+}

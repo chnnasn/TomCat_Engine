@@ -8,6 +8,11 @@ TC_ABI_CONSTANT(NativeApiVersion, 1u)
 TC_ABI_CONSTANT(ManagedApiVersion, 6u)
 TC_ABI_CONSTANT(ScriptManifestVersion, 1u)
 
+TC_ABI_STRUCT(CinematicsApi, 16)
+TC_ABI_FIELD(CinematicsApi, Version, 0, uint32_t)
+TC_ABI_FIELD(CinematicsApi, Size, 4, uint32_t)
+TC_ABI_FIELD(CinematicsApi, Command, 8, int32_t(*)(EntityHandleV1, int32_t, uint64_t, EntityHandleV1, double*, uint64_t*, uint8_t*, uint32_t, uint32_t*))
+
 TC_ABI_STRUCT(EntityHandleV1, 24)
 TC_ABI_FIELD(EntityHandleV1, SceneSessionId, 0, uint64_t)
 TC_ABI_FIELD(EntityHandleV1, EntityId, 8, uint64_t)

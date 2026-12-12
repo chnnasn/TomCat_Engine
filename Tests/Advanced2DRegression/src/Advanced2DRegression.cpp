@@ -1,4 +1,5 @@
 #include "TomCat/Core/Log.h"
+#include "TomCat/Asset/TimelineAsset.h"
 #include "../../../Editor/TomCatInut/src/EditorPropertyTransaction.h"
 #include "TomCat/Scene/Advanced2D.h"
 #include "TomCat/Scene/ParticleCore.h"
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -1651,11 +1653,258 @@ namespace {
 		}
 	}
 
-int main()
+static void TestCinematics(const char* samplePath)
+{
+	using namespace TomCat;
+	using K = TimelineAsset::Kind;
+	std::string text, error;
+	AnimatorControllerAsset controller;
+	controller.Version=3;
+	controller.TargetKind=AnimatorTargetKind::Skeletal;
+	controller.InitialState="Locomotion";
+	controller.InitialStateId=20;
+	controller.Parameters.push_back({"Speed",AnimatorParameterType::Float,false,0,0,10});
+	controller.States.push_back({"Locomotion",AssetHandle(0),1,20,AnimatorMotionKind::BlendTree,"",30});
+	controller.BlendTrees.push_back({30,10,1,{{31,0,0,AssetHandle(0),"Idle"},
+		{32,2,0,AssetHandle(0),"Walk"},{33,6,0,AssetHandle(0),"Run"}}});
+	Require(AnimatorControllerAssetCodec::Encode(controller,text,error), "Tree encode");
+	Require(AnimatorControllerAssetCodec::Decode(text,controller,error), "Tree decode");
+	const auto& tree=controller.BlendTrees.front();
+	Require(tree.Evaluate(-1).Right==0 && tree.Evaluate(2).Left==1 && tree.Evaluate(7).Left==2,"Tree endpoints");
+	auto graph=CreateRef<CompiledAnimatorGraph>();
+	Require(CompiledAnimatorGraph::Compile(controller.BuildGraph(1),*graph,error),"Compile tree");
+	AnimatorGraphInstance instance;
+	AnimatorCore::BindGraph(instance,graph);
+	AnimatorCore::Initialize(instance,true,true,{},AnimatorLoopOverride::Inherit,nullptr);
+	AnimatorCore::Tick(instance,0.25,1,AnimatorLoopOverride::Inherit,nullptr);
+	Require(AnimatorCore::SetFloat(instance,"Speed",4) && Near(float(instance.Clock.LoopTime),0.25f),"Parameter reset phase");
+	auto bad=controller;
+	bad.BlendTrees[0].Children[1].Threshold=0;
+	Require(!AnimatorControllerAssetCodec::Validate(bad,error),"Duplicate threshold accepted");
+
+	auto sequence=CreateRef<TimelineAsset>();
+	sequence->Slots={{1,"Brain",K::Brain},{2,"Wide",K::Camera},{3,"Close",K::Camera},{4,"Actor",K::Animator}};
+	sequence->Tracks={{1,"Shots",K::Brain,1,false,{{1,0,150000,2},{2,90000,180000,3},{3,240000,120000,2}}},
+		{2,"Motion",K::Animator,4,false,{{4,0,360000,0,AssetHandle(41),30,10,0,12000,12000,1,true,
+			{{0,0},{60000,2},{180000,6},{300000,2},{360000,0}}}}},
+		{3,"Signal",K::Signal,0,false,{},{{2,180000,"Peak"},{1,0,"Start"}}}};
+	if (samplePath)
+	{
+		auto dir=std::filesystem::path(samplePath);
+		auto demo=CreateRef<Scene>();
+		demo->SetSceneName("Six Second Sprint");
+		auto make=[&](uint64_t id,const char* name,glm::vec3 pos) {
+			Entity e=demo->CreateEntityWithUUID(UUID(id),name);
+			e.GetComponent<Transform>()._Translation=pos;
+			return e;
+		};
+		auto main=make(901,"Main Camera",{0,1,-3.6f});
+		auto& cam=main.AddComponent<C_Camera>();
+		cam._Camera.SetPerspective(glm::radians(60.f),0.1f,150);
+		cam.BackgroundColor={.055f,.09f,.14f,1};
+		main.AddComponent<CameraBrain>();
+		main.AddComponent<AudioListener>();
+		for (int i=0;i<2;++i)
+		{
+			auto& v=make(902+i,i ? "Close" : "Wide",{0,1,-3.6f}).AddComponent<VirtualCamera>();
+			v.AllowGameplay=i==0;
+			v.FollowEnabled=v.OverrideLens=true;
+			v.Follow=904;
+			v.Offset={0,1,-3.6f};
+			v.FovDegrees=i ? 36.f : 60.f;
+		}
+		auto actor=make(904,"Sprinter",{0,0,0});
+		actor.GetComponent<Transform>()._Rotation.y=glm::radians(-32.f);
+		auto& mesh=actor.AddComponent<SkinnedMeshComponent>();
+		mesh.MeshHandle=AssetHandle(820000000000000002ULL);
+		mesh.Skeleton=AssetHandle(820000000000000003ULL);
+		auto& anim=actor.AddComponent<AnimatorComponent>();
+		anim.ControllerHandle=AssetHandle(820000000000000007ULL);
+		anim.BindingKind=AnimatorTargetKind::Skeletal;
+		anim.AlwaysUpdate=true;
+		auto owner=make(905,"Six Second Sprint",{0,0,0});
+		auto& d=owner.AddComponent<TimelineDirector>();
+		d.Timeline=AssetHandle(820000000000000008ULL);
+		d.PlayOnStart=true;
+		d.Bindings={{1,901},{2,902},{3,903},{4,904}};
+		CSharpScriptEntry script;
+		script.AttachmentID=UUID(916);
+		script.ScriptAsset=AssetHandle(820000000000000009ULL);
+		script.LastKnownClassName="SprintSignals";
+		owner.AddComponent<CSharpScripts>().Scripts.push_back(script);
+		auto sun=make(906,"Sun",{0,4,-2});
+		sun.AddComponent<Light3D>().Intensity=3;
+		sun.GetComponent<Transform>()._Rotation=glm::radians(glm::vec3(42,-25,0));
+		auto box=[&](uint64_t id,const char* name,glm::vec3 pos,glm::vec3 size,glm::vec4 color) {
+			auto e=make(id,name,pos);
+			auto& m=e.AddComponent<MeshComponent>(); m.PrimitiveType=1; m.Color=color;
+			e.GetComponent<Transform>()._Scale=size;
+		};
+		box(907,"Stage",{0,-.09f,0},{14,.15f,12},{.12f,.18f,.25f,1});
+		for (int i=0;i<2;++i)
+			box(908+i,"Lane marking",{i ? .95f : -.95f,-.014f,0},{.05f,.01f,10},{.95f,.57f,.14f,1});
+		for (auto id : demo->GetEntityOrder())
+		{
+			auto e=demo->FindEntityByUUID(id);
+			const auto& tr=e.ReadComponent<Transform>();
+			Require(demo->SetLocalTransform(e,tr._Translation,tr._Rotation,tr._Scale),"Demo transform");
+		}
+		Require(SceneArchiveCodec::Encode(demo,text,error),"Demo scene");
+		std::ofstream(dir/"Sprint.tomcat")<<text;
+		auto take=*sequence;
+		take.Tracks[1].Clips[0].Source=anim.ControllerHandle;
+		take.Tracks[2].Markers.erase(take.Tracks[2].Markers.begin()+1);
+		Require(take.Encode(text,error),"Demo timeline");
+		std::ofstream(dir/"Sprint.tctimeline")<<text;
+		Require(AnimatorControllerAssetCodec::Encode(controller,text,error),"Demo controller");
+		std::ofstream(dir/"Locomotion.tccontroller")<<text;
+	}
+	Require(sequence->Encode(text,error) && TimelineAsset::Decode(text,*sequence,error),"Timeline roundtrip");
+	auto malformed=text;
+	malformed.replace(malformed.find("Rate: 1"),7,"Rate: bogus");
+	TimelineAsset rejected;
+	Require(!TimelineAsset::Decode(malformed,rejected,error),"Malformed rate accepted");
+	auto invalid=*sequence;
+	invalid.Tracks[0].Clips[2].Start=100000;
+	Require(!invalid.Validate(error),"Triple overlap accepted");
+	auto w=tree.Evaluate(sequence->Tracks[1].Clips[0].Value(120000,0));
+	Require(w.Left==1 && w.Right==2 && Near(w.Mix,0.5f),"2 s walk / run");
+	TimelineDirector::State clock;
+	clock.Asset=sequence;
+	clock.Play();
+	clock.Advance(0);
+	clock.Advance(3);
+	clock.Paused=true;
+	clock.Advance(1);
+	Require(clock.Tick==180000 && clock.Events.size()==2 && clock.Events[1].Key=="Peak","Signal boundary");
+	clock.Seek(2);
+	Require(clock.Events.size()==2,"Seek emitted signals");
+	clock.Paused=false;
+	clock.Advance(4);
+	Require(!clock.Playing && clock.Events.size()==4 && clock.Events.back().Finished,"Once completion");
+	for (int rate : {30,60,144})
+	{
+		clock.Play();
+		for (int step=0;step<rate*3;++step) clock.Advance(1./rate);
+		Require(clock.Tick==180000 && clock.Events.size()==2,"Frame rate changed signal boundary");
+	}
+	clock.Play();
+	clock.Loop=true;
+	clock.Advance(12);
+	Require(clock.Tick==0 && clock.Events.size()==5,"Loop zero markers");
+	clock.Skip();
+	Require(clock.Events.back().Skipped,"Skip");
+	clock.Play();
+	clock.Advance(60000);
+	Require(clock.Paused && !clock.Diagnostic.empty() && clock.Events.empty(),"Signal budget");
+	auto motion=sequence->Tracks[1];
+	Require(Near(motion.At(6000).Weight,.5f) && Near(motion.At(354000).Weight,.5f),"Animation fades");
+	motion.Muted=true;
+	Require(!motion.At(6000).A,"Muted animation claimed pose");
+	auto scene=CreateRef<Scene>();
+	auto main=scene->CreateEntity("Main");
+	auto& cam=main.AddComponent<C_Camera>();
+	cam.Primary=true;
+	cam._Camera.SetPerspective(glm::radians(60.f),0.1f,100.f);
+	auto& brain=main.AddComponent<CameraBrain>();
+	auto wide=scene->CreateEntityWithUUID(UUID(101),"Wide");
+	wide.AddComponent<VirtualCamera>();
+	auto close=scene->CreateEntityWithUUID(UUID(102),"Close");
+	auto& v=close.AddComponent<VirtualCamera>();
+	v.OverrideLens=true;
+	v.FovDegrees=36;
+	scene->OnViewportResize(800,600);
+	scene->UpdateCameraBrains(0);
+	Require(brain.Runtime.Current==101,"Stable camera tie");
+	v.AllowGameplay=false;
+	auto director=scene->CreateEntity("Director");
+	auto& d=director.AddComponent<TimelineDirector>();
+	d.Timeline=AssetHandle(21);
+	d.Bindings={{1,main.GetUUID()},{2,101},{3,102}};
+	d.Runtime.Asset=sequence;
+	d.Runtime.Play();
+	for (double t : {2.,5.,2.})
+	{
+		d.Runtime.Seek(t);
+		scene->SampleCinematicPreview();
+		Require(Near(glm::degrees(brain.Runtime.Output.Lens),t==2 ? 48.f : 60.f,0.01f),"Absolute shot blend");
+	}
+	glm::mat4 vp;
+	Require(scene->GetRuntimeCameraViewProjection(main,vp) && Near(std::abs(vp[1][1]),1/std::tan(glm::radians(24.f))),"Projection mismatch");
+	d.Bindings[3]=999;
+	scene->SampleCinematicPreview();
+	Require(brain.Runtime.Current==101 && Near(glm::degrees(brain.Runtime.Output.Lens),60.f),"Missing shot fallback");
+	d.Bindings[3]=102;
+	d.Runtime.Advance(4);
+	scene->EvaluateDirectors(0,true);
+	scene->UpdateCameraBrains(0);
+	Require(!brain.Runtime.Directed,"Director did not release camera");
+	Require(SceneArchiveCodec::Encode(scene,text,error),"Cinematics scene encode");
+	auto copy=CreateRef<Scene>();
+	std::vector<uint8_t> bytes(text.begin(),text.end());
+	Require(SceneArchiveCodec::Decode(bytes,copy,"Cinematics.tomcat",false),"Cinematics scene decode");
+	auto& result=copy->FindEntityByUUID(director.GetUUID()).GetComponent<TimelineDirector>();
+	auto& competitor=scene->CreateEntity("Rival").AddComponent<TimelineDirector>();
+	competitor.Priority=20;
+	competitor.Bindings=d.Bindings;
+	competitor.Runtime.Asset=sequence;
+	competitor.Runtime.Play();
+	competitor.Runtime.Seek(3);
+	auto& original=director.GetComponent<TimelineDirector>();
+	original.Runtime.Play();
+	scene->SampleCinematicPreview();
+	Require(brain.Runtime.Current==102 && !original.Runtime.Diagnostic.empty(),"Director priority collision");
+	competitor.Enabled=false;
+	original.Runtime.Stop();
+	scene->SampleCinematicPreview();
+	Require(brain.Runtime.Current==101 && !brain.Runtime.Directed,"Gameplay handoff");
+	auto& wideConfig=wide.GetComponent<VirtualCamera>();
+	wideConfig.FollowEnabled=true;
+	wideConfig.Follow=director.GetUUID();
+	wideConfig.Damping=1;
+	scene->UpdateCameraBrains(0,true);
+	scene->SetWorldTransform(director,glm::vec3(10,0,0),glm::vec3(0),glm::vec3(1));
+	scene->UpdateCameraBrains(1);
+	Require(Near(brain.Runtime.Output.Position.x,10*(1-std::exp(-1.f))),"Damping");
+	auto pose=brain.Runtime.Output.Transform();
+	Require(scene->GetRuntimeCameraViewProjection(main,vp) && brain.Runtime.Output.Transform()==pose,"Camera query advanced damping");
+	v.AllowGameplay=true; v.Priority=20;
+	scene->UpdateCameraBrains(0.1);
+	pose=brain.Runtime.Output.Transform();
+	v.Priority=-10;
+	scene->UpdateCameraBrains(0);
+	Require(nearbyint(brain.Runtime.Output.Position.x*1000)==nearbyint(pose[3].x*1000),"Blend interruption jumped");
+	Require(result.Bindings==original.Bindings && !result.Runtime.Asset && uint64_t(result.Timeline)==21,"Director persistence");
+	auto remapped=Scene::Copy(scene);
+	Require(remapped && !remapped->FindEntityByUUID(director.GetUUID()).ReadComponent<TimelineDirector>().Runtime.Asset,"Copied playback state");
+	std::unordered_map<UUID,UUID> refs={{UUID(101),UUID(5001)},{director.GetUUID(),UUID(5002)}};
+	auto clone=remapped->FindEntityByUUID(director.GetUUID());
+	auto cloneCamera=remapped->FindEntityByUUID(UUID(101));
+	auto& registry=ComponentRegistry::Get();
+	Require(registry.RemapEntityReferences(clone,refs,MissingEntityReferencePolicy::Clear,error) &&
+		registry.RemapEntityReferences(cloneCamera,refs,MissingEntityReferencePolicy::Clear,error) &&
+		clone.ReadComponent<TimelineDirector>().Bindings.at(2)==5001 &&
+		cloneCamera.ReadComponent<VirtualCamera>().Follow==5002,"Director / Follow remapping");
+	cam._Camera.SetOrthographic(5,0,100);
+	wideConfig.Damping=0;
+	wideConfig.DeadZone={.3f,.3f};
+	scene->UpdateCameraBrains(0,true);
+	scene->SetWorldTransform(director,glm::vec3(11,0,0),glm::vec3(0),glm::vec3(1));
+	scene->UpdateCameraBrains(1);
+	Require(Near(brain.Runtime.Output.Position.x,10),"Orthographic dead zone");
+	main.AddComponent<PixelPerfectCamera2D>();
+	wideConfig.OverrideLens=true;
+	wideConfig.OrthoSize=17;
+	scene->UpdateCameraBrains(0,true);
+	Require(Near(brain.Runtime.Output.Lens,5),"Pixel Perfect lens takeover");
+}
+
+int main(int argc,char** argv)
 {
 	try
 	{
 		TomCat::Log::Init();
+		TestCinematics(argc==3 && std::string_view(argv[1])=="--write-cinematics" ? argv[2] : nullptr);
 		TestMultiSelectionPropertyTransaction();
 		TestTilemapEditingAndTransform();
 		TestTilemapCollisionMerge();

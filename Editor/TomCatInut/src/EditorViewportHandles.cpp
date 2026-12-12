@@ -653,6 +653,15 @@ namespace TomCat {
 			else
 				cameraEntities.push_back(entity);
 		}
+		Entity primary=m_Context.Scene->GetPrimaryCameraEntity();
+		if (primary)
+			for (auto raw : m_Context.Scene->GetConstRegistry().view<const VirtualCamera, const Transform>())
+			{
+				Entity e(raw,m_Context.Scene.get());
+				if (e.HasComponent<C_Camera>()) continue;
+				if (selected && selected==e) selectedCamera=e;
+				else cameraEntities.push_back(e);
+			}
 		// Keep the selected outline legible when multiple cameras overlap.
 		if (selectedCamera)
 			cameraEntities.push_back(selectedCamera);
@@ -662,6 +671,8 @@ namespace TomCat {
 			int EntityID = -1;
 			bool Selected = false;
 			bool HasFrustum = false;
+			glm::vec2 DeadZone{0};
+			std::optional<glm::vec3> Target;
 			SceneCamera::ProjectionType Projection =
 				SceneCamera::ProjectionType::Perspective;
 			float OrthographicSize = 1.0f;
@@ -676,8 +687,25 @@ namespace TomCat {
 			const bool isSelected = selectedCamera && selectedCamera == entity;
 			if (!m_Context.Scene->IsVisibleInEditorScene(entity))
 				continue;
-			const SceneCamera& camera = entity.GetComponent<C_Camera>()._Camera;
+			const bool virtualCamera=!entity.HasComponent<C_Camera>();
+			SceneCamera camera = (virtualCamera ? primary : entity).ReadComponent<C_Camera>()._Camera;
 			CameraOverlayGeometry geometry;
+			geometry.CameraWorld=m_Context.Scene->GetRuntimeCameraTransform(entity.GetUUID());
+			if (virtualCamera)
+			{
+				auto pose=ResolveVirtualPose(*m_Context.Scene,entity,primary);
+				geometry.CameraWorld=pose.Transform();
+				const auto& v=entity.ReadComponent<VirtualCamera>();
+				if (camera.GetProjectionType()==SceneCamera::ProjectionType::Orthographic)
+				{
+					camera.SetOrthographicSize(pose.Lens);
+					if (v.FollowEnabled) geometry.DeadZone=v.DeadZone;
+				}
+				else camera.SetPerspectiveVerticalFOV(pose.Lens);
+				const uint64_t id=v.LookAtEnabled ? v.LookAt : v.FollowEnabled ? v.Follow : 0;
+				if (id && m_Context.Scene->FindEntityByUUID(UUID(id)))
+					geometry.Target=glm::vec3(m_Context.Scene->GetRuntimeRenderTransform(UUID(id))[3]);
+			}
 			geometry.EntityID = static_cast<int>(
 				static_cast<entt::entity>(entity));
 			geometry.Selected = isSelected;
@@ -685,8 +713,7 @@ namespace TomCat {
 			// Full visible height (the gizmo sizes against the view height,
 			// while GetOrthographicSize is Unity half height).
 			geometry.OrthographicSize = camera.GetOrthographicSize() * 2.0f;
-			geometry.CameraWorld =
-				m_Context.Scene->GetRuntimeCameraTransform(entity.GetUUID());
+
 
 			// The icon is the Camera entity's stable selection target. Keep the
 			// entry even when an extreme Far/FOV cannot be represented as finite
@@ -744,6 +771,19 @@ namespace TomCat {
 			};
 			drawLoop(0);
 			drawLoop(4);
+			if (geometry.Selected && geometry.Target)
+			{
+				Renderer2D::DrawLine(glm::vec3(geometry.CameraWorld[3]),*geometry.Target,color,geometry.EntityID);
+				if (geometry.DeadZone.x>0 || geometry.DeadZone.y>0)
+				{
+					glm::vec3 center=0.5f*(corners[0]+corners[2]);
+					auto point=[&](int i) {
+						return center+(corners[1]-corners[0])*geometry.DeadZone.x*(i==1 || i==2 ? .5f : -.5f)
+							+(corners[3]-corners[0])*geometry.DeadZone.y*(i>=2 ? .5f : -.5f);
+					};
+					for (int i=0;i<4;++i) Renderer2D::DrawLine(point(i),point((i+1)%4),color,geometry.EntityID);
+				}
+			}
 			for (size_t index = 0; index < 4; ++index)
 				Renderer2D::DrawLine(corners[index], corners[index + 4],
 					color, geometry.EntityID);

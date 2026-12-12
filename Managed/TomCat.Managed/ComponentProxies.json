@@ -1276,6 +1276,51 @@
       ]
     },
     {
+      "managedType": "CameraBrain",
+      "stableName": "TomCat.CameraBrain",
+      "typeId": "0x9f00000000000030",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3200", "kind": "Bool" },
+        { "name": "DefaultBlend", "propertyId": "3201", "kind": "Float" },
+        { "name": "Smooth", "propertyId": "3202", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "VirtualCamera",
+      "stableName": "TomCat.VirtualCamera",
+      "typeId": "0x9f00000000000031",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3300", "kind": "Bool" },
+        { "name": "Priority", "propertyId": "3301", "kind": "Int32" },
+        { "name": "AllowGameplay", "propertyId": "3302", "kind": "Bool" },
+        { "name": "FollowEnabled", "propertyId": "3303", "kind": "Bool" },
+        { "name": "Follow", "propertyId": "3304", "kind": "UInt64" },
+        { "name": "Offset", "propertyId": "3305", "kind": "Vector3" },
+        { "name": "Damping", "propertyId": "3306", "kind": "Float" },
+        { "name": "LookAtEnabled", "propertyId": "3307", "kind": "Bool" },
+        { "name": "LookAt", "propertyId": "3308", "kind": "UInt64" },
+        { "name": "OverrideLens", "propertyId": "3309", "kind": "Bool" },
+        { "name": "FovDegrees", "propertyId": "3310", "kind": "Float" },
+        { "name": "DeadZone", "propertyId": "3311", "kind": "Vector2" },
+        { "name": "OrthoSize", "propertyId": "3312", "kind": "Float" }
+      ]
+    },
+    {
+      "managedType": "TimelineDirector",
+      "stableName": "TomCat.TimelineDirector",
+      "typeId": "0x9f00000000000032",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3400", "kind": "Bool" },
+        { "name": "Timeline", "propertyId": "3401", "kind": "UInt64" },
+        { "name": "Priority", "propertyId": "3402", "kind": "Int32" },
+        { "name": "PlayOnStart", "propertyId": "3403", "kind": "Bool" },
+        { "name": "Loop", "propertyId": "3404", "kind": "Bool" }
+      ]
+    },
+    {
       "managedType": "Animator",
       "stableName": "TomCat.Animator",
       "typeId": "0x9f0000000000002d",

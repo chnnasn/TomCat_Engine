@@ -25,6 +25,7 @@ namespace TomCat {
 			case AssetType::Other: return "Other";
 			case AssetType::Prefab: return "Prefab";
 			case AssetType::AnimationClip: return "AnimationClip";
+			case AssetType::Timeline: return "Timeline";
 			case AssetType::AnimatorController: return "AnimatorController";
 			case AssetType::Skeleton:return "Skeleton";
             case AssetType::SkeletalClip:return "SkeletalClip";
@@ -49,6 +50,7 @@ namespace TomCat {
 		if (value == "Other") return AssetType::Other;
 		if (value == "Prefab") return AssetType::Prefab;
 		if (value == "AnimationClip") return AssetType::AnimationClip;
+		if (value == "Timeline") return AssetType::Timeline;
 		if (value == "AnimatorController") return AssetType::AnimatorController;
 		if(value=="Skeleton")return AssetType::Skeleton;
         if(value=="SkeletalClip")return AssetType::SkeletalClip;
@@ -83,6 +85,7 @@ namespace TomCat {
 		if (extension == ".cs") return AssetType::CSharpScript;
 		if (extension == ".tcprefab") return AssetType::Prefab;
 		if (extension == ".tcanim") return AssetType::AnimationClip;
+		if (extension == ".tctimeline") return AssetType::Timeline;
 		if (extension == ".tccontroller") return AssetType::AnimatorController;
 		if (extension == ".tctilepalette") return AssetType::TilePalette;
 		return AssetType::Other;

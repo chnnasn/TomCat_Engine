@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Asset/TimelineAsset.h"
 #include "TomCat/Renderer/Model.h"
 #include "ScriptGlue.h"
 #include "ScriptGlueInternal.h"
@@ -1114,6 +1115,82 @@ namespace TomCat::Scripting {
 					std::memcpy(output, &api, sizeof(api));
 					return Code(ScriptStatus::Success);
 				}
+				if (capability == "TomCat.CinematicsApiV1")
+				{
+					CinematicsApi api;
+					api.Command=+[](EntityHandleV1 h,int32_t op,uint64_t slot,EntityHandleV1 target,double* value,
+						uint64_t* id,uint8_t* text,uint32_t capacity,uint32_t* length) noexcept -> int32_t {
+						return Guard([&](){
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							Entity e=Resolve(h);
+							if (!e) return Code(ScriptStatus::NotFound);
+							if (!value || !id || !length || !std::isfinite(*value)) return Code(ScriptStatus::InvalidArgument);
+							if (op==10 || op==11)
+							{
+								if (!e.HasComponent<CameraBrain>()) return Code(ScriptStatus::NotFound);
+								const auto& r=e.ReadComponent<CameraBrain>().Runtime;
+								*id=r.Current;
+								*value=op==10 ? r.Weight : r.Output.Lens;
+								return Code(ScriptStatus::Success);
+							}
+							if (op==12)
+							{
+								if (!e.HasComponent<VirtualCamera>()) return Code(ScriptStatus::NotFound);
+								e.GetComponent<VirtualCamera>().ResetDamping=true;
+								return Code(ScriptStatus::Success);
+							}
+							if (!e.HasComponent<TimelineDirector>()) return Code(ScriptStatus::NotFound);
+							auto& d=e.GetComponent<TimelineDirector>();
+							auto& rt=d.Runtime;
+							if (!d.Enabled || !rt.Asset || rt.Handle!=d.Timeline) return Code(ScriptStatus::NotFound);
+							switch (op)
+							{
+								case 0: *value=double(rt.Tick)/TimelineAsset::Ticks; *id=rt.Playing ? (rt.Paused ? 2 : 1) : 0; break;
+								case 1: rt.Play(); if (!rt.Playing) return Code(ScriptStatus::InvalidArgument); break;
+								case 2: if (rt.Playing) rt.Paused=true; break;
+								case 3: rt.Paused=false; break;
+								case 4: rt.Stop(); break;
+								case 5: rt.Skip(); break;
+								case 6: rt.Seek(*value); break;
+								case 7:
+								{
+									Entity bound=Resolve(target);
+									if (!bound || bound.GetScene()!=e.GetScene()) return Code(ScriptStatus::InvalidArgument);
+									auto& slots=rt.Asset->Slots;
+									auto it=std::find_if(slots.begin(),slots.end(),[&](auto& s){return s.Id==slot;});
+									using Kind=TimelineAsset::Kind;
+									if (it==slots.end() ||
+										(it->Type==Kind::Brain && (!bound.HasComponent<CameraBrain>() || !bound.HasComponent<C_Camera>())) ||
+										(it->Type==Kind::Camera && !bound.HasComponent<VirtualCamera>()) ||
+										(it->Type==Kind::Animator && (!bound.HasComponent<AnimatorComponent>() ||
+											bound.ReadComponent<AnimatorComponent>().BindingKind!=AnimatorTargetKind::Skeletal)))
+										return Code(ScriptStatus::InvalidArgument);
+									d.Bindings[slot]=bound.GetUUID();
+									break;
+								}
+								case 8:
+								{
+									*id=0;
+									if (rt.Delivered>=rt.Events.size()) break;
+									auto& event=rt.Events[rt.Delivered];
+									*length=uint32_t(event.Key.size());
+									if (*length>capacity || (*length && !text)) return Code(ScriptStatus::BufferTooSmall);
+									if (*length) std::memcpy(text,event.Key.data(),*length);
+									*id=event.Finished ? (event.Skipped ? 3 : 2) : 1;
+									++rt.Delivered;
+									break;
+								}
+								default: return Code(ScriptStatus::InvalidArgument);
+							}
+							return Code(ScriptStatus::Success);
+						});
+					};
+					*required=sizeof(api);
+					if (minimumVersion>1) return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity<sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output,&api,sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
 				if (capability == UnifiedAnimationParticleCapabilityName)
 				{
 					NativeUnifiedAnimationParticleApiV1 api;
@@ -1268,8 +1345,10 @@ namespace TomCat::Scripting {
 							Entity e = Resolve(h); std::string n;
 							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
 							if (!ReadUtf8(name, n) || n.empty() || !std::isfinite(value)) return Code(ScriptStatus::InvalidArgument);
-							return AnimatorCore::SetFloat(e.GetComponent<AnimatorComponent>().Runtime.Graph, n, value)
-								? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidArgument);
+							auto& rt = e.GetComponent<AnimatorComponent>().Runtime;
+							if (!AnimatorCore::SetFloat(rt.Graph,n,value)) return Code(ScriptStatus::InvalidArgument);
+							++rt.PoseRevision;
+							return Code(ScriptStatus::Success);
 						});
 					};
 					api.AnimatorSetTrigger = +[](EntityHandleV1 h, NativeUtf8View name) noexcept -> int32_t {

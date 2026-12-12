@@ -59,6 +59,9 @@ namespace TomCat {
 
 		// Selection model
 		Entity SelectionContext;
+		uint64_t PreviewCamera = 0;
+		Ref<Scene> CameraPreview;
+		std::weak_ptr<Scene> PreviewSource;
 		std::vector<UUID> MultiSelection;
 		UUID SelectionAnchor{ 0 };
 

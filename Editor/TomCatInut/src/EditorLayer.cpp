@@ -267,6 +267,9 @@ namespace TomCat {
 					case AssetType::AnimationClip:
 						FocusEditorPanel("Animation", m_ShowAnimationPanel);
 						break;
+					case AssetType::Timeline:
+						FocusEditorPanel("Timeline",m_ShowTimelinePanel);
+						break;
 					case AssetType::AnimatorController:
 						FocusEditorPanel("Animator", m_ShowAnimatorPanel);
 						break;
@@ -646,7 +649,9 @@ namespace TomCat {
         m_LastEditorViewProjection = viewProjection; m_LastSceneRenderSize = sceneRenderSize; m_LastGameRenderSize = gameRenderSize;
         m_ActiveScene->SetEditorPreviewEntity(UUID(selection));
         m_SceneViewDirty |= changed || animated || IsSceneRunning();
-        m_GameViewDirty |= changed || animated || IsSceneRunning();
+        auto preview = m_SceneState==SceneState::Edit ? m_SceneHierarchyPanel.TimelinePreview() : nullptr;
+		m_GameViewDirty |= changed || animated || IsSceneRunning() || preview || m_HadTimelinePreview;
+		m_HadTimelinePreview = bool(preview);
         const bool sceneVisible = m_ShowScenePanel && m_SceneViewVisible;
         const bool renderGame = m_ShowGamePanel && m_GameViewVisible && m_GameViewDirty;
         if (sceneVisible) {
@@ -778,7 +783,14 @@ namespace TomCat {
 			runtimeAdvanced = true;
 		}
 		else if (renderGame)
-			m_ActiveScene->OnRenderRuntime();
+		{
+			if (preview)
+			{
+				preview->OnViewportResize(m_ActiveScene->GetViewportWidth(),m_ActiveScene->GetViewportHeight());
+				preview->OnRenderRuntime();
+			}
+			else m_ActiveScene->OnRenderRuntime();
+		}
         if (renderGame) {
             if (m_GameViewStatsVisible) m_LastGame3DStats = Renderer3D::GetStats();
             m_GameFramebuffer->Unbind(); m_GameViewDirty = false;

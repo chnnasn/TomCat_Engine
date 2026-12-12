@@ -6,6 +6,31 @@
 #include <mutex>
 
 namespace TomCat {
+	BlendTree1D::Weights BlendTree1D::Evaluate(float x) const
+	{
+		auto right = std::lower_bound(Children.begin(), Children.end(), x,
+			[](const Child& c, float value) { return c.Threshold < value; });
+		size_t i = size_t(right - Children.begin());
+		if (i == 0) return {0,0,0};
+		if (right == Children.end()) return {i-1,i-1,0};
+		if (x == right->Threshold) return {i,i,0};
+		const double start = Children[i-1].Threshold;
+		return {i-1,i,float((x-start)/(right->Threshold-start))};
+	}
+
+	static AnimatorMotionMetrics QueryMotion(const AnimatorGraphInstance& instance,
+		const AnimatorMotionRef& motion, const AnimatorCore::MotionQueryFn& query)
+	{
+		if (instance.Graph && motion.Kind == AnimatorMotionKind::BlendTree)
+		{
+			const auto& trees = instance.Graph->BlendTrees;
+			if (auto it = trees.find(motion.EntryId); it != trees.end())
+				return {true, it->second.CycleSeconds, true};
+			return {};
+		}
+		return query ? query(motion) : AnimatorMotionMetrics{};
+	}
+
 
 	namespace {
 
@@ -114,7 +139,7 @@ namespace TomCat {
 				return false;
 			}
 			const AnimatorMotionRef motion = AnimatorCore::ResolveStateMotion(instance, stateIndex);
-			const AnimatorMotionMetrics metrics = query ? query(motion) : AnimatorMotionMetrics{};
+			const AnimatorMotionMetrics metrics = QueryMotion(instance, motion, query);
 			if (!metrics.Playable)
 			{
 				instance.LastDiagnostic = "Target state '" + instance.Graph->States[stateIndex].Name
@@ -276,6 +301,33 @@ namespace TomCat {
 			compiled.IdToParamIndex.emplace(id, idx);
 		}
 
+		for (const auto& tree : input.BlendTrees)
+		{
+			const auto index = compiled.FindParameterById(tree.ParameterXId);
+			if (input.TargetKind != AnimatorTargetKind::Skeletal || !tree.Id ||
+				index == InvalidIndex || compiled.Parameters[index].Type != AnimatorParameterType::Float ||
+				!std::isfinite(tree.CycleSeconds) || tree.CycleSeconds <= 0 ||
+				tree.Children.size() < 2 || tree.Children.size() > 32 ||
+				!compiled.BlendTrees.emplace(tree.Id, tree).second)
+			{
+				outError = "Invalid Blend Tree or Float parameter " + std::to_string(tree.Id);
+				return false;
+			}
+			float previous = -std::numeric_limits<float>::infinity();
+			std::unordered_map<uint64_t,bool> ids;
+			for (const auto& c : tree.Children)
+			{
+				if (!c.Id || !ids.emplace(c.Id,true).second || !std::isfinite(c.Threshold) ||
+					c.Threshold <= previous || !(c.PhaseOffset >= 0 && c.PhaseOffset < 1) ||
+					(bool(uint64_t(c.ClipHandle)) == !c.ClipName.empty()))
+				{
+					outError = "Invalid Blend Tree child " + std::to_string(c.Id) + " (clip, threshold or phase)";
+					return false;
+				}
+				previous = c.Threshold;
+			}
+		}
+
 		// 2. States
 		compiled.States.reserve(input.States.size());
 		for (size_t i = 0; i < input.States.size(); ++i)
@@ -320,7 +372,8 @@ namespace TomCat {
 				}
 				if (input.TargetKind == AnimatorTargetKind::Skeletal
 					&& motion.Kind != AnimatorMotionKind::SkeletalClipAsset
-					&& motion.Kind != AnimatorMotionKind::SkeletalClipName)
+					&& motion.Kind != AnimatorMotionKind::SkeletalClipName
+					&& !(motion.Kind == AnimatorMotionKind::BlendTree && compiled.BlendTrees.contains(motion.EntryId)))
 				{
 					outError = "Skeletal Animator state '" + src.Name + "' cannot reference a Sprite motion";
 					return false;
@@ -583,7 +636,7 @@ namespace TomCat {
 		if (mappedState != CompiledAnimatorGraph::InvalidIndex)
 		{
 			const AnimatorMotionRef motion = ResolveStateMotion(instance, mappedState);
-			const AnimatorMotionMetrics metrics = query ? query(motion) : AnimatorMotionMetrics{};
+			const AnimatorMotionMetrics metrics = QueryMotion(instance, motion, query);
 			if (metrics.Playable)
 			{
 				instance.CurrentStateIndex = mappedState;
@@ -703,7 +756,7 @@ namespace TomCat {
 		AnimatorLoopOverride loopOverride,
 		const MotionQueryFn& query)
 	{
-		const AnimatorMotionMetrics metrics = query ? query(motion) : AnimatorMotionMetrics{};
+		const AnimatorMotionMetrics metrics = QueryMotion(instance, motion, query);
 		if (!metrics.Playable)
 		{
 			instance.LastDiagnostic = "Direct motion is not playable";
@@ -1100,7 +1153,7 @@ namespace TomCat {
 		{
 			// Check playability BEFORE consuming triggers (Plan Section 4.3 rule 3).
 			const AnimatorMotionRef targetMotion = ResolveStateMotion(instance, tr.DestinationStateIndex);
-			const AnimatorMotionMetrics metrics = query ? query(targetMotion) : AnimatorMotionMetrics{};
+			const AnimatorMotionMetrics metrics = QueryMotion(instance, targetMotion, query);
 			if (!metrics.Playable)
 			{
 				instance.LastDiagnostic = "Skipped transition to unplayable state '"
@@ -1135,7 +1188,7 @@ namespace TomCat {
 					// Verify destination is playable before selecting so triggers are not dropped
 					// and an unplayable candidate doesn't block a valid fallback.
 					const AnimatorMotionRef candidateMotion = ResolveStateMotion(instance, tr.DestinationStateIndex);
-					const AnimatorMotionMetrics candidateMetrics = query ? query(candidateMotion) : AnimatorMotionMetrics{};
+					const AnimatorMotionMetrics candidateMetrics = QueryMotion(instance, candidateMotion, query);
 					if (candidateMetrics.Playable)
 					{
 						immediate = &tr;

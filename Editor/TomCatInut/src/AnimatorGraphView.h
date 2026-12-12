@@ -10,6 +10,7 @@ struct AnimatorGraphView {
     ImVec2 Pan{20,20};
     std::unordered_map<std::string,ImVec2> Positions;
     std::string SelectedState;
+    bool OpenSelected=false;
     size_t SelectedTransition=static_cast<size_t>(-1);
 };
 struct AnimatorGraphEdge { std::string From,To; bool AnyState=false; };
@@ -88,7 +89,7 @@ inline void DrawAnimatorGraphView(AnimatorGraphView& view,const std::vector<std:
         auto node=[&](const std::string& name,ImVec2& position,ImU32 color,bool editable){
             auto p=screen(position); ImGui::SetCursorScreenPos(p); ImGui::PushID(name.c_str());
             ImGui::InvisibleButton("##Node",ImVec2(w,h));
-            if(editable&&ImGui::IsItemClicked()) {view.SelectedState=name;view.SelectedTransition=static_cast<size_t>(-1);}
+            if(editable&&ImGui::IsItemClicked()) {view.OpenSelected=ImGui::IsMouseDoubleClicked(0);view.SelectedState=name;view.SelectedTransition=static_cast<size_t>(-1);}
             if(editable&&ImGui::IsItemActive()&&ImGui::IsMouseDragging(ImGuiMouseButton_Left,2)) {
                 position.x+=ImGui::GetIO().MouseDelta.x/z;position.y+=ImGui::GetIO().MouseDelta.y/z;p=screen(position);
             }

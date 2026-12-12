@@ -4424,7 +4424,7 @@ namespace TomCat {
 			if (rich != richInspectors.end())
 				rich->second();
 			else if (descriptor.UseGenericInspector)
-				DrawRegisteredComponent(descriptor, entity, onModified, true);
+				DrawRegisteredComponent(descriptor, entity, onModified, true, nullptr, &m_Shared);
 		}
 		if (entity.HasComponent<OpaqueComponents>())
 		{

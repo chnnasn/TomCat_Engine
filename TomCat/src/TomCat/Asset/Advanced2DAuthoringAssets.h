@@ -37,8 +37,11 @@ namespace TomCat {
 			uint64_t Id = 0;
 			AnimatorMotionKind MotionKind = AnimatorMotionKind::SpriteClipAsset;
 			std::string ClipName;
+			uint64_t TreeId = 0;
 		};
 		std::vector<State> States;
+		std::vector<BlendTree1D> BlendTrees;
+		AnimatorGraphBuildInput BuildGraph(uint64_t revision) const;
 		std::vector<AnimatorTransition> Transitions;
 	};
 

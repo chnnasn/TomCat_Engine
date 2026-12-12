@@ -70,6 +70,9 @@ namespace TomCat {
 
 		template<typename Component>
 		void ResetRuntime(Component&) {}
+		void ResetRuntime(CameraBrain& c) { c.Runtime = {}; }
+		void ResetRuntime(VirtualCamera& c) { c.ResetDamping = false; }
+		void ResetRuntime(TimelineDirector& c) { c.Runtime = {}; }
         void ResetRuntime(ParticleSystem3D& p) {p.Runtime={};}
         void ResetRuntime(TrailRenderer3D& t) {t.Runtime={};}
         void ResetRuntime(Animator3DComponent& component) {component.Runtime={};}
@@ -3169,6 +3172,84 @@ namespace TomCat {
 			return descriptor;
 		}
 
+		ComponentDescriptor MakeBrain()
+		{
+			using C = CameraBrain;
+			auto d = BaseDescriptor<C>(ComponentIds::CameraBrain,"TomCat.CameraBrain","Camera Brain");
+			d.UseGenericInspector = d.ScriptAccessible = true;
+			d.Properties = {BoolProperty(3200,"Enabled",&C::Enabled),
+				FloatProperty(3201,"DefaultBlend",&C::DefaultBlend,0),
+				BoolProperty(3202,"Smooth",&C::Smooth)};
+			return d;
+		}
+
+		ComponentDescriptor MakeVirtualCamera()
+		{
+			using C = VirtualCamera;
+			auto d = BaseDescriptor<C>(ComponentIds::VirtualCamera,"TomCat.VirtualCamera","Virtual Camera");
+			d.UseGenericInspector = d.ScriptAccessible = true;
+			auto target = [](int id,const char* name,uint64_t C::* member) {
+				return Property(id,name,PropertyKind::UInt64,
+					[member](Entity e)->PropertyValue { return e.ReadComponent<C>().*member; },
+					[member](Entity e,const PropertyValue& value,std::string&) {
+						e.GetComponent<C>().*member = std::get<uint64_t>(value);
+						return true;
+					},true,uint64_t(0));
+			};
+			auto zone = Vector2Property(3311,"DeadZone",&C::DeadZone);
+			zone.Set = [set=zone.Set](Entity e,const PropertyValue& v,std::string& error) {
+				const auto z = std::get<glm::vec2>(v);
+				if (z.x<0 || z.y<0 || z.x>1 || z.y>1) { error="Dead Zone must be in [0,1]"; return false; }
+				return set(e,v,error);
+			};
+			d.Properties = {BoolProperty(3300,"Enabled",&C::Enabled),IntProperty(3301,"Priority",&C::Priority),
+				BoolProperty(3302,"AllowGameplay",&C::AllowGameplay),BoolProperty(3303,"FollowEnabled",&C::FollowEnabled),
+				target(3304,"Follow",&C::Follow),Vector3Property(3305,"Offset",&C::Offset),
+				FloatProperty(3306,"Damping",&C::Damping,0),zone,
+				BoolProperty(3307,"LookAtEnabled",&C::LookAtEnabled),target(3308,"LookAt",&C::LookAt),
+				BoolProperty(3309,"OverrideLens",&C::OverrideLens),FloatProperty(3310,"FovDegrees",&C::FovDegrees,0.01f,179.99f),
+				FloatProperty(3312,"OrthoSize",&C::OrthoSize,0.0001f)};
+			return d;
+		}
+
+		ComponentDescriptor MakeTimelineDirector()
+		{
+			using C = TimelineDirector;
+			auto d = BaseDescriptor<C>(ComponentIds::TimelineDirector,"TomCat.TimelineDirector","Timeline Director");
+			d.UseGenericInspector = d.ScriptAccessible = true;
+			d.Properties = {BoolProperty(3400,"Enabled",&C::Enabled),
+				AssetProperty(3401,"Timeline",AssetType::Timeline,&C::Timeline),
+				IntProperty(3402,"Priority",&C::Priority),BoolProperty(3403,"PlayOnStart",&C::PlayOnStart),
+				BoolProperty(3404,"Loop",&C::Loop),
+				Property(3405,"Bindings",PropertyKind::String,[](Entity e)->PropertyValue {
+					YAML::Node map(YAML::NodeType::Map);
+					for (auto [slot,target] : e.ReadComponent<C>().Bindings) map[slot]=target;
+					return YAML::Dump(map);
+				},[](Entity e,const PropertyValue& v,std::string& error) {
+					try
+					{
+						auto map = YAML::Load(std::get<std::string>(v));
+						std::map<uint64_t,uint64_t> values;
+						if (!map.IsMap()) { error="Expected slot bindings"; return false; }
+						for (const auto& item : map)
+						{
+							auto id=item.first.as<uint64_t>();
+							if (!id || !values.emplace(id,item.second.as<uint64_t>()).second)
+							{ error="Invalid or duplicate slot"; return false; }
+						}
+						e.GetComponent<C>().Bindings=std::move(values);
+						return true;
+					}
+					catch (const std::exception& ex) { error=ex.what(); return false; }
+				},false,std::string("{}"))};
+			d.RemapEntityReferences = [](Entity e,const EntityReferenceMapper& remap,std::string& error) {
+				for (auto& [slot,id] : e.GetComponent<C>().Bindings)
+					if (id && !remap(id,"Timeline binding " + std::to_string(slot),error)) return false;
+				return true;
+			};
+			return d;
+		}
+
 		ComponentDescriptor MakePixelPerfectCamera2DDescriptor()
 		{
 			auto descriptor = BaseDescriptor<PixelPerfectCamera2D>(
@@ -3658,6 +3739,9 @@ namespace TomCat {
 		result.emplace_back(MakeTilemapCollider2DDescriptor());
 		result.emplace_back(MakePostProcess2DDescriptor());
 		result.emplace_back(MakePixelPerfectCamera2DDescriptor());
+		result.emplace_back(MakeBrain());
+		result.emplace_back(MakeVirtualCamera());
+		result.emplace_back(MakeTimelineDirector());
 		result.emplace_back(MakeRigidbody3DDescriptor());
 		result.emplace_back(MakeBoxCollider3DDescriptor());
 		result.emplace_back(MakeSphereCollider3DDescriptor());

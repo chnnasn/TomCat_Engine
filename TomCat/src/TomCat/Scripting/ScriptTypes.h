@@ -268,6 +268,12 @@ namespace TomCat::Scripting {
             uint32_t count, int32_t worldSpace) = nullptr;
     };
 
+	struct CinematicsApi
+	{
+		uint32_t Version=1, Size=sizeof(CinematicsApi);
+		int32_t(TC_SCRIPT_CALL* Command)(EntityHandleV1,int32_t,uint64_t,EntityHandleV1,double*,uint64_t*,uint8_t*,uint32_t,uint32_t*) = nullptr;
+	};
+
 	inline constexpr std::string_view UnifiedAnimationParticleCapabilityName = "TomCat.UnifiedAnimationParticleApiV1";
 	struct NativeUnifiedAnimationParticleApiV1
 	{

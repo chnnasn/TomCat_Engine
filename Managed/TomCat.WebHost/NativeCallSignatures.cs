@@ -79,6 +79,8 @@ internal static class NativeCallSignatures
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IIILIII(nint a, nint b, long c, nint d, nint e, nint f);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int IIILIIIIII(nint a, nint b, long c, nint d, nint e, nint f, nint g, nint h, nint i);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IIILILIF(nint a, nint b, long c, nint d, long e, nint f, float g);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int IIL(nint a, long b);

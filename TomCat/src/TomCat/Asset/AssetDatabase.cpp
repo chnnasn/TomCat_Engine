@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TimelineAsset.h"
 #include "MeshArtifact.h"
 #include "AssetDatabase.h"
 
@@ -272,7 +273,7 @@ namespace TomCat {
 			return type == AssetType::Scene || type == AssetType::Prefab
 				|| type == AssetType::Material
 				|| type == AssetType::AnimationClip
-				|| type == AssetType::AnimatorController
+				|| type == AssetType::Timeline || type == AssetType::AnimatorController
 				|| type == AssetType::TilePalette;
 		}
 
@@ -496,7 +497,7 @@ namespace TomCat {
 	namespace {
 
 		constexpr uint32_t kDependencyCacheSchemaVersion = 3;
-		constexpr uint32_t kDependencyParserVersion = 1;
+		constexpr uint32_t kDependencyParserVersion = 2;
 
 		const char* VerificationStateToString(DependencyVerificationState state) noexcept
 		{
@@ -524,7 +525,7 @@ namespace TomCat {
 			// if any referenced target is missing in the registry, force a re-parse so
 			// diagnostics and missing-alias preservation stay identical.
 			if (ownerType == AssetType::Material || ownerType == AssetType::AnimationClip
-				|| ownerType == AssetType::AnimatorController || ownerType == AssetType::TilePalette)
+				|| ownerType == AssetType::Timeline || ownerType == AssetType::AnimatorController || ownerType == AssetType::TilePalette)
 			{
 				for (AssetHandle dep : logicalDeps)
 				{
@@ -2303,7 +2304,7 @@ namespace TomCat {
 					}
 				}
 				else if (metadata.Type == AssetType::AnimationClip
-					|| metadata.Type == AssetType::AnimatorController
+					|| metadata.Type == AssetType::Timeline || metadata.Type == AssetType::AnimatorController
 					|| metadata.Type == AssetType::TilePalette)
 				{
 					const auto collectAuthoring = [&](
@@ -2349,6 +2350,12 @@ namespace TomCat {
 							visitorError)
 							&& AnimationClipAssetCodec::VisitAssetReferences(asset,
 								collectAuthoring, visitorError);
+					}
+					else if (metadata.Type == AssetType::Timeline)
+					{
+						TimelineAsset asset;
+						visited = TimelineAsset::Decode(std::string_view(reinterpret_cast<const char*>(bytes.data()),bytes.size()),asset,visitorError)
+							&& asset.VisitAssetReferences(collectAuthoring);
 					}
 					else if (metadata.Type == AssetType::AnimatorController)
 					{
