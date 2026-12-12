@@ -1,0 +1,54 @@
+TomCatAnimatorController:
+  Version: 3
+  TargetKind: Skeletal
+  InitialStateId: 20
+  BlendTrees:
+    - Id: 30
+      Mode: OneD
+      ParameterXId: 10
+      CycleSeconds: 1
+      Children:
+        - Id: 31
+          Threshold: 0
+          PhaseOffset: 0
+          ClipHandle: 0
+          ClipName: Idle
+        - Id: 32
+          Threshold: 2
+          PhaseOffset: 0
+          ClipHandle: 0
+          ClipName: ""
+          TreeId: 40
+        - Id: 33
+          Threshold: 6
+          PhaseOffset: 0
+          ClipHandle: 0
+          ClipName: Run
+    - Id: 40
+      Mode: Cartesian2D
+      ParameterXId: 10
+      ParameterYId: 11
+      CycleSeconds: 1
+      Children:
+        - {Id: 41, Threshold: 2, Y: 0, ClipName: Walk}
+        - {Id: 42, Threshold: 2, Y: 1, ClipName: Run}
+        - {Id: 43, Threshold: 4, Y: 0, ClipName: Walk}
+  InitialState: Locomotion
+  Parameters:
+    - Id: 10
+      Name: Speed
+      Type: 2
+      BoolValue: false
+      IntValue: 0
+      FloatValue: 0
+    - {Id: 11, Name: Direction, Type: 2, BoolValue: false, IntValue: 0, FloatValue: 0.25}
+  States:
+    - Id: 20
+      MotionKind: 5
+      ClipName: ""
+      TreeId: 30
+      Name: Locomotion
+      ClipHandle: 0
+      Speed: 1
+  Transitions:
+    []

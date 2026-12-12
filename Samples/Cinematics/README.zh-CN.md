@@ -24,7 +24,7 @@
 
 ## 调整混合树
 
-双击 [Locomotion.tccontroller](Assets/Locomotion.tccontroller)，双击 Locomotion 节点，或从状态详情进入 **Edit 1D Blend Tree**。拖动折线图游标查看实时权重。选中 Sprinter 后可在 Game 中预览动作。修改阈值和相位偏移后点击 Save。
+双击 [Locomotion.tccontroller](Assets/Locomotion.tccontroller)，双击 Locomotion 节点，或从状态详情进入 **Edit Blend Tree**。拖动折线图游标查看实时权重。选中 Sprinter 后可在 Game 中预览动作。修改阈值和相位偏移后点击 Save。
 
 新建时将 Controller 的 Target Kind 设为 Skeletal，新增状态并点 **Create 1D Blend Tree**。每个叶子使用模型内动作名或 Skeletal Clip 子资产。阈值必须互异，相位偏移属于 [0, 1)。Cycle 是树的周期秒数。仅使用树时保存为 v3。游戏逻辑仍通过 `GetComponent<Animator>().SetFloat("Speed", speed)` 驱动。
 
@@ -51,8 +51,22 @@ cmake --build build/windows --config Debug --target TomCatInut TomCatCLI TomCatP
 
 独立运行需包含托管宿主、.NET 运行时和引擎资源的 Player 目录。用 `TomCatPlayer.exe --package <包路径> --headless --fixed-delta 0.016666667 --frames 365 --screenshot Sprint.png` 可复查结束画面。示例原始资产和打包结果分别管理。
 
-## 当前范围
+## 五轨示例 Encore
 
-实现了首期 1D 骨骼混合、三轨 Timeline 和单个主相机的 Brain。信号在下一次托管 FixedUpdate 或 Update 入口按批次分发。拖动 Timeline 不会重放物理、脚本或音频。预览中改变绑定后，退出再进入预览即可重建快照。
+打开 [Encore 场景](Assets/Encore/Encore.tomcat) 后按 Play，或双击 [Encore 时间轴](Assets/Encore/Encore.tctimeline) 并选择 Six Second Sprint。第 3 秒附近，角色向右移动、转身，Music 轨播放提示音。第 6 秒释放镜头和局部变换。原来的 Sprint 仍是入口场景。
 
-当前未提供 2D 混合树、嵌套树、Root Motion、轨道相机、震屏、音频轨和 Transform 曲线。轨道独奏和编辑锁、全量本地化、性能矩阵及跨平台验证仍待补充。
+### 动作与相机
+
+- 在 [Stride 控制器](Assets/Encore/Stride.tccontroller) 中打开 Locomotion。选中 Tree 40，点 **Edit child tree**。X 为 Speed，Y 为 Direction。点击二维图改变预览位置，观察权重，再点 **Root tree** 返回父树。
+- 新建树时先选 X，Y 选择另一个 Float 或 **+ New Float for 2D**。每个点的 XY 组合须唯一。切回 1D 前要先消除重复 X。通过 Child 切换动作与同一控制器中的子树。嵌套共享父树相位，单树最多 32 项，展开后最多 8 层和 256 项。不能循环引用。Timeline 关键帧驱动根树 X，其他参数取控制器默认值。游戏中用 Animator.SetFloat 分别驱动两个参数。
+- 在 Skeletal Animator 勾选 **Root Motion** 并设置 **Root Bone Index**。使用带位移的动作和正确的模型骨骼索引。每个运行时固定步提取根骨骼局部平移和旋转，循环时补上端点差。物理刚体、角色控制器、骨骼挂接或时间轴接管时停用提取。该选项默认关闭。
+- 透视机位打开 Follow，绑定实体后开启 Orbit。Radius 是世界单位，Azimuth 和 Elevation 使用度，Orbit Speed 使用度每秒。Offset 移动环绕中心，Look At 可另设瞄准点。Shake Amplitude 控制相机平面位移幅度，Shake Frequency 使用 Hz。镜头轨取时间轴绝对时间，反向定位可复现同一取景。
+
+### 时间轴
+
+- **Audio** 直接选择声音资产，使用独立的 Music 声部，无需绑定 AudioSource。Source in、淡入和淡出以 tick 计。支持重叠交叉淡化、音量、循环、暂停和运行时定位。当前解码为驻留 PCM，定位从对应采样帧创建声部。适合短音效，长音频会增加内存和解码开销。编辑器预览保持静音。
+- **Transform** 绑定到场景实体。在片段上移动游标并添加关键帧，编辑局部位置、欧拉角度和正缩放。关键帧之间线性插值，重叠片段间旋转用四元数插值。轨道退出时恢复接管前的局部变换。物理对象和骨骼挂接不可由此轨驱动。
+- **Solo** 只让选中独奏的轨道参与求值，可多选，Mute 优先。信号同样遵守。**Edit lock** 保留轨道播放和选择，禁止拖移、裁剪、删除和内容编辑。静音、独奏与锁定状态随资产保存，影响运行时的静音和独奏需要 Apply。
+- 信号在下一次托管 FixedUpdate 或 Update 入口按批次分发。预览中改变绑定后，退出再进入预览即可重建快照。
+
+详见[技术方案与验证记录](../../docs/CINEMATICS_PLAN.zh-CN.md)。

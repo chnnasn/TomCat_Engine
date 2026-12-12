@@ -6,6 +6,11 @@
       "handle": 820000000000000001,
       "enabled": true,
       "pathHint": "Sprint.tomcat"
+    },
+    {
+      "handle": 820000000000000101,
+      "enabled": true,
+      "pathHint": "Encore/Encore.tomcat"
     }
   ]
 }
