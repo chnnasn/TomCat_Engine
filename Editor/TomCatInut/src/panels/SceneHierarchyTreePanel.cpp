@@ -714,6 +714,13 @@ namespace TomCat {
 					CreateAsSelectedChild(entity);
 				}
 			}
+            if(m_Shared.CreateTerrain && ImGui::MenuItem("Terrain",nullptr,false,
+                m_Shared.Project && m_Shared.ColliderEditingAllowed)) {
+                if(auto entity=m_Shared.CreateTerrain()) {
+                    CreateAsSelectedChild(entity);
+                    m_Shared.FrameEntityRequest=entity.GetUUID();
+                }
+            }
 			ImGui::Separator();
 			const char* lightNames[] = { "Directional Light", "Point Light", "Spot Light" };
 			for (int type = 0; type < static_cast<int>(std::size(lightNames)); ++type)

@@ -2956,6 +2956,13 @@ namespace TomCat {
 		// the sole dispatch source. Third-party descriptors need no adapter: their
 		// property metadata is rendered by DrawRegisteredComponent below.
 		std::unordered_map<uint64_t, std::function<void()>> richInspectors;
+        richInspectors.emplace(ComponentIds::Terrain,[&]() {
+            DrawComponent<Terrain>("Terrain",entity,m_Shared.Icons,EditorIcon::Mesh,
+                [&](Terrain&) {
+                    if(m_Shared.TerrainInspector && m_Shared.TerrainInspector(entity))
+                        m_Shared.MarkModified();
+                },onModified,m_Shared.ColliderEditingAllowed);
+        });
 		richInspectors.emplace(ComponentIds::Transform, [&]()
 		{
 		DrawComponent<Transform>("Transform", entity, m_Shared.Icons, EditorIcon::Move,

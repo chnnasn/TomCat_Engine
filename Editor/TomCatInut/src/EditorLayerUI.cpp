@@ -249,6 +249,7 @@ namespace TomCat {
 				ImGui::Separator();
                 ImGui::MenuItem("Asset Inspector",nullptr,&m_ShowAssetInspector);
                 ImGui::MenuItem("Runtime Scenes", nullptr, &m_ShowRuntimeScenes);
+                ImGui::MenuItem("Voxel & Tile Terrain",nullptr,&m_TerrainPanel.Visible,m_CurrentProject!=nullptr);
                 ImGui::MenuItem("Editor Preferences", nullptr, &m_ShowEditorPreferences);
                 if (ImGui::BeginMenu("Layouts"))
 				{
@@ -421,6 +422,15 @@ namespace TomCat {
 
 		ImGui::EndChild();
 
+		if(m_CurrentProject && m_ActiveScene)
+            m_TerrainPanel.Draw(m_CurrentProject->GetAssetPath(),m_SceneState==SceneState::Edit,
+                *m_ActiveScene,m_SceneHierarchyPanel.GetSelectedEntity(),m_EditorCamera,[&](Entity terrain){
+                    m_SceneHierarchyPanel.SetSelectedEntity(terrain);
+                    CommitImmediateSceneTransaction("Create Voxel Terrain");
+                    m_ShowScenePanel=true;
+                });
+        else m_TerrainPanel.Voxel.Suspend();
+        if(!m_ShowScenePanel) m_TerrainPanel.Voxel.Canvas(m_Viewport,false);
         if(!m_OpenModulePanels.empty()) for(const auto& panel:ModuleSystem::Get().GetPanels()) {
             if(!m_OpenModulePanels.contains(panel.Id)) continue;
             bool open=true;
@@ -478,6 +488,9 @@ namespace TomCat {
 			else if (m_SceneHierarchyPanel.IsInspectorFocused())
 				m_EditorPanelCycleIndex = 3;
 		}
+        m_Surface.Sync(m_SceneHierarchyPanel.GetSelectedEntity(),
+            m_CurrentProject && m_ActiveScene && !m_Is2DMode && m_SceneState==SceneState::Edit);
+        const bool sculpting=m_TerrainPanel.Voxel.Active() || m_Surface.Active();
 		if (m_SceneHierarchyPanel.ConsumeAnimatorGraphOpenRequest())
 			FocusEditorPanel("Animator", m_ShowAnimatorPanel);
 		if (m_SceneHierarchyPanel.ConsumeAnimationOpenRequest())
@@ -751,13 +764,13 @@ namespace TomCat {
 		// Gizmos
 		Entity selectedEntity = m_SceneHierarchyPanel.GetSelectedEntity();
 		bool usesRectTransformHandles = false;
-		if (sceneVisible)
+		if (sceneVisible && !sculpting)
 			usesRectTransformHandles = m_Viewport.UI_RectTransformHandles();
 		else
 			m_Viewport.ResetRectTransformEditState();
 
 		bool submittedWorldGizmo = false;
-		if (sceneVisible && selectedEntity && m_ActiveScene
+		if (sceneVisible && !sculpting && selectedEntity && m_ActiveScene
 			&& m_ActiveScene->IsVisibleInEditorScene(selectedEntity)
 			&& m_GizmoType != -1 && !m_SceneHierarchyPanel.IsEditingCollider()
 			&& !usesRectTransformHandles
@@ -835,7 +848,7 @@ namespace TomCat {
 			CommitSceneTransaction();
 		}
 
-		if (sceneVisible)
+		if (sceneVisible && !sculpting)
 			m_Viewport.UI_ColliderEditHandles();
 		else
 			m_Viewport.ResetColliderEditState();
@@ -852,6 +865,13 @@ namespace TomCat {
 			m_SceneOrientationPressedTarget = -2;
 		}
 
+        if(sceneVisible)
+            m_Surface.Canvas(m_Viewport,m_ViewportCanvasHovered && !IsSceneOrientationGizmoPointerInside()
+                && !m_ViewportCameraDragOwned && !ImGui::GetDragDropPayload());
+        if(m_TerrainPanel.Voxel.Active())
+            m_TerrainPanel.Voxel.Canvas(m_Viewport,sceneVisible && m_ViewportCanvasHovered
+                && !IsSceneOrientationGizmoPointerInside() && !m_ViewportCameraDragOwned
+                && !ImGui::GetDragDropPayload());
 		// ImGui receives wheel input for both the main window and detached Scene
 		// windows. Route it after this frame's hover/overlay state is established.
 		const float sceneWheel = ImGui::GetIO().MouseWheel;

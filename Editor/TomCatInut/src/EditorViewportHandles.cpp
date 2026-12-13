@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "EditorViewportHandles.h"
+#include "TomCat/Scene/TerrainSurfaceData.h"
 #include "EditorIcons.h"
 #include "panels/SceneHierarchyPanel.h"
 #include "TomCat/Renderer/Renderer2D.h"
@@ -154,6 +155,10 @@ namespace TomCat {
 				bounds.Pivots.push_back(glm::vec3(world * glm::vec4(0, 0, 0, 1)));
 			}
 
+            if (entity.HasComponent<Terrain>()) {
+                constexpr float width=TerrainSurfaceData::Width;
+                bounds.AddBox({0,0,0},{width,0,width},world);
+            }
             if (entity.HasComponent<MeshComponent>())
             {
                 const MeshComponent& mesh = entity.GetComponent<MeshComponent>();

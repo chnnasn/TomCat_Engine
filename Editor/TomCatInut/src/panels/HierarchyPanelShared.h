@@ -60,6 +60,8 @@ namespace TomCat {
 		Ref<Scene> Context;
 		Ref<TomCat::Project> Project;
 		Ref<EditorIconSet> Icons;
+        std::function<Entity()> CreateTerrain;
+        std::function<bool(Entity)> TerrainInspector;
 
 		// Selection model
 		Entity SelectionContext;

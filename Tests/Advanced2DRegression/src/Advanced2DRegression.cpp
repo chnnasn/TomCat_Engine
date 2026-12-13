@@ -1,4 +1,7 @@
 #include "TomCat/Core/Log.h"
+#include "TomCat/Scene/TerrainData.h"
+#include "TomCat/Scene/VoxelTerrainData.h"
+#include "TomCat/Asset/MeshArtifact.h"
 #include "TomCat/Asset/TimelineAsset.h"
 #include "TomCat/Asset/BoneSampling.h"
 #include "../../../Editor/TomCatInut/src/EditorPropertyTransaction.h"
@@ -2251,12 +2254,69 @@ static void WriteNightStation(const std::filesystem::path& destination)
 	std::ofstream(destination) << document;
 }
 
+static void TestVoxelBrush()
+{
+    using Grid=TomCat::VoxelTerrainData;
+    using Brush=Grid::Tool;
+    Grid grid;
+    auto initial=grid.Encode();
+    if (!grid.Stamp(Brush::Dig,{0,-4,0},3,1,0,0))
+        throw std::runtime_error("voxel subtraction");
+    auto solid=[&](int y){ return grid.points[Grid::At(20,Grid::Floor+y,20)].density>0; };
+    if (!solid(0) || solid(-4) || !solid(-8))
+        throw std::runtime_error("cave lost roof or floor");
+    auto surface=grid.Build();
+    bool roof=false,floor=false,top=false;
+    for(auto& v:surface.vertices) {
+        if(std::abs(glm::length(v.Normal)-1)>.001f) throw std::runtime_error("voxel normals");
+        if(std::abs(v.Position.x)>1 || std::abs(v.Position.z)>1) continue;
+        if(v.Position.y>0 && v.Normal.y>.8f) top=true;
+        if(v.Position.y<0 && v.Position.y>-4 && v.Normal.y<-.8f) roof=true;
+        if(v.Position.y<-4 && v.Normal.y>.8f) floor=true;
+    }
+    if(!roof || !floor || !top) throw std::runtime_error("cave winding");
+    if(!grid.Stamp(Brush::Add,{0,.5f,0},4,1,2,0) || !solid(2) ||
+       !grid.Stamp(Brush::Paint,{0,4,0},3,1,3,0) ||
+       !grid.Stamp(Brush::Smooth,{0,4,0},3,1,0,0) ||
+       !grid.Stamp(Brush::Flatten,{0,3,0},4,1,0,1))
+        throw std::runtime_error("voxel tools");
+    auto saved=grid.Encode(), corrupt=saved;
+    corrupt[4]=char(255);
+    if(!grid.Decode(initial) || !grid.Decode(saved) || grid.Decode(corrupt) ||
+       grid.Decode(saved.substr(1)) || grid.Encode()!=saved)
+        throw std::runtime_error("voxel serialization");
+    std::string error, obj=grid.Build().Obj();
+    std::vector<uint8_t> artifact;
+    if(!TomCat::BuildMeshArtifact({reinterpret_cast<const uint8_t*>(obj.data()),obj.size()},
+        "Terrain.obj",artifact,error) || artifact.empty() || Grid::Palette().empty())
+        throw std::runtime_error("voxel import: "+error);
+}
+
 int main(int argc,char** argv)
 {
 	try
 	{
 		TomCat::Log::Init();
-		if (argc==3 && std::string_view(argv[1])=="--write-station") { WriteNightStation(argv[2]); return 0; }
+        TestVoxelBrush();
+		TomCat::TerrainData terrain;
+        using Tool=TomCat::TerrainData::Tool;
+        terrain.Stamp(Tool::Flatten,64,64,24,1,12);
+        terrain.Stamp(Tool::Smooth,64,64,20,.5f);
+        terrain.Stamp(Tool::Paint,64,64,16,.75f,0,1);
+        auto saved=terrain.Encode();
+        if (!terrain.Decode(saved) || terrain.Encode()!=saved || terrain.At(64,64).Weight[1]!=191 ||
+            terrain.Decode(saved.substr(1)) || terrain.Encode()!=saved) throw std::runtime_error("terrain round trip");
+        std::string obj,png;
+        for(int x=0;x<2;++x) for(int z=0;z<2;++z) {
+            terrain.Tile(x,z,obj,png);
+            if(obj.empty() || png.size()<128) throw std::runtime_error("terrain tile missing");
+        }
+        if (argc==3 && std::string_view(argv[1])=="--write-terrain") {
+            std::string error;
+            if(!terrain.Save(argv[2],error)) throw std::runtime_error(error);
+            return 0;
+        }
+        if (argc==3 && std::string_view(argv[1])=="--write-station") { WriteNightStation(argv[2]); return 0; }
 		if (argc==2 && std::string_view(argv[1])=="--benchmark-cinematics") BenchmarkCinematics();
 		TestCinematics(argc==3 && std::string_view(argv[1])=="--write-cinematics" ? argv[2] : nullptr);
 		TestMultiSelectionPropertyTransaction();

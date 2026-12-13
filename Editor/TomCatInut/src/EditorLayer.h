@@ -6,6 +6,8 @@
 #include "TomCat.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "EditorIcons.h"
+#include "panels/TerrainPanel.h"
+#include "panels/TerrainSurfaceTool.h"
 #include "panels/SceneHierarchyPanel.h"
 
 #include "TomCat/Editor/EditorCamera.h"
@@ -127,7 +129,7 @@ namespace TomCat {
 		bool UndoScene();
 		bool RedoScene();
 		void MarkCurrentSceneSaved();
-		bool IsSceneDirty() const { return m_SceneHistory.IsDirty(); }
+		bool IsSceneDirty() const { return m_SceneHistory.IsDirty() || m_TerrainPanel.Voxel.Dirty() || m_Surface.Dirty(); }
 		void ScheduleCurrentSceneAutosave();
 		void CheckForRecovery();
 		bool RestorePendingRecovery();
@@ -397,6 +399,8 @@ namespace TomCat {
         uint32_t m_TabContextDockID = 0;
         bool m_ShowAssetInspector = false;
         bool m_ShowRuntimeScenes = false;
+        TerrainPanel m_TerrainPanel;
+        TerrainSurfaceTool m_Surface;
         std::unordered_set<std::string> m_OpenModulePanels;
         bool m_ShowEditorPreferences = false;
         float m_EditorUIScale = 1.0f;

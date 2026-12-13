@@ -151,6 +151,24 @@ namespace TomCat {
 		if (!m_EditorIcons->Load())
 			TC_Core_Warn("One or more editor icons could not be loaded");
 		m_SceneHierarchyPanel.SetIcons(m_EditorIcons);
+        m_SceneHierarchyPanel.SetTerrainTools([this]() -> Entity {
+            if(!m_CurrentProject || !m_ActiveScene || m_SceneState!=SceneState::Edit) return {};
+            auto entity=m_Surface.Create(*m_ActiveScene,m_CurrentProject->GetAssetPath());
+            if(!entity) {
+                m_ConsolePanel.Push(ConsoleMessageSeverity::Error,m_Surface.Error(),"Terrain");
+                FocusEditorPanel("Console",m_ShowConsolePanel);
+                return {};
+            }
+            m_Is2DMode=false;
+            m_EditorCamera.Set2DMode(false);
+            m_EditorCamera.Reset3DView();
+            m_ShowInspectorPanel=true;
+            FocusEditorPanel("Scene",m_ShowScenePanel);
+            return entity;
+        },[this](Entity entity) {
+            return m_Surface.Inspector(entity,m_SceneState==SceneState::Edit && !m_Is2DMode
+                && entity==m_SceneHierarchyPanel.GetSelectedEntity());
+        });
 		m_SceneHierarchyPanel.SetProject(m_CurrentProject);
 		m_SceneHierarchyPanel.SetScriptMetadataRevisionProvider([this] { return m_ScriptMetadata.GetRevision(); });
         m_SceneHierarchyPanel.SetScriptMetadataProvider([this](AssetHandle handle)
@@ -483,6 +501,8 @@ namespace TomCat {
 
 	void EditorLayer::OnDetach()
 	{
+        m_TerrainPanel.Voxel={};
+        m_Surface={};
         m_AutomationServer.Stop();
 		Scripting::ScriptEngine::Get().SetInputEnabled(true);
 		TC_PROFILE_FUNCTION();
@@ -653,6 +673,8 @@ namespace TomCat {
         m_LastEditorViewProjection = viewProjection; m_LastSceneRenderSize = sceneRenderSize; m_LastGameRenderSize = gameRenderSize;
         m_ActiveScene->SetEditorPreviewEntity(UUID(selection));
         m_SceneViewDirty |= changed || animated || IsSceneRunning();
+        m_SceneViewDirty |= m_TerrainPanel.Voxel.TakeRedraw();
+        m_SceneViewDirty |= m_Surface.Redraw();
         auto preview = m_SceneState==SceneState::Edit ? m_SceneHierarchyPanel.TimelinePreview() : nullptr;
 		m_GameViewDirty |= changed || animated || IsSceneRunning() || preview || m_HadTimelinePreview;
 		m_HadTimelinePreview = bool(preview);
@@ -672,7 +694,15 @@ namespace TomCat {
 
 		// Update
 		// Scene窗口始终使用EditorCamera渲染；仅 3D 模式渲染天空盒与方向坐标轴
-		m_ActiveScene->OnUpdateEditor(ts, m_EditorCamera.GetRenderView(), !m_Is2DMode, !m_Is2DMode);
+        {
+            const EditorMeshPreview* draft=nullptr;
+            if(m_SceneState==SceneState::Edit && !m_Is2DMode) {
+                draft=m_Surface.Preview(*m_ActiveScene,selected);
+                if(!draft) draft=m_TerrainPanel.Voxel.Preview(*m_ActiveScene,selected);
+            }
+            EditorMeshPreview::Scope terrain(draft);
+            m_ActiveScene->OnUpdateEditor(ts, m_EditorCamera.GetRenderView(), !m_Is2DMode, !m_Is2DMode);
+        }
 
 		// Editor overlays participate in the same ID attachment as ordinary scene
 		// geometry. Submit them before sampling so thin Camera/Canvas outlines and
@@ -946,8 +976,12 @@ namespace TomCat {
 				SaveSceneAs();
 				return true;
 			case EditorShortcutAction::Undo:
+                if((m_ViewportFocused || m_SceneHierarchyPanel.IsInspectorFocused()) && m_Surface.Active()) {m_Surface.History(false);return true;}
+                if(m_ViewportFocused && m_TerrainPanel.Voxel.Active()) { m_TerrainPanel.Voxel.History(false); return true; }
 				return UndoScene();
 			case EditorShortcutAction::Redo:
+                if((m_ViewportFocused || m_SceneHierarchyPanel.IsInspectorFocused()) && m_Surface.Active()) {m_Surface.History(true);return true;}
+                if(m_ViewportFocused && m_TerrainPanel.Voxel.Active()) { m_TerrainPanel.Voxel.History(true); return true; }
 				return RedoScene();
 			case EditorShortcutAction::NextWindow:
 				CycleEditorPanel(1);
@@ -1030,6 +1064,7 @@ namespace TomCat {
 
 		if (e.GetMouseButton() == Mouse::ButtonLeft)
 		{
+            if(m_ViewportCanvasHovered && m_SceneState==SceneState::Edit && (m_TerrainPanel.Voxel.Active() || m_Surface.Active())) return true;
 			if (m_ViewportState.UIRectHandleHovered || m_ViewportState.UIRectDragActive)
 				return true;
 			if (m_ViewportState.ColliderHandleHovered || m_ViewportState.ActiveColliderHandle != ColliderEditHandle::None)

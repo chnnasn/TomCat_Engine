@@ -47,6 +47,10 @@ namespace TomCat {
 		// old registry cannot be queried; selection must be captured beforehand.
 		void ResetForSceneReplacement(const Ref<Scene>& scene, UUID selectedEntity);
 		void SetProject(const Ref<Project>& project);
+        void SetTerrainTools(std::function<Entity()> create,std::function<bool(Entity)> draw) {
+            m_Shared.CreateTerrain=std::move(create);
+            m_Shared.TerrainInspector=std::move(draw);
+        }
 		void SetIcons(const Ref<EditorIconSet>& icons) { m_Shared.Icons = icons; }
 
 		void OnImGuiRender(bool* hierarchyOpen = nullptr, bool* inspectorOpen = nullptr,

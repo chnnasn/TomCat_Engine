@@ -1717,6 +1717,7 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
 	}
 
 	template<typename T> inline bool* GetComponentEnabledFlag(T&) { return nullptr; }
+    template<> inline bool* GetComponentEnabledFlag<Terrain>(Terrain& t) {return &t.Enabled;}
 	template<> inline bool* GetComponentEnabledFlag<C_Camera>(C_Camera& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<SpriteRenderer>(SpriteRenderer& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<SpriteAnimator>(SpriteAnimator& component) { return &component.Enabled; }
@@ -2077,6 +2078,14 @@ inline void DrawComponent(const std::string& name, Entity entity,
 			ImGui::BeginDisabled(!editable);
 			const uint64_t componentType = static_cast<uint64_t>(descriptor.TypeId);
             ImGui::PushTextWrapPos(0);
+            if(componentType==ComponentIds::TerrainCollider && !targets) {
+                if(entity.HasComponent<Terrain>()) {
+                    const auto data=entity.ReadComponent<Terrain>().Data;
+                    const auto* meta=AssetManager::Get().GetRegistry().GetMetadata(data);
+                    auto name=meta?PathToUTF8(meta->FilePath.stem()):std::string("Missing");
+                    ImGui::TextWrapped("Terrain Data    %s",name.c_str());
+                } else ImGui::TextWrapped("Missing Terrain on this object. No collision surface.");
+            }
 			if (componentType==ComponentIds::VirtualCamera && shared && !entity.GetScene()->IsRuntimeRunning())
 			{
 				const auto& v=entity.ReadComponent<VirtualCamera>();
@@ -2223,7 +2232,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
                 }
                 if(componentType==ComponentIds::BoxCollider3D || componentType==ComponentIds::SphereCollider3D
                     || componentType==ComponentIds::CapsuleCollider3D || componentType==ComponentIds::MeshCollider3D
-                    || componentType==ComponentIds::CharacterController3D) {
+                    || componentType==ComponentIds::CharacterController3D || componentType==ComponentIds::TerrainCollider) {
                     if (property.StableName == "CollisionMask")
                         continue;
                     if (property.StableName == "CollisionLayer")

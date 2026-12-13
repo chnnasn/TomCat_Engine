@@ -595,6 +595,16 @@ namespace TomCat {
 	{
 		if (!m_EditorScene)
 			return;
+        if(!m_Surface.Save()) {
+            m_ConsolePanel.Push(ConsoleMessageSeverity::Error,m_Surface.Error(),"Terrain");
+            FocusEditorPanel("Console",m_ShowConsolePanel);
+            return;
+        }
+        if(m_TerrainPanel.Voxel.Dirty() && !m_TerrainPanel.Voxel.Save()) {
+            m_TerrainPanel.Visible=true;
+            m_TerrainPanel.mode=0;
+            return;
+        }
 		if (m_SceneHistory.HasActiveTransaction())
 			CommitSceneTransaction();
 		if (!m_EditorScenePath.empty())
@@ -610,6 +620,16 @@ namespace TomCat {
 	{
 		if (!m_EditorScene)
 			return;
+        if(!m_Surface.Save()) {
+            m_ConsolePanel.Push(ConsoleMessageSeverity::Error,m_Surface.Error(),"Terrain");
+            FocusEditorPanel("Console",m_ShowConsolePanel);
+            return;
+        }
+        if(m_TerrainPanel.Voxel.Dirty() && !m_TerrainPanel.Voxel.Save()) {
+            m_TerrainPanel.Visible=true;
+            m_TerrainPanel.mode=0;
+            return;
+        }
 		if (m_SceneHistory.HasActiveTransaction())
 			CommitSceneTransaction();
 		const std::filesystem::path previousRecoverySource =
@@ -859,7 +879,9 @@ namespace TomCat {
 		PrepareEditorPopup("Unsaved Scene Changes",560,true);
         if (ImGui::BeginPopupModal("Unsaved Scene Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 		{
-			ImGui::TextUnformatted("The current scene has unsaved changes.");
+			ImGui::TextUnformatted(m_TerrainPanel.Voxel.Dirty() || m_Surface.Dirty()
+                ? "Unsaved changes include a shared terrain asset."
+                : "The current scene has unsaved changes.");
 			ImGui::TextUnformatted("Save before continuing?");
 			ImGui::Separator();
 			if (ImGui::Button("Save"))
@@ -874,6 +896,8 @@ namespace TomCat {
 			ImGui::SameLine();
 			if (ImGui::Button("Discard"))
 			{
+                if(m_TerrainPanel.Voxel.Dirty()) m_TerrainPanel.Voxel={};
+                if(m_Surface.Dirty()) m_Surface={};
 				actionToRun = std::move(m_PendingUnsavedAction);
 				ImGui::CloseCurrentPopup();
 			}
@@ -1274,6 +1298,7 @@ namespace TomCat {
 			if (!m_ProjectOpen.AlreadyOwnsLock)
 				m_ProjectLock = std::move(m_ProjectOpen.CandidateLock);
 			m_CurrentProject = project;
+            m_Surface={};
 
 			const auto modStart = std::chrono::steady_clock::now();
 			{
