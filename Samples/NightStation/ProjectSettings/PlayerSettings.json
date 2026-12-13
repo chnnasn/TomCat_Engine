@@ -10,7 +10,7 @@
     "windowMode": "Windowed",
     "resizable": true,
     "vSync": true,
-    "renderQuality": 2,
+    "renderQuality": 0,
     "defaultIsNativeResolution": false
   },
   "directories": {

@@ -1,6 +1,6 @@
 # Night Station 夜间车站
 
-用 TomCatInut 打开 [Project.tcproj](Project.tcproj)，加载 [NightStation.tomcat](Assets/NightStation.tomcat) 并播放。首次打开需要导入模型并编译 C#。项目默认使用高画质，旧项目保持原有默认值。
+用 TomCatInut 打开 [Project.tcproj](Project.tcproj)，加载 [NightStation.tomcat](Assets/NightStation.tomcat) 并播放。首次打开需要导入模型并编译 C#。本示例默认使用兼容画质。已有 Player 用户画质覆盖仍然优先。兼容画质下只提交前 16 盏灯。
 
 ## 操作
 
@@ -24,16 +24,36 @@ Animator 的 Root Motion Target 可选 Legacy Transform、Character Controller �
 
 ## 自动化验证
 
-以下命令在仓库根目录执行。使用已构建的 CLI 和带有匹配的 Managed、dotnet 及着色器依赖的 Release Player。
+### 无 GPU 的检查
+
+在仓库根目录可用以下命令。第一条模拟异常退出、超时、启动保护和损坏的帧记录。第二条在 Visual Studio 开发者终端中编译独立的边界测试，第三条只运行这个 CPU 测试。
 
 ```powershell
-./build/windows/bin/Debug/Renderer3DRegression/Renderer3DRegression.exe --station
-./build/windows/bin/Debug/Renderer3DRegression/Renderer3DRegression.exe --lighting
-./build/windows/bin/Debug/TomCatCLI/TomCatCLI.exe cook --project Samples/NightStation/Project.tcproj --output build/Station.tcpak
-python Scripts/BenchmarkNightStation.py --cli build/windows/bin/Debug/TomCatCLI/TomCatCLI.exe --player build/StationPlayer/TomCatPlayer.exe
+python -B Tests/RenderSafetyRegression/test_benchmark.py
+cl.exe /nologo /utf-8 /EHsc /std:c++20 /Fo:build/RenderSafety.obj /Fe:build/RenderSafety.exe Tests/RenderSafetyRegression/RenderSafety.cpp
+./build/RenderSafety.exe
 ```
 
-压测脚本在临时项目中设置 1920×1080、高画质、关闭垂直同步。默认分别运行 OpenGL 和 Vulkan，输出到 `build/NightStationMetrics`。每轮运行 1504 帧，统计第 301 至 1500 帧，最后四帧用于等候 GPU 查询和截图。CSV 通过 `TC_PLAYER_FRAME_CSV` 启用。GPU 时间为负代表查询不可用，TrackedBytes 是引擎跟踪的分配量，不能用于推断驱动驻留显存。JSON 只保存最后 240 帧的详细跟踪。
+### GPU 压测保护
+
+曾出现系统级图形故障的设备应暂停 GPU 验证。CLI Cook、隐藏窗口和 Renderer3DRegression 的 `--station`、`--lighting` 均可能初始化图形设备。帧率和内存保护不能阻止驱动或系统崩溃。
+
+脚本 [BenchmarkNightStation.py](../../Scripts/BenchmarkNightStation.py) 默认拒绝启动。只有显式传入 `--allow-gpu` 才能 Cook 或运行 Player。需要通过 `--cli` 和 `--player` 指定新版 CLI 和已部署依赖的 Release Player。脚本在临时项目中设置 1920×1080、高画质、关闭垂直同步。默认仅运行一轮 OpenGL station，实际帧率上限 15 FPS，`--fps` 可选 1 至 30。固定模拟步长仍为 1/60 秒。每轮运行 1504 帧，统计第 301 至 1500 帧，最后四帧用于等候 GPU 查询和截图。CPU 帧耗时包含限帧等待，不能直接与此前无限帧成绩比较。
+
+脚本将带时间戳的结果写到 `build/NightStationMetrics`。连续 60 秒没有 CSV 进度、超过总时限、子进程异常、记录不完整都会中止整组。Cook 的总时限为 180 秒。启动时独占创建 `build/NightStation.guard`，仅所有步骤正常结束才自动移除。系统重启后仍会拒绝新的脚本任务。先确认没有遗留任务、核对中断原因并保存诊断信息，再决定是否手动清理标记。保护范围仅限本脚本与使用 `--benchmark-fps` 的 Player。
+
+### 监控口径
+
+Player 使用 `TC_PLAYER_FRAME_CSV` 指定输出路径。压测模式要求文件可写，按限帧数每隔约一秒采样并刷新一次。每批行共用一次内存快照。GPU 时间或内存值为负代表查询不可用。JSON 只保存最后 240 帧的详细跟踪。
+
+| 字段 | 含义和压测停止条件 |
+| --- | --- |
+| TrackedBytes | 引擎跟踪的资源分配量，不能用于推断驱动驻留显存 |
+| WorkingSetBytes、PrivateBytes | 进程工作集、Windows 私有提交量，任意一项达到 4 GiB 即停 |
+| AvailableBytes | 系统可用物理内存，低于 1 GiB 即停 |
+| LocalGpuBytes、LocalGpuBudgetBytes | Windows DXGI 各适配器中本进程预算占比最高的本地内存用量和对应预算，达到 85% 即停 |
+
+Windows 压测在关键计数器不可用或适配器列表发生变化时也会停止。Linux 只检查工作集和系统可用内存。每秒采样无法捕获所有瞬时峰值。
 
 | 负载 | 内容 |
 | --- | --- |
@@ -41,6 +61,6 @@ python Scripts/BenchmarkNightStation.py --cli build/windows/bin/Debug/TomCatCLI/
 | actors | 32 名始终更新的角色、每人 100 个动画节点，禁用局部灯 |
 | combined | 同样的 32 名角色，启用 256 盏局部灯 |
 
-额外动画节点共享运动采样器，不增加网格顶点影响数。所有用例都保留方向光、物理、列车、相机及屏幕效果。可用 `--cases combined --backends vulkan --runs 1` 单独复查。修改资源后需要重新 Cook。仅在包与当前源码匹配时使用 `--reuse-packages`。
+额外动画节点共享运动采样器，不增加网格顶点影响数。所有用例都保留方向光、物理、列车、相机及屏幕效果。修改资源后需要重新 Cook。仅在包与当前源码匹配时使用 `--reuse-packages`。
 
 场景生成器以 Cinematics 的 Sprint 场景为基础。执行 `Advanced2DRegression.exe --write-station <输出文件>` 会覆盖指定文件，建议先写入 build 目录再比较差异。

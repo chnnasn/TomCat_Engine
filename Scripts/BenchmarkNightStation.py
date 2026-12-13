@@ -9,10 +9,54 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Samples/NightStation"
+
+
+def guarded_run(command, *, timeout, env=None, metrics=None):
+    """Stop this invocation on failure. Never retry the next case automatically."""
+    start = progress = time.monotonic()
+    previous = None
+    with subprocess.Popen(command, env=env) as child:
+        try:
+            while child.poll() is None:
+                now = time.monotonic()
+                if metrics and metrics.is_file():
+                    size = metrics.stat().st_size
+                    if size and size != previous:
+                        previous = size
+                        progress = now
+                if now-start > timeout or (metrics and now-progress > 60):
+                    raise TimeoutError(f"No timely completion or metrics from {command[0]}")
+                time.sleep(.5)
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, command)
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+
+
+def guarded_session(action, marker):
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        handle = marker.open("x", encoding="utf8")
+    except FileExistsError:
+        raise SystemExit(f"Active or interrupted benchmark. Inspect {marker} before manually clearing it.")
+    with handle:
+        handle.write(f"pid={os.getpid()} started={time.time()}\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    # Keep the marker after a nonzero exit, timeout, malformed result or reboot.
+    action()
+    marker.unlink()
 
 
 def populate(assets, actors, lamps):
@@ -65,15 +109,20 @@ def cook(cli, output, case):
         config["display"].update(width=1920, height=1080, vSync=False, renderQuality=2)
         settings.write_text(json.dumps(config), encoding="utf8")
         populate(project / "Assets", case != "station", case != "actors")
-        subprocess.run([cli, "cook", "--project", project / "Project.tcproj", "--output", package], check=True)
+        guarded_run([cli, "cook", "--project", project / "Project.tcproj", "--output", package], timeout=180)
     return package
 
 
 def summarize(path):
     with path.open(encoding="utf8") as stream:
-        rows = list(csv.DictReader(stream))[300:1500]
-    if [int(row["Frame"]) for row in rows] != list(range(301, 1501)):
-        raise ValueError(f"Incomplete frame sequence in {path}")
+        all_rows = list(csv.DictReader(stream))
+        if len(all_rows) != 1504 or any(int(r["Frame"]) != i for i, r in enumerate(all_rows, 1)):
+            raise ValueError(f"Incomplete frame sequence in {path}")
+        rows = all_rows[300:1500]
+    for key in ("CpuMs", "GpuMs", "TrackedBytes", "WorkingSetBytes", "PrivateBytes",
+                "AvailableBytes", "LocalGpuBytes", "LocalGpuBudgetBytes"):
+        if any(not math.isfinite(float(row[key])) for row in all_rows):
+            raise ValueError(f"Invalid {key} in {path}")
     print(path.name, end=" ")
     for key in ("CpuMs", "GpuMs"):
         values = sorted(float(row[key]) for row in rows if float(row[key]) >= 0)
@@ -91,12 +140,23 @@ def main():
     parser.add_argument("--player", type=Path, required=True, help="Staged Release Player with its managed runtime")
     parser.add_argument("--output", type=Path, default=ROOT / "build/NightStationMetrics")
     parser.add_argument("--cases", nargs="+", choices=["station", "actors", "combined"],
-                        default=["station", "actors", "combined"])
-    parser.add_argument("--backends", nargs="+", choices=["opengl", "vulkan"], default=["opengl", "vulkan"])
-    parser.add_argument("--runs", type=int, default=3)
+                        default=["station"])
+    parser.add_argument("--backends", nargs="+", choices=["opengl", "vulkan"], default=["opengl"])
+    parser.add_argument("--runs", type=int, choices=range(1,4), default=1)
+    parser.add_argument("--fps", type=int, choices=range(1,31), default=15)
+    parser.add_argument("--allow-gpu", action="store_true",
+                        help="Explicitly allow GPU access, including CLI cooking")
     parser.add_argument("--cook-only", action="store_true")
     parser.add_argument("--reuse-packages", action="store_true")
     args = parser.parse_args()
+    if not args.allow_gpu:
+        parser.error("GPU runs are disabled. Both Cook and Player require --allow-gpu")
+    if args.cook_only and args.reuse_packages:
+        parser.error("--cook-only and --reuse-packages are mutually exclusive")
+    guarded_session(lambda: execute(args), ROOT / "build/NightStation.guard")
+
+
+def execute(args):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     for case in args.cases:
@@ -105,12 +165,14 @@ def main():
             continue
         for backend in args.backends:
             for i in range(1, args.runs+1):
-                result = output / f"{case}-{backend}-{i}.csv"
+                result = output / f"{case}-{backend}-{i}-{time.time_ns()}.csv"
                 env = dict(os.environ, TC_RENDERER=backend, TC_PLAYER_FRAME_CSV=str(result))
-                subprocess.run([args.player.resolve(), "--package", package, "--headless",
+                guarded_run([args.player.resolve(), "--package", package, "--headless",
+                                "--benchmark-fps", str(args.fps),
                                 "--fixed-delta", "0.016666667", "--frames", "1504",
                                 "--frame-trace", result.with_suffix(".json"),
-                                "--screenshot", result.with_suffix(".png")], env=env, check=True)
+                                "--screenshot", result.with_suffix(".png")], env=env,
+                            timeout=120 + 2*1504/args.fps, metrics=result)
                 summarize(result)
 
 
