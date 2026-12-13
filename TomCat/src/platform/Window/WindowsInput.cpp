@@ -49,6 +49,9 @@ namespace TomCat {
 		bool s_MousePositionInjected = false;
 		float s_InjectedMouseX = 0.0f;
 		float s_InjectedMouseY = 0.0f;
+		bool s_FilterSynthesizedMouseFromTouch = true;
+		double s_LastTouchTimestamp = -1000.0;
+		static constexpr double s_SynthesizedMouseSuppressionWindow = 0.150;
 
 		double InjectionTimestamp()
 		{
@@ -371,6 +374,7 @@ namespace TomCat {
 		s_InjectedMouseButtons.fill(false);
 		s_InjectedMouseTapFrames.fill(0);
 		s_MousePositionInjected = false;
+		s_LastTouchTimestamp = -1000.0;
 	}
 
 	void Input::NotifyKey(uint32_t key, InputEventQueue::Action action,
@@ -387,6 +391,13 @@ namespace TomCat {
 	{
 		if (!s_LiveWindowFocused && action != InputEventQueue::Action::Released)
 			return;
+		if (s_FilterSynthesizedMouseFromTouch
+			&& (!s_EventQueue.GetSnapshot().ActiveTouches.empty()
+				|| (timestamp - s_LastTouchTimestamp) <= s_SynthesizedMouseSuppressionWindow))
+		{
+			if (action != InputEventQueue::Action::Released)
+				return;
+		}
 		(void)s_EventQueue.Push(InputEventQueue::Device::Mouse, button, action,
 			timestamp);
 	}
@@ -476,6 +487,54 @@ namespace TomCat {
 		return { s_FrameScrollX, s_FrameScrollY };
 	}
 
+	bool Input::NotifyTouch(uint32_t pointerId, InputEventQueue::TouchPhase phase,
+		float x, float y, double timestamp, InputEventQueue::TouchCancelReason cancelReason)
+	{
+		if (!s_LiveWindowFocused
+			&& phase != InputEventQueue::TouchPhase::Ended
+			&& phase != InputEventQueue::TouchPhase::Canceled)
+			return false;
+		const bool accepted = s_EventQueue.PushTouch(pointerId, phase, x, y, timestamp, cancelReason);
+		if (accepted)
+			s_LastTouchTimestamp = timestamp;
+		return accepted;
+	}
+
+	void Input::CancelAllTouches(InputEventQueue::TouchCancelReason reason, double timestamp)
+	{
+		s_EventQueue.CancelAllTouches(reason, timestamp);
+	}
+
+	bool Input::SetTouchCaptureOwner(uint32_t pointerId, InputEventQueue::TouchCaptureOwner owner)
+	{
+		return s_EventQueue.SetTouchCaptureOwner(pointerId, owner);
+	}
+
+	InputEventQueue::TouchCaptureOwner Input::GetTouchCaptureOwner(uint32_t pointerId)
+	{
+		return s_EventQueue.GetTouchCaptureOwner(pointerId);
+	}
+
+	void Input::SetSynthesizedMouseFilter(bool enabled)
+	{
+		s_FilterSynthesizedMouseFromTouch = enabled;
+	}
+
+	bool Input::IsSynthesizedMouseFilterEnabled()
+	{
+		return s_FilterSynthesizedMouseFromTouch;
+	}
+
+	const std::vector<InputEventQueue::ActiveTouch>& Input::GetActiveTouches()
+	{
+		return GetFrameSnapshot().ActiveTouches;
+	}
+
+	const std::vector<InputEventQueue::TouchEvent>& Input::GetTouchEvents()
+	{
+		return GetFrameSnapshot().TouchEvents;
+	}
+
 	void Input::NotifyWindowFocus(bool focused, double timestamp)
 	{
         if (!focused) CancelComposition();
@@ -487,6 +546,7 @@ namespace TomCat {
 			s_FrameTextInput.clear();
 			s_EventQueue.ReleaseAll(timestamp, &s_InjectedKeys,
 				&s_InjectedMouseButtons);
+			s_EventQueue.CancelAllTouches(InputEventQueue::TouchCancelReason::FocusLost, timestamp);
 			s_PendingScrollX = 0.0f;
 			s_PendingScrollY = 0.0f;
 		}

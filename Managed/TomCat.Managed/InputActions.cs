@@ -6,7 +6,29 @@ namespace TomCat;
 public enum InputActionType
 {
 	Button,
-	Axis1D
+	Axis1D,
+	Axis2D
+}
+
+public enum InputInteractionKind
+{
+	Press,
+	Tap,
+	Hold,
+	DoubleTap
+}
+
+public enum InputDeviceScheme
+{
+	KeyboardMouse,
+	Gamepad,
+	Touch
+}
+
+public enum InputDeviceArbitration
+{
+	MaxMagnitude,
+	MostRecentActive
 }
 
 public enum InputActionPhase
@@ -26,22 +48,84 @@ public enum InputBindingKind
 	MouseDeltaX,
 	MouseDeltaY,
 	GamepadButton,
-	GamepadAxis
+	GamepadAxis,
+	MouseDelta2D,
+	GamepadStick2D,
+	Composite2D
+}
+
+public readonly record struct InputModifierControl(
+	InputBindingKind Kind, uint Code, uint Gamepad = 0)
+{
+	internal bool IsHeld() => Kind switch
+	{
+		InputBindingKind.Key => Input.IsKeyHeld((KeyCode)Code),
+		InputBindingKind.MouseButton => Input.IsMouseButtonHeld((MouseButton)Code),
+		InputBindingKind.GamepadButton => Input.IsGamepadButtonHeld((TomCat.GamepadButton)Code, Gamepad),
+		_ => false
+	};
+
+	internal ControlToken Token => new(Kind, Code, Gamepad);
 }
 
 public readonly record struct InputActionContext(
-	InputAction Action, InputActionPhase Phase, float Value);
+	InputAction Action, InputActionPhase Phase, float Value,
+	Vector2 Value2D = default, InputDeviceScheme DeviceScheme = InputDeviceScheme.KeyboardMouse);
+
+public readonly record struct InputBufferEntry(
+	ulong Sequence, double SourceTime, double ExpireTime, float Value, Vector2 Value2D);
 
 public readonly record struct InputBinding
 {
+	public string? Id { get; init; }
+	public InputDeviceScheme DeviceScheme { get; init; }
 	public InputBindingKind Kind { get; init; }
 	public uint Code { get; init; }
 	public uint Gamepad { get; init; }
 	public float Scale { get; init; }
 	public float DeadZone { get; init; }
+	public uint CompositeUp { get; init; }
+	public uint CompositeDown { get; init; }
+	public uint CompositeLeft { get; init; }
+	public uint CompositeRight { get; init; }
+	public InputModifierControl[]? Modifiers { get; init; }
+	public InputInteractionKind Interaction { get; init; }
+	public float TapMaxDuration { get; init; }
+	public float HoldMinDuration { get; init; }
+	public float DoubleTapMaxGap { get; init; }
 
 	public static InputBinding Key(KeyCode key, float scale = 1.0f) =>
 		new() { Kind = InputBindingKind.Key, Code = (uint)key, Scale = scale };
+	public static InputBinding Chord(KeyCode primary, KeyCode modifier, float scale = 1.0f) =>
+		new()
+		{
+			Kind = InputBindingKind.Key,
+			Code = (uint)primary,
+			Scale = scale,
+			Modifiers = [new(InputBindingKind.Key, (uint)modifier)]
+		};
+	public static InputBinding Composite2D(KeyCode up, KeyCode down, KeyCode left, KeyCode right, float scale = 1.0f) =>
+		new()
+		{
+			Kind = InputBindingKind.Composite2D,
+			CompositeUp = (uint)up,
+			CompositeDown = (uint)down,
+			CompositeLeft = (uint)left,
+			CompositeRight = (uint)right,
+			Scale = scale
+		};
+	public static InputBinding GamepadStick2D(bool rightStick = false, uint gamepad = 0, float scale = 1.0f, float deadZone = 0.15f) =>
+		new()
+		{
+			DeviceScheme = InputDeviceScheme.Gamepad,
+			Kind = InputBindingKind.GamepadStick2D,
+			Code = rightStick ? 1u : 0u,
+			Gamepad = gamepad,
+			Scale = scale,
+			DeadZone = deadZone
+		};
+	public static InputBinding MouseDelta2D(float scale = 1.0f) =>
+		new() { Kind = InputBindingKind.MouseDelta2D, Scale = scale };
 	public static InputBinding Mouse(MouseButton button, float scale = 1.0f) =>
 		new() { Kind = InputBindingKind.MouseButton, Code = (uint)button, Scale = scale };
 	public static InputBinding MouseWheelX(float scale = 1.0f) =>
@@ -84,12 +168,72 @@ public readonly record struct InputBinding
 			case InputBindingKind.MouseButton when Code > (uint)MouseButton.Button8:
 			case InputBindingKind.GamepadButton when Code > (uint)TomCat.GamepadButton.DpadLeft:
 			case InputBindingKind.GamepadAxis when Code > (uint)TomCat.GamepadAxis.RightTrigger:
+			case InputBindingKind.GamepadStick2D when Code > 1:
+			case InputBindingKind.Composite2D when CompositeUp > 511 || CompositeDown > 511 || CompositeLeft > 511 || CompositeRight > 511:
 				throw new InvalidDataException("Input binding control code is out of range.");
 		}
 	}
 
+	internal int Specificity => Modifiers is { Length: > 0 } ? Modifiers.Length : 0;
+
+	internal bool AreModifiersHeld()
+	{
+		if (Modifiers is null || Modifiers.Length == 0)
+			return true;
+		foreach (InputModifierControl mod in Modifiers)
+			if (!mod.IsHeld())
+				return false;
+		return true;
+	}
+
+	internal Vector2 ReadValue2D()
+	{
+		if (!AreModifiersHeld())
+			return default;
+		Vector2 raw = Kind switch
+		{
+			InputBindingKind.Composite2D => ReadComposite2D(),
+			InputBindingKind.GamepadStick2D => ReadRadialStick2D(),
+			InputBindingKind.MouseDelta2D => Input.MouseDelta,
+			_ => new Vector2(ReadValue(), 0.0f)
+		};
+		return new Vector2(raw.X * Scale, raw.Y * Scale);
+	}
+
+	private Vector2 ReadComposite2D()
+	{
+		float x = (Input.IsKeyHeld((KeyCode)CompositeRight) ? 1.0f : 0.0f)
+			- (Input.IsKeyHeld((KeyCode)CompositeLeft) ? 1.0f : 0.0f);
+		float y = (Input.IsKeyHeld((KeyCode)CompositeUp) ? 1.0f : 0.0f)
+			- (Input.IsKeyHeld((KeyCode)CompositeDown) ? 1.0f : 0.0f);
+		float lenSq = x * x + y * y;
+		if (lenSq > 1.0f)
+		{
+			float inv = 1.0f / MathF.Sqrt(lenSq);
+			x *= inv;
+			y *= inv;
+		}
+		return new Vector2(x, y);
+	}
+
+	private Vector2 ReadRadialStick2D()
+	{
+		var xAxis = Code == 0 ? TomCat.GamepadAxis.LeftX : TomCat.GamepadAxis.RightX;
+		var yAxis = Code == 0 ? TomCat.GamepadAxis.LeftY : TomCat.GamepadAxis.RightY;
+		float x = Input.GetGamepadAxis(xAxis, Gamepad, 0.0f);
+		float y = Input.GetGamepadAxis(yAxis, Gamepad, 0.0f);
+		float mag = MathF.Sqrt(x * x + y * y);
+		if (mag <= DeadZone || mag <= 1e-6f)
+			return default;
+		float normalized = Math.Clamp((mag - DeadZone) / MathF.Max(1e-5f, 1.0f - DeadZone), 0.0f, 1.0f);
+		float scale = normalized / mag;
+		return new Vector2(x * scale, y * scale);
+	}
+
 	internal float ReadValue()
 	{
+		if (!AreModifiersHeld())
+			return 0.0f;
 		float value = Kind switch
 		{
 			InputBindingKind.Key => Input.IsKeyHeld((KeyCode)Code) ? 1.0f : 0.0f,
@@ -142,29 +286,86 @@ public sealed class InputAction
 	private readonly List<InputBinding> _bindings = [];
 	private readonly EvaluationState _displayState = new();
 	private readonly EvaluationState _fixedState = new();
+	private readonly List<InputBufferEntry> _buffer = [];
+	private ulong _nextBufferSequence = 1;
+	private double _holdStartedAt = -1.0;
+	private double _lastTapCompletedAt = -1000.0;
+	private bool _interactionTriggered;
 
 	private sealed class EvaluationState
 	{
 		internal float Value;
+		internal Vector2 Value2D;
 		internal bool Actuated;
 		internal bool WasPressed;
 		internal bool WasReleased;
+		internal InputDeviceScheme ActiveDevice = InputDeviceScheme.KeyboardMouse;
 	}
 
-	internal InputAction(string name, InputActionType type)
+	internal InputAction(string name, InputActionType type, string? id = null)
 	{
 		Name = name;
 		Type = type;
+		Id = string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N") : id;
 	}
 
+	public string Id { get; }
 	public string Name { get; }
 	public InputActionType Type { get; }
 	public float PressPoint { get; set; } = 0.5f;
+	public InputDeviceArbitration Arbitration { get; set; } = InputDeviceArbitration.MaxMagnitude;
+	public int BufferCapacity { get; set; } = 16;
+	public double BufferLifetimeSeconds { get; set; } = 0.5;
+	public ulong BufferDroppedCount { get; private set; }
 	public float Value => CurrentState.Value;
+	public Vector2 Value2D => CurrentState.Value2D;
+	public InputDeviceScheme ActiveDeviceScheme => CurrentState.ActiveDevice;
 	public bool IsPressed => CurrentState.Actuated;
 	public bool WasPressedThisFrame => CurrentState.WasPressed;
 	public bool WasReleasedThisFrame => CurrentState.WasReleased;
 	public IReadOnlyList<InputBinding> Bindings => _bindings;
+
+	public bool TryConsumeBuffered(float windowSeconds) => TryConsumeBuffered(windowSeconds, out _);
+
+	public bool TryConsumeBuffered(float windowSeconds, out InputBufferEntry entry)
+	{
+		entry = default;
+		if (!float.IsFinite(windowSeconds) || windowSeconds < 0.0f)
+			return false;
+		double now = Time.unscaledTimeAsDouble;
+		double minTime = now - windowSeconds;
+		for (int i = 0; i < _buffer.Count;)
+		{
+			InputBufferEntry item = _buffer[i];
+			if (item.ExpireTime < now)
+			{
+				_buffer.RemoveAt(i);
+				continue;
+			}
+			if (item.SourceTime >= minTime)
+			{
+				entry = item;
+				_buffer.RemoveAt(i);
+				return true;
+			}
+			i++;
+		}
+		return false;
+	}
+
+	public void ClearBuffer() => _buffer.Clear();
+
+	internal int MaxSpecificity
+	{
+		get
+		{
+			int max = 0;
+			foreach (InputBinding b in _bindings)
+				if (b.Specificity > max)
+					max = b.Specificity;
+			return max;
+		}
+	}
 
 	public event Action<InputActionContext>? Started;
 	public event Action<InputActionContext>? Performed;
@@ -204,13 +405,53 @@ public sealed class InputAction
 				$"Input action '{Name}' PressPoint must be in (0, 1].");
 
 		float value = 0.0f;
+		Vector2 value2D = default;
+		float bestMag2D = -1.0f;
+		InputDeviceScheme activeScheme = InputDeviceScheme.KeyboardMouse;
 		bool digitalPulse = false;
 		float digitalPulseValue = 0.0f;
+		InputInteractionKind activeInteraction = InputInteractionKind.Press;
+		float tapMax = 0.25f;
+		float holdMin = 0.40f;
+		float doubleTapGap = 0.30f;
 		var activeControls = new List<ControlToken>(_bindings.Count);
 		foreach (InputBinding binding in _bindings)
 		{
 			if (consumed.Contains(binding.Token))
 				continue;
+			if (!binding.AreModifiersHeld())
+				continue;
+
+			if (Type == InputActionType.Axis2D)
+			{
+				Vector2 v2 = binding.ReadValue2D();
+				float mag = MathF.Sqrt(v2.X * v2.X + v2.Y * v2.Y);
+				if (Arbitration == InputDeviceArbitration.MostRecentActive)
+				{
+					if (mag > float.Epsilon)
+					{
+						value2D = v2;
+						bestMag2D = mag;
+						activeScheme = binding.DeviceScheme;
+					}
+				}
+				else if (mag > bestMag2D)
+				{
+					value2D = v2;
+					bestMag2D = mag;
+					if (mag > float.Epsilon)
+						activeScheme = binding.DeviceScheme;
+				}
+				if (mag > float.Epsilon)
+				{
+					activeControls.Add(binding.Token);
+					if (binding.Modifiers is not null)
+						foreach (InputModifierControl m in binding.Modifiers)
+							activeControls.Add(m.Token);
+				}
+				continue;
+			}
+
 			float bindingValue = binding.ReadValue();
 			bool bindingPulsed = Type == InputActionType.Button
 				&& MathF.Abs(binding.Scale) >= PressPoint
@@ -219,32 +460,128 @@ public sealed class InputAction
 			{
 				digitalPulse = true;
 				if (MathF.Abs(binding.Scale) > MathF.Abs(digitalPulseValue))
+				{
 					digitalPulseValue = binding.Scale;
+					activeScheme = binding.DeviceScheme;
+				}
 			}
 			if (Type == InputActionType.Button)
 			{
 				// Alternative button bindings are alternatives, not contributors to
 				// one composite value. Preserve the sign of the strongest binding.
 				if (MathF.Abs(bindingValue) > MathF.Abs(value))
+				{
 					value = bindingValue;
+					activeScheme = binding.DeviceScheme;
+					activeInteraction = binding.Interaction;
+					if (binding.TapMaxDuration > 0.0f) tapMax = binding.TapMaxDuration;
+					if (binding.HoldMinDuration > 0.0f) holdMin = binding.HoldMinDuration;
+					if (binding.DoubleTapMaxGap > 0.0f) doubleTapGap = binding.DoubleTapMaxGap;
+				}
 			}
 			else
 			{
 				value += bindingValue;
+				if (MathF.Abs(bindingValue) > float.Epsilon)
+					activeScheme = binding.DeviceScheme;
 			}
 			if (MathF.Abs(bindingValue) > float.Epsilon || bindingPulsed)
+			{
 				activeControls.Add(binding.Token);
+				if (binding.Modifiers is not null)
+					foreach (InputModifierControl m in binding.Modifiers)
+						activeControls.Add(m.Token);
+			}
 		}
 		EvaluationState state = phase == InputActionUpdatePhase.FixedStep
 			? _fixedState : _displayState;
-		state.Value = Math.Clamp(value, -1.0f, 1.0f);
-		bool actuated = MathF.Abs(state.Value) >= PressPoint;
+		if (Type == InputActionType.Axis2D)
+		{
+			state.Value2D = value2D;
+			float mag2D = MathF.Sqrt(value2D.X * value2D.X + value2D.Y * value2D.Y);
+			state.Value = Math.Clamp(mag2D, 0.0f, 1.0f);
+		}
+		else
+		{
+			state.Value = Math.Clamp(value, -1.0f, 1.0f);
+			state.Value2D = new Vector2(state.Value, 0.0f);
+		}
+		state.ActiveDevice = activeScheme;
+		bool rawActuated = MathF.Abs(state.Value) >= PressPoint;
+		bool actuated = rawActuated;
+		double now = Time.unscaledTimeAsDouble;
+
+		if (phase == InputActionUpdatePhase.DisplayFrame && Type == InputActionType.Button
+			&& activeInteraction != InputInteractionKind.Press)
+		{
+			if (rawActuated && _holdStartedAt < 0.0)
+			{
+				_holdStartedAt = now;
+				_interactionTriggered = false;
+			}
+			if (activeInteraction == InputInteractionKind.Hold)
+			{
+				actuated = rawActuated && _holdStartedAt >= 0.0 && (now - _holdStartedAt) >= holdMin;
+			}
+			else if (activeInteraction == InputInteractionKind.Tap)
+			{
+				if (!rawActuated && _holdStartedAt >= 0.0)
+				{
+					if ((now - _holdStartedAt) <= tapMax)
+						digitalPulse = true;
+					_holdStartedAt = -1.0;
+				}
+				actuated = false;
+			}
+			else if (activeInteraction == InputInteractionKind.DoubleTap)
+			{
+				if (rawActuated && !_interactionTriggered)
+				{
+					if ((now - _lastTapCompletedAt) <= doubleTapGap)
+					{
+						digitalPulse = true;
+						_interactionTriggered = true;
+						_lastTapCompletedAt = -1000.0;
+					}
+					else
+					{
+						_lastTapCompletedAt = now;
+						_interactionTriggered = true;
+					}
+				}
+				if (!rawActuated)
+				{
+					_holdStartedAt = -1.0;
+					_interactionTriggered = false;
+				}
+				actuated = false;
+			}
+			if (!rawActuated && activeInteraction == InputInteractionKind.Hold)
+				_holdStartedAt = -1.0;
+		}
+
 		state.WasPressed = (actuated && !state.Actuated) || digitalPulse;
 		state.WasReleased = (!actuated && state.Actuated) || digitalPulse;
 		// Publish the state before invoking user code. Disable clears both timelines;
 		// the owner revision checks below then prevent this evaluation from restoring
 		// stale state or dispatching later actions.
 		state.Actuated = actuated;
+
+		// Buffer rising triggers once on display-frame cadence (never duplicated in fixed catch-up).
+		if (phase == InputActionUpdatePhase.DisplayFrame && state.WasPressed)
+		{
+			int cap = Math.Max(1, BufferCapacity);
+			while (_buffer.Count >= cap)
+			{
+				_buffer.RemoveAt(0);
+				BufferDroppedCount++;
+			}
+			double lifetime = Math.Max(0.01, BufferLifetimeSeconds);
+			_buffer.Add(new InputBufferEntry(
+				_nextBufferSequence++, now, now + lifetime,
+				actuated ? state.Value : Math.Clamp(digitalPulseValue, -1.0f, 1.0f),
+				state.Value2D));
+		}
 
 		if (controlsToConsume is not null && (actuated || digitalPulse))
 			foreach (ControlToken control in activeControls)
@@ -261,25 +598,25 @@ public sealed class InputAction
 			float eventValue = actuated ? state.Value
 				: Math.Clamp(digitalPulseValue, -1.0f, 1.0f);
 			DispatchSubscribers(Started,
-				new(this, InputActionPhase.Started, eventValue));
+				new(this, InputActionPhase.Started, eventValue, state.Value2D, activeScheme));
 			if (!owner.IsEvaluationCurrent(evaluationRevision))
 				return;
 			DispatchSubscribers(Performed,
-				new(this, InputActionPhase.Performed, eventValue));
+				new(this, InputActionPhase.Performed, eventValue, state.Value2D, activeScheme));
 			if (!owner.IsEvaluationCurrent(evaluationRevision))
 				return;
 		}
-		else if (actuated && Type == InputActionType.Axis1D)
+		else if (actuated && (Type == InputActionType.Axis1D || Type == InputActionType.Axis2D))
 		{
 			DispatchSubscribers(Performed,
-				new(this, InputActionPhase.Performed, state.Value));
+				new(this, InputActionPhase.Performed, state.Value, state.Value2D, activeScheme));
 			if (!owner.IsEvaluationCurrent(evaluationRevision))
 				return;
 		}
 		if (state.WasReleased)
 		{
 			DispatchSubscribers(Canceled,
-				new(this, InputActionPhase.Canceled, state.Value));
+				new(this, InputActionPhase.Canceled, state.Value, state.Value2D, activeScheme));
 			if (!owner.IsEvaluationCurrent(evaluationRevision))
 				return;
 		}
@@ -296,6 +633,9 @@ public sealed class InputAction
 	{
 		ClearState(_displayState);
 		ClearState(_fixedState);
+		_buffer.Clear();
+		_holdStartedAt = -1.0;
+		_interactionTriggered = false;
 	}
 
 	internal void DispatchDeferredCanceled() =>
@@ -350,6 +690,7 @@ public sealed class InputAction
 		bool wasActuated = state.Actuated;
 		state.Actuated = false;
 		state.Value = 0.0f;
+		state.Value2D = default;
 		state.WasPressed = false;
 		state.WasReleased = wasActuated;
 	}
@@ -358,6 +699,7 @@ public sealed class InputAction
 	{
 		state.Actuated = false;
 		state.Value = 0.0f;
+		state.Value2D = default;
 		state.WasPressed = false;
 		state.WasReleased = false;
 	}
@@ -485,6 +827,16 @@ public sealed class InputActionMap
 
 	public bool TryGetAction(string name, out InputAction? action) =>
 		_actions.TryGetValue(name, out action);
+
+	public bool TryConsumeBuffered(string actionName, float windowSeconds) =>
+		_actions.TryGetValue(actionName, out InputAction? action)
+			&& action.TryConsumeBuffered(windowSeconds);
+
+	public void ClearBuffers()
+	{
+		foreach (InputAction action in _actions.Values)
+			action.ClearBuffer();
+	}
 
 	public void Enable()
 	{
@@ -620,15 +972,33 @@ public sealed class InputActionMap
 					DispatchCanceledSafely(action, "state reset");
 			return;
 		}
-		HashSet<ControlToken>? controlsToConsume = ConsumesInput ? [] : null;
-		try
+		bool pausedGameplay = string.Equals(Context, InputContext.Gameplay, StringComparison.Ordinal)
+			&& Time.timeScale <= 0.0f;
+		if (pausedGameplay)
 		{
 			foreach (InputAction action in _actions.Values)
+				action.ClearBuffer();
+		}
+		HashSet<ControlToken>? controlsToConsume = ConsumesInput ? [] : null;
+		// Evaluate more specific chords (e.g. Shift+E) before unchorded actions (E)
+		// while preserving insertion order among equal-specificity actions.
+		var orderedActions = _actions.Values.OrderByDescending(static a => a.MaxSpecificity).ToList();
+		var intraMapConsumed = new HashSet<ControlToken>(consumed);
+		try
+		{
+			foreach (InputAction action in orderedActions)
 			{
 				if (!IsEvaluationCurrent(evaluationRevision))
 					break;
-				action.Evaluate(phase, consumed, controlsToConsume, this,
+				HashSet<ControlToken>? actionConsumed = ConsumesInput ? [] : null;
+				action.Evaluate(phase, intraMapConsumed, actionConsumed, this,
 					evaluationRevision);
+				if (actionConsumed is not null && actionConsumed.Count > 0)
+				{
+					controlsToConsume?.UnionWith(actionConsumed);
+					if (action.MaxSpecificity > 0)
+						intraMapConsumed.UnionWith(actionConsumed);
+				}
 			}
 		}
 		finally

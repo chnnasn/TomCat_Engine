@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -18,7 +19,59 @@ namespace TomCat {
 		static constexpr uint32_t MouseButtonCount = 8;
 		static constexpr uint32_t GamepadCount = 16;
 		static constexpr uint32_t GamepadButtonCount = 15;
+		static constexpr uint32_t MaximumTouchPoints = 16;
 		static constexpr size_t MaximumEventsPerFrame = 16384;
+
+		enum class TouchPhase : uint8_t
+		{
+			Began = 0,
+			Moved,
+			Stationary,
+			Ended,
+			Canceled
+		};
+
+		enum class TouchCancelReason : uint8_t
+		{
+			None = 0,
+			FocusLost,
+			SystemInterrupt,
+			DeviceRemoved,
+			CaptureLost
+		};
+
+		enum class TouchCaptureOwner : uint8_t
+		{
+			None = 0,
+			UI,
+			VirtualJoystick,
+			World
+		};
+
+		struct TouchEvent
+		{
+			uint64_t Sequence = 0;
+			uint32_t PointerId = 0;
+			TouchPhase Phase = TouchPhase::Began;
+			float X = 0.0f;
+			float Y = 0.0f;
+			double Timestamp = 0.0;
+			TouchCancelReason CancelReason = TouchCancelReason::None;
+			TouchCaptureOwner Owner = TouchCaptureOwner::None;
+		};
+
+		struct ActiveTouch
+		{
+			uint32_t PointerId = 0;
+			TouchPhase Phase = TouchPhase::Stationary;
+			float X = 0.0f;
+			float Y = 0.0f;
+			float StartX = 0.0f;
+			float StartY = 0.0f;
+			double BeganTimestamp = 0.0;
+			double LastTimestamp = 0.0;
+			TouchCaptureOwner Owner = TouchCaptureOwner::None;
+		};
 
 		enum class Device : uint8_t
 		{
@@ -64,6 +117,9 @@ namespace TomCat {
 				GamepadButtonsPressed{};
 			std::array<std::array<bool, GamepadButtonCount>, GamepadCount>
 				GamepadButtonsReleased{};
+			std::vector<TouchEvent> TouchEvents;
+			std::vector<ActiveTouch> ActiveTouches;
+			uint64_t DroppedTouchEventCount = 0;
 
 			bool IsHeld(Device device, uint32_t code) const
 			{
@@ -132,6 +188,104 @@ namespace TomCat {
 			return true;
 		}
 
+		bool PushTouch(uint32_t pointerId, TouchPhase phase, float x, float y,
+			double timestamp, TouchCancelReason cancelReason = TouchCancelReason::None)
+		{
+			if (!std::isfinite(timestamp) || !std::isfinite(x) || !std::isfinite(y))
+				return false;
+
+			TouchCaptureOwner owner = TouchCaptureOwner::None;
+			auto it = std::find_if(m_LiveTouches.begin(), m_LiveTouches.end(),
+				[pointerId](const ActiveTouch& t) { return t.PointerId == pointerId; });
+
+			if (phase == TouchPhase::Began)
+			{
+				if (it != m_LiveTouches.end())
+				{
+					it->Phase = TouchPhase::Began;
+					it->X = x;
+					it->Y = y;
+					it->StartX = x;
+					it->StartY = y;
+					it->BeganTimestamp = timestamp;
+					it->LastTimestamp = timestamp;
+					it->Owner = TouchCaptureOwner::None;
+				}
+				else
+				{
+					if (m_LiveTouches.size() >= MaximumTouchPoints)
+						return false;
+					m_LiveTouches.push_back({ pointerId, TouchPhase::Began, x, y, x, y,
+						timestamp, timestamp, TouchCaptureOwner::None });
+				}
+			}
+			else if (phase == TouchPhase::Moved || phase == TouchPhase::Stationary)
+			{
+				if (it == m_LiveTouches.end())
+					return false;
+				it->Phase = phase;
+				it->X = x;
+				it->Y = y;
+				it->LastTimestamp = timestamp;
+				owner = it->Owner;
+			}
+			else // Ended or Canceled
+			{
+				if (it != m_LiveTouches.end())
+				{
+					owner = it->Owner;
+					m_LiveTouches.erase(it);
+				}
+			}
+
+			const uint64_t sequence = ++m_LastSequence;
+			if (m_PendingTouchEvents.size() < MaximumEventsPerFrame)
+			{
+				m_PendingTouchEvents.push_back({ sequence, pointerId, phase, x, y,
+					timestamp, cancelReason, owner });
+			}
+			else
+			{
+				++m_PendingDroppedTouchCount;
+			}
+			return true;
+		}
+
+		bool SetTouchCaptureOwner(uint32_t pointerId, TouchCaptureOwner owner)
+		{
+			for (ActiveTouch& t : m_LiveTouches)
+			{
+				if (t.PointerId == pointerId)
+				{
+					t.Owner = owner;
+					for (TouchEvent& ev : m_PendingTouchEvents)
+					{
+						if (ev.PointerId == pointerId)
+							ev.Owner = owner;
+					}
+					return true;
+				}
+			}
+			return false;
+		}
+
+		TouchCaptureOwner GetTouchCaptureOwner(uint32_t pointerId) const
+		{
+			for (const ActiveTouch& t : m_LiveTouches)
+				if (t.PointerId == pointerId)
+					return t.Owner;
+			return TouchCaptureOwner::None;
+		}
+
+		void CancelAllTouches(TouchCancelReason reason, double timestamp)
+		{
+			if (!std::isfinite(timestamp))
+				return;
+			std::vector<ActiveTouch> copy = m_LiveTouches;
+			for (const ActiveTouch& t : copy)
+				(void)PushTouch(t.PointerId, TouchPhase::Canceled, t.X, t.Y, timestamp, reason);
+		}
+
 		// Focus loss must not leave a held key/button latched. Synthetic releases
 		// retain normal sequence ordering and the focus callback's timestamp.
 		// keepKeys / keepMouseButtons mark controls held by synthetic input
@@ -177,6 +331,14 @@ namespace TomCat {
 			m_Snapshot.GamepadsDisconnected = m_PendingGamepadsDisconnected;
 			m_Snapshot.GamepadButtonsPressed = m_PendingGamepadButtonsPressed;
 			m_Snapshot.GamepadButtonsReleased = m_PendingGamepadButtonsReleased;
+			m_Snapshot.TouchEvents.swap(m_PendingTouchEvents);
+			m_PendingTouchEvents.clear();
+			m_Snapshot.ActiveTouches = m_LiveTouches;
+			m_Snapshot.DroppedTouchEventCount = m_PendingDroppedTouchCount;
+			m_PendingDroppedTouchCount = 0;
+			for (ActiveTouch& t : m_LiveTouches)
+				if (t.Phase == TouchPhase::Began || t.Phase == TouchPhase::Moved)
+					t.Phase = TouchPhase::Stationary;
 			m_PendingKeysPressed.fill(false);
 			m_PendingKeysReleased.fill(false);
 			m_PendingMouseButtonsPressed.fill(false);
@@ -219,6 +381,12 @@ namespace TomCat {
 			m_PendingGamepadButtonsPressed = {};
 			m_PendingGamepadButtonsReleased = {};
 			m_PendingDroppedEventCount = 0;
+			m_PendingTouchEvents.clear();
+			m_LiveTouches.clear();
+			m_Snapshot.TouchEvents.clear();
+			m_Snapshot.ActiveTouches.clear();
+			m_Snapshot.DroppedTouchEventCount = 0;
+			m_PendingDroppedTouchCount = 0;
 			m_Snapshot.FrameNumber = ++m_FrameNumber;
 		}
 
@@ -299,6 +467,9 @@ namespace TomCat {
 			m_PendingGamepadButtonsPressed{};
 		std::array<std::array<bool, GamepadButtonCount>, GamepadCount>
 			m_PendingGamepadButtonsReleased{};
+		std::vector<TouchEvent> m_PendingTouchEvents;
+		std::vector<ActiveTouch> m_LiveTouches;
+		uint64_t m_PendingDroppedTouchCount = 0;
 	};
 
 }

@@ -104,6 +104,16 @@ namespace TomCat {
 		// a connect+disconnect pair between frames is still observable.
 		static void NotifyGamepadConnection(uint32_t gamepad, bool connected,
 			double timestamp);
+		static bool NotifyTouch(uint32_t pointerId, InputEventQueue::TouchPhase phase,
+			float x, float y, double timestamp,
+			InputEventQueue::TouchCancelReason cancelReason = InputEventQueue::TouchCancelReason::None);
+		static void CancelAllTouches(InputEventQueue::TouchCancelReason reason, double timestamp);
+		static bool SetTouchCaptureOwner(uint32_t pointerId, InputEventQueue::TouchCaptureOwner owner);
+		static InputEventQueue::TouchCaptureOwner GetTouchCaptureOwner(uint32_t pointerId);
+		static void SetSynthesizedMouseFilter(bool enabled);
+		static bool IsSynthesizedMouseFilterEnabled();
+		static const std::vector<InputEventQueue::ActiveTouch>& GetActiveTouches();
+		static const std::vector<InputEventQueue::TouchEvent>& GetTouchEvents();
 		// Kept for source compatibility. The display-frame scroll snapshot is
 		// repeatable and is cleared only by the next BeginFrame.
 		static std::pair<float, float> ConsumeScrollDelta();

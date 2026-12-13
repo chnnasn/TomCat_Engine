@@ -1,4 +1,5 @@
 #include "TomCat/Core/Input.h"
+#include "TomCat/Core/InputActionAsset.h"
 #include "TomCat/Core/InputEventQueue.h"
 #include "TomCat/Core/KeyCodes.h"
 #include "TomCat/Core/MouseCodes.h"
@@ -913,6 +914,136 @@ static void TestAutomationInputIsolation()
 		TomCat::Input::ClearState();
 	}
 
+	void TestTouchQueueAndSynthesizedMouseFilter()
+	{
+		using Queue = TomCat::InputEventQueue;
+		TomCat::Input::ClearState();
+		TomCat::Input::SetSynthesizedMouseFilter(true);
+
+		Require(TomCat::Input::NotifyTouch(10, Queue::TouchPhase::Began, 120.0f, 240.0f, 1.0),
+			"touch began rejected");
+		Require(TomCat::Input::SetTouchCaptureOwner(10, Queue::TouchCaptureOwner::UI),
+			"failed to assign touch capture owner");
+		Require(TomCat::Input::NotifyTouch(11, Queue::TouchPhase::Began, 400.0f, 300.0f, 1.02),
+			"second touch finger rejected");
+		Require(TomCat::Input::SetTouchCaptureOwner(11, Queue::TouchCaptureOwner::VirtualJoystick),
+			"failed to assign joystick owner");
+		TomCat::Input::NotifyMouseButton(0, Queue::Action::Pressed, 1.03);
+		TomCat::Input::BeginFrame();
+
+		const auto& snap = TomCat::Input::GetFrameSnapshot();
+		Require(snap.ActiveTouches.size() == 2, "two active touches expected");
+		Require(snap.TouchEvents.size() == 2, "two touch events expected");
+		Require(!snap.WasPressed(Queue::Device::Mouse, 0),
+			"synthesized mouse press during touch was not filtered");
+		Require(TomCat::Input::GetTouchCaptureOwner(10) == Queue::TouchCaptureOwner::UI
+			&& TomCat::Input::GetTouchCaptureOwner(11) == Queue::TouchCaptureOwner::VirtualJoystick,
+			"touch capture ownership was not preserved");
+
+		TomCat::Input::NotifyWindowFocus(false, 2.0);
+		TomCat::Input::BeginFrame();
+		const auto& lost = TomCat::Input::GetFrameSnapshot();
+		Require(lost.ActiveTouches.empty(), "focus loss left active touches behind");
+		Require(lost.TouchEvents.size() == 2
+			&& lost.TouchEvents[0].Phase == Queue::TouchPhase::Canceled
+			&& lost.TouchEvents[0].CancelReason == Queue::TouchCancelReason::FocusLost,
+			"focus loss did not emit TouchCancelReason::FocusLost");
+		TomCat::Input::ClearState();
+	}
+
+	void TestInputActionAssetMigrationBufferAndRebind()
+	{
+		TomCat::InputActionAsset asset = TomCat::InputActionAsset::CreateDefault();
+		const std::string yaml = asset.SerializeToYaml();
+		TomCat::InputActionAsset reloaded;
+		std::string err;
+		Require(reloaded.DeserializeFromYaml(yaml, &err), "InputActionAsset YAML round-trip failed");
+		Require(reloaded.Maps.size() == asset.Maps.size(), "Map count mismatch after round-trip");
+
+		auto* gameplay = reloaded.FindMapByName("Gameplay");
+		Require(gameplay != nullptr && gameplay->Actions.size() >= 2, "Default Gameplay map missing");
+		TomCat::UUID jumpBindingId = gameplay->Actions[1].Bindings[0].Id;
+		gameplay->Actions[1].Name = "Leap";
+
+		TomCat::InputPlayerOverrideSet overrides;
+		TomCat::InputBindingDef customBind = gameplay->Actions[1].Bindings[0];
+		customBind.Code = static_cast<uint32_t>(TomCat::Key::K);
+		overrides.Overrides.push_back({ TomCat::InputDeviceScheme::KeyboardMouse, jumpBindingId, customBind });
+		TomCat::InputActionAsset applied = reloaded.ApplyOverrides(overrides);
+		const auto* resolved = applied.FindBindingById(jumpBindingId);
+		Require(resolved && resolved->Code == static_cast<uint32_t>(TomCat::Key::K),
+			"Player override by stable binding ID failed after action rename");
+
+		const std::string legacyValid = R"({
+			"schema": 1,
+			"map": "Gameplay",
+			"actions": [
+				{ "name": "Jump", "bindings": [ { "kind": "Key", "code": 74, "scale": 1.0, "deadZone": 0.0 } ] }
+			]
+		})";
+		auto migOk = asset.MigrateSchema1Rebinds(legacyValid);
+		Require(migOk.Succeeded && migOk.MigratedBindings == 1 && migOk.Conflicts.empty(),
+			"Schema 1 valid migration failed");
+
+		const std::string legacyConflict = R"({
+			"schema": 1,
+			"map": "Gameplay",
+			"actions": [
+				{ "name": "RenamedMissingAction", "bindings": [ { "kind": "Key", "code": 74, "scale": 1.0, "deadZone": 0.0 } ] }
+			]
+		})";
+		auto migConflict = asset.MigrateSchema1Rebinds(legacyConflict);
+		Require(!migConflict.Succeeded && !migConflict.Conflicts.empty(),
+			"Schema 1 ambiguous/missing action must report conflicts without silent rebind");
+
+		TomCat::InputActionBuffer buffer(2);
+		buffer.Enqueue("Jump", 1.00, 0.25, 1.0f);
+		buffer.Enqueue("Jump", 1.05, 0.25, 1.0f);
+		buffer.Enqueue("Jump", 1.10, 0.25, 1.0f);
+		Require(buffer.GetDroppedCount() == 1 && buffer.GetQueuedCount("Jump") == 2,
+			"InputActionBuffer overflow did not drop oldest and count");
+		TomCat::InputBufferEntry consumed;
+		Require(buffer.TryConsumeBuffered("Jump", 1.15, 0.12, &consumed) && consumed.SourceTime == 1.05,
+			"TryConsumeBuffered failed within 120ms window");
+		Require(buffer.TryConsumeBuffered("Jump", 1.16, 0.12, &consumed) && consumed.SourceTime == 1.10,
+			"Second buffered jump was not consumed");
+		Require(!buffer.TryConsumeBuffered("Jump", 1.17, 0.12, &consumed),
+			"Empty buffer unexpectedly consumed an entry");
+
+		TomCat::InputDeviceTracker tracker(0.25f, 0.10);
+		TomCat::InputEventQueue::FrameSnapshot emptySnap;
+		TomCat::Input::GamepadSnapshot driftPad;
+		driftPad.Connected = true;
+		driftPad.Axes[0] = 0.10f;
+		tracker.Update(emptySnap, driftPad, 1.0);
+		Require(tracker.GetActiveScheme() == TomCat::InputDeviceScheme::KeyboardMouse,
+			"Minor stick drift stole KeyboardMouse prompt");
+		driftPad.Axes[0] = 0.80f;
+		tracker.Update(emptySnap, driftPad, 1.2);
+		Require(tracker.GetActiveScheme() == TomCat::InputDeviceScheme::Gamepad,
+			"Intentional stick push did not switch prompt to Gamepad");
+
+		TomCat::InputActionAsset swapAsset = TomCat::InputActionAsset::CreateDefault();
+		auto* gmap = swapAsset.FindMapByName("Gameplay");
+		TomCat::UUID jumpId = gmap->Actions[1].Bindings[0].Id;
+		TomCat::UUID interactId = gmap->Actions[2].Bindings[0].Id;
+		TomCat::InteractiveRebindSession session;
+		session.Begin(jumpId, "Gameplay", gmap->Actions[1].Bindings[0], 10.0, 5.0);
+		TomCat::InputEventQueue q;
+		auto s0 = q.Freeze();
+		Require(session.Tick(s0, {}, swapAsset, 10.1) == TomCat::RebindSessionState::Listening,
+			"Rebind session did not transition to Listening once released");
+		q.Push(TomCat::InputEventQueue::Device::Keyboard,
+			static_cast<uint32_t>(TomCat::Key::E), TomCat::InputEventQueue::Action::Pressed, 10.2);
+		auto s1 = q.Freeze();
+		Require(session.Tick(s1, {}, swapAsset, 10.2) == TomCat::RebindSessionState::ConflictPending,
+			"Rebind to conflicting key E did not enter ConflictPending");
+		Require(session.ResolveSwap(swapAsset), "Rebind swap failed");
+		Require(swapAsset.FindBindingById(jumpId)->Code == static_cast<uint32_t>(TomCat::Key::E)
+			&& swapAsset.FindBindingById(interactId)->Code == static_cast<uint32_t>(TomCat::Key::Space),
+			"Rebind swap did not exchange Space and E");
+	}
+
 int main()
 {
 	try
@@ -932,6 +1063,8 @@ int main()
 		TestScene2DShortcut();
 		TestImGuiEventCaptureChannels();
 		TestEditorGameplayInputOwnership();
+		TestTouchQueueAndSynthesizedMouseFilter();
+		TestInputActionAssetMigrationBufferAndRebind();
 		std::cout << "Input regression suite passed." << std::endl;
 		return 0;
 	}
