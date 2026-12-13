@@ -24,6 +24,8 @@ Animator 的 Root Motion Target 可选 Legacy Transform、Character Controller �
 
 ## 自动化验证
 
+[RTX 5060 Laptop 实测记录](VALIDATION.zh-CN.md) 包含六组负载的耗时、显存、进程内存和回归范围。
+
 ### 无 GPU 的检查
 
 在仓库根目录可用以下命令。第一条模拟异常退出、超时、启动保护和损坏的帧记录。第二条在 Visual Studio 开发者终端中编译独立的边界测试，第三条只运行这个 CPU 测试。
