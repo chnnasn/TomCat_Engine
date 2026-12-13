@@ -433,6 +433,15 @@ namespace TomCat {
 				color[id] = 1;
 				const auto& n = *nodes.at(id);
 				if (!self(self, n.A) || !self(self, n.B)) return false;
+				if (n.Op == PoseOp::OneShot || (n.Op == PoseOp::Additive && n.ReferenceTime >= 0))
+				{
+					auto source = nodes.at(n.B)->Op;
+					if (source != PoseOp::Clip && source != PoseOp::BlendTree)
+					{
+						outError = "Pose node " + std::to_string(id) + ": timed input B requires a clip or blend tree";
+						return false;
+					}
+				}
 				color[id] = 2;
 				compiled.PoseProgram.push_back(n);
 				return true;

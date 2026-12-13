@@ -1706,12 +1706,18 @@ static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
 	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Pose cycle accepted");
 	nodes[2].A=1; nodes[2].Parameter=1234;
 	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Unbound float port accepted");
+	nodes[2].Parameter=0; nodes[2].A=2; nodes[2].B=1; nodes[2].ReferenceTime=0;
+	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Untimed reference source accepted");
+	nodes[2].Op=PoseOp::OneShot;
+	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Untimed one-shot source accepted");
 	SkeletonArtifact rig;
 	rig.Bones.resize(3);
 	rig.Bones[0].Name="Hips"; rig.Bones[1].Name="Spine"; rig.Bones[2].Name="Hand";
 	rig.Bones[1].Parent=0; rig.Bones[2].Parent=1;
 	Require(PoseSolver::Resolve(rig,"Hips/Spine")==1 && PoseSolver::Resolve(rig,"Wrong/Spine")==-1,"Mask path mismatch");
 	PoseSolver::Pose pose(3);
+	Require(std::abs(PoseSolver::HipDrop({0,2,0},{0,1,0},{0,0,0},{0,-.2f,0})-.2f)<1e-5f &&
+		PoseSolver::HipDrop({0,2,0},{0,1,0},{0,0,0},{4,0,0})==0,"Foot reach changed pelvis incorrectly");
 	pose[1].Translation=pose[2].Translation={1,0,0};
 	for (glm::vec3 target : {glm::vec3(1,1,0),glm::vec3(5,0,0),glm::vec3(-1,0,0)})
 	{

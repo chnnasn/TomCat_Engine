@@ -93,6 +93,17 @@ namespace TomCat::PoseSolver {
 		return true;
 	}
 
+	// Vertical correction required for a target below the reach sphere.
+	// A target too far sideways should not pull the pelvis to ground level.
+	inline float HipDrop(glm::vec3 hip, glm::vec3 knee, glm::vec3 ankle, glm::vec3 target)
+	{
+		const float reach = glm::length(knee-hip) + glm::length(ankle-knee);
+		const auto d = hip-target;
+		const float vertical = reach*reach - d.x*d.x - d.z*d.z;
+		if (vertical <= 0 || d.y <= 0) return 0;
+		return std::clamp(d.y-std::sqrt(vertical),0.f,.3f);
+	}
+
 	inline bool TwoBone(const SkeletonArtifact& rig, Pose& pose, int root, int mid, int tip,
 		glm::vec3 target, glm::vec3 pole, float weight)
 	{

@@ -861,7 +861,20 @@ namespace TomCat {
 			auto world = actor.ReadComponent<Transform>().GetTransform();
 			if (std::abs(glm::determinant(world)) < 1e-8f) return;
 			auto inverse = glm::inverse(world);
-			auto uses = instance.Graph->PoseUses;
+			// Propagate demand backwards so disabled branches keep their clocks
+			// but do not sample clips or issue IK queries. Count live edges only.
+			auto weight = [&](const PoseNode& n) {
+				if (!n.Parameter || n.Op == PoseOp::OneShot) return n.Weight;
+				return n.Weight * std::clamp(instance.Parameters[instance.Graph->FindParameterById(n.Parameter)].FloatValue,0.f,1.f);
+			};
+			decltype(instance.Graph->PoseUses) uses;
+			uses[program.back().Id] = 1;
+			for (auto it=program.rbegin(); it!=program.rend(); ++it)
+			{
+				if (!uses.contains(it->Id)) { state.Layers[it->Id].Platform=0; continue; }
+				if (it->A) ++uses[it->A];
+				if (it->B && weight(*it)>0 && it->Op!=PoseOp::OneShot) ++uses[it->B];
+			}
 			std::unordered_map<uint64_t, Pose> cache;
 			std::unordered_map<uint64_t, const PoseNode*> sources;
 			std::unordered_set<uint64_t> invalid;
@@ -882,8 +895,43 @@ namespace TomCat {
 				auto clip = ResolveMotionRefForSkeleton(rig,mesh.MeshHandle,{kind,n.Asset,n.Clip});
 				return clip.Valid ? clip.Rig->Clips[clip.ClipIndex].Duration : 0;
 			};
+			struct Contact { glm::vec3 Point{}, Normal{}; float Drop=0; bool Valid=false; };
+			std::unordered_map<uint64_t,Contact> contacts;
+			auto ground = [&](const PoseNode& n, const Pose& input) {
+				Contact contact;
+				auto& layer = state.Layers[n.Id];
+				if (layer.Root<0 || layer.Middle<0 || layer.Tip<0 ||
+					rig.Bones[layer.Tip].Parent!=layer.Middle || rig.Bones[layer.Middle].Parent!=layer.Root)
+					return contact;
+				glm::vec3 ankle = world * glm::vec4(Global(rig,input,layer.Tip).Translation,1);
+				auto hits = scene.RaycastAll3D(ankle+glm::vec3(0,.5f,0),{0,-1,0},1.25f);
+				auto hit = std::find_if(hits.begin(),hits.end(),[&](auto& h){return h.Entity!=actor.GetUUID() && !h.IsTrigger;});
+				if (hit == hits.end()) { layer.Platform=0; return contact; }
+				auto& normal = contact.Normal;
+				normal = hit->Normal;
+				auto& point = contact.Point;
+				point = hit->Point + normal*n.Sole;
+				auto platform = scene.FindEntityByUUID(hit->Entity);
+				if (n.Parameter && platform && platform.HasComponent<Transform>())
+				{
+					auto support = platform.ReadComponent<Transform>().GetTransform();
+					if (std::abs(glm::determinant(support))<1e-7f) return contact;
+					if (layer.Platform != uint64_t(hit->Entity) || glm::distance(layer.Origin,glm::vec3(world[3]))>1.f)
+						layer.Anchor = glm::inverse(support)*glm::vec4(point,1);
+					layer.Platform = uint64_t(hit->Entity);
+					layer.Origin = world[3];
+					point = support*glm::vec4(layer.Anchor,1);
+				}
+				glm::vec3 hip = world * glm::vec4(Global(rig,input,layer.Root).Translation,1);
+				glm::vec3 knee = world * glm::vec4(Global(rig,input,layer.Middle).Translation,1);
+				contact.Drop = HipDrop(hip,knee,ankle,point)*weight(n);
+				contact.Valid = true;
+				return contact;
+			};
 			for (const auto& n : program)
 			{
+				if (n.Op == PoseOp::BlendTree || n.Op == PoseOp::Clip) sources[n.Id] = &n;
+				if (!uses.contains(n.Id)) continue;
 				auto& layer = state.Layers[n.Id];
 				auto& result = cache[n.Id];
 				auto fail = [&](const char* msg) {
@@ -894,15 +942,18 @@ namespace TomCat {
 					if (n.Op == PoseOp::StateMachine) result = pose;
 					else
 					{
-						sources[n.Id] = &n;
 						double time = n.Sync && instance.ActiveDuration > 0 ?
 							instance.Clock.LoopTime / instance.ActiveDuration * duration(n) : layer.Time;
+						// Only the state machine owns extracted channels, including
+						// graphs that connect a timed source straight to Output.
 						if (!sample(n,time,true,result))
 						{
 							result = pose;
 							invalid.insert(n.Id);
 							fail("missing motion");
 						}
+						if (state.ExtractBone >= 0 && size_t(state.ExtractBone) < result.size())
+							result[state.ExtractBone] = pose[state.ExtractBone];
 					}
 					continue;
 				}
@@ -910,9 +961,7 @@ namespace TomCat {
 				if (--uses[n.A] == 0) result.swap(base);
 				else result = base;
 				if (n.Op == PoseOp::Output) { pose.swap(result); return; }
-				float w = n.Weight;
-				if (n.Parameter && n.Op != PoseOp::OneShot)
-					w *= std::clamp(instance.Parameters[instance.Graph->FindParameterById(n.Parameter)].FloatValue,0.f,1.f);
+				float w = weight(n);
 				if (w <= 0) { layer.Platform=0; continue; }
 				if (n.B)
 				{
@@ -937,7 +986,7 @@ namespace TomCat {
 					};
 					if (masked) for (auto i : layer.Mask) apply(i);
 					else for (size_t i=0; i<result.size(); ++i) apply(i);
-					if (--uses[n.B]==0) cache.erase(n.B);
+					if (n.Op != PoseOp::OneShot && --uses[n.B]==0) cache.erase(n.B);
 					continue;
 				}
 				if (layer.Root < 0) { fail("missing or ambiguous bone"); continue; }
@@ -952,23 +1001,47 @@ namespace TomCat {
 				if (n.Op == PoseOp::FootPlacement)
 				{
 					if (layer.Tip < 0) continue;
-					glm::vec3 ankle = world * glm::vec4(Global(rig,result,layer.Tip).Translation,1);
-					auto hits = scene.RaycastAll3D(ankle+glm::vec3(0,.5f,0),{0,-1,0},1.25f);
-					auto hit = std::find_if(hits.begin(),hits.end(),[&](auto& h){return h.Entity!=actor.GetUUID() && !h.IsTrigger;});
-					if (hit == hits.end()) { layer.Platform=0; continue; }
-					normal = hit->Normal;
-					point = hit->Point + normal*n.Sole;
-					auto platform = scene.FindEntityByUUID(hit->Entity);
-					if (n.Parameter && platform && platform.HasComponent<Transform>())
+					// Adjacent feet with one shared pelvis use contacts from the
+					// same incoming pose. Lower it once, before solving either leg.
+					const int pelvis = rig.Bones[layer.Root].Parent;
+					if (!contacts.contains(n.Id))
 					{
-						auto support = platform.ReadComponent<Transform>().GetTransform();
-						if (std::abs(glm::determinant(support))<1e-7f) continue;
-						if (layer.Platform != uint64_t(hit->Entity) || glm::distance(layer.Origin,glm::vec3(world[3]))>1.f)
-							layer.Anchor = glm::inverse(support)*glm::vec4(point,1);
-						layer.Platform = uint64_t(hit->Entity);
-						layer.Origin = world[3];
-						point = support*glm::vec4(layer.Anchor,1);
+						auto hit = ground(n,result);
+						contacts[n.Id] = hit;
+						if (pelvis >= 0 && pelvis != state.ExtractBone && instance.Graph->PoseUses.at(n.Id)==1)
+						{
+							for (const auto& other : program)
+							{
+								if (other.Op!=PoseOp::FootPlacement || other.A!=n.Id || weight(other)<=0) continue;
+								auto& leg = state.Layers[other.Id];
+								if (leg.Root<0 || leg.Root==layer.Root || rig.Bones[leg.Root].Parent!=pelvis) continue;
+								auto second = ground(other,result);
+								contacts[other.Id] = second;
+								float drop = std::max(hit.Drop,second.Drop);
+								if (drop>0)
+								{
+									glm::vec3 shift = inverse*glm::vec4(0,-drop,0,0);
+									int parent = rig.Bones[pelvis].Parent;
+									if (parent>=0)
+									{
+										shift = glm::inverse(Global(rig,result,parent).Rotation)*shift;
+										for (; parent>=0; parent=rig.Bones[parent].Parent)
+										{
+											auto scale=result[parent].Scale;
+											if (glm::any(glm::lessThan(glm::abs(scale),glm::vec3(1e-6f)))) { shift={}; break; }
+											shift /= scale;
+										}
+									}
+									result[pelvis].Translation += shift;
+								}
+								break;
+							}
+						}
 					}
+					auto& hit = contacts.at(n.Id);
+					if (!hit.Valid) continue;
+					normal = hit.Normal;
+					point = hit.Point;
 				}
 				point = inverse*glm::vec4(point,1);
 				if (n.Op == PoseOp::AimIK)
@@ -1119,6 +1192,7 @@ namespace TomCat {
 						const float w = std::clamp(ov.Weight, 0.0f, 1.0f);
 						for (size_t i = 0; i < pose.size() && i < ovPose.size(); ++i)
 						{
+							if (int(i) == state.ExtractBone && a.RootMotionTarget != 0) continue;
 							if (maskRoot >= 0 && !rig.IsDescendantOf(int(i), maskRoot)) continue;
 							pose[i].Translation = glm::mix(pose[i].Translation, ovPose[i].Translation, w);
 							pose[i].Scale = glm::mix(pose[i].Scale, ovPose[i].Scale, w);
@@ -1161,6 +1235,7 @@ namespace TomCat {
 
 	void Scene::PrepareRootMotion(float dt)
 	{
+		TC_PROFILE_SCOPE("Prepare root motion");
 		const float delta = dt * GetRuntimeTimeScale();
 		++m_MotionStep;
 		if (!(delta > 0) || !std::isfinite(delta)) return;
@@ -1263,6 +1338,7 @@ namespace TomCat {
 
 	void Scene::AdvanceAnimations3D(float delta, bool editor)
 	{
+		TC_PROFILE_SCOPE("Advance skeletal poses");
 		const bool validDelta = std::isfinite(delta) && delta > 0.0f;
 
 		std::unordered_set<uint64_t> sockets;
