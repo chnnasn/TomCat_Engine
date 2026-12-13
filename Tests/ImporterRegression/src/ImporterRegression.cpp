@@ -1605,6 +1605,28 @@ namespace {
 		Require(!wrongDecodedType.Succeeded()
 			&& wrongDecodedType.Status == TomCat::AssetLoadStatus::UnsupportedType,
 			"decoded mesh loader accepted a Material artifact");
+        manager.PumpRenderStreams();
+        auto ownerA=manager.RetainRenderAsset(material);
+        auto ownerB=manager.RetainRenderAsset(material);
+        Require(!manager.GetRuntimeMaterial(material,true) && !manager.GetRuntimeMaterial(material,true),
+            "streaming material lookup blocked or returned premature data");
+        ownerA.reset();
+        for(int i=0;i<1000 && !manager.GetStreamStats().Published;++i) {
+            manager.PumpRenderStreams();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        Require(manager.GetStreamStats().Published==1 && manager.GetStreamStats().Coalesced==1
+            && manager.GetRuntimeMaterial(material,true),"shared material did not publish once");
+        for(int i=0;i<5;++i) manager.PumpRenderStreams(10,1024,0);
+        Require(!manager.GetStreamStats().Evicted,"live lease evicted");
+        ownerB.reset();
+        manager.PumpRenderStreams(10,1024,0);
+        Require(manager.GetStreamStats().Evicted==1 && manager.GetStreamStats().Bytes==0,"unused material retained");
+        ownerA=manager.RetainRenderAsset(material);
+        (void)manager.GetRuntimeMaterial(material,true);
+        ownerA.reset();
+        manager.PumpRenderStreams();
+        Require(manager.GetStreamStats().Discarded==1,"abandoned material published");
 		manager.Shutdown();
 		TomCat::AssetJobSystem::Get().Configure({});
 	}
@@ -4455,7 +4477,7 @@ namespace {
 
 }
 
-int main()
+int main(int argc,char** argv)
 {
 	// This suite publishes shaders into its own OpenGL context. Keep that fixture
 	// independent of the production application's automatic backend selection.
@@ -4467,7 +4489,13 @@ int main()
 	TomCat::Log::Init();
 	try
 	{
-		TestScopedPrefabProperties();
+		if (argc==2 && std::string_view(argv[1])=="--streaming-only") {
+            TestTypedMaterialDependencyLoading();
+            std::cout<<"PASS render stream coalescing, cancellation, retention and eviction\n";
+            TomCat::Log::Shutdown();
+            return 0;
+        }
+        TestScopedPrefabProperties();
 		TestMixedPrefixAssetImport();
 		TestRenderAssetIdentitySnapshot();
 		TestOfflineTextureArtifacts();

@@ -59,6 +59,7 @@ namespace TomCat {
             bool Occupied = false, Active = false, Dynamic = false, Skinned = false;
             bool TrackedActiveDynamic = false;
             float Padding=0;
+            std::vector<std::shared_ptr<void>> RenderOwners;
             uint64_t TrackedMeshHandle = 0;
             uint64_t TrackedAlbedoHandle = 0;
             std::vector<uint64_t> TrackedMaterialHandles;

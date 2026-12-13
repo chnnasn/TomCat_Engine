@@ -339,7 +339,9 @@ namespace TomCat {
 		m_LastShutdownWaitMs = std::chrono::duration<double, std::milli>(
 			std::chrono::steady_clock::now() - waitStart).count();
 		++m_ProjectGeneration;
-		InvalidateAllRuntimeResources("AssetManager::Shutdown");
+        m_RenderOwners.clear();
+        m_StreamingEnabled=false;
+        InvalidateAllRuntimeResources("AssetManager::Shutdown");
 		{
 			std::lock_guard<std::mutex> lock(m_CookedPackageMutex);
 			m_CookedPackageStream.close();
@@ -519,7 +521,8 @@ namespace TomCat {
 					}
 					for (AssetHandle h : addedSet)
 					{
-						RecordImportHandleChangeLocked(h);
+						ForgetRender(h);
+                        RecordImportHandleChangeLocked(h);
 						if (auto it = m_TextureCache.find(h); it != m_TextureCache.end() && it->second == m_MissingTexture)
 							m_TextureCache.erase(it);
 						if (auto it = m_MaterialCache.find(h); it != m_MaterialCache.end() && !it->second)
@@ -709,7 +712,10 @@ namespace TomCat {
 
 	void AssetManager::ReleaseAll()
 	{
-		++m_CacheDiagnostics.GlobalInvalidations;
+		for (auto& [handle,request]:m_RenderRequests) request.Cancel->Cancel();
+        m_RenderRequests.clear(); m_RenderQueue.clear(); m_Running.clear();
+        m_Resident.clear(); m_StreamFailures.clear(); m_StreamStats={};
+        ++m_CacheDiagnostics.GlobalInvalidations;
 		++m_ImportRevision;
 		m_GlobalImportResetRevision = m_ImportRevision;
 		m_ImportChangeLog.clear();
@@ -759,7 +765,8 @@ namespace TomCat {
 		EvictSharedRenderCaches(affected);
 		for (const AssetHandle handle : affected)
 		{
-			RecordImportHandleChangeLocked(handle);
+			ForgetRender(handle);
+            RecordImportHandleChangeLocked(handle);
 			RecordMaterialHandleChangeLocked(handle);
 			m_TextureCache.erase(handle);
 			m_ShaderCache.erase(handle);

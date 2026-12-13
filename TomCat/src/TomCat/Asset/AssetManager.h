@@ -249,7 +249,17 @@ namespace TomCat {
 					return result;
 				});
 		}
-		Ref<const MaterialArtifact> GetRuntimeMaterial(AssetHandle handle);
+		Ref<const MaterialArtifact> GetRuntimeMaterial(AssetHandle handle, bool stream = false);
+        struct StreamStats {
+            uint64_t Requested=0, Published=0, Coalesced=0, Failed=0, Discarded=0, Evicted=0;
+            uint64_t Queued=0, Running=0, Bytes=0, Overruns=0, Frame=0;
+            double PeakPublishMs=0;
+        };
+        const StreamStats& GetStreamStats() const { return m_StreamStats; }
+        void PumpRenderStreams(double milliseconds=2, uint64_t bytes=8ull<<20, uint64_t cacheBytes=256ull<<20);
+        Ref<Texture2D> RenderTexture(AssetHandle handle);
+        // Keep one token per consumer. A request with no remaining owner can be retired.
+        std::shared_ptr<void> RetainRenderAsset(AssetHandle handle);
 		// Runtime material overrides (main thread). They edit the shared cached
 		// material, so every renderer using the handle changes together. A
 		// missing parameter or texture slot is added; an existing parameter must
@@ -273,7 +283,9 @@ namespace TomCat {
 			AssetLoadOptions options = {});
 		std::future<DecodedMaterialLoadResult> LoadMaterialAsync(AssetHandle handle,
 			AssetLoadOptions options = {});
-		DecodedMeshLoadResult LoadMesh(AssetHandle handle,
+		// Nonblocking admission for collision preparation. Invalid future means retry next frame.
+        std::future<DecodedMeshLoadResult> TryQueueMesh(AssetHandle handle);
+        DecodedMeshLoadResult LoadMesh(AssetHandle handle,
 			AssetLoadOptions options = {});
 		std::future<DecodedMeshLoadResult> LoadMeshAsync(AssetHandle handle,
 			AssetLoadOptions options = {});
@@ -309,7 +321,7 @@ namespace TomCat {
 		// Project-scoped read-only render/rig caches shared across Edit and Play scenes.
 		// Mutable per-entity state (MaterialInstance overrides, animation time, bone matrices)
 		// remains strictly per-Scene.
-		bool ResolveSharedMeshResource(AssetHandle handle, Ref<Mesh>& outMesh, Ref<Model>& outModel);
+		bool ResolveSharedMeshResource(AssetHandle handle, Ref<Mesh>& outMesh, Ref<Model>& outModel, bool stream = false);
 		Ref<const SkeletonArtifact> LoadSharedSkeleton(AssetHandle handle);
 		// Optional bounded strong-reference warm cache for unloaded shared models/rigs.
 		// Default is 0 (pure weak-reference index: live scenes keep shared resources resident,
@@ -460,7 +472,35 @@ namespace TomCat {
 			std::string Error;
 		};
 
-		struct SharedMeshCacheEntry
+		struct RenderRequest {
+            AssetHandle Source{0};
+            AssetType Type{};
+            uint64_t Revision=0, Device=0, Project=0;
+            std::shared_ptr<AssetLoadCancellation> Cancel=std::make_shared<AssetLoadCancellation>();
+            bool Owned=false;
+            std::future<DecodedMeshLoadResult> MeshTask;
+            std::future<DecodedMaterialLoadResult> MaterialTask;
+            std::future<AssetLoadResult> TextureTask;
+        };
+        struct Resident {
+            uint64_t Last=0, Bytes=0;
+            AssetType Type{};
+            Ref<Mesh> Geometry;
+            Ref<Model> Imported;
+        };
+        StreamStats m_StreamStats;
+        bool m_StreamingEnabled=false;
+        std::unordered_map<AssetHandle, RenderRequest> m_RenderRequests;
+        std::deque<AssetHandle> m_RenderQueue;
+        std::vector<AssetHandle> m_Running;
+        std::unordered_map<AssetHandle, Resident> m_Resident;
+        std::unordered_map<AssetHandle, std::weak_ptr<void>> m_RenderOwners;
+        bool TryStartRender(RenderRequest& request);
+        std::unordered_set<AssetHandle> m_StreamFailures;
+        void EnqueueRender(AssetHandle handle, AssetType type, AssetHandle source);
+        void ForgetRender(AssetHandle handle);
+        bool BuildSharedMesh(AssetHandle handle, DecodedMeshLoadResult& loaded, Ref<Mesh>& outMesh, Ref<Model>& outModel);
+        struct SharedMeshCacheEntry
 		{
 			uint64_t ProjectGeneration = 0;
 			uint64_t GraphicsDeviceGeneration = 0;

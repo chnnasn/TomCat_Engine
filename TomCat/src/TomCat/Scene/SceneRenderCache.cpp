@@ -137,6 +137,7 @@ namespace TomCat {
         p.TrackedMeshHandle = 0;
         p.TrackedAlbedoHandle = 0;
         p.TrackedMaterialHandles.clear();
+        p.RenderOwners.clear();
     }
 
     void SceneRenderCache::LinkProxyAssets(size_t slot, const MeshComponent& mesh)
@@ -158,13 +159,18 @@ namespace TomCat {
         UnlinkProxyAssets(slot);
         p.TrackedMeshHandle = meshH;
         p.TrackedAlbedoHandle = albedoH;
-        if (meshH) m_AssetToSlots[meshH].insert(slot);
-        if (albedoH) m_AssetToSlots[albedoH].insert(slot);
+        auto retain=[&](uint64_t key) {
+            if(!key) return;
+            m_AssetToSlots[key].insert(slot);
+            p.RenderOwners.push_back(AssetManager::Get().RetainRenderAsset(AssetHandle(key)));
+        };
+        retain(meshH);
+        retain(albedoH);
         p.TrackedMaterialHandles.reserve(mesh.MaterialSlots.size());
         for (AssetHandle mh : mesh.MaterialSlots) {
             const uint64_t rawH = static_cast<uint64_t>(mh);
             p.TrackedMaterialHandles.push_back(rawH);
-            if (rawH) m_AssetToSlots[rawH].insert(slot);
+            retain(rawH);
         }
     }
 
@@ -352,7 +358,7 @@ namespace TomCat {
                 LinkProxyAssets(slot, mesh);
                 if (!active) return;
                 if (!skinned) ++m_ActiveMeshCount;
-                m_Geometry.Resolve(mesh);
+                m_Geometry.Resolve(mesh, !p.Skinned);
                 p.Handle = mesh.MeshHandle;
                 p.Primitive = mesh.PrimitiveType;
                 p.Padding = padding;
@@ -486,7 +492,7 @@ namespace TomCat {
             const bool needsPerFramePose = skinned || !scene.HasIndependentRenderTransform(uuid);
             SetActiveDynamicSlot(slot, needsPerFramePose);
 
-            m_Geometry.Resolve(mesh);
+            m_Geometry.Resolve(mesh, !p.Skinned);
             const bool geometryChanged = fresh || padding != p.Padding || p.Handle != mesh.MeshHandle
                 || p.Primitive != mesh.PrimitiveType || p.Revision != mesh.ImportRevision
                 || p.Geometry != mesh.MeshAsset.get() || p.Imported != mesh.Model.get();

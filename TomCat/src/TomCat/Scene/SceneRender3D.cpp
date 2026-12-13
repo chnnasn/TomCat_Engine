@@ -128,7 +128,7 @@ namespace TomCat {
                 auto id = static_cast<uint64_t>(environments.get<ID>(raw).id);
                 if (!e.Enabled || !visible(raw) || id >= chosen) continue;
                 chosen = id; environment.ShowSky = e.ShowSky;
-                environment.Panorama = static_cast<uint64_t>(e.Panorama) ? AssetManager::Get().LoadTexture(e.Panorama) : nullptr;
+                environment.Panorama = static_cast<uint64_t>(e.Panorama) ? AssetManager::Get().RenderTexture(e.Panorama) : nullptr;
                 environment.SkyColor = glm::vec3(e.SkyColor); environment.GroundColor = glm::vec3(e.GroundColor);
                 environment.Intensity = e.Intensity; environment.AmbientIntensity = e.AmbientIntensity;
                 environment.Rotation = e.Rotation; environment.Exposure = e.Exposure;

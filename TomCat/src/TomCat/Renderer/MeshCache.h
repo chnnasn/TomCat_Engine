@@ -10,7 +10,7 @@ namespace TomCat {
 
     class MeshCache {
     public:
-        void Resolve(MeshComponent& component);
+        void Resolve(MeshComponent& component, bool stream = false);
     private:
         MaterialCache m_Materials;
         struct Entry {

@@ -315,7 +315,7 @@ namespace TomCat {
         bool m_SceneViewVisible = true, m_GameViewVisible = true;
         bool m_SceneViewDirty = true, m_GameViewDirty = true;
         const Scene* m_LastRenderedScene = nullptr;
-        uint64_t m_LastRenderHistory = 0, m_LastRenderImport = 0, m_LastRenderSelection = 0;
+        uint64_t m_LastRenderHistory = 0, m_LastRenderImport = 0, m_LastRenderPublished = 0, m_LastRenderTexture = 0, m_LastRenderSelection = 0;
         glm::mat4 m_LastEditorViewProjection{0.0f};
         glm::vec2 m_LastSceneRenderSize{0.0f}, m_LastGameRenderSize{0.0f};
 

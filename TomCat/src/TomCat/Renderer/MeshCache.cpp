@@ -5,7 +5,7 @@
 #include "TomCat/Scene/Components.h"
 
 namespace TomCat {
-    void MeshCache::Resolve(MeshComponent& mesh)
+    void MeshCache::Resolve(MeshComponent& mesh, bool stream)
     {
         auto& assets = AssetManager::Get();
         const auto revision = assets.GetImportRevision();
@@ -34,7 +34,7 @@ namespace TomCat {
                 mesh.MaterialOverrideRevision = slotMatRev;
                 mesh.ResolvedMaterials.clear();
                 mesh.ResolvedMaterials.reserve(mesh.MaterialSlots.size());
-                for (auto slot : mesh.MaterialSlots) mesh.ResolvedMaterials.push_back(m_Materials.Resolve(slot));
+                for (auto slot : mesh.MaterialSlots) mesh.ResolvedMaterials.push_back(m_Materials.Resolve(slot, stream));
                 mesh.ResolvedMaterialSlots = mesh.MaterialSlots;
                 mesh.MaterialRevision = slotImpRev;
                 mesh.MaterialTextureRevision = textureRevision;
@@ -43,13 +43,13 @@ namespace TomCat {
         const auto albedo = mesh.UseTexture ? mesh.AlbedoHandle : AssetHandle(0);
         const uint64_t albedoRev = uint64_t(albedo) ? assets.GetAssetTextureRevision(albedo) : 0ULL;
         if (mesh.ResolvedAlbedoHandle != albedo || mesh.AlbedoImportRevision != albedoRev) {
-            mesh.AlbedoTexture = uint64_t(albedo) ? assets.LoadTexture(albedo) : nullptr;
+            mesh.AlbedoTexture = uint64_t(albedo) ? (stream ? assets.RenderTexture(albedo) : assets.LoadTexture(albedo)) : nullptr;
             mesh.ResolvedAlbedoHandle = albedo;
             mesh.AlbedoImportRevision = albedoRev;
         }
         const uint64_t meshAssetRev = uint64_t(mesh.MeshHandle) ? assets.GetAssetImportRevision(mesh.MeshHandle) : 0ULL;
         if (mesh.ResolvedHandle == mesh.MeshHandle && mesh.ResolvedPrimitive == mesh.PrimitiveType
-            && mesh.ImportRevision == meshAssetRev) return;
+            && mesh.ImportRevision == meshAssetRev && (mesh.MeshAsset || mesh.Model || !uint64_t(mesh.MeshHandle))) return;
 
         mesh.MeshAsset.reset();
         mesh.Model.reset();
@@ -64,7 +64,7 @@ namespace TomCat {
         mesh.MeshAsset = entry.Geometry.lock();
         mesh.Model = entry.ImportedModel.lock();
         if (mesh.MeshAsset || mesh.Model) return;
-        if (assets.ResolveSharedMeshResource(mesh.MeshHandle, mesh.MeshAsset, mesh.Model)) {
+        if (assets.ResolveSharedMeshResource(mesh.MeshHandle, mesh.MeshAsset, mesh.Model, stream)) {
             entry.Geometry = mesh.MeshAsset;
             entry.ImportedModel = mesh.Model;
         }

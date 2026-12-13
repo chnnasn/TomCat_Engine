@@ -228,7 +228,8 @@ namespace TomCat {
 			// Texture workers only read and validate immutable artifacts. OpenGL
 			// object creation stays on this context-owning thread and is metered so a
 			// large preload cannot turn one frame into a long upload stall.
-			(void)AssetManager::Get().PumpTexturePublishes();
+			(void)AssetManager::Get().PumpTexturePublishes(2, 8ull << 20, 2.0);
+            AssetManager::Get().PumpRenderStreams();
 			// Font workers perform artifact reads and glyph rasterization only. Keep
 			// atlas texture creation on the context-owning application thread and
 			// publish a bounded amount before layers render this frame.

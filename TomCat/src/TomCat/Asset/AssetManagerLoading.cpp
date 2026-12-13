@@ -225,9 +225,11 @@ namespace TomCat {
 		}
 	}
 
-    Ref<const MaterialArtifact> AssetManager::GetRuntimeMaterial(AssetHandle handle) {
+    Ref<const MaterialArtifact> AssetManager::GetRuntimeMaterial(AssetHandle handle, bool stream) {
+        if(auto it=m_Resident.find(handle);it!=m_Resident.end()) it->second.Last=m_StreamStats.Frame;
         if (static_cast<uint64_t>(handle)==0) return {};
         if (const auto found=m_MaterialCache.find(handle); found!=m_MaterialCache.end()) return found->second;
+        if(stream && m_StreamingEnabled) { EnqueueRender(handle,AssetType::Material,handle); return {}; }
         auto result=LoadMaterial(handle);
         Ref<const MaterialArtifact> material;
         if(result.Succeeded()) material=std::make_shared<MaterialArtifact>(std::move(result.Asset));
@@ -371,7 +373,7 @@ namespace TomCat {
 		return result;
 	}
 
-	bool AssetManager::ResolveSharedMeshResource(AssetHandle handle, Ref<Mesh>& outMesh, Ref<Model>& outModel)
+	bool AssetManager::ResolveSharedMeshResource(AssetHandle handle, Ref<Mesh>& outMesh, Ref<Model>& outModel, bool stream)
 	{
 		outMesh.reset();
 		outModel.reset();
@@ -398,15 +400,23 @@ namespace TomCat {
 				if (outMesh || outModel)
 				{
 					++m_CacheDiagnostics.ModelCacheHits;
+                    if(auto it=m_Resident.find(handle);it!=m_Resident.end()) it->second.Last=m_StreamStats.Frame;
 					TouchWarmSharedResource(handle, outMesh, outModel, {});
 					return true;
 				}
 			}
 		}
 
-		auto loaded = LoadMesh(handle);
-		if (!loaded.Succeeded())
-		{
+		if(stream && m_StreamingEnabled) { EnqueueRender(handle,AssetType::Mesh,handle); return false; }
+        auto loaded = LoadMesh(handle);
+        return BuildSharedMesh(handle,loaded,outMesh,outModel);
+    }
+
+    bool AssetManager::BuildSharedMesh(AssetHandle handle, DecodedMeshLoadResult& loaded, Ref<Mesh>& outMesh, Ref<Model>& outModel)
+    {
+        const auto raw=uint64_t(handle);
+        if (!loaded.Succeeded())
+        {
 			TC_Core_Warn("Mesh load failed: {0}", loaded.Error);
 			return false;
 		}
@@ -530,7 +540,61 @@ namespace TomCat {
 			});
 	}
 
-	bool AssetManager::RequestCookedTexture(AssetHandle handle, bool prioritize)
+	std::future<DecodedMeshLoadResult> AssetManager::TryQueueMesh(AssetHandle handle)
+    {
+        RenderRequest request;
+        request.Type=AssetType::Mesh;
+        request.Source=handle;
+        if(!TryStartRender(request)) return {};
+        return std::move(request.MeshTask);
+    }
+
+    bool AssetManager::TryStartRender(RenderRequest& req)
+    {
+        // A single job reads, verifies and decodes. Submit() may wait for queue capacity,
+        // so never submit a producer/continuation pair from the frame pump.
+        auto launch=[&](auto& future, auto decode) {
+            using Result=decltype(decode(AssetLoadResult{}));
+            auto task=std::make_shared<std::packaged_task<Result()>>(
+                [this,h=req.Source,cancel=req.Cancel,decode]() {
+                    AssetLoadOptions options;
+                    options.Cancellation=cancel;
+                    options.DeferMetadataCommit=true;
+                    auto result=LoadImportedArtifact(h,options);
+                    if(cancel->IsCancellationRequested()) result.Status=AssetLoadStatus::Cancelled;
+                    return decode(std::move(result));
+                });
+            uint64_t estimate=16ull<<20;
+            if(auto it=m_CookedEntries.find(req.Source);it!=m_CookedEntries.end()) estimate=it->second.Size;
+            if(!BeginAsyncLoad()) return false;
+            try {
+                if(!AssetJobSystem::Get().TrySchedule(estimate,[this,task] {
+                    (*task)();
+                    FinishAsyncLoad();
+                })) {
+                    FinishAsyncLoad();
+                    return false;
+                }
+            } catch(...) { FinishAsyncLoad(); throw; }
+            future=task->get_future();
+            return true;
+        };
+        if(req.Type==AssetType::Mesh) return launch(req.MeshTask,[](AssetLoadResult source){
+            return DecodeLoadedArtifact<MeshArtifact,AssetType::Mesh>(std::move(source),
+                [](std::vector<uint8_t>&& bytes,MeshArtifact& value,std::string& error){
+                    return DecodeMeshArtifact(std::move(bytes),value,error);
+                });
+        });
+        if(req.Type==AssetType::Material) return launch(req.MaterialTask,[](AssetLoadResult source){
+            return DecodeLoadedArtifact<MaterialArtifact,AssetType::Material>(std::move(source),
+                [](std::vector<uint8_t>&& bytes,MaterialArtifact& value,std::string& error){
+                    return DecodeMaterialArtifact(bytes,value,error);
+                });
+        });
+        return launch(req.TextureTask,[](AssetLoadResult source){return source;});
+    }
+
+    bool AssetManager::RequestCookedTexture(AssetHandle handle, bool prioritize)
 	{
 		if (!IsCookedPackageMounted() || static_cast<uint64_t>(handle) == 0)
 			return false;

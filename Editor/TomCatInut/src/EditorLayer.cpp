@@ -636,6 +636,8 @@ namespace TomCat {
         const auto& io = ImGui::GetIO();
         const bool interacting = ImGui::IsAnyItemActive() || io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2] || io.MouseWheel != 0;
         const bool changed = m_LastRenderedScene != m_ActiveScene.get() || history != m_LastRenderHistory
+            || m_LastRenderPublished != AssetManager::Get().GetStreamStats().Published
+            || m_LastRenderTexture != AssetManager::Get().GetTextureCacheRevision()
             || importRevision != m_LastRenderImport || selection != m_LastRenderSelection
             || viewProjection != m_LastEditorViewProjection || sceneRenderSize != m_LastSceneRenderSize
             || gameRenderSize != m_LastGameRenderSize || interacting || m_SceneHistory.HasActiveTransaction();
@@ -645,6 +647,8 @@ namespace TomCat {
         const bool animated = m_ShowAnimationPanel || m_SceneHierarchyPanel.IsAnimationPreviewActive()
             || m_ActiveScene->HasEditorAnimatedContent();
         m_LastRenderedScene = m_ActiveScene.get(); m_LastRenderHistory = history;
+        m_LastRenderPublished = AssetManager::Get().GetStreamStats().Published;
+        m_LastRenderTexture = AssetManager::Get().GetTextureCacheRevision();
         m_LastRenderImport = importRevision; m_LastRenderSelection = selection;
         m_LastEditorViewProjection = viewProjection; m_LastSceneRenderSize = sceneRenderSize; m_LastGameRenderSize = gameRenderSize;
         m_ActiveScene->SetEditorPreviewEntity(UUID(selection));

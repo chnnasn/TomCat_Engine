@@ -3,7 +3,7 @@
 #include "TomCat/Asset/AssetManager.h"
 
 namespace TomCat {
-    Ref<PBRMaterial3D> MaterialCache::Resolve(AssetHandle handle) {
+    Ref<PBRMaterial3D> MaterialCache::Resolve(AssetHandle handle, bool stream) {
         if (!uint64_t(handle)) return {};
         auto& assets=AssetManager::Get();
         const uint64_t impRev = assets.GetImportRevision();
@@ -88,7 +88,7 @@ namespace TomCat {
         }
         auto& entry=m_Materials[uint64_t(handle)];
         if(auto existing=entry.lock()) return existing;
-        const auto loaded=assets.GetRuntimeMaterial(handle);
+        const auto loaded=assets.GetRuntimeMaterial(handle, stream);
         if(!loaded) return {};
         const uint64_t shaderId = uint64_t(loaded->Shader);
         if(shaderId == BuiltinSprite2DShader) return {};
@@ -132,7 +132,7 @@ namespace TomCat {
         for(const auto& t:loaded->Textures) {
             if(!uint64_t(t.Texture)) continue;
             texDeps.push_back(static_cast<uint64_t>(t.Texture));
-            auto texture=assets.LoadTexture(t.Texture);
+            auto texture=stream ? assets.RenderTexture(t.Texture) : assets.LoadTexture(t.Texture);
             if(t.Name=="AlbedoMap") result->Albedo=texture;
             else if(t.Name=="NormalMap") result->Normal=texture;
             else if(t.Name=="MetallicRoughnessMap") result->MetallicRoughness=texture;
