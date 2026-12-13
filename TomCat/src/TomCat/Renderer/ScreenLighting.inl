@@ -3,9 +3,9 @@
 struct ScreenLighting
 {
     Ref<Framebuffer> OpaqueMRT;
-    Ref<Framebuffer> Normals, Depth[5], Raw, Filtered, Reflection;
+    Ref<Framebuffer> Normals, Depth[5], Raw, Filtered, Reflection, SSGIRaw, SSGIFiltered;
     Ref<UniformBuffer> CompositeUBO;
-    std::array<Ref<Shader>, 6> Programs;
+    std::array<Ref<Shader>, 8> Programs;
     int DepthLevels = 3;
     glm::uvec2 FailedSize{};
     bool FailedAO = false;
@@ -23,6 +23,7 @@ struct ScreenLighting
         Normals.reset();
         for (auto& fb : Depth) fb.reset();
         Raw.reset(); Filtered.reset(); Reflection.reset();
+        SSGIRaw.reset(); SSGIFiltered.reset();
     }
 
     bool EnsureOpaqueMRT(glm::uvec2 size)
@@ -64,6 +65,7 @@ layout(binding=9) uniform sampler2D indirectDiff;
 layout(binding=10) uniform sampler2D aoTex;
 layout(binding=11) uniform sampler2D reflTex;
 layout(binding=12) uniform sampler2D prefilterTex;
+layout(binding=13) uniform sampler2D ssgiTex;
 vec3 world(vec2 at,float d) {
  vec4 h=invVP*vec4(at*2.-1.,d*2.-1.,1.);
  return h.xyz/h.w;
@@ -222,7 +224,7 @@ void main(){
   prev=t;t+=stepSize;
  }
 })",
-// 5: Single-pass Fullscreen GTAO + SSR Composite (zero second opaque draw)
+// 5: Single-pass Fullscreen GTAO + SSR + SSGI Composite (zero second opaque draw)
 R"(
 void main(){
  vec4 baseColor=texture(scene,uv);
@@ -231,16 +233,21 @@ void main(){
  if(indDiff.a<.5){o=baseColor;return;}
  vec4 aoVal=texture(aoTex,uv);
  vec4 refl=texture(reflTex,uv);
+ vec4 giVal=u_Params.w>.001 ? texture(ssgiTex,uv) : vec4(0);
  if(debugMode>=2.){
   vec3 visual=debugMode==2.?aoVal.xyz*.5+.5:debugMode==3.?vec3(min(aoVal.x/30.,1.)):
-     debugMode==6.?vec3(refl.w):vec3(aoVal.r);
+     debugMode==6.?vec3(refl.w):debugMode==7.?giVal.rgb:vec3(aoVal.r);
   o=vec4(visual,1);
   return;
  }
  float occlusion=clamp(1.-(1.-aoVal.r)*max(0.,u_Params.y),0.,1.);
  vec3 result=baseColor.rgb-indDiff.rgb*(1.-occlusion);
+ vec4 sr=texture(specRough,uv);
+ if(u_Params.w>.001){
+  float dielec=clamp(1.-max(sr.r,max(sr.g,sr.b))*.65,.25,1.);
+  result+=giVal.rgb*(u_Params.w*dielec*occlusion);
+ }
  if(refl.a>.001){
-  vec4 sr=texture(specRough,uv);
   float rough=sr.a;
   float w=refl.a*(1.-smoothstep(.15,.75,rough));
   if(w>.001){
@@ -260,22 +267,97 @@ void main(){
   }
  }
  o=vec4(result,baseColor.a);
+})",
+// 6: Real-time Screen-Space Global Illumination (SSGI diffuse multi-ray march)
+R"(
+void main(){
+ o=vec4(0);
+ vec4 g=texture(geometry,uv);
+ if(g.w<=0. || dot(g.xyz,g.xyz)<.25) return;
+ float centerDepth=texture(depth,uv).r;
+ if(centerDepth>=.999999) return;
+ vec3 p=world(uv,centerDepth), n=normalize(g.xyz);
+ vec3 up=abs(n.y)<.99 ? vec3(0,1,0) : vec3(1,0,0);
+ vec3 tAxis=normalize(cross(up,n));
+ vec3 bAxis=cross(n,tAxis);
+ vec2 px=1./vec2(textureSize(depth,0));
+ float jitter=fract(dot(floor(uv/px),vec2(.75487766,.56984029)));
+ vec3 bounceSum=vec3(0);
+ float validRays=0.;
+ for(int i=0;i<SSGI_DIRS;++i){
+  float fi=(float(i)+jitter)/float(SSGI_DIRS);
+  float phi=6.2831853*fi;
+  float cosT=.35+.55*fract(fi*1.6180339+.37);
+  float sinT=sqrt(max(0.,1.-cosT*cosT));
+  vec3 ray=normalize(tAxis*(cos(phi)*sinT)+bAxis*(sin(phi)*sinT)+n*cosT);
+  vec3 start=p+n*.03;
+  float t=.08;
+  for(int s=0;s<SSGI_STEPS;++s){
+   vec3 q=start+ray*t;
+   vec4 clip=vp*vec4(q,1);
+   if(clip.w<=0. || abs(clip.z)>=clip.w) break;
+   vec2 at=clip.xy/clip.w*.5+.5;
+   if(outside(at)) break;
+   float z=metric(q);
+   float stepSize=.08+t*.18;
+   if(z<texture(level4,at).r-.5){t+=stepSize*4.;continue;}
+   if(z<texture(level2,at).r-.2){t+=stepSize*2.;continue;}
+   float surfaceZ=texture(geometry,at).w;
+   float gap=z-surfaceZ;
+   if(surfaceZ>0. && gap>0. && gap<.35+stepSize){
+    vec3 hitN=normalAt(at);
+    float facing=max(dot(hitN,-ray),.15);
+    float distFade=1.-smoothstep(2.5,9.0,t);
+    vec2 edge=min(at,1.-at);
+    float edgeFade=smoothstep(0.,.06,min(edge.x,edge.y));
+    vec3 rad=min(texture(scene,at).rgb,vec3(4.0));
+    bounceSum+=rad*(facing*distFade*edgeFade);
+    break;
+   }
+   t+=stepSize;
+  }
+  validRays+=1.;
+ }
+ o=vec4(bounceSum/max(1.,validRays),g.w);
+})",
+// 7: Edge-preserving bilateral denoise for SSGI
+R"(
+void main(){
+ vec4 g=texture(geometry,uv);
+ if(g.w<=0.){o=vec4(0);return;}
+ vec2 px=1./vec2(textureSize(scene,0));
+ float invDepthScale=25./max(1.,g.w);
+ vec3 sum=vec3(0);
+ float weight=0.;
+ for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
+  vec2 at=clamp(uv+vec2(x,y)*px,.5*px,1.-.5*px);
+  vec4 raw=texture(scene,at);
+  float dz=abs(raw.a-g.w)*invDepthScale;
+  if(dz>5.) continue;
+  float dn=max(dot(g.xyz,normalAt(at)),0.);
+  dn*=dn; dn*=dn;
+  float w=exp(-dz)*dn/(1.+float(x*x+y*y)*.5);
+  sum+=raw.rgb*w;
+  weight+=w;
+ }
+ o=vec4(weight>.0001?sum/weight:vec3(0),1.);
 })"};
         std::string defines = ultra
-            ? "\n#define SLICES 4\n#define STEPS 6\n#define RAYS 64\n#define RAYS_MIN 16\n"
-            : "\n#define SLICES 3\n#define STEPS 4\n#define RAYS 32\n#define RAYS_MIN 8\n";
+            ? "\n#define SLICES 4\n#define STEPS 6\n#define RAYS 64\n#define RAYS_MIN 16\n#define SSGI_DIRS 6\n#define SSGI_STEPS 10\n"
+            : "\n#define SLICES 3\n#define STEPS 4\n#define RAYS 32\n#define RAYS_MIN 8\n#define SSGI_DIRS 4\n#define SSGI_STEPS 6\n";
         Programs[i] = Shader::Create(
             "TomCat.ScreenLighting." + std::to_string(i) + (ultra ? ".Ultra" : ".High"),
             vertex, std::string(common) + defines + body[i]);
         if (!Programs[i]) throw std::runtime_error("Screen lighting shader unavailable");
     }
 
-    void Evaluate(const Ref<Framebuffer>& opaqueMRT, bool ultra, bool ao)
+    void Evaluate(const Ref<Framebuffer>& opaqueMRT, bool ultra, bool ao, bool realtimeGI = false)
     {
         auto& api = RenderCommand::GetRendererAPI();
         const glm::uvec2 size{ opaqueMRT->GetSpecification().Width, opaqueMRT->GetSpecification().Height };
         auto work = ultra ? size : (size + 1u) / 2u;
         if (!ao) { Raw.reset(); Filtered.reset(); }
+        if (!realtimeGI) { SSGIRaw.reset(); SSGIFiltered.reset(); }
         DepthLevels = ScreenLightingDepthLevels(size.x, size.y);
         for (int i = DepthLevels; i < 5; ++i) Depth[i].reset();
         auto saved = RenderCommand::CaptureState();
@@ -326,16 +408,30 @@ void main(){
             opaqueMRT->BindColorAttachmentIndex(8, 3);
             pass(4, Reflection, work, Format::RGBA16F);
         }
+        if (realtimeGI) {
+            RenderCommand::ScopedGpuPass gpuPass("GPU SSGI");
+            opaqueMRT->BindColorAttachmentIndex(0, 0);
+            opaqueMRT->BindDepthAttachment(1);
+            Normals->BindColorAttachment(2);
+            for (int i = 0; i < 5; ++i)
+                Depth[std::min(i, DepthLevels - 1)]->BindColorAttachment(3 + i);
+            pass(6, SSGIRaw, work, Format::RGBA16F);
+            SSGIRaw->BindColorAttachment(0);
+            Normals->BindColorAttachment(2);
+            pass(7, SSGIFiltered, work, Format::RGBA16F);
+        }
     }
 
     void Composite(const Ref<Framebuffer>& opaqueMRT, RenderState& target,
                    bool ultra, int debugView, float aoStrength, float ambientIntensity,
-                   const Ref<Framebuffer>& prefilter, const Ref<Texture2D>& whiteTexture)
+                   const Ref<Framebuffer>& prefilter, const Ref<Texture2D>& whiteTexture,
+                   float realtimeGIIntensity = 0.0f)
     {
         RenderCommand::ScopedGpuPass gpuPass("GPU ScreenComposite");
         if (!CompositeUBO)
             CompositeUBO = UniformBuffer::Create(sizeof(glm::vec4), 3);
-        const glm::vec4 params{ float(debugView), std::max(0.0f, aoStrength), std::max(0.0f, ambientIntensity), 0.0f };
+        const float giWeight = (SSGIFiltered && realtimeGIIntensity > 0.0f) ? realtimeGIIntensity : 0.0f;
+        const glm::vec4 params{ float(debugView), std::max(0.0f, aoStrength), std::max(0.0f, ambientIntensity), giWeight };
         CompositeUBO->SetData(&params, sizeof(params));
 
         target.RestoreTarget();
@@ -353,6 +449,8 @@ void main(){
         Reflection->BindColorAttachment(11);
         if (prefilter) prefilter->BindColorAttachment(12);
         else whiteTexture->Bind(12);
+        if (SSGIFiltered && giWeight > 0.0f) SSGIFiltered->BindColorAttachment(13);
+        else whiteTexture->Bind(13);
 
         EnsureProgram(5, ultra);
         Programs[5]->Bind();

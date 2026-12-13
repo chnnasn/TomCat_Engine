@@ -3,6 +3,7 @@
 #include "EditorMeshPreview.h"
 #include "Entity.h"
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Lighting/LightmapBaker.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/Renderer/Model.h"
 #include <algorithm>
@@ -638,18 +639,28 @@ namespace TomCat {
         return result;
     }
 
-    static Renderer3D::Surface MeshSurface(const MeshComponent& mesh) {
+    static Renderer3D::Surface MeshSurface(const Scene& scene, const MeshComponent& mesh, const glm::mat4& world) {
         Renderer3D::Surface surface;
         surface.Metallic = mesh.Metallic; surface.Roughness = mesh.Roughness;
         surface.AmbientOcclusion = mesh.AmbientOcclusion;
         surface.Emission = glm::vec3(mesh.Emission) * mesh.EmissionIntensity;
         surface.CastShadows = mesh.CastShadows; surface.ReceiveShadows = mesh.ReceiveShadows;
+        if (mesh.ReceiveLightmap && mesh.LightmapTexture && mesh.LightmapIndex >= 0) {
+            surface.Lightmap = mesh.LightmapTexture;
+            surface.LightmapScaleOffset = mesh.LightmapScaleOffset;
+        } else {
+            SH9 sh; float shWeight = 0.0f;
+            if (LightmapBaker::EvaluateLightProbesAt(scene, glm::vec3(world[3]), sh, shWeight)) {
+                surface.ProbeSH = sh.Coeffs;
+                surface.ProbeWeight = shWeight;
+            }
+        }
         return surface;
     }
 
-    static void SubmitGeometry(const MeshComponent& mesh, const Ref<Mesh>& geometry,
+    static void SubmitGeometry(const Scene& scene, const MeshComponent& mesh, const Ref<Mesh>& geometry,
                                const glm::mat4& world, int entity) {
-        auto surface=MeshSurface(mesh);
+        auto surface=MeshSurface(scene, mesh, world);
         surface.Material = mesh.SlotMaterial(0);
         Renderer3D::SetSurface(surface);
         const bool useTexture = mesh.UseTexture && (mesh.InstanceMaterials.empty() || !mesh.InstanceMaterials[0]);
@@ -663,7 +674,7 @@ namespace TomCat {
         auto& registry = scene.m_Registry;
         const auto& mesh = registry.get<MeshComponent>(p.Entity);
         if (mesh.Model) {
-            auto surface=MeshSurface(mesh);
+            auto surface=MeshSurface(scene, mesh, p.Pose.World);
             const auto& parts = mesh.Model->GetSubmeshes();
             for (size_t j = 0; j < parts.size(); ++j) {
                 const auto& part = parts[j];
@@ -676,7 +687,7 @@ namespace TomCat {
                     bool(texture), static_cast<int>(p.Entity));
             }
         } else {
-            SubmitGeometry(mesh,mesh.MeshAsset,p.Pose.World,static_cast<int>(p.Entity));
+            SubmitGeometry(scene, mesh, mesh.MeshAsset, p.Pose.World, static_cast<int>(p.Entity));
         }
     }
 
@@ -1097,7 +1108,7 @@ namespace TomCat {
         interior.erase(std::unique(interior.begin(), interior.end()), interior.end());
     }
 
-    void SceneRenderCache::SubmitMeshes(Scene& scene, bool editor) {
+    void SceneRenderCache::SubmitMeshes(Scene& scene, bool editor, const std::unordered_set<entt::entity>* suppressed) {
         Refresh(scene, editor);
         auto preview=editor ? EditorMeshPreview::current : nullptr;
         if(preview && (preview->owner!=&scene || !scene.m_Registry.valid(entt::entity(preview->entity))))
@@ -1138,6 +1149,10 @@ namespace TomCat {
             surface.CastShadows=t.CastShadows;
             surface.ReceiveShadows=t.ReceiveShadows;
             surface.Roughness=.95f;
+            if (t.ReceiveLightmap && t.LightmapTexture && t.LightmapIndex >= 0) {
+                surface.Lightmap = t.LightmapTexture;
+                surface.LightmapScaleOffset = t.LightmapScaleOffset;
+            }
             Renderer3D::SetSurface(surface);
             Renderer3D::DrawMesh(geometry,scene.GetRuntimeRenderTransform(entity.GetUUID()),
                 color,glm::vec4(1),bool(color),static_cast<int>(raw));
@@ -1148,8 +1163,8 @@ namespace TomCat {
         if(!target) preview=nullptr;
 
         if (preview) {
-            SubmitGeometry(*target,preview->mesh,preview->world,int(preview->entity));
-        } else if (SyncPersistentGpuScene(scene)) {
+            SubmitGeometry(scene, *target, preview->mesh, preview->world, int(preview->entity));
+        } else if ((!suppressed || suppressed->empty()) && SyncPersistentGpuScene(scene)) {
             CollectInteriorGpuObjects(Renderer3D::GetCameraPosition());
             if (Renderer3D::SubmitPersistentGpuScene(m_GpuScene)) {
                 for (size_t slot : m_FallbackProxySlots)
@@ -1183,7 +1198,8 @@ namespace TomCat {
         std::sort(m_Candidates.begin(), m_Candidates.end());
         m_Stats.SubmittedCandidates += m_Candidates.size();
         for (size_t i : m_Candidates)
-            if (!preview || uint32_t(m_Proxies[i].Entity)!=preview->entity)
+            if ((!preview || uint32_t(m_Proxies[i].Entity)!=preview->entity)
+                && (!suppressed || suppressed->find(m_Proxies[i].Entity) == suppressed->end()))
                 SubmitProxySlot(scene, i);
     }
 }

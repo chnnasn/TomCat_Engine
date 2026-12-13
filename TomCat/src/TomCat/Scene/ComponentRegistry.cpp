@@ -254,7 +254,11 @@ namespace TomCat {
 					const uint64_t typeId = static_cast<uint64_t>(descriptor.TypeId);
 					if (typeId == ComponentIds::VirtualCamera && id>=3313 && id<=3319)
 						return true;
-					if (typeId == ComponentIds::Environment3D && id >= 1809ULL && id <= 1820ULL)
+					if (typeId == ComponentIds::Environment3D && id >= 1809ULL && id <= 1825ULL)
+						return true;
+					if (typeId == ComponentIds::MeshRenderer && id >= 1614ULL && id <= 1618ULL)
+						return true;
+					if (typeId == ComponentIds::Terrain && id >= 5105ULL && id <= 5108ULL)
 						return true;
 					if (typeId == ComponentIds::ParticleSystem3D && id >= 2025ULL && id <= 2031ULL)
 						return true;

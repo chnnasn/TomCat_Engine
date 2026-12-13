@@ -159,6 +159,13 @@ namespace TomCat {
 		const std::string& GetSceneName() const { return m_SceneName; }
 		void SetSceneName(const std::string& sceneName) { m_SceneName = sceneName.empty() ? "Untitled" : sceneName; }
 
+		// Floating Origin Rebasing: shifts all root transforms, active 3D physics bodies,
+		// and character controllers by -delta while tracking cumulative world origin offset.
+		void ShiftOrigin(const glm::vec3& delta);
+		glm::dvec3 GetWorldOriginOffset() const { return m_WorldOriginOffset; }
+		void AdvanceOpenWorldTime(float dt) { if (std::isfinite(dt) && dt > 0.0f) m_OpenWorldTime += dt; }
+		float GetOpenWorldTime() const { return m_OpenWorldTime; }
+
 		// Module SDK access to component storage. Module components live in the
 		// same registry as built-ins; the built-in OnComponentAdded hooks do not
 		// run for module-defined types.
@@ -634,6 +641,8 @@ namespace TomCat {
 		std::unordered_map<UUID, UUID> m_ParentMap;
 		std::unordered_map<UUID, std::vector<UUID>> m_ChildrenMap;
 		std::vector<UUID> m_EntityOrder;
+		glm::dvec3 m_WorldOriginOffset{ 0.0, 0.0, 0.0 };
+		float m_OpenWorldTime = 0.0f;
 
 		friend class SceneRenderCache;
 		friend class SceneChunkCache;

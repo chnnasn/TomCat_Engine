@@ -36,6 +36,10 @@ namespace TomCat {
         bool Enabled=true;
         AssetHandle Data{0}, Albedo{0};
         bool CastShadows=true, ReceiveShadows=true;
+        bool ContributeGI=true, ReceiveLightmap=false;
+        int32_t LightmapIndex=-1;
+        glm::vec4 LightmapScaleOffset{1.0f, 1.0f, 0.0f, 0.0f};
+        Ref<Texture2D> LightmapTexture;
         std::shared_ptr<void> MeshLease, TextureLease;
         AssetHandle LeasedData{0}, LeasedTexture{0};
     };
@@ -62,6 +66,12 @@ namespace TomCat {
 		float EmissionIntensity = 0.0f;
 		bool CastShadows = true;
 		bool ReceiveShadows = true;
+		bool ContributeGI = true;
+		bool ReceiveLightmap = false;
+		int32_t LightmapIndex = -1;
+		glm::vec4 LightmapScaleOffset{ 1.0f, 1.0f, 0.0f, 0.0f };
+		AssetHandle LightmapAtlasHandle = AssetHandle(0);
+		Ref<Texture2D> LightmapTexture;
         std::vector<AssetHandle> MaterialSlots, ResolvedMaterialSlots;
         std::vector<Ref<PBRMaterial3D>> ResolvedMaterials, InstanceMaterials;
         Ref<PBRMaterial3D> SlotMaterial(size_t index) const {
@@ -264,6 +274,93 @@ namespace TomCat {
 		float OutlineThickness = 1.0f;
 		float OutlineDepthSensitivity = 0.8f;
 		float OutlineNormalSensitivity = 0.45f;
+		bool RealtimeGIEnabled = false;
+		float RealtimeGIIntensity = 1.0f;
+		std::string LightmapDataPath;
+	};
+
+	struct LightProbeVolume
+	{
+		bool Enabled = true;
+		glm::vec3 Extents{ 10.0f, 5.0f, 10.0f };
+		int32_t ResolutionX = 4;
+		int32_t ResolutionY = 2;
+		int32_t ResolutionZ = 4;
+		float BlendDistance = 1.0f;
+		float Intensity = 1.0f;
+		int32_t Priority = 0;
+
+		// Runtime baked L2 Spherical Harmonics (9 RGB coefficients per grid probe).
+		std::vector<std::array<glm::vec3, 9>> BakedSH;
+		uint64_t BakedRevision = 0;
+	};
+
+	struct DistantProxy
+	{
+		bool Enabled = true;
+		AssetHandle ProxyMeshHandle = AssetHandle(0);
+		AssetHandle ProxyMaterialHandle = AssetHandle(0);
+		glm::vec4 ProxyColor{ 1.0f };
+		float ProxyStartDistance = 60.0f;
+		float FadeRange = 8.0f;
+		bool HideChildrenWhenProxied = true;
+
+		// Runtime state (non-persisted).
+		Ref<Mesh> RuntimeProxyMesh;
+		Ref<TomCat::Model> RuntimeProxyModel;
+		Ref<PBRMaterial3D> RuntimeProxyMaterial;
+		AssetHandle ResolvedProxyMesh = AssetHandle(0);
+		uint64_t ProxyImportRevision = ~uint64_t(0);
+		bool ActiveInLastFrame = false;
+	};
+
+	struct FoliageInstance
+	{
+		glm::vec3 Position{ 0.0f };
+		float Yaw = 0.0f;
+		float Scale = 1.0f;
+		float Phase = 0.0f;
+	};
+
+	struct FoliageComponent
+	{
+		bool Enabled = true;
+		AssetHandle MeshHandle = AssetHandle(0);
+		int32_t PrimitiveType = 1; // Defaults to Cube/Quad/Cylinder or custom Mesh
+		AssetHandle AlbedoHandle = AssetHandle(0);
+		AssetHandle MaterialHandle = AssetHandle(0);
+		glm::vec4 Color{ 0.35f, 0.65f, 0.28f, 1.0f };
+		bool CastShadows = true;
+		bool ReceiveShadows = true;
+		float CullDistance = 120.0f;
+		float FadeStart = 90.0f;
+		float WindStrength = 0.15f;
+		float WindSpeed = 1.6f;
+		glm::vec3 WindDirection{ 1.0f, 0.0f, 0.35f };
+		int32_t ScatterSeed = 1337;
+		float Density = 0.25f;
+		float MinSlopeDegrees = 0.0f;
+		float MaxSlopeDegrees = 35.0f;
+		float MinHeight = 0.0f;
+		float MaxHeight = 1000.0f;
+		float MinScale = 0.75f;
+		float MaxScale = 1.35f;
+		std::string EncodedInstances;
+
+		// Runtime instance list and resolved GPU assets.
+		std::vector<FoliageInstance> Instances;
+		bool InstancesDirtyFromEncoded = true;
+		Ref<Mesh> MeshAsset;
+		Ref<TomCat::Model> ModelAsset;
+		Ref<Texture2D> AlbedoTexture;
+		Ref<PBRMaterial3D> MaterialAsset;
+		AssetHandle ResolvedMeshHandle = AssetHandle(0);
+		int32_t ResolvedPrimitive = -1;
+		uint64_t ImportRevision = ~uint64_t(0);
+		uint32_t VisibleInLastFrame = 0;
+
+		void SyncEncodedFromInstances();
+		void EnsureInstancesDecoded();
 	};
 	
 

@@ -41,10 +41,12 @@ namespace TomCat {
 				m_Scene->MarkEntityVisibilityDirty(m_EntityHandle);
 			else if constexpr (std::is_same_v<T, EditorVisibility>)
 				m_Scene->MarkEntityRender3DDirty(m_EntityHandle, true);
-			else if constexpr (std::is_same_v<T, MeshComponent> || std::is_same_v<T, SkinnedMeshComponent>)
+			else if constexpr (std::is_same_v<T, MeshComponent> || std::is_same_v<T, SkinnedMeshComponent>
+				|| std::is_same_v<T, DistantProxy> || std::is_same_v<T, FoliageComponent>)
 			{
 				m_Scene->MarkEntityRender3DDirty(m_EntityHandle, false);
-				m_Scene->MarkEntityPhysics3DDirty(m_EntityHandle, false);
+				if constexpr (std::is_same_v<T, MeshComponent> || std::is_same_v<T, SkinnedMeshComponent>)
+					m_Scene->MarkEntityPhysics3DDirty(m_EntityHandle, false);
 			}
 			else if constexpr (std::is_same_v<T, EntityMetadata>
 				|| std::is_same_v<T, Rigidbody3D>

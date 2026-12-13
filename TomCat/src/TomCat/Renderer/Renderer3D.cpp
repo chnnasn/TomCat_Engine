@@ -51,6 +51,15 @@ namespace TomCat
             glm::vec4 Splits{}, ViewDepth{};
             glm::ivec4 SpotIndices{-1};
         };
+        struct alignas(16) GpuGIData
+        {
+            glm::vec4 LightmapSO{ 1.0f, 1.0f, 0.0f, 0.0f };
+            glm::vec4 GIParams{ -1.0f, 0.0f, 0.0f, 0.0f }; // x=lightmapSlot, y=probeWeight, z=windStrength, w=windTime
+            glm::vec4 WindDirSpeed{ 1.0f, 0.0f, 0.0f, 0.0f }; // xyz=windDir, w=windSpeed
+            glm::vec4 SH[9]{};
+        };
+        static_assert(sizeof(GpuGIData) == 192);
+
         struct Submission
         {
             Ref<Mesh> Geometry;
@@ -58,6 +67,14 @@ namespace TomCat
             Ref<std::vector<glm::mat4>> Skin;
             float SortDepth=0;
             Ref<Texture2D> Texture;
+            Ref<Texture2D> Lightmap;
+            glm::vec4 LightmapScaleOffset{ 1.0f, 1.0f, 0.0f, 0.0f };
+            std::array<glm::vec3, 9> ProbeSH{};
+            float ProbeWeight = 0.0f;
+            glm::vec4 WindParams{ 0.0f };
+            glm::vec3 WindDirection{ 1.0f, 0.0f, 0.0f };
+            uint64_t GIKey = 0;
+            bool HasGI = false;
             InstanceData Instance;
             RenderBounds Bounds;
             bool Cast, Cull, MainCull, Mirrored, Particle, Additive;
@@ -68,7 +85,7 @@ namespace TomCat
         struct Data
         {
             Ref<Shader> Lit, LitColorOnly, LitMRT, Depth, Sky, SkyMRT;
-            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO;
+            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO, GIUBO;
             Ref<Texture2D> BoneTexture;
             Ref<Texture2D> LightGrid;
             ScreenLighting Effects[2];
@@ -241,6 +258,22 @@ void main() {
         const std::string MaterialBlock=R"GLSL(
 struct MaterialEntry { vec4 UVScaleOffset, MaterialParams, Stylized; ivec4 Maps; };
 layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
+)GLSL";
+        const std::string GIBlock=R"GLSL(
+layout(std140,binding=4) uniform GI3D {
+ vec4 u_LightmapSO;
+ vec4 u_GIParams;
+ vec4 u_WindDirSpeed;
+ vec4 u_SH[9];
+};
+vec3 evalProbeSH(vec3 n) {
+ const float c0=0.2820947918, c1=0.4886025119, c2=1.0925484306, c3=0.3153915653, c4=0.5462742153;
+ vec3 r=u_SH[0].rgb*c0;
+ r+=u_SH[1].rgb*(c1*n.y)+u_SH[2].rgb*(c1*n.z)+u_SH[3].rgb*(c1*n.x);
+ r+=u_SH[4].rgb*(c2*n.x*n.y)+u_SH[5].rgb*(c2*n.y*n.z)+u_SH[6].rgb*(c3*(3.0*n.z*n.z-1.0))
+   +u_SH[7].rgb*(c2*n.x*n.z)+u_SH[8].rgb*(c4*(n.x*n.x-n.y*n.y));
+ return max(r,vec3(0.0));
+}
 )GLSL";
         std::string SkinFunctions(uint32_t boneTexSlot) {
             return "#ifdef TC_SKINNED\n"
@@ -588,6 +621,7 @@ layout(location=8) in vec4 a_Color;
 layout(location=9) in vec4 a_Params;
 layout(location=10) in vec4 a_Emission;
 layout(location=11) in ivec4 a_Entity;
+layout(location=14) in vec2 a_UV2;
 layout(location=3) flat out vec4 u_Color;
 layout(location=4) flat out vec4 u_Params;
 layout(location=5) flat out vec4 u_Emission;
@@ -596,6 +630,7 @@ layout(location=0) out vec3 v_Position;
 layout(location=1) out vec3 v_Normal;
 layout(location=2) out vec2 v_UV;
 layout(location=7) out vec4 v_Tangent;
+layout(location=8) out vec2 v_UV2;
 void main() {
 #ifdef TC_SKINNED
  mat4 model=a_Model*deformation(a_Entity.z);
@@ -604,13 +639,21 @@ void main() {
  mat4 model=a_Model*deformation(0);
  vec2 atlasOffset=vec2(a_Entity.zw);
 #endif
- vec4 w=model*vec4(a_Position,1);
+ vec3 localPos=a_Position;
+ if(u_GIParams.z>0.0){
+  float hWeight=clamp(localPos.y+0.5,0.0,1.0);
+  float phase=dot(a_Model[3].xz,vec2(0.73,1.19))+u_GIParams.w*u_WindDirSpeed.w;
+  float sway=sin(phase)*u_GIParams.z*hWeight*hWeight;
+  localPos.xz+=u_WindDirSpeed.xz*sway;
+ }
+ vec4 w=model*vec4(localPos,1);
  mat3 basis=mat3(model);
  float orientation=determinant(basis);
  v_Normal=abs(orientation)>1e-8 ? transpose(inverse(basis))*a_Normal : a_Normal;
  int matIdx=a_Entity.y>=0 ? clamp(a_Entity.y>>8,0,63) : 0;
  vec4 uvScaleOffset=u_Materials[matIdx].UVScaleOffset;
  v_Position=w.xyz; v_UV=(a_UV+atlasOffset)*uvScaleOffset.xy+uvScaleOffset.zw;
+ v_UV2=a_UV2*u_LightmapSO.xy+u_LightmapSO.zw;
  float handedness=orientation<0.0 ? -1.0 : 1.0;
  v_Tangent=vec4(basis*a_Tangent.xyz,a_Tangent.w*handedness);
  u_Color=a_Color; u_Params=a_Params; u_Entity=a_Entity;
@@ -623,6 +666,7 @@ layout(location=0) in vec3 v_Position;
 layout(location=1) in vec3 v_Normal;
 layout(location=2) in vec2 v_UV;
 layout(location=7) in vec4 v_Tangent;
+layout(location=8) in vec2 v_UV2;
 layout(location=0) out vec4 color;
 #ifndef TC_COLOR_ONLY
 layout(location=1) out int entity;
@@ -908,10 +952,16 @@ void main() {
  }
  vec3 f=fresnel(nv,f0);
 #ifdef TC_BAKED_IBL
- vec3 diffuse=texture(u_Irradiance,envUV(n)).rgb;
+ vec3 diffuse=texture(u_Irradiance,envUV(n)).rgb*u_Ground.a;
+ if(u_GIParams.x>=0.0) {
+  vec2 lmDx=dFdx(v_UV2), lmDy=dFdy(v_UV2);
+  diffuse=sampleAlbedo(int(u_GIParams.x),v_UV2,lmDx,lmDy).rgb;
+ } else if(u_GIParams.y>0.001) {
+  diffuse=mix(diffuse,evalProbeSH(n),clamp(u_GIParams.y,0.0,1.0));
+ }
  vec3 specular=textureLod(u_Prefilter,envUV(reflect(-v,n)),rough*4.0).rgb;
  vec2 brdf=texture(u_Brdf,vec2(nv,rough)).rg;
- vec3 indirectDiff=(1.0-f)*(1.0-metal)*base.rgb*diffuse*u_Ground.a*ao;
+ vec3 indirectDiff=(1.0-f)*(1.0-metal)*base.rgb*diffuse*ao;
  vec3 specFactor=(f0*brdf.x+brdf.y)*ao;
  vec3 indirectSpec=specular*u_Ground.a*specFactor;
  result+=indirectDiff+indirectSpec;
@@ -920,7 +970,14 @@ void main() {
  outSpecRough=vec4(clamp(specFactor,0.0,1.0),rough);
 #endif
 #else
- result+=((1.0-f)*(1.0-metal)*base.rgb*environment(n)+f*environment(reflect(-v,n)))*u_Ground.a*ao;
+ vec3 diffuse=environment(n)*u_Ground.a;
+ if(u_GIParams.x>=0.0) {
+  vec2 lmDx=dFdx(v_UV2), lmDy=dFdy(v_UV2);
+  diffuse=sampleAlbedo(int(u_GIParams.x),v_UV2,lmDx,lmDy).rgb;
+ } else if(u_GIParams.y>0.001) {
+  diffuse=mix(diffuse,evalProbeSH(n),clamp(u_GIParams.y,0.0,1.0));
+ }
+ result+=((1.0-f)*(1.0-metal)*base.rgb*diffuse+f*environment(reflect(-v,n))*u_Ground.a)*ao;
  writeAuxZero();
 #endif
  result+=rimGlow+emissive;
@@ -1184,7 +1241,7 @@ void main() {
             s.GpuCount = s.Queue.size();
             if (s.HasMaterial) {
                 auto eligible = [](const Submission& item) {
-                    if (item.Skin || item.Particle) return false;
+                    if (item.Skin || item.Particle || item.HasGI) return false;
                     const auto& m = item.Material;
                     return !m || (m->Mode != RenderMode3D::Transparent && !m->Additive && !m->CustomShader);
                 };
@@ -1451,9 +1508,12 @@ void main() {
                 }
             s.PendingCounts.emplace_back(shadow, stream.Dispatch(view));
             s.StatsWindowHasGpuCounts = true;
-            if (!shadow)
+            if (!shadow) {
+                GpuGIData defaultGI{};
+                if (s.GIUBO) s.GIUBO->SetData(&defaultGI, sizeof(defaultGI));
                 for (unsigned i = 0; i < s.AlbedoSlots; ++i)
                     s.WhiteTexture->Bind(i + 2);
+            }
             for (const auto &batch : batches) {
                 const uint32_t matCount = std::max(1u, std::min(batch.MaterialCount, MaxGpuBatchMaterials));
                 s.MaterialUBO->SetData(batch.Materials.data(), matCount * sizeof(GpuMaterialData));
@@ -1601,7 +1661,7 @@ void main() {
                 const bool cull = shadow ? item->Cull : item->MainCull;
                 const auto mode = item->Material ? item->Material->Mode : RenderMode3D::Opaque;
                 return std::tuple{mode, item->Particle, item->Additive, cull, cull && item->Mirrored, reinterpret_cast<uintptr_t>(item->Geometry.get()),
-                                  item->Lod, item->Skin != nullptr, reinterpret_cast<uintptr_t>(item->Material.get())};
+                                  item->Lod, item->Skin != nullptr, reinterpret_cast<uintptr_t>(item->Material.get()), shadow ? 0ULL : item->GIKey};
             };
             std::stable_sort(s.Visible.begin(), s.Visible.end(), [&](const Submission *a, const Submission *b) {
                 if (transparent) return a->SortDepth>b->SortDepth;
@@ -1665,6 +1725,32 @@ void main() {
                     }
                 }
                 s.MaterialUBO->SetData(&data,sizeof(data));
+                GpuGIData giData{};
+                if (!shadow && first->HasGI) {
+                    giData.LightmapSO = first->LightmapScaleOffset;
+                    if (first->Lightmap) {
+                        auto it = std::find(textures.begin(), textures.begin() + used, first->Lightmap.get());
+                        const auto lmSlot = uint32_t(it - textures.begin());
+                        if (lmSlot == used) {
+                            if (used < s.AlbedoSlots) {
+                                textures[used++] = first->Lightmap.get();
+                                giData.GIParams.x = float(lmSlot);
+                            }
+                        } else {
+                            giData.GIParams.x = float(lmSlot);
+                        }
+                    }
+                    giData.GIParams.y = first->ProbeWeight;
+                    giData.GIParams.z = first->WindParams.x;
+                    giData.GIParams.w = first->WindParams.z;
+                    giData.WindDirSpeed = glm::vec4(first->WindDirection, first->WindParams.y);
+                    if (first->ProbeWeight > 0.0f) {
+                        for (int k = 0; k < 9; ++k)
+                            giData.SH[k] = glm::vec4(first->ProbeSH[k], 0.0f);
+                    }
+                }
+                if (s.GIUBO)
+                    s.GIUBO->SetData(&giData, sizeof(giData));
                 s.Instances.clear();
                 size_t end = begin;
                 while (end < s.Visible.size() && group(s.Visible[end]) == group(first)) {
@@ -1774,10 +1860,10 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             iblBindings += "#define TC_LIGHT_GRID\nlayout(binding=" + std::to_string(s.GridSlot) + ") uniform sampler2D u_LightGrid;\n";
         }
         const std::string skinFunctions = SkinFunctions(s.BoneTexSlot);
-        const std::string meshFragment=header+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
-        const std::string meshFragmentColorOnly=header+"#define TC_COLOR_ONLY\n"+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
-        const std::string meshFragmentMRT=header+"#define TC_MRT_OUTPUT\n"+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
-        const auto meshVertex=Blocks+MaterialBlock+skinFunctions+MeshVertex;
+        const std::string meshFragment=header+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const std::string meshFragmentColorOnly=header+"#define TC_COLOR_ONLY\n"+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const std::string meshFragmentMRT=header+"#define TC_MRT_OUTPUT\n"+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const auto meshVertex=Blocks+MaterialBlock+GIBlock+skinFunctions+MeshVertex;
         const auto skinned=header+"#define TC_SKINNED\n";
         s.Lit=Shader::Create("TomCat.Renderer3D.PBR",header+meshVertex,meshFragment);
         s.LitColorOnly=Shader::Create("TomCat.Renderer3D.PBRColorOnly",header+meshVertex,meshFragmentColorOnly);
@@ -1878,6 +1964,11 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             }
         }
         s.MaterialUBO=UniformBuffer::Create(sizeof(MaterialTable),3);
+        s.GIUBO = UniformBuffer::Create(sizeof(GpuGIData), 4);
+        {
+            GpuGIData defaultGI{};
+            s.GIUBO->SetData(&defaultGI, sizeof(defaultGI));
+        }
         s.CameraUBO = UniformBuffer::Create(sizeof(CameraData), 0);
         s.LightingUBO = UniformBuffer::Create(sizeof(LightingData), 2);
         s.SkyArray = VertexArray::Create();
@@ -2033,13 +2124,14 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Stats.CpuSubmitMs += std::chrono::duration<float, std::milli>(flushStarted - s.SubmitStarted).count();
         s.SubmitStarted = flushStarted;
         const bool hasGeometry = !s.Queue.empty() || s.PersistentGpuSubmitted;
-        if (!hasGeometry || s.Environment.Quality<2) {
+        const bool wantsRealtimeGI = s.Environment.RealtimeGIEnabled && s.Environment.RealtimeGIIntensity > 0.0f;
+        if (!hasGeometry || (s.Environment.Quality<2 && !wantsRealtimeGI)) {
             for (auto& effect : s.Effects) {
                 effect.Release();
                 effect.FailedSize={};
             }
         }
-        if (!hasGeometry || s.Environment.Quality<=0) ReleaseGrid();
+        if (!hasGeometry || (s.Environment.Quality<=0 && !wantsRealtimeGI)) ReleaseGrid();
         if (!hasGeometry && !s.Environment.ShowSky) {
             if (s.ShadowScopeActive && s.GpuCache && (s.ShadowGlobalDirty || !s.ShadowDirtyBounds.empty()))
                 s.GpuCache->ShadowCache = ShadowCacheState{};
@@ -2069,7 +2161,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Stats.LightPoolUsed = s.Stats.LightPoolCapacity = 0;
         s.Stats.LightGridMs = 0;
         bool tiled = false;
-        if (hasGeometry && env.Quality > 0) {
+        if (hasGeometry && (env.Quality > 0 || wantsRealtimeGI)) {
             try { tiled = BuildLightGrid(RenderCommand::GetRendererAPI().GetViewportSize(), requested); }
             catch (const GpuExecutionError&) { throw; }
             catch (const std::exception& ex) { TC_Core_Warn("Light grid unavailable: {0}",ex.what()); }
@@ -2247,7 +2339,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             auto& effects = s.Effects[ultra];
             s.Effects[!ultra].Release();
             const auto size = RenderCommand::GetRendererAPI().GetViewportSize();
-            const bool wantsScreen = tiled && b.Counts.y && env.Quality >= 2 && hasGeometry;
+            const bool wantsScreen = tiled && b.Counts.y && (env.Quality >= 2 || wantsRealtimeGI) && hasGeometry;
             bool useMRT = false;
             if (wantsScreen && effects.CanRun(size, ultra, env.AOStrength > 0) && s.LitMRT && s.SkinnedLitMRT && s.SkyMRT) {
                 try {
@@ -2285,7 +2377,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 }
                 bool complete = false;
                 try {
-                    effects.Evaluate(effects.OpaqueMRT, ultra, env.AOStrength > 0);
+                    effects.Evaluate(effects.OpaqueMRT, ultra, env.AOStrength > 0, wantsRealtimeGI);
                     effects.FailedSize = {};
                     complete = true;
                 } catch (const GpuExecutionError&) { throw; }
@@ -2298,11 +2390,14 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 state->CopyDepthAndPickingFrom(effects.OpaqueMRT);
                 if (complete) {
                     s.Stats.EffectiveQuality = ultra ? 3 : 2;
-                    s.Stats.QualityReason = ultra ? "Clustered Forward+ / MRT full resolution" : "Clustered Forward+ / MRT half resolution";
+                    s.Stats.QualityReason = wantsRealtimeGI
+                        ? (ultra ? "Clustered Forward+ / MRT + SSGI full resolution" : "Clustered Forward+ / MRT + SSGI half resolution")
+                        : (ultra ? "Clustered Forward+ / MRT full resolution" : "Clustered Forward+ / MRT half resolution");
                     auto savedComp = RenderCommand::CaptureState();
                     effects.Composite(effects.OpaqueMRT, *state, ultra, env.DebugView,
                                       env.AOStrength, env.AmbientIntensity,
-                                      s.IBL.Prefilter, s.WhiteTexture);
+                                      s.IBL.Prefilter, s.WhiteTexture,
+                                      wantsRealtimeGI ? env.RealtimeGIIntensity : 0.0f);
                 } else {
                     state->RestoreTarget();
                     bindMain(false);
@@ -2382,9 +2477,32 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         item.Geometry = mesh;
         item.Material=s.Surface.Material;
         item.Skin=mesh->HasSkin()?s.Surface.Skin:nullptr;
+        item.Lightmap = s.Surface.Lightmap;
+        item.LightmapScaleOffset = s.Surface.LightmapScaleOffset;
+        item.ProbeSH = s.Surface.ProbeSH;
+        item.ProbeWeight = glm::clamp(s.Surface.ProbeWeight, 0.0f, 1.0f);
+        item.WindParams = s.Surface.WindParams;
+        item.WindDirection = s.Surface.WindDirection;
+        item.HasGI = (item.Lightmap != nullptr) || (item.ProbeWeight > 1e-4f) || (item.WindParams.x > 1e-4f);
+        if (item.HasGI) {
+            uint64_t h = 14695981039346656037ULL;
+            auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ULL; };
+            auto mixF = [&](float f) { uint32_t u = 0; std::memcpy(&u, &f, 4); mix(u); };
+            mix(reinterpret_cast<uintptr_t>(item.Lightmap.get()));
+            for (int c = 0; c < 4; ++c) mixF(item.LightmapScaleOffset[c]);
+            mixF(item.ProbeWeight);
+            if (item.ProbeWeight > 1e-4f) {
+                for (int k = 0; k < 9; ++k) {
+                    mixF(item.ProbeSH[k].r); mixF(item.ProbeSH[k].g); mixF(item.ProbeSH[k].b);
+                }
+            }
+            for (int c = 0; c < 4; ++c) mixF(item.WindParams[c]);
+            for (int c = 0; c < 3; ++c) mixF(item.WindDirection[c]);
+            item.GIKey = h ? h : 1ULL;
+        }
+        s.HasMaterial |= (item.Material != nullptr) || bool(item.Skin) || item.HasGI;
         item.Particle=s.Surface.Particle; item.Additive=s.Surface.Additive || (s.Surface.Material && s.Surface.Material->Additive);
         const auto* material=item.Material.get();
-        s.HasMaterial|=material!=nullptr || bool(item.Skin);
         s.HasTransparent|=item.Additive || (material && material->Mode==RenderMode3D::Transparent);
         item.Texture = material && material->Albedo ? material->Albedo : (useTexture ? texture : nullptr);
         item.Cast = s.Surface.CastShadows && !item.Additive && (!material || material->Mode!=RenderMode3D::Transparent);

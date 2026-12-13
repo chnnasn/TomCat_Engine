@@ -1301,7 +1301,22 @@ namespace TomCat {
                 ColorProperty<MeshComponent>(1609, "Emission", &MeshComponent::Emission),
                 FloatProperty<MeshComponent>(1610, "EmissionIntensity", &MeshComponent::EmissionIntensity, 0.0f, 10000.0f),
                 BoolProperty<MeshComponent>(1611, "CastShadows", &MeshComponent::CastShadows),
-                BoolProperty<MeshComponent>(1612, "ReceiveShadows", &MeshComponent::ReceiveShadows)
+                BoolProperty<MeshComponent>(1612, "ReceiveShadows", &MeshComponent::ReceiveShadows),
+                BoolProperty<MeshComponent>(1614, "ContributeGI", &MeshComponent::ContributeGI),
+                BoolProperty<MeshComponent>(1615, "ReceiveLightmap", &MeshComponent::ReceiveLightmap),
+                IntProperty<MeshComponent>(1616, "LightmapIndex", &MeshComponent::LightmapIndex),
+                Property(1617, "LightmapScaleOffset", PropertyKind::Vector4,
+                    [](Entity e) -> PropertyValue { return e.ReadComponent<MeshComponent>().LightmapScaleOffset; },
+                    [](Entity e, const PropertyValue& v, std::string& error) {
+                        const glm::vec4 val = std::get<glm::vec4>(v);
+                        if (!std::isfinite(val.x) || !std::isfinite(val.y) || !std::isfinite(val.z) || !std::isfinite(val.w)) {
+                            error = "LightmapScaleOffset must be finite";
+                            return false;
+                        }
+                        e.GetComponent<MeshComponent>().LightmapScaleOffset = val;
+                        return true;
+                    }, false, glm::vec4{ 1.0f, 1.0f, 0.0f, 0.0f }),
+                AssetProperty<MeshComponent>(1618, "LightmapAtlas", AssetType::Texture2D, &MeshComponent::LightmapAtlasHandle)
 			};
             descriptor.SchemaVersion = 3;
             descriptor.AssetList=AssetListProperty{1613,"MaterialSlots",AssetType::Material,
@@ -1464,7 +1479,17 @@ namespace TomCat {
                 ColorProperty<Environment3D>(1816, "OutlineColor", &Environment3D::OutlineColor),
                 FloatProperty<Environment3D>(1817, "OutlineThickness", &Environment3D::OutlineThickness, 0.25f, 8.0f),
                 FloatProperty<Environment3D>(1818, "OutlineDepthSensitivity", &Environment3D::OutlineDepthSensitivity, 0.0f, 8.0f),
-                FloatProperty<Environment3D>(1819, "OutlineNormalSensitivity", &Environment3D::OutlineNormalSensitivity, 0.0f, 8.0f)
+                FloatProperty<Environment3D>(1819, "OutlineNormalSensitivity", &Environment3D::OutlineNormalSensitivity, 0.0f, 8.0f),
+                BoolProperty<Environment3D>(1821, "RealtimeGIEnabled", &Environment3D::RealtimeGIEnabled),
+                FloatProperty<Environment3D>(1822, "RealtimeGIIntensity", &Environment3D::RealtimeGIIntensity, 0.0f, 4.0f),
+                Property(1823, "LightmapDataPath", PropertyKind::String,
+                    [](Entity e) -> PropertyValue { return e.ReadComponent<Environment3D>().LightmapDataPath; },
+                    [](Entity e, const PropertyValue& v, std::string& error) {
+                        const auto& s = std::get<std::string>(v);
+                        if (s.size() > 4096) { error = "LightmapDataPath exceeds path limit"; return false; }
+                        e.GetComponent<Environment3D>().LightmapDataPath = s;
+                        return true;
+                    }, false, std::string{})
             };
             return d;
         }
@@ -3601,7 +3626,120 @@ namespace TomCat {
                 AssetProperty<C>(5101,"Data",AssetType::Mesh,&C::Data),
                 AssetProperty<C>(5102,"Albedo",AssetType::Texture2D,&C::Albedo),
                 BoolProperty<C>(5103,"CastShadows",&C::CastShadows),
-                BoolProperty<C>(5104,"ReceiveShadows",&C::ReceiveShadows)
+                BoolProperty<C>(5104,"ReceiveShadows",&C::ReceiveShadows),
+                BoolProperty<C>(5105,"ContributeGI",&C::ContributeGI),
+                BoolProperty<C>(5106,"ReceiveLightmap",&C::ReceiveLightmap),
+                IntProperty<C>(5107,"LightmapIndex",&C::LightmapIndex),
+                Property(5108, "LightmapScaleOffset", PropertyKind::Vector4,
+                    [](Entity e) -> PropertyValue { return e.ReadComponent<C>().LightmapScaleOffset; },
+                    [](Entity e, const PropertyValue& v, std::string& error) {
+                        const glm::vec4 val = std::get<glm::vec4>(v);
+                        if (!std::isfinite(val.x) || !std::isfinite(val.y) || !std::isfinite(val.z) || !std::isfinite(val.w)) {
+                            error = "LightmapScaleOffset must be finite";
+                            return false;
+                        }
+                        e.GetComponent<C>().LightmapScaleOffset = val;
+                        return true;
+                    }, false, glm::vec4{ 1.0f, 1.0f, 0.0f, 0.0f })
+            };
+            return d;
+        }
+
+        ComponentDescriptor MakeLightProbeVolumeDescriptor()
+        {
+            using C = LightProbeVolume;
+            auto d = BaseDescriptor<C>(ComponentIds::LightProbeVolume, "TomCat.LightProbeVolume", "Light Probe Volume");
+            d.UseGenericInspector = d.ScriptAccessible = true;
+            auto resProp = [](uint64_t id, const char* name, int32_t C::* member) {
+                auto p = IntProperty<C>(id, name, member);
+                p.Set = [member, name](Entity e, const PropertyValue& v, std::string& error) {
+                    const int32_t val = std::get<int32_t>(v);
+                    if (val < 1 || val > 32) { error = std::string(name) + " must be in [1, 32]"; return false; }
+                    e.GetComponent<C>().*member = val;
+                    return true;
+                };
+                return p;
+            };
+            d.Properties = {
+                BoolProperty<C>(5300, "Enabled", &C::Enabled),
+                Vector3Property<C>(5301, "Extents", &C::Extents),
+                resProp(5302, "ResolutionX", &C::ResolutionX),
+                resProp(5303, "ResolutionY", &C::ResolutionY),
+                resProp(5304, "ResolutionZ", &C::ResolutionZ),
+                FloatProperty<C>(5305, "BlendDistance", &C::BlendDistance, 0.0f, 1000.0f),
+                FloatProperty<C>(5306, "Intensity", &C::Intensity, 0.0f, 100.0f),
+                IntProperty<C>(5307, "Priority", &C::Priority)
+            };
+            return d;
+        }
+
+        ComponentDescriptor MakeDistantProxyDescriptor()
+        {
+            using C = DistantProxy;
+            auto d = BaseDescriptor<C>(ComponentIds::DistantProxy, "TomCat.DistantProxy", "Distant Proxy (HLOD)");
+            d.UseGenericInspector = d.ScriptAccessible = true;
+            d.Properties = {
+                BoolProperty<C>(5400, "Enabled", &C::Enabled),
+                AssetProperty<C>(5401, "ProxyMesh", AssetType::Mesh, &C::ProxyMeshHandle),
+                AssetProperty<C>(5402, "ProxyMaterial", AssetType::Material, &C::ProxyMaterialHandle),
+                ColorProperty<C>(5403, "ProxyColor", &C::ProxyColor),
+                FloatProperty<C>(5404, "ProxyStartDistance", &C::ProxyStartDistance, 1.0f, 100000.0f),
+                FloatProperty<C>(5405, "FadeRange", &C::FadeRange, 0.0f, 10000.0f),
+                BoolProperty<C>(5406, "HideChildrenWhenProxied", &C::HideChildrenWhenProxied)
+            };
+            return d;
+        }
+
+        ComponentDescriptor MakeFoliageDescriptor()
+        {
+            using C = FoliageComponent;
+            auto d = BaseDescriptor<C>(ComponentIds::Foliage, "TomCat.Foliage", "Foliage");
+            d.UseGenericInspector = d.ScriptAccessible = true;
+            auto primitive = IntProperty<C>(5502, "Primitive", &C::PrimitiveType);
+            primitive.Set = [](Entity e, const PropertyValue& v, std::string& error) {
+                const int32_t t = std::get<int32_t>(v);
+                if (t < 0 || t > 6) { error = "Primitive must be in [0, 6]"; return false; }
+                e.GetComponent<C>().PrimitiveType = t;
+                return true;
+            };
+            d.Properties = {
+                BoolProperty<C>(5500, "Enabled", &C::Enabled),
+                AssetProperty<C>(5501, "Mesh", AssetType::Mesh, &C::MeshHandle),
+                std::move(primitive),
+                AssetProperty<C>(5503, "Albedo", AssetType::Texture2D, &C::AlbedoHandle),
+                AssetProperty<C>(5504, "Material", AssetType::Material, &C::MaterialHandle),
+                ColorProperty<C>(5505, "Color", &C::Color),
+                BoolProperty<C>(5506, "CastShadows", &C::CastShadows),
+                BoolProperty<C>(5507, "ReceiveShadows", &C::ReceiveShadows),
+                FloatProperty<C>(5508, "CullDistance", &C::CullDistance, 1.0f, 100000.0f),
+                FloatProperty<C>(5509, "FadeStart", &C::FadeStart, 0.0f, 100000.0f),
+                FloatProperty<C>(5510, "WindStrength", &C::WindStrength, 0.0f, 10.0f),
+                FloatProperty<C>(5511, "WindSpeed", &C::WindSpeed, 0.0f, 20.0f),
+                Vector3Property<C>(5512, "WindDirection", &C::WindDirection),
+                IntProperty<C>(5513, "ScatterSeed", &C::ScatterSeed),
+                FloatProperty<C>(5514, "Density", &C::Density, 0.0f, 100.0f),
+                FloatProperty<C>(5515, "MinSlopeDegrees", &C::MinSlopeDegrees, 0.0f, 90.0f),
+                FloatProperty<C>(5516, "MaxSlopeDegrees", &C::MaxSlopeDegrees, 0.0f, 90.0f),
+                FloatProperty<C>(5517, "MinHeight", &C::MinHeight, -10000.0f, 100000.0f),
+                FloatProperty<C>(5518, "MaxHeight", &C::MaxHeight, -10000.0f, 100000.0f),
+                FloatProperty<C>(5519, "MinScale", &C::MinScale, 0.01f, 100.0f),
+                FloatProperty<C>(5520, "MaxScale", &C::MaxScale, 0.01f, 100.0f),
+                Property(5521, "EncodedInstances", PropertyKind::String,
+                    [](Entity e) -> PropertyValue {
+                        auto& fc = e.GetComponent<C>();
+                        if (!fc.Instances.empty() && !fc.InstancesDirtyFromEncoded)
+                            fc.SyncEncodedFromInstances();
+                        return fc.EncodedInstances;
+                    },
+                    [](Entity e, const PropertyValue& v, std::string& error) {
+                        const auto& s = std::get<std::string>(v);
+                        if (s.size() > 8u * 1024u * 1024u) { error = "EncodedInstances exceeds limit"; return false; }
+                        auto& fc = e.GetComponent<C>();
+                        fc.EncodedInstances = s;
+                        fc.InstancesDirtyFromEncoded = true;
+                        fc.EnsureInstancesDecoded();
+                        return true;
+                    }, false, std::string{})
             };
             return d;
         }
@@ -3796,6 +3934,9 @@ namespace TomCat {
 		result.emplace_back(MakeMeshCollider3DDescriptor());
         result.emplace_back(MakeTerrainDescriptor());
         result.emplace_back(MakeTerrainColliderDescriptor());
+        result.emplace_back(MakeLightProbeVolumeDescriptor());
+        result.emplace_back(MakeDistantProxyDescriptor());
+        result.emplace_back(MakeFoliageDescriptor());
 		result.emplace_back(MakeCharacterController3DDescriptor());
 		result.emplace_back(MakeFixedJoint3DDescriptor());
 		result.emplace_back(MakeHingeJoint3DDescriptor());

@@ -7,6 +7,7 @@
 #include "TomCat/Asset/BoneSampling.h"
 #include "TomCat/Asset/Advanced2DAuthoringAssets.h"
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Lighting/LightmapBaker.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -2242,6 +2243,8 @@ namespace TomCat {
 				EvaluateSkeletalPose(mesh, nullptr);
 			}
 
+			SH9 probeSH; float probeWeight = 0.0f;
+			const bool hasProbe = LightmapBaker::EvaluateLightProbesAt(*this, glm::vec3(world[3]), probeSH, probeWeight);
 			size_t i = 0;
 			for (const auto& part : mesh.Model->GetSubmeshes())
 			{
@@ -2250,6 +2253,10 @@ namespace TomCat {
 				surface.ReceiveShadows = mesh.ReceiveShadows;
 				surface.BoundsPadding = mesh.BoundsPadding;
 				surface.Skin = mesh.Palette;
+				if (hasProbe) {
+					surface.ProbeSH = probeSH.Coeffs;
+					surface.ProbeWeight = probeWeight;
+				}
 				const auto override = mesh.SlotMaterial(i);
 				surface.Material = override ? override : part.Material;
 				Renderer3D::SetSurface(surface);

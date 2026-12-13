@@ -4,6 +4,7 @@
 #include "TomCat/Renderer/MeshCache.h"
 #include "entt.hpp"
 #include <optional>
+#include <unordered_set>
 #include "TomCat/Renderer/GpuScene.h"
 
 namespace TomCat {
@@ -37,7 +38,7 @@ namespace TomCat {
         };
         SceneRenderCache();
         void ResolveGeometry(MeshComponent& mesh) {m_Geometry.Resolve(mesh);}
-        void SubmitMeshes(Scene& scene, bool editor);
+        void SubmitMeshes(Scene& scene, bool editor, const std::unordered_set<entt::entity>* suppressed = nullptr);
         std::optional<MeshRayHit> Raycast(Scene& scene, glm::vec3 origin, glm::vec3 direction, float maxDistance);
         const Stats& GetStats() const { return m_Stats; }
         void ResetStats() { m_Stats = {}; }

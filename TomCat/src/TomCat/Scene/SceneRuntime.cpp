@@ -1203,6 +1203,7 @@ void Scene::SynchronizeRuntimeTransforms()
 			? std::min(rawFrameDelta, MaximumRuntimeFrameDelta)
 			: 0.0f;
 		AdvanceDebugLines(frameDelta);
+		AdvanceOpenWorldTime(frameDelta);
 		m_RuntimeAccumulator += static_cast<double>(frameDelta);
 
 		uint32_t substeps = 0;
@@ -1609,7 +1610,7 @@ void Scene::SynchronizeRuntimeTransforms()
 		TC_PROFILE_SCOPE("Scene Editor Render");
 		RenderTransformCacheScope transformCache(*this);
 		if (!m_RuntimeRunning)
-			{ UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds()); UpdateParticles3D(ts.GetSeconds(),true); AdvanceAnimations3D(ts.GetSeconds(),true); }
+			{ AdvanceOpenWorldTime(ts.GetSeconds()); UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds()); UpdateParticles3D(ts.GetSeconds(),true); AdvanceAnimations3D(ts.GetSeconds(),true); }
 		Renderer3D::BeginScene(view);
 		Render3DComponents(true, allowSky, defaultSky);
 		Renderer3D::EndScene();

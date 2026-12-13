@@ -18,6 +18,9 @@
 #include "TomCat/Scene/Serialization/PrefabArchiveCodec.h"
 #include "TomCat/Scene/Serialization/AssetReferenceVisitor.h"
 #include "TomCat/Asset/MeshArtifact.h"
+#include "TomCat/Lighting/LightmapBaker.h"
+#include "TomCat/Scene/SceneOpenWorld.h"
+#include "TomCat/Scene/TerrainSurfaceData.h"
 #include "TomCat/Renderer/GpuScene.h"
 #include "TomCat/Core/ApplicationPaths.h"
 #include "TomCat/Asset/AssetManager.h"
@@ -2121,6 +2124,293 @@ static void TestStationMotion()
     }
 }
 
+static void TestLightmapAndOpenWorldCPU()
+{
+    // 1. UV2 versioned MeshArtifact generation, validation, and legacy v4 backward compat.
+    const std::string boxObj =
+        "v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\n"
+        "v -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\n"
+        "f 1 2 3 4\nf 5 6 7 8\nf 1 2 6 5\nf 3 4 8 7\nf 1 4 8 5\nf 2 3 7 6\n";
+    std::vector<uint8_t> packedV6, packedV4;
+    std::string err;
+    Check(BuildMeshArtifact({ reinterpret_cast<const uint8_t*>(boxObj.data()), boxObj.size() },
+        "box.obj", { { "generateLightmapUV2", "true" } }, packedV6, err), "UV2 v6 mesh build failed: " + err);
+    MeshArtifact artV6;
+    Check(DecodeMeshArtifact(packedV6, artV6, err) && artV6.HasUV2(), "UV2 v6 mesh decode failed: " + err);
+    std::vector<MeshArtifactVertex> uvVerts(artV6.GetVertexCount());
+    std::vector<uint32_t> uvInds(artV6.GetIndexCount());
+    for (uint32_t i = 0; i < uvVerts.size(); ++i) Check(artV6.DecodeVertex(i, uvVerts[i]), "v6 vertex decode");
+    for (uint32_t i = 0; i < uvInds.size(); ++i) Check(artV6.DecodeIndex(i, uvInds[i]), "v6 index decode");
+    const auto uvVal = ValidateLightmapUV2(uvVerts, uvInds);
+    Check(uvVal.Valid && !uvVal.HasOutOfBounds && !uvVal.HasOverlap && !uvVal.HasDegenerateTriangles && uvVal.MinMargin >= 0.005f,
+        "Auto-generated lightmap UV2 failed validation");
+
+    Check(BuildMeshArtifact({ reinterpret_cast<const uint8_t*>(boxObj.data()), boxObj.size() },
+        "box.obj", {}, packedV4, err), "Legacy v4 mesh build failed: " + err);
+    MeshArtifact artV4;
+    Check(DecodeMeshArtifact(packedV4, artV4, err) && !artV4.HasUV2(), "Legacy v4 decode failed: " + err);
+
+    // 2. Terrain foliage scatter + brush paint/erase + serialization roundtrip.
+    TerrainSurfaceData terrain;
+    terrain.Flatten(10.0f);
+    terrain.Stamp(TerrainSurfaceData::RaiseLower, glm::vec2(64.0f, 64.0f), 40.0f, 1.0f, 0.0f, 0, false);
+    FoliageComponent foliage;
+    foliage.Density = 0.05f;
+    foliage.MaxSlopeDegrees = 45.0f;
+    foliage.MinHeight = 5.0f;
+    foliage.MaxHeight = 200.0f;
+    const uint32_t scattered = OpenWorldSystems::ScatterFoliageOnTerrain(
+        foliage, terrain, glm::mat4(1.0f), glm::vec2(16.0f, 16.0f), glm::vec2(112.0f, 112.0f));
+    Check(scattered > 50, "Terrain foliage scatter produced too few instances");
+    const uint32_t painted = OpenWorldSystems::PaintFoliageBrush(foliage, glm::vec3(50.0f, 10.0f, 50.0f), 5.0f, 12);
+    Check(painted == 12 && foliage.Instances.size() == scattered + 12, "Foliage brush paint count mismatch");
+    const uint32_t erased = OpenWorldSystems::EraseFoliageBrush(foliage, glm::vec3(50.0f, 10.0f, 50.0f), 5.1f);
+    Check(erased >= 12, "Foliage brush erase did not remove painted instances");
+
+    FoliageComponent decodedFoliage;
+    decodedFoliage.EncodedInstances = foliage.EncodedInstances;
+    decodedFoliage.InstancesDirtyFromEncoded = true;
+    decodedFoliage.EnsureInstancesDecoded();
+    Check(decodedFoliage.Instances.size() == foliage.Instances.size(), "Foliage encoding roundtrip lost instances");
+
+    // 3. Floating Origin Rebasing precision check.
+    Scene originScene;
+    Entity root = originScene.CreateEntity("FarRoot");
+    root.GetComponent<Transform>()._LocalTranslation = { 100000.0f, 5.0f, -80000.0f };
+    root.GetComponent<Transform>()._Translation = { 100000.0f, 5.0f, -80000.0f };
+    Entity child = originScene.CreateEntity("FarChild");
+    originScene.SetParent(child, root);
+    child.GetComponent<Transform>()._LocalTranslation = { 2.0f, 1.0f, 3.0f };
+    originScene.ShiftOrigin({ 100000.0f, 0.0f, -80000.0f });
+    const auto& rt = root.GetComponent<Transform>();
+    const auto& ct = child.GetComponent<Transform>();
+    Check(glm::length(rt._Translation - glm::vec3(0.0f, 5.0f, 0.0f)) < 1e-3f
+        && glm::length(ct._Translation - glm::vec3(2.0f, 6.0f, 3.0f)) < 1e-3f
+        && glm::length(originScene.GetWorldOriginOffset() - glm::dvec3(100000.0, 0.0, -80000.0)) < 1e-3,
+        "Floating origin rebasing failed to shift hierarchy cleanly");
+}
+
+static void TestLightmapAndOpenWorldGPU(const Ref<Framebuffer>& hdrBuffer)
+{
+    Scene room;
+    auto addBox = [&](const char* name, glm::vec3 pos, glm::vec3 scale, glm::vec4 color, bool recvLM = true) {
+        Entity e = room.CreateEntity(name);
+        auto& t = e.GetComponent<Transform>();
+        t._LocalTranslation = t._Translation = pos;
+        t._LocalScale = t._Scale = scale;
+        auto& m = e.AddComponent<MeshComponent>();
+        m.PrimitiveType = static_cast<int32_t>(MeshPrimitive::Cube);
+        m.Color = color;
+        m.Roughness = 0.9f;
+        m.ContributeGI = true;
+        m.ReceiveLightmap = recvLM;
+        return e;
+    };
+
+    addBox("LeftRedWall",   { -3.0f, 0.0f, 0.0f }, { 0.2f, 5.0f, 6.0f }, { 0.95f, 0.08f, 0.06f, 1.0f });
+    addBox("RightGreenWall",{  3.0f, 0.0f, 0.0f }, { 0.2f, 5.0f, 6.0f }, { 0.06f, 0.95f, 0.10f, 1.0f });
+    addBox("BackWhiteWall", {  0.0f, 0.0f, 3.0f }, { 6.0f, 5.0f, 0.2f }, { 0.85f, 0.85f, 0.85f, 1.0f });
+    addBox("Floor",         {  0.0f,-2.5f, 0.0f }, { 6.0f, 0.2f, 6.0f }, { 0.85f, 0.85f, 0.85f, 1.0f });
+    addBox("Ceiling",       {  0.0f, 2.5f, 0.0f }, { 6.0f, 0.2f, 6.0f }, { 0.85f, 0.85f, 0.85f, 1.0f });
+
+    Entity redSideCube = addBox("RedSideCube",     { -1.7f, -1.6f, 0.0f }, { 1.2f, 1.2f, 1.2f }, { 0.92f, 0.92f, 0.92f, 1.0f });
+    Entity greenSideCube = addBox("GreenSideCube", {  1.7f, -1.6f, 0.0f }, { 1.2f, 1.2f, 1.2f }, { 0.92f, 0.92f, 0.92f, 1.0f });
+
+    Entity lightEnt = room.CreateEntity("CenterLight");
+    lightEnt.GetComponent<Transform>()._LocalTranslation = lightEnt.GetComponent<Transform>()._Translation = { 0.0f, 1.2f, 0.0f };
+    auto& light = lightEnt.AddComponent<Light3D>();
+    light.Type = 1;
+    light.Color = { 1.0f, 1.0f, 1.0f, 1.0f };
+    light.Intensity = 40.0f;
+    light.Range = 16.0f;
+
+    Entity envEnt = room.CreateEntity("Env");
+    auto& env = envEnt.AddComponent<Environment3D>();
+    env.ShowSky = false;
+    env.AmbientIntensity = 0.05f;
+    env.Intensity = 0.1f;
+
+    Entity probeEnt = room.CreateEntity("ProbeVolume");
+    auto& pv = probeEnt.AddComponent<LightProbeVolume>();
+    pv.Extents = { 2.6f, 2.0f, 2.6f };
+    pv.ResolutionX = 5; pv.ResolutionY = 2; pv.ResolutionZ = 3;
+    pv.BlendDistance = 1.0f;
+
+    LightmapBakeSettings settings;
+    settings.AtlasResolution = 128;
+    settings.TexelsPerUnit = 3.0f;
+    settings.MinChartSize = 12;
+    settings.SamplesPerTexel = 24;
+    settings.ProbeSamples = 96;
+    settings.Bounces = 2;
+    settings.Seed = 4242;
+
+    const auto snap = LightmapBaker::CaptureSnapshot(room);
+    const auto baked = LightmapBaker::Bake(snap, settings);
+    Check(baked.Succeeded && !baked.Pages.empty() && baked.Instances.size() >= 7 && baked.ProbeVolumes.size() == 1,
+        "Cornell room lightmap bake failed");
+
+    const auto canceled = LightmapBaker::Bake(snap, settings, [](float, const char*) { return false; });
+    Check(!canceled.Succeeded && canceled.Canceled, "Canceled lightmap bake did not abort cleanly");
+
+    const auto bundlePath = std::filesystem::temp_directory_path() / "tomcat_regression_lightmap.tclm";
+    std::string ioErr;
+    Check(LightmapBaker::SaveLightmapBundle(bundlePath, baked, ioErr), "SaveLightmapBundle failed: " + ioErr);
+    LightmapBakeResult reloaded;
+    Check(LightmapBaker::LoadLightmapBundle(bundlePath, reloaded, ioErr)
+        && reloaded.Pages.size() == baked.Pages.size()
+        && reloaded.Instances.size() == baked.Instances.size()
+        && reloaded.ProbeVolumes.size() == baked.ProbeVolumes.size(),
+        "LoadLightmapBundle roundtrip mismatch: " + ioErr);
+    std::error_code rmEc;
+    std::filesystem::remove(bundlePath, rmEc);
+
+    const auto incNoChange = LightmapBaker::BakeIncremental(snap, baked, settings);
+    Check(incNoChange.Succeeded && incNoChange.RebakedInstances == 0 && incNoChange.ReusedInstances == incNoChange.TotalInstances
+        && incNoChange.RebakedProbes == 0 && incNoChange.ReusedProbes == incNoChange.TotalProbes,
+        "Incremental rebake with unchanged scene did not reuse all cached instances and probes");
+
+    const uint32_t applied = LightmapBaker::ApplyBakeResultToScene(room, baked);
+    Check(applied >= 8, "ApplyBakeResultToScene did not bind lightmaps and probes");
+
+    const auto& redMC = redSideCube.GetComponent<MeshComponent>();
+    const auto& greenMC = greenSideCube.GetComponent<MeshComponent>();
+    Check(redMC.ReceiveLightmap && greenMC.ReceiveLightmap && redMC.LightmapTexture && greenMC.LightmapTexture
+        && redMC.LightmapScaleOffset != greenMC.LightmapScaleOffset,
+        "Two instances of the same Cube mesh did not receive distinct lightmap regions");
+
+    auto meanChartColor = [&](const MeshComponent& mc) -> glm::vec3 {
+        const auto& page = baked.Pages[size_t(mc.LightmapIndex)];
+        const uint32_t x0 = uint32_t(mc.LightmapScaleOffset.z * page.Width);
+        const uint32_t y0 = uint32_t(mc.LightmapScaleOffset.w * page.Height);
+        const uint32_t w = std::max(1u, uint32_t(mc.LightmapScaleOffset.x * page.Width));
+        const uint32_t h = std::max(1u, uint32_t(mc.LightmapScaleOffset.y * page.Height));
+        glm::vec3 sum(0.0f); float cnt = 0.0f;
+        for (uint32_t y = y0; y < std::min(page.Height, y0 + h); ++y)
+            for (uint32_t x = x0; x < std::min(page.Width, x0 + w); ++x) {
+                const auto& t = page.Texels[size_t(y) * page.Width + x];
+                if (t.a > 0.5f) { sum += glm::vec3(t); cnt += 1.0f; }
+            }
+        return cnt > 0.0f ? sum / cnt : glm::vec3(0.0f);
+    };
+    const glm::vec3 redCubeLM = meanChartColor(redMC);
+    const glm::vec3 greenCubeLM = meanChartColor(greenMC);
+    Check(redCubeLM.r > redCubeLM.g * 1.15f && greenCubeLM.g > greenCubeLM.r * 1.15f,
+        "Cornell room lightmap did not produce red/green wall color bleeding");
+
+    SH9 shRed, shGreen, shFar;
+    float wRed = 0.0f, wGreen = 0.0f, wFar = 0.0f;
+    Check(LightmapBaker::EvaluateLightProbesAt(room, { -2.1f, -0.5f, 0.0f }, shRed, wRed) && wRed > 0.99f,
+        "Light probe evaluation failed near red wall");
+    Check(LightmapBaker::EvaluateLightProbesAt(room, { 2.1f, -0.5f, 0.0f }, shGreen, wGreen) && wGreen > 0.99f,
+        "Light probe evaluation failed near green wall");
+    Check(!LightmapBaker::EvaluateLightProbesAt(room, { 500.0f, 0.0f, 0.0f }, shFar, wFar) && wFar == 0.0f,
+        "Light probe outside volume did not fall back to IBL");
+    const glm::vec3 probeRed = shRed.Evaluate({ -1.0f, 0.0f, 0.0f });
+    const glm::vec3 probeGreen = shGreen.Evaluate({ 1.0f, 0.0f, 0.0f });
+    Check(probeRed.r > probeRed.g * 1.15f && probeGreen.g > probeGreen.r * 1.15f,
+        "Baked SH9 light probes did not capture directional red/green color bleeding");
+
+    SceneCamera cam;
+    cam.SetViewportSize(128, 128);
+    cam.SetPerspective(glm::radians(60.0f), 0.1f, 50.0f);
+    const glm::mat4 camTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.2f, -4.5f));
+    RenderCameraView view{ cam.GetProjection() * glm::inverse(camTransform), glm::vec3(camTransform[3]) };
+
+    light.Enabled = false;
+    hdrBuffer->Bind();
+    RenderCommand::SetClearColor({ 0, 0, 0, 1 });
+    RenderCommand::Clear();
+    hdrBuffer->ClearAttachment(1, -1);
+    room.OnUpdateEditor(Timestep(0), view, false, false);
+    std::vector<uint8_t> lmPixels;
+    Check(hdrBuffer->ReadColorAttachment(0, lmPixels), "Baked lightmap GPU readback failed");
+    auto sampleEntityRGB = [&](Entity ent) -> glm::vec3 {
+        const int targetId = static_cast<int>(static_cast<entt::entity>(ent));
+        glm::vec3 sum(0.0f); float cnt = 0.0f;
+        for (int y = 0; y < 128; ++y) {
+            for (int x = 0; x < 128; ++x) {
+                if (hdrBuffer->ReadPixel(1, x, y) == targetId) {
+                    const size_t idx = (size_t(y) * 128 + size_t(x)) * 4;
+                    sum += glm::vec3(lmPixels[idx], lmPixels[idx + 1], lmPixels[idx + 2]);
+                    cnt += 1.0f;
+                }
+            }
+        }
+        Check(cnt > 10.0f, "Expected visible pixels for lightmapped cube");
+        return sum / cnt;
+    };
+    const glm::vec3 redCubeGPU = sampleEntityRGB(redSideCube);
+    const glm::vec3 greenCubeGPU = sampleEntityRGB(greenSideCube);
+    Check(redCubeGPU.r > redCubeGPU.g * 1.05f && greenCubeGPU.g > greenCubeGPU.r * 1.05f,
+        "GPU rendered lightmap cubes did not display distinct red/green indirect bounce (redCube="
+        + std::to_string(redCubeGPU.r) + "," + std::to_string(redCubeGPU.g) + "," + std::to_string(redCubeGPU.b)
+        + " greenCube=" + std::to_string(greenCubeGPU.r) + "," + std::to_string(greenCubeGPU.g) + "," + std::to_string(greenCubeGPU.b) + ")");
+
+    redSideCube.GetComponent<MeshComponent>().LightmapTexture.reset();
+    env.AmbientIntensity = 0.5f;
+    hdrBuffer->Bind();
+    RenderCommand::Clear();
+    room.OnUpdateEditor(Timestep(0), view, false, false);
+
+    light.Enabled = true;
+    env.RenderQuality = 2;
+    env.RealtimeGIEnabled = true;
+    env.RealtimeGIIntensity = 1.5f;
+    hdrBuffer->Bind();
+    RenderCommand::Clear();
+    room.OnUpdateEditor(Timestep(0), view, false, false);
+    std::vector<uint8_t> ssgiPixels;
+    Check(hdrBuffer->ReadColorAttachment(0, ssgiPixels), "Real-time SSGI GPU readback failed");
+
+    Scene openWorld;
+    Entity hlodRoot = openWorld.CreateEntity("HLODBuilding");
+    auto& dp = hlodRoot.AddComponent<DistantProxy>();
+    dp.ProxyStartDistance = 20.0f;
+    dp.HideChildrenWhenProxied = true;
+    for (int i = 0; i < 8; ++i) {
+        Entity part = openWorld.CreateEntity("Part" + std::to_string(i));
+        openWorld.SetParent(part, hlodRoot);
+        part.GetComponent<Transform>()._LocalTranslation = { float(i % 4) * 1.2f, float(i / 4) * 1.2f, 0.0f };
+        auto& mc = part.AddComponent<MeshComponent>();
+        mc.PrimitiveType = static_cast<int32_t>(MeshPrimitive::Cube);
+    }
+    Check(OpenWorldSystems::BuildDistantProxyMesh(openWorld, hlodRoot) != nullptr, "BuildDistantProxyMesh failed");
+
+    Entity foliageEnt = openWorld.CreateEntity("GrassField");
+    auto& fc = foliageEnt.AddComponent<FoliageComponent>();
+    fc.PrimitiveType = static_cast<int32_t>(MeshPrimitive::Cube);
+    fc.Density = 0.5f;
+    fc.CullDistance = 30.0f;
+    fc.WindStrength = 0.15f;
+    OpenWorldSystems::ScatterFoliageOnPlane(fc, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec2(25.0f, 25.0f), 0.0f);
+
+    SceneCamera owCam;
+    owCam.SetViewportSize(128, 128);
+    owCam.SetPerspective(glm::radians(60.0f), 0.1f, 200.0f);
+    auto makeView = [&](const glm::vec3& pos) {
+        const glm::mat4 t = glm::translate(glm::mat4(1.0f), pos);
+        return RenderCameraView{ owCam.GetProjection() * glm::inverse(t), pos };
+    };
+    hdrBuffer->Bind();
+    Renderer3D::ResetStats();
+    openWorld.OnUpdateEditor(Timestep(0.016f), makeView({ 0, 2, -8 }), false, false);
+    const auto closeStats = Renderer3D::GetStatsBlocking();
+    Check(!dp.ActiveInLastFrame && closeStats.SubmittedSubmeshes >= 8, "DistantProxy activated prematurely at close range");
+    Check(fc.VisibleInLastFrame > 0 && fc.VisibleInLastFrame < fc.Instances.size(), "Foliage frustum/distance culling did not run");
+
+    hdrBuffer->Bind();
+    Renderer3D::ResetStats();
+    openWorld.OnUpdateEditor(Timestep(0.016f), makeView({ 0, 2, -45 }), false, false);
+    const auto farStats = Renderer3D::GetStatsBlocking();
+    Check(dp.ActiveInLastFrame && farStats.SubmittedSubmeshes < closeStats.SubmittedSubmeshes,
+        "DistantProxy did not reduce submitted meshes at far range");
+
+    hdrBuffer->Bind();
+    openWorld.OnUpdateEditor(Timestep(0.016f), makeView({ 0, 2, -8 }), false, false);
+    Check(!dp.ActiveInLastFrame, "DistantProxy did not restore detailed meshes on close approach");
+}
+
 static void TestRendering(const std::filesystem::path& demoPath = {}, bool primitives = false,
     const std::string& expectedBackend = {})
 {
@@ -2335,6 +2625,14 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         }
         buffer->Unbind();
     }
+    {
+        FramebufferSpecification hdrSpec;
+        hdrSpec.Width = hdrSpec.Height = 128;
+        hdrSpec.Attachments = { FramebufferTextureFormat::RGBA16F, FramebufferTextureFormat::RED_INTEGER, FramebufferTextureFormat::Depth };
+        auto hdrBuffer = Framebuffer::Create(hdrSpec);
+        TestLightmapAndOpenWorldGPU(hdrBuffer);
+        hdrBuffer->Unbind();
+    }
     if (!demoPath.empty()) WriteDemo(demoPath, primitives);
     RHI::RenderDevice::Get().WaitIdle();
     Check(RHI::RenderDevice::Get().ValidationErrors() == 0, "3D rendering produced Vulkan validation errors");
@@ -2374,6 +2672,7 @@ int main(int argc, char** argv)
         TestModelArtifact();
         TestHDR();
         TestSamples();
+        TestLightmapAndOpenWorldCPU();
         bool gpu = false;
         bool primitives = false;
         std::filesystem::path demoPath;

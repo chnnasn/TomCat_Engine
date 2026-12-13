@@ -6,6 +6,7 @@
 #include "TomCat/Asset/AssetJobSystem.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Editor/EditorRecoveryService.h"
+#include "TomCat/Lighting/LightmapBaker.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Module/ModuleSystem.h"
 #include "TomCat/Scene/AnimationParticleMigrator.h"
@@ -55,7 +56,7 @@ namespace {
 #endif
 	}
 
-	enum class Command { Help, Cook, Build, Pak, FixScene, MigrateVfx };
+	enum class Command { Help, Cook, Build, Pak, FixScene, MigrateVfx, BakeLightmaps };
 
 	struct Options
 	{
@@ -71,6 +72,8 @@ namespace {
         bool AnalyzeOnly = false;
         bool ApplyInPlace = false;
         bool UpgradeSimulation = false;
+        bool IncrementalBake = false;
+        TomCat::LightmapBakeSettings BakeSettings;
         TomCat::ScriptBuildProfile Profile = TomCat::ScriptBuildProfile::Production;
 		std::string Error;
 	};
@@ -84,6 +87,8 @@ namespace {
 			<< "  TomCatCLI build       --project <Project.tcproj> [--template <directory>] [--development]\n"
 			<< "  TomCatCLI pak         --inspect <Game.tcpak> [--dump-textures <dir>] [--dump-scenes <dir>]\n"
 			<< "  TomCatCLI fix-scene   --scene <level.tomcat> [--output <repaired.tomcat>]\n"
+			<< "  TomCatCLI bake-lightmaps --scene <level.tomcat> [--output <level.tclm>] [--resolution <256>]\n"
+			<< "                           [--samples <32>] [--bounces <2>] [--seed <1337>] [--incremental]\n"
 			<< "  TomCatCLI migrate-vfx --project <ProjectRootOrTcproj> [--analyze-only] [--output <stagingDir>]\n"
 			<< "                        [--apply] [--backup <backupDir>] [--upgrade-simulation]\n"
 			<< "                        [--recover <migration-journal.yaml>]\n\n"
@@ -132,6 +137,7 @@ namespace {
 		else if (command == "pak") result.Operation = Command::Pak;
 		else if (command == "fix-scene") result.Operation = Command::FixScene;
 		else if (command == "migrate-vfx") result.Operation = Command::MigrateVfx;
+		else if (command == "bake-lightmaps") result.Operation = Command::BakeLightmaps;
 		else if (command == "help" || command == "--help" || command == "-h")
 			return result;
 		else
@@ -203,6 +209,24 @@ namespace {
 				if (!parsed) { result.Error = "--template requires a path"; return result; }
 				result.TemplatePath = *parsed;
 			}
+			else if (option == "--incremental")
+			{
+				result.IncrementalBake = true;
+			}
+			else if (option == "--resolution" || option == "--samples" || option == "--bounces" || option == "--seed")
+			{
+				if (++index >= argc) { result.Error = option + " requires a positive integer"; return result; }
+				try {
+					const unsigned long parsed = std::stoul(argv[index]);
+					if (option == "--resolution") result.BakeSettings.AtlasResolution = static_cast<uint32_t>(parsed);
+					else if (option == "--samples") result.BakeSettings.SamplesPerTexel = static_cast<uint32_t>(parsed);
+					else if (option == "--bounces") result.BakeSettings.Bounces = static_cast<uint32_t>(parsed);
+					else result.BakeSettings.Seed = static_cast<uint32_t>(parsed);
+				} catch (...) {
+					result.Error = option + " must be an integer";
+					return result;
+				}
+			}
 			else
 			{
 				result.Error = "unknown option: " + TomCat::PathToUTF8(option);
@@ -230,6 +254,19 @@ namespace {
 			else if (!MakeAbsolute(result.ScenePath, "--scene", result.Error)
 				|| !MakeAbsolute(result.OutputPath, "--output", result.Error))
 				return result;
+			return result;
+		}
+		if (result.Operation == Command::BakeLightmaps)
+		{
+			if (result.ScenePath.empty())
+				result.Error = "bake-lightmaps requires --scene <path>";
+			else if (!MakeAbsolute(result.ScenePath, "--scene", result.Error)
+				|| !MakeAbsolute(result.OutputPath, "--output", result.Error))
+				return result;
+			if (result.OutputPath.empty()) {
+				result.OutputPath = result.ScenePath;
+				result.OutputPath.replace_extension(".tclm");
+			}
 			return result;
 		}
 		if (result.Operation == Command::MigrateVfx)
@@ -378,6 +415,45 @@ namespace {
 		return 0;
 	}
 
+	int RunBakeLightmaps(const Options& options)
+	{
+		auto scene = TomCat::CreateRef<TomCat::Scene>();
+		TomCat::SceneSerializer serializer(scene);
+		if (!serializer.Deserialize(options.ScenePath))
+		{
+			std::cerr << "bake-lightmaps: failed to load scene " << TomCat::PathToUTF8(options.ScenePath) << '\n';
+			return 6;
+		}
+		const auto snapshot = TomCat::LightmapBaker::CaptureSnapshot(*scene);
+		TomCat::LightmapBakeResult previous;
+		bool hasPrevious = false;
+		if (options.IncrementalBake && std::filesystem::is_regular_file(options.OutputPath))
+		{
+			std::string loadErr;
+			hasPrevious = TomCat::LightmapBaker::LoadLightmapBundle(options.OutputPath, previous, loadErr);
+		}
+		const auto result = hasPrevious
+			? TomCat::LightmapBaker::BakeIncremental(snapshot, previous, options.BakeSettings)
+			: TomCat::LightmapBaker::Bake(snapshot, options.BakeSettings);
+		if (!result.Succeeded)
+		{
+			std::cerr << "bake-lightmaps: bake failed: " << result.Error << '\n';
+			return 7;
+		}
+		std::string saveErr;
+		if (!TomCat::LightmapBaker::SaveLightmapBundle(options.OutputPath, result, saveErr))
+		{
+			std::cerr << "bake-lightmaps: save failed: " << saveErr << '\n';
+			return 8;
+		}
+		std::cout << "Baked lightmaps -> " << TomCat::PathToUTF8(options.OutputPath)
+			<< " (" << result.Pages.size() << " page(s), "
+			<< result.RebakedInstances << " rebaked / " << result.ReusedInstances << " reused instance(s), "
+			<< result.RebakedProbes << " rebaked / " << result.ReusedProbes << " reused probe(s), "
+			<< result.ElapsedMs << " ms)\n";
+		return 0;
+	}
+
 	int Run(const Options& options)
 	{
 		std::string error;
@@ -501,6 +577,8 @@ int main(int argc, char** nativeArgs)
 		exitCode = TomCat::CLI::InspectPackage(options.Pak);
 	else if (options.Operation == Command::FixScene)
 		exitCode = RunFixScene(options);
+	else if (options.Operation == Command::BakeLightmaps)
+		exitCode = RunBakeLightmaps(options);
 	else if (options.Operation == Command::MigrateVfx)
 		exitCode = RunMigrateVfx(options);
 	else

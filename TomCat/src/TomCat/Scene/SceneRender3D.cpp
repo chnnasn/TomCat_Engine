@@ -5,6 +5,7 @@
 #include "TomCat/Renderer/MaterialCache.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Scene/SceneOpenWorld.h"
 
 namespace TomCat {
     bool Scene::SetMaterialInstanceValue(MeshComponent& mesh,uint32_t slot,int field,glm::vec4 value,AssetHandle texture)
@@ -140,6 +141,8 @@ namespace TomCat {
                 environment.OutlineThickness = e.OutlineThickness;
                 environment.OutlineDepthSensitivity = e.OutlineDepthSensitivity;
                 environment.OutlineNormalSensitivity = e.OutlineNormalSensitivity;
+                environment.RealtimeGIEnabled = e.RealtimeGIEnabled;
+                environment.RealtimeGIIntensity = e.RealtimeGIIntensity;
             }
             if (environments.begin() == environments.end())
                 environment.ShowSky = defaultSky;
@@ -150,8 +153,12 @@ namespace TomCat {
             environment.Quality = AssetManager::Get().ResolveRenderQuality(environment.Quality);
             environment.DebugView = AssetManager::Get().GetRenderDebug();
             Renderer3D::SetLighting(renderLights, environment);
+            const glm::vec3 camPos = Renderer3D::GetCameraPosition();
+            std::unordered_set<entt::entity> suppressedByProxy;
+            OpenWorldSystems::EvaluateAndSubmitDistantProxies(scene, editor, camPos, suppressedByProxy);
 			SubmitSkinnedMeshes(editor);
-            m_RenderCache.SubmitMeshes(scene, editor);
+            m_RenderCache.SubmitMeshes(scene, editor, suppressedByProxy.empty() ? nullptr : &suppressedByProxy);
+            OpenWorldSystems::SubmitFoliage(scene, editor, camPos, m_OpenWorldTime);
             SubmitParticles3D(editor);
 		}
 

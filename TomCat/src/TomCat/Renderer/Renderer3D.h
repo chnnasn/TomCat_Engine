@@ -7,6 +7,7 @@
 #include "TomCat/Renderer/Texture.h"
 
 #include <glm/glm.hpp>
+#include <array>
 #include <vector>
 #include <optional>
 #include <span>
@@ -46,6 +47,8 @@ namespace TomCat {
 			float OutlineThickness = 1.0f;
 			float OutlineDepthSensitivity = 0.8f;
 			float OutlineNormalSensitivity = 0.45f;
+			bool RealtimeGIEnabled = false;
+			float RealtimeGIIntensity = 1.0f;
 		};
 		struct Surface
 		{
@@ -58,6 +61,12 @@ namespace TomCat {
             bool Particle=false, Additive=false;
             glm::vec3 EmitterOrigin{};
             glm::ivec2 AtlasCell{};
+			Ref<Texture2D> Lightmap;
+			glm::vec4 LightmapScaleOffset{ 1.0f, 1.0f, 0.0f, 0.0f };
+			std::array<glm::vec3, 9> ProbeSH{};
+			float ProbeWeight = 0.0f;
+			glm::vec4 WindParams{ 0.0f }; // x=strength, y=speed, z=time, w=unused
+			glm::vec3 WindDirection{ 1.0f, 0.0f, 0.0f };
 		};
 		// Call between BeginScene and submission. An empty list intentionally disables direct light.
 		static void SetLighting(const std::vector<Light>& lights, const Environment& environment);
