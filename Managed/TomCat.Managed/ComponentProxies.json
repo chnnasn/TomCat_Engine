@@ -478,6 +478,11 @@
       "kind": "Float"
     },
     {
+      "name": "RenderQuality",
+      "propertyId": "1820",
+      "kind": "Int32"
+    },
+    {
       "name": "AOStrength",
       "propertyId": "1810",
       "kind": "Float"

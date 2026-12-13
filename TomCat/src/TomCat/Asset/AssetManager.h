@@ -421,6 +421,10 @@ namespace TomCat {
 		// matrix embedded in the v5 package header.
 		Physics2DSettings GetPhysics2DSettings() const;
 		Physics3DSettings GetPhysics3DSettings() const;
+		int ResolveRenderQuality(int sceneQuality) const;
+		void SetRenderOverride(int quality, int debug = 0) { m_QualityOverride=quality; m_RenderDebug=debug; }
+		int GetRenderDebug() const { return m_RenderDebug; }
+
 		const ManagedPackagePayload* GetCookedManagedPayload() const
 		{
 			return IsCookedPackageMounted() && m_CookedManagedPayload
@@ -569,6 +573,7 @@ namespace TomCat {
 		Physics2DSettings m_CookedPhysics2DSettings;
 		Physics3DSettings m_CookedPhysics3DSettings;
 		PlayerSettings m_CookedPlayerSettings;
+		int m_QualityOverride = -1, m_RenderDebug = 0;
 		std::optional<ManagedPackagePayload> m_CookedManagedPayload;
 		std::vector<uint8_t> m_CookedModulePayload;
 		std::unordered_map<AssetHandle, CookedEntry> m_CookedEntries;

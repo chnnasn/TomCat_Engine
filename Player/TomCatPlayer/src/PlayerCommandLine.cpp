@@ -77,7 +77,7 @@ namespace TomCat {
 			const bool takesValue = name == "--package" || name == "--render-diag"
 				|| name == "--audio-diag" || name == "--frame-trace"
 				|| name == "--screenshot" || name == "--frames"
-				|| name == "--fixed-delta" || name == "--test-arg";
+				|| name == "--quality" || name == "--fixed-delta" || name == "--test-arg";
 			if (!takesValue || index + 1 >= args.Count)
 			{
 				result.Error = "unsupported or incomplete command line";
@@ -91,6 +91,13 @@ namespace TomCat {
 					? "the package path cannot be empty"
 					: std::string(name) + " requires a non-empty value";
 				break;
+			}
+			if (name == "--quality")
+			{
+				if (result.Quality != -1 || text.size()!=1 || text[0]<'0' || text[0]>'3')
+					result.Error = "--quality requires one preset number (0 to 3)";
+				else result.Quality = text[0]-'0';
+				continue;
 			}
 			if (name == "--frames")
 			{
@@ -208,6 +215,7 @@ namespace TomCat {
 			"  --screenshot <out.png>      Save frame --frames N (default 60) as PNG, then exit\n"
 			"  --audio-diag <file.json>    Snapshot source clip, playback state, bus and volume\n"
 			"  --frame-trace <file.json>   Export the last 240 CPU/GPU frames on exit\n"
+			"  --quality <0..3>            Save compatibility, standard, high or ultra preset\n"
 			"  --frames <N>                Exit after N frames\n"
 			"  --headless                  Render into a hidden window (no focus or occlusion)\n"
 			"  --fixed-delta <seconds>     Advance every frame by a fixed time step\n"

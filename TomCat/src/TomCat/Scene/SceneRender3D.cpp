@@ -142,6 +142,8 @@ namespace TomCat {
                 environment.OutlineNormalSensitivity = e.OutlineNormalSensitivity;
             }
             if ((environments.begin() != environments.end()) && chosen == UINT64_MAX) environment.AmbientIntensity = 0;
+            environment.Quality = AssetManager::Get().ResolveRenderQuality(environment.Quality);
+            environment.DebugView = AssetManager::Get().GetRenderDebug();
             Renderer3D::SetLighting(renderLights, environment);
 			SubmitSkinnedMeshes(editor);
             m_RenderCache.SubmitMeshes(scene, editor);

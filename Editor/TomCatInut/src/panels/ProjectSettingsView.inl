@@ -37,9 +37,9 @@
             return text.find(query) != std::string::npos;
         };
         ImGui::BeginChild("##ProjectSettingsNavigation", ImVec2(std::max(180.0f,ImGui::GetFontSize()*7.8f), 0), true);
-        const char* pages[] = { "Tags and Layers", "Physics 2D", "Physics 3D", "Player" };
-        const char* terms[] = { "tags layers names", "physics 2d collision matrix gravity fixed timestep", "physics 3d jolt collision matrix gravity fixed timestep steps", "player product company version icon startup splash video display width height window vsync directories" };
-        for (int page = 0; page < 4; ++page)
+        const char* pages[] = { "Tags and Layers", "Physics 2D", "Physics 3D", "Player", "Rendering" };
+        const char* terms[] = { "tags layers names", "physics 2d collision matrix gravity fixed timestep", "physics 3d jolt collision matrix gravity fixed timestep steps", "player product company version icon startup splash video display width height window vsync directories", "render quality lighting ao ssr forward gtao" };
+        for (int page = 0; page < 5; ++page)
             if (matchesSettings(terms[page]) && ImGui::Selectable(pages[page], m_ProjectSettingsPage == page)) m_ProjectSettingsPage = page;
 		ImGui::EndChild();
 		ImGui::SameLine();
@@ -378,6 +378,31 @@
 				}
 			}
 		}
+		else if (m_ProjectSettingsPage == 4)
+		{
+			const char* levels[] = {"Compatibility", "Standard", "High", "Ultra"};
+			const char* features[] = {"16 lights, SSAO, IBL", "Forward+, SSAO, IBL",
+				"Forward+, half GTAO, 32-step SSR", "Forward+, full GTAO, 64-step SSR"};
+			int& quality = m_PlayerSettingsDraft.RenderQuality;
+			if (InspectorUI::Combo("Default quality", &quality, levels, 4)) PersistPlayerSettingsDraft();
+			ImGui::TextWrapped("%s", features[std::clamp(quality,0,3)]);
+#ifdef __EMSCRIPTEN__
+			ImGui::TextWrapped("WebGL uses compatibility lighting. The project preset is retained.");
+#else
+			ImGui::Separator();
+			const char* previews[] = {"Project", "Compatibility", "Standard", "High", "Ultra"};
+			const char* debug[] = {"Final","Tile density / overflow","Normals","Depth / 8","Raw GTAO","Filtered GTAO","SSR confidence"};
+			bool changed = InspectorUI::Combo("Preview",&m_RenderPreview,previews,5);
+			changed |= InspectorUI::Combo("Debug",&m_RenderDebug,debug,7);
+			if (changed) AssetManager::Get().SetRenderOverride(m_RenderPreview-1,m_RenderDebug);
+			auto stats=Renderer3D::GetStats();
+			ImGui::TextWrapped("Last view  %s",stats.QualityReason);
+			ImGui::TextWrapped("Lights %u  Dropped %u  Overflow %u / %u",stats.SubmittedLights,
+				stats.DroppedLights,stats.OverflowTiles,stats.LightTiles);
+			ImGui::TextWrapped("CPU grid %.3f ms   %.2f MiB",stats.LightGridMs,stats.LightGridBytes/1048576.f);
+			ImGui::TextDisabled("GPU pass timings unavailable");
+#endif
+		}
 		else
 		{
 			ImGui::TextUnformatted("Player Identity");
@@ -530,7 +555,7 @@
 #ifdef __EMSCRIPTEN__
 		ImGui::TextWrapped("Changes apply immediately. Use File > Save to retain them in this browser, or Export project for a backup.");
 #else
-		ImGui::TextWrapped(m_ProjectSettingsPage == 3
+		ImGui::TextWrapped(m_ProjectSettingsPage >= 3
 			? "Valid changes are saved automatically to ProjectSettings/PlayerSettings.json."
 			: "Valid changes are saved automatically to ProjectSettings/ProjectSettings.json.");
 #endif

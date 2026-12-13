@@ -31,6 +31,7 @@ namespace TomCat {
 		// 60) as PNG, then exit. --frames alone exits after N frames.
 		std::filesystem::path ScreenshotPath;
 		uint32_t Frames = 0;
+		int Quality = -1;
 		// --headless: render into a hidden window. Unlike a visible window it
 		// is never occluded, never takes focus and ignores DPI-scaled capture.
 		bool Headless = false;

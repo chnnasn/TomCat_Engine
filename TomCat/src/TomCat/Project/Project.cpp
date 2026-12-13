@@ -825,7 +825,10 @@ namespace TomCat {
 						+ std::to_string(kPlayerSettingsSchemaVersion));
 
 				const YAML::Node display = root["display"];
-				if (display["defaultIsNativeResolution"])
+				if (display["renderQuality"])
+					RequireExactMapFields(display, "PlayerSettings.Display", std::array<const char*, 7>{
+						"width", "height", "windowMode", "resizable", "vSync", "defaultIsNativeResolution", "renderQuality" });
+				else if (display["defaultIsNativeResolution"])
 					RequireExactMapFields(display, "PlayerSettings.Display", std::array<const char*, 6>{
 						"width", "height", "windowMode", "resizable", "vSync", "defaultIsNativeResolution" });
 				else RequireExactMapFields(display, "PlayerSettings.Display",
@@ -850,6 +853,7 @@ namespace TomCat {
                     ? display["defaultIsNativeResolution"].as<bool>() : loaded.WindowMode == PlayerWindowMode::Borderless;
 				loaded.Resizable = display["resizable"].as<bool>();
 				loaded.VSync = display["vSync"].as<bool>();
+				if (display["renderQuality"]) loaded.RenderQuality = display["renderQuality"].as<int>();
 				loaded.SaveDirectory = UTF8ToPath(directories["save"].as<std::string>());
 				loaded.LogDirectory = UTF8ToPath(directories["log"].as<std::string>());
 				loaded.CrashDirectory = UTF8ToPath(directories["crash"].as<std::string>());
@@ -1325,6 +1329,7 @@ namespace TomCat {
 				<< "    \"width\": " << normalized.Width << ",\n"
 				<< "    \"height\": " << normalized.Height << ",\n"
 				<< "    \"defaultIsNativeResolution\": " << (normalized.DefaultIsNativeResolution ? "true" : "false") << ",\n"
+				<< "    \"renderQuality\": " << normalized.RenderQuality << ",\n"
 				<< "    \"windowMode\": \""
 				<< PlayerWindowModeToString(normalized.WindowMode) << "\",\n"
 				<< "    \"resizable\": " << (normalized.Resizable ? "true" : "false") << ",\n"

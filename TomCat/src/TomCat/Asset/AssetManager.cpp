@@ -305,6 +305,15 @@ namespace TomCat {
 		return Physics2DSettings{};
 	}
 
+	int AssetManager::ResolveRenderQuality(int sceneQuality) const
+	{
+		if (m_QualityOverride >= 0 && m_QualityOverride <= 3) return m_QualityOverride;
+		if (sceneQuality > 0 && sceneQuality <= 3) return sceneQuality;
+		if (IsCookedPackageMounted()) return m_CookedPlayerSettings.RenderQuality;
+		if (auto project=m_AuthoringProject.lock()) return project->GetPlayerSettings().RenderQuality;
+		return 0;
+	}
+
 	Physics3DSettings AssetManager::GetPhysics3DSettings() const
 	{
 		if (IsCookedPackageMounted())
@@ -319,6 +328,7 @@ namespace TomCat {
 
 	void AssetManager::Shutdown()
 	{
+		SetRenderOverride(-1);
 		const auto waitStart = std::chrono::steady_clock::now();
 		if (!StopAndWaitForAsyncLoads())
 		{

@@ -30,6 +30,7 @@ namespace TomCat {
 		bool UseCustomStartupVideo = false;
 		bool Resizable = true;
 		bool VSync = true;
+		int RenderQuality = 0;
 		std::filesystem::path SaveDirectory = "Saves";
 		std::filesystem::path LogDirectory = "Logs";
 		std::filesystem::path CrashDirectory = "Crashes";

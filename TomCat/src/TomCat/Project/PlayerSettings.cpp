@@ -131,6 +131,11 @@ namespace TomCat {
 			|| !ValidateLabel(settings.Version, "PlayerSettings.Version", 64,
 				false, errorMessage))
 			return false;
+		if (settings.RenderQuality < 0 || settings.RenderQuality > 3)
+		{
+			errorMessage = "Render quality must be in [0,3]";
+			return false;
+		}
 		if (settings.Width < 320 || settings.Width > 16384
 			|| settings.Height < 200 || settings.Height > 16384)
 		{

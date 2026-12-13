@@ -91,6 +91,8 @@ using namespace EditorLayerDetail;
 
 	void EditorProjectSettingsController::LoadProjectSettingsDraft()
 	{
+		m_RenderPreview=m_RenderDebug=0;
+		AssetManager::Get().SetRenderOverride(-1);
 		m_ProjectSettingsDraftProject = m_Layer.m_CurrentProject;
 		m_ProjectSettingsDraft = m_Layer.m_CurrentProject
 			? m_Layer.m_CurrentProject->GetSettings() : ProjectSettings{};

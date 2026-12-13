@@ -254,7 +254,7 @@ namespace TomCat {
 			if (bootManifestBytes > RuntimeCompatibility::MaximumBootManifestBytes
 				|| rawWindowMode > static_cast<uint32_t>(
 					PlayerWindowMode::MaximizedWindow)
-				|| (playerFlags & 12U) == 12U || (playerFlags & ~15U) != 0)
+				|| (playerFlags & 12U) == 12U || (playerFlags & ~63U) != 0)
 				return false;
 
 			std::array<std::string*, 6> strings = {
@@ -289,6 +289,7 @@ namespace TomCat {
 				(mountedPlayerSettings.WindowMode == PlayerWindowMode::Borderless && !(playerFlags & 8U));
 			mountedPlayerSettings.Resizable = (playerFlags & 1U) != 0;
 			mountedPlayerSettings.VSync = (playerFlags & 2U) != 0;
+			mountedPlayerSettings.RenderQuality = int((playerFlags >> 4) & 3U);
 			mountedPlayerSettings.SaveDirectory = UTF8ToPath(directoryStrings[0]);
 			mountedPlayerSettings.LogDirectory = UTF8ToPath(directoryStrings[1]);
 			mountedPlayerSettings.CrashDirectory = UTF8ToPath(directoryStrings[2]);

@@ -1885,7 +1885,8 @@ namespace TomCat {
 			&& WriteLittleEndianFloat(output, packagePhysicsSettings.GravityX)
 			&& WriteLittleEndianFloat(output, packagePhysicsSettings.GravityY)
 			&& WriteLittleEndianFloat(output, packagePhysicsSettings.FixedTimestep);
-		const uint32_t playerFlags = (packagePlayerSettings.Resizable ? 1U : 0U)
+		const uint32_t playerFlags = (uint32_t(packagePlayerSettings.RenderQuality) << 4)
+			| (packagePlayerSettings.Resizable ? 1U : 0U)
 			| (packagePlayerSettings.VSync ? 2U : 0U)
 			| (packagePlayerSettings.DefaultIsNativeResolution ? 4U :
 				(packagePlayerSettings.WindowMode == PlayerWindowMode::Borderless ? 8U : 0U));

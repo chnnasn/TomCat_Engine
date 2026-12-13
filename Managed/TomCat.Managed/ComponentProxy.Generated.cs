@@ -1166,6 +1166,13 @@ public sealed partial class Environment3D : IEntityComponent
             0x0000000000000711UL, value);
     }
 
+    public int RenderQuality
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x000000000000071cUL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x000000000000071cUL, value);
+    }
+
     public float AOStrength
     {
         get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000712UL);

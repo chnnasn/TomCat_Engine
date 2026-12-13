@@ -32,6 +32,7 @@ namespace TomCat {
 	private:
 		EditorLayer& m_Layer;
 		int m_ProjectSettingsPage = 0;
+		int m_RenderPreview = 0, m_RenderDebug = 0;
 		Ref<Project> m_ProjectSettingsDraftProject;
 		ProjectSettings m_ProjectSettingsDraft;
 		PlayerSettings m_PlayerSettingsDraft;

@@ -14,6 +14,7 @@
 #include <TomCat/Utils/PathUtils.h>
 
 #include "PlayerCommandLine.h"
+#include <fstream>
 #include "PlayerRuntimeLayer.h"
 
 #include <array>
@@ -202,6 +203,15 @@ namespace TomCat {
 			}
 
 			ApplicationPaths::SetRuntimeGameDataPaths(*dataPaths);
+			const auto overrideFile = dataPaths->Saves / "TomCat.RenderQuality";
+			int quality = plan.Command.Quality;
+			if (quality >= 0)
+			{
+				if (!(std::ofstream(overrideFile) << quality)) TC_Core_Warn("Could not save render quality");
+			}
+			else if (!(std::ifstream(overrideFile) >> quality)) quality = -1;
+			assets.SetRenderOverride(quality);
+
 			const bool fileLogging = Log::InitFile(dataPaths->Logs / "Player.log");
 			if (!CrashReporter::Configure(dataPaths->Crashes,
 				settings.CompanyName, settings.ProductName, settings.Version))

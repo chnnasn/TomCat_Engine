@@ -1051,6 +1051,7 @@ namespace TomCat {
                 ImGui::Text("Shadow: %u meshes / %u draws", mesh.ShadowVisibleCount, mesh.ShadowDrawCalls);
                 ImGui::Text("Instanced batches: %u", mesh.InstancedBatches);
                 ImGui::Text("Submit %.2f ms / Flush %.2f ms", mesh.CpuSubmitMs, mesh.CpuFlushMs);
+                ImGui::TextWrapped("%s | %u lights | %u overflow tiles",mesh.QualityReason,mesh.SubmittedLights,mesh.OverflowTiles);
             }
 			ImGui::EndChild();
             ImGui::SetCursorScreenPos(savedCursor);
