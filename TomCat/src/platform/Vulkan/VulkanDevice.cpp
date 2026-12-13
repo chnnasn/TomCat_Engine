@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Renderer/GpuExecutionError.h"
 #include "VulkanDevice.h"
 #include "TomCat/Core/ApplicationPaths.h"
 #include "TomCat/Utils/FileSystemUtils.h"
@@ -37,6 +38,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL ValidationMessage(VkDebugUtilsMessageSeverityFlag
 }
 
 void VulkanCheck(VkResult result, const char* operation) {
+    if (result == VK_ERROR_DEVICE_LOST || result == VK_TIMEOUT)
+        throw GpuExecutionError(std::string(operation) + " failed (VkResult " + std::to_string(result) + ")");
     if (result != VK_SUCCESS)
         throw std::runtime_error(std::string(operation) + " failed (VkResult " + std::to_string(result) + ")");
 }
@@ -215,16 +218,24 @@ void VulkanDevice::Initialize(GLFWwindow* window) {
 }
 VulkanDevice::~VulkanDevice() {
     if (Device) WaitDeviceIdle();
+    // No submission may outlive its command buffer, descriptors or attachments.
+    // In particular SampledAttachments owns images whose destructors use Device.
+    for (auto& slot : m_Slots) {
+        if (slot.CommandPool) vkDestroyCommandPool(Device,slot.CommandPool,nullptr);
+        slot.CommandPool = VK_NULL_HANDLE;
+        for (auto pool : slot.DescriptorPools) vkDestroyDescriptorPool(Device,pool,nullptr);
+        slot.DescriptorPools.clear();
+        slot.DescriptorCache.clear();
+        slot.Retained.clear();
+        slot.UploadPages.clear();
+    }
+    SampledAttachments = {};
     RunDeferredReleases(true);
     SavePipelineCache();
     if (PipelineCache) vkDestroyPipelineCache(Device, PipelineCache, nullptr);
     for (auto& slot : m_Slots) {
-        slot.Retained.clear();
-        slot.UploadPages.clear();
         if (slot.QueryPool) vkDestroyQueryPool(Device, slot.QueryPool, nullptr);
-        for (auto descriptors : slot.DescriptorPools) vkDestroyDescriptorPool(Device, descriptors, nullptr);
         if (slot.Fence) vkDestroyFence(Device, slot.Fence, nullptr);
-        if (slot.CommandPool) vkDestroyCommandPool(Device, slot.CommandPool, nullptr);
     }
     if (ImGuiPool) vkDestroyDescriptorPool(Device, ImGuiPool, nullptr);
     if (Device) vkDestroyDevice(Device, nullptr);
@@ -257,7 +268,7 @@ bool VulkanDevice::CompleteSlot(SubmissionSlot& slot, bool wait) {
         if (!wait) return false;
         ++m_Stats.SlotWaitCount;
         const auto waitStart = std::chrono::steady_clock::now();
-        VulkanCheck(vkWaitForFences(Device, 1, &slot.Fence, true, UINT64_MAX), "Wait for submission slot");
+        VulkanCheck(vkWaitForFences(Device, 1, &slot.Fence, true, 10000000000ULL), "Wait for submission slot");
         m_Stats.SlotWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count();
     } else VulkanCheck(status, "Query submission fence");
     if (slot.ProfileFrame) {
@@ -467,8 +478,11 @@ uint64_t VulkanDevice::Submit(VkSemaphore signal, VkSemaphore wait, VkPipelineSt
     if (wait) {
         submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &wait; submit.pWaitDstStageMask = &waitStage;
     }
+    // EndCommandBuffer already made this buffer executable. Never try to
+    // end or resubmit it during unwinding after a failed queue submission.
+    slot.Recording = false;
     VulkanCheck(vkQueueSubmit(Queue, 1, &submit, slot.Fence), "Submit commands");
-    slot.Recording = false; slot.InFlight = true; slot.Serial = ++m_NextSerial;
+    slot.InFlight = true; slot.Serial = ++m_NextSerial;
     ++m_Stats.SubmissionCount;
     const auto inFlight = static_cast<uint64_t>(std::count_if(m_Slots.begin(), m_Slots.end(), [](const auto& s) { return s.InFlight; }));
     m_Stats.PeakInFlight = (std::max)(m_Stats.PeakInFlight, inFlight);
@@ -648,6 +662,7 @@ std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint3
     VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     memory.allocationSize = requirements.size; memory.memoryTypeIndex = MemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     VulkanCheck(vkAllocateMemory(Device, &memory, nullptr, &image->Memory), "Allocate image memory");
+    image->AllocationBytes = requirements.size;
     VulkanCheck(vkBindImageMemory(Device, image->Image, image->Memory, 0), "Bind image memory");
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     view.image = image->Image; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = format;

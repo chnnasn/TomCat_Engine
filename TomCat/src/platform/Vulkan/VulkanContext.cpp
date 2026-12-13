@@ -33,7 +33,9 @@ VulkanContext::~VulkanContext() {
     if (!m_Device) return;
     try { m_Device->SubmitAndWait(); } catch (...) {}
     m_Device->WaitDeviceIdle();
-    if (m_ImGui) ShutdownImGui();
+    // The queue has already been drained above. An additional submit/wait
+    // here can throw from the destructor when the device was lost.
+    if (m_ImGui) { ImGui_ImplVulkan_Shutdown(); m_ImGui = false; }
     m_Default.reset();
     DestroySwapchain();
     if (m_RenderPass) vkDestroyRenderPass(m_Device->Device, m_RenderPass, nullptr);

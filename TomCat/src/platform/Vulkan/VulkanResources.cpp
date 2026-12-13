@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Renderer/GpuExecutionError.h"
 #include "VulkanResources.h"
 #include "TomCat/Asset/TextureArtifact.h"
 #include "backends/imgui_impl_vulkan.h"
@@ -512,7 +513,12 @@ void VulkanFramebuffer::Create() {
     framebuffer.pAttachments = views.data(); framebuffer.width = m_Spec.Width; framebuffer.height = m_Spec.Height; framebuffer.layers = 1;
     VulkanCheck(vkCreateFramebuffer(m_Device->Device, &framebuffer, nullptr, &m_Framebuffer), "Create framebuffer");
     m_UI.resize(m_Colors.size());
-    m_ProfileBytes = uint64_t(m_Spec.Width) * m_Spec.Height * (m_Colors.size() * 4 + (m_Depth ? 8 : 0)) * m_Spec.Samples;
+    // Include resolve images, multisample allocations and device alignment.
+    m_ProfileBytes = 0;
+    for (const auto& image : m_Colors) m_ProfileBytes += image->AllocationBytes;
+    for (const auto& image : m_MultisampleColors) m_ProfileBytes += image->AllocationBytes;
+    if (m_Depth) m_ProfileBytes += m_Depth->AllocationBytes;
+    if (m_MultisampleDepth) m_ProfileBytes += m_MultisampleDepth->AllocationBytes;
     ProfileResourceTracker::Get().Framebuffer(1, static_cast<int64_t>(m_ProfileBytes));
     Clear({0, 0, 0, 0});
 }
@@ -673,9 +679,15 @@ bool VulkanFramebuffer::Resize(uint32_t width, uint32_t height) {
         std::swap(m_RenderPass, replacement.m_RenderPass); std::swap(m_Framebuffer, replacement.m_Framebuffer);
         std::swap(m_Compatibility, replacement.m_Compatibility);
         std::swap(m_ProfileBytes, replacement.m_ProfileBytes);
-        for (auto& slot : m_ReadbackRing) slot.Pending = false;
+        // Retire size-dependent objects with the old attachments. Reusing the
+        // old mip chain at an unchanged mip count can copy past its old extent.
+        std::swap(m_ColorMipChain, replacement.m_ColorMipChain);
+        std::swap(m_ReadbackRing, replacement.m_ReadbackRing);
+        std::swap(m_ReadbackCursor, replacement.m_ReadbackCursor);
+        std::swap(m_SyncReadbackBuffer, replacement.m_SyncReadbackBuffer);
         return true;
-    } catch (const std::exception& e) { TC_Core_Error("Vulkan resize: {0}", e.what()); return false; }
+    } catch (const GpuExecutionError&) { throw; }
+    catch (const std::exception& e) { TC_Core_Error("Vulkan resize: {0}", e.what()); return false; }
 }
 void VulkanFramebuffer::BeginPass() {
     // Attachment/image hazards only. Static-buffer uploads and GPU culling

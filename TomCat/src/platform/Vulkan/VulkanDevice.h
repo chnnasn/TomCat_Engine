@@ -95,6 +95,7 @@ struct VulkanImageAllocation {
     VkImageView View = VK_NULL_HANDLE, SampleView = VK_NULL_HANDLE;
     VkDeviceMemory Memory = VK_NULL_HANDLE;
     VkSampler Sampler = VK_NULL_HANDLE;
+    VkDeviceSize AllocationBytes = 0;
     VkFormat Format = VK_FORMAT_UNDEFINED;
     VkImageAspectFlags Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     uint32_t Width = 0, Height = 0, Mips = 1;
@@ -140,6 +141,8 @@ public:
 
     VkCommandBuffer Commands();
     void PrepareDraw();
+    // Acquire after PrepareDraw, which can roll over to a new submission.
+    uint32_t AcquireScratchSlot() { PrepareDraw(); AcquireSlot(); return m_CurrentSlot; }
     void GroupDraws(bool enabled);
     void BeginGraphicsPass(VulkanFramebuffer& target);
     void FinishDraw();
