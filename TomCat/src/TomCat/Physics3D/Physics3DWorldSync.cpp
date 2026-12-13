@@ -746,6 +746,8 @@ namespace TomCat {
 				for (AssetHandle handle : changedAssets)
 				{
 					const uint64_t rawHandle = static_cast<uint64_t>(handle);
+                    for(auto raw:registry.view<Terrain,TerrainCollider>())
+                        if(registry.get<Terrain>(raw).Data==handle) dirtyEntities.push_back(raw);
 					m_Impl->EvictMeshShapesForHandle(rawHandle);
 					if (auto it = m_Impl->MeshAssetToEntities.find(rawHandle); it != m_Impl->MeshAssetToEntities.end())
 						dirtyEntities.insert(dirtyEntities.end(), it->second.begin(), it->second.end());

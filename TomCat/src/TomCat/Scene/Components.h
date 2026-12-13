@@ -30,6 +30,23 @@ namespace TomCat {
 	class Model;
 	struct PBRMaterial3D;
 	struct SkeletonArtifact;
+    // One open surface. Data is the baked grid used by rendering and collision.
+    // Its editable non-negative height samples live beside the mesh in the project.
+    struct Terrain {
+        bool Enabled=true;
+        AssetHandle Data{0}, Albedo{0};
+        bool CastShadows=true, ReceiveShadows=true;
+        std::shared_ptr<void> MeshLease, TextureLease;
+        AssetHandle LeasedData{0}, LeasedTexture{0};
+    };
+
+    struct TerrainCollider {
+        bool Enabled=true;
+        bool IsTrigger=false;
+        uint16_t CollisionLayer=1, CollisionMask=0xffff;
+        float Friction=.6f, Restitution=0;
+    };
+
 	struct MeshComponent
 	{
 		bool Enabled = true;

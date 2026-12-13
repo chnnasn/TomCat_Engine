@@ -644,6 +644,11 @@ namespace TomCat {
                     record(raw, cfg.MeshAsset, "ParticleSystem.MeshAsset");
             }
         }
+        for(auto raw:m_Registry.view<ID,Terrain>()) {
+            const auto& t=m_Registry.get<Terrain>(raw);
+            record(raw,t.Data,"Terrain.Data");
+            record(raw,t.Albedo,"Terrain.Albedo");
+        }
         for(auto raw:m_Registry.view<ID,MeshCollider3D>()) {
             record(raw,m_Registry.get<MeshCollider3D>(raw).MeshHandle,"MeshCollider3D.MeshHandle");
         }

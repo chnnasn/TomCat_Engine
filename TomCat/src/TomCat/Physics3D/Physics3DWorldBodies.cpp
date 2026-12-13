@@ -79,6 +79,10 @@ namespace TomCat {
                 if(!source.Handle) continue;
                 incoming.insert(source.Handle);
             }
+            for(auto raw:reg.view<Terrain,TerrainCollider>()) {
+                const auto data=uint64_t(reg.get<Terrain>(raw).Data);
+                if(data && reg.get<TerrainCollider>(raw).Enabled) incoming.insert(data);
+            }
             for(auto id:incoming) {
                 const AssetHandle handle(id);
                 BaseMeshShapeKey key{id,0,assets.GetAssetImportRevision(handle),false,0};
@@ -476,9 +480,7 @@ namespace TomCat {
 			}
 		}
 
-		if (current.HasComponent<MeshCollider3D>())
-		{
-			const auto& c = current.ReadComponent<MeshCollider3D>();
+        auto collectTriangles=[&](const MeshCollider3D& c) {
 			if (c.Enabled)
 			{
 				const MeshShapeCacheKey key = ResolveMeshKey(current, c, worldScale, forceConvex);
@@ -509,7 +511,23 @@ namespace TomCat {
 					out.push_back(d);
 				}
 			}
-		}
+        };
+        if(current.HasComponent<MeshCollider3D>()) collectTriangles(current.ReadComponent<MeshCollider3D>());
+        // A convex hull would fill depressions. Only use exact triangles on static terrain.
+        if(!forceConvex && current.HasComponent<TerrainCollider>() && current.HasComponent<Terrain>()) {
+            const auto& terrain=current.ReadComponent<Terrain>();
+            const auto& c=current.ReadComponent<TerrainCollider>();
+            if(c.Enabled && uint64_t(terrain.Data)) {
+                MeshCollider3D shape;
+                shape.MeshHandle=terrain.Data;
+                shape.IsTrigger=c.IsTrigger;
+                shape.CollisionLayer=c.CollisionLayer;
+                shape.CollisionMask=c.CollisionMask;
+                shape.Friction=c.Friction;
+                shape.Restitution=c.Restitution;
+                collectTriangles(shape);
+            }
+        }
 
 		// Unity compound rule: child entities without their own Rigidbody3D/CharacterController3D
 		// contribute their colliders to the parent Rigidbody3D.
@@ -1003,7 +1021,7 @@ namespace TomCat {
 		if (rb)
 			rb->RuntimeBodyID = 0xFFFFFFFFu;
 
-		const bool hasAnyCollider = registry.any_of<BoxCollider3D, SphereCollider3D, CapsuleCollider3D, MeshCollider3D>(raw);
+		const bool hasAnyCollider = registry.any_of<BoxCollider3D, SphereCollider3D, CapsuleCollider3D, MeshCollider3D, TerrainCollider>(raw);
 		if (!activeInHierarchy || ccEnabled || !hasAnyCollider)
 			return removeExistingIfAny();
 
@@ -1143,6 +1161,7 @@ namespace TomCat {
 		scanImplicit(registry.view<ID, Transform, SphereCollider3D>());
 		scanImplicit(registry.view<ID, Transform, CapsuleCollider3D>());
 		scanImplicit(registry.view<ID, Transform, MeshCollider3D>());
+        scanImplicit(registry.view<ID, Transform, TerrainCollider>());
 
 		for (auto it = Bodies.begin(); it != Bodies.end();)
 		{

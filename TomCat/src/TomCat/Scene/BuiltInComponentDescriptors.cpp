@@ -3591,6 +3591,37 @@ namespace TomCat {
 			return d;
 		}
 
+        ComponentDescriptor MakeTerrainDescriptor()
+        {
+            using C=Terrain;
+            auto d=BaseDescriptor<C>(ComponentIds::Terrain,"TomCat.Terrain","Terrain");
+            d.AddableInInspector=false;
+            d.Properties={
+                BoolProperty<C>(5100,"Enabled",&C::Enabled),
+                AssetProperty<C>(5101,"Data",AssetType::Mesh,&C::Data),
+                AssetProperty<C>(5102,"Albedo",AssetType::Texture2D,&C::Albedo),
+                BoolProperty<C>(5103,"CastShadows",&C::CastShadows),
+                BoolProperty<C>(5104,"ReceiveShadows",&C::ReceiveShadows)
+            };
+            return d;
+        }
+
+        ComponentDescriptor MakeTerrainColliderDescriptor()
+        {
+            using C=TerrainCollider;
+            auto d=BaseDescriptor<C>(ComponentIds::TerrainCollider,"TomCat.TerrainCollider","Terrain Collider");
+            d.UseGenericInspector=true;
+            d.Properties={
+                BoolProperty<C>(5200,"Enabled",&C::Enabled),
+                BoolProperty<C>(5201,"IsTrigger",&C::IsTrigger),
+                CollisionBitsProperty<C>(5202,"CollisionLayer",&C::CollisionLayer,false),
+                CollisionBitsProperty<C>(5203,"CollisionMask",&C::CollisionMask,true),
+                FloatProperty<C>(5204,"Friction",&C::Friction,0.f),
+                FloatProperty<C>(5205,"Restitution",&C::Restitution,0.f,1.f)
+            };
+            return d;
+        }
+
 		ComponentDescriptor MakeMeshCollider3DDescriptor()
 		{
 			using C = MeshCollider3D;
@@ -3763,6 +3794,8 @@ namespace TomCat {
 		result.emplace_back(MakeSphereCollider3DDescriptor());
 		result.emplace_back(MakeCapsuleCollider3DDescriptor());
 		result.emplace_back(MakeMeshCollider3DDescriptor());
+        result.emplace_back(MakeTerrainDescriptor());
+        result.emplace_back(MakeTerrainColliderDescriptor());
 		result.emplace_back(MakeCharacterController3DDescriptor());
 		result.emplace_back(MakeFixedJoint3DDescriptor());
 		result.emplace_back(MakeHingeJoint3DDescriptor());

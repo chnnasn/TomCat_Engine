@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "SceneRenderCache.h"
+#include "EditorMeshPreview.h"
 #include "Entity.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/Renderer3D.h"
@@ -637,18 +638,32 @@ namespace TomCat {
         return result;
     }
 
+    static Renderer3D::Surface MeshSurface(const MeshComponent& mesh) {
+        Renderer3D::Surface surface;
+        surface.Metallic = mesh.Metallic; surface.Roughness = mesh.Roughness;
+        surface.AmbientOcclusion = mesh.AmbientOcclusion;
+        surface.Emission = glm::vec3(mesh.Emission) * mesh.EmissionIntensity;
+        surface.CastShadows = mesh.CastShadows; surface.ReceiveShadows = mesh.ReceiveShadows;
+        return surface;
+    }
+
+    static void SubmitGeometry(const MeshComponent& mesh, const Ref<Mesh>& geometry,
+                               const glm::mat4& world, int entity) {
+        auto surface=MeshSurface(mesh);
+        surface.Material = mesh.SlotMaterial(0);
+        Renderer3D::SetSurface(surface);
+        const bool useTexture = mesh.UseTexture && (mesh.InstanceMaterials.empty() || !mesh.InstanceMaterials[0]);
+        Renderer3D::DrawMesh(geometry, world, mesh.AlbedoTexture, mesh.Color, useTexture, entity);
+    }
+
     void SceneRenderCache::SubmitProxySlot(Scene& scene, size_t slot)
     {
         const auto& p = m_Proxies[slot];
         if (!p.Occupied || !p.Active || p.Skinned) return;
         auto& registry = scene.m_Registry;
         const auto& mesh = registry.get<MeshComponent>(p.Entity);
-        Renderer3D::Surface surface;
-        surface.Metallic = mesh.Metallic; surface.Roughness = mesh.Roughness;
-        surface.AmbientOcclusion = mesh.AmbientOcclusion;
-        surface.Emission = glm::vec3(mesh.Emission) * mesh.EmissionIntensity;
-        surface.CastShadows = mesh.CastShadows; surface.ReceiveShadows = mesh.ReceiveShadows;
         if (mesh.Model) {
+            auto surface=MeshSurface(mesh);
             const auto& parts = mesh.Model->GetSubmeshes();
             for (size_t j = 0; j < parts.size(); ++j) {
                 const auto& part = parts[j];
@@ -661,10 +676,7 @@ namespace TomCat {
                     bool(texture), static_cast<int>(p.Entity));
             }
         } else {
-            surface.Material = mesh.SlotMaterial(0);
-            Renderer3D::SetSurface(surface);
-            const bool useTexture = mesh.UseTexture && (mesh.InstanceMaterials.empty() || !mesh.InstanceMaterials[0]);
-            Renderer3D::DrawMesh(mesh.MeshAsset, p.Pose.World, mesh.AlbedoTexture, mesh.Color, useTexture, static_cast<int>(p.Entity));
+            SubmitGeometry(mesh,mesh.MeshAsset,p.Pose.World,static_cast<int>(p.Entity));
         }
     }
 
@@ -1087,12 +1099,57 @@ namespace TomCat {
 
     void SceneRenderCache::SubmitMeshes(Scene& scene, bool editor) {
         Refresh(scene, editor);
+        auto preview=editor ? EditorMeshPreview::current : nullptr;
+        if(preview && (preview->owner!=&scene || !scene.m_Registry.valid(entt::entity(preview->entity))))
+            preview=nullptr;
+        const bool terrainPreview=preview && scene.m_Registry.all_of<Terrain>(entt::entity(preview->entity));
+        const bool editing=preview && !preview->fallbackOnly;
         Renderer3D::SetGpuSceneCache(&m_GpuScene);
-        Renderer3D::SetShadowCacheScope(m_CacheToken, editor, m_ShadowGlobalDirty, m_ShadowDirtyBounds);
+        Renderer3D::SetShadowCacheScope(m_CacheToken, editor, m_ShadowGlobalDirty || editing, m_ShadowDirtyBounds);
         m_ShadowDirtyBounds.clear();
-        m_ShadowGlobalDirty = false;
+        m_ShadowGlobalDirty = editing;
+        auto& assets=AssetManager::Get();
+        for(auto raw:scene.m_Registry.view<Terrain,ID,Transform>()) {
+            Entity entity(raw,&scene);
+            auto& t=scene.m_Registry.get<Terrain>(raw);
+            if(!t.Enabled || !uint64_t(t.Data) ||
+               !(editor?scene.IsVisibleInEditorScene(entity):scene.IsActiveInHierarchy(entity))) {
+                t.MeshLease.reset(); t.TextureLease.reset();
+                continue;
+            }
+            if(t.LeasedData!=t.Data || !t.MeshLease) {
+                t.MeshLease=assets.RetainRenderAsset(t.Data);
+                t.LeasedData=t.Data;
+            }
+            if(t.LeasedTexture!=t.Albedo || (!t.TextureLease && uint64_t(t.Albedo))) {
+                t.TextureLease=assets.RetainRenderAsset(t.Albedo);
+                t.LeasedTexture=t.Albedo;
+            }
+            Ref<Mesh> geometry;
+            Ref<Model> unused;
+            const bool selected=preview && preview->entity==uint32_t(raw);
+            if(!selected || preview->fallbackOnly)
+                assets.ResolveSharedMeshResource(t.Data,geometry,unused,true);
+            if(selected && !geometry) geometry=preview->mesh;
+            auto color=uint64_t(t.Albedo)?assets.RenderTexture(t.Albedo):nullptr;
+            if(selected && preview->albedo && (!preview->fallbackOnly || !color)) color=preview->albedo;
+            if(!geometry) continue;
+            Renderer3D::Surface surface;
+            surface.CastShadows=t.CastShadows;
+            surface.ReceiveShadows=t.ReceiveShadows;
+            surface.Roughness=.95f;
+            Renderer3D::SetSurface(surface);
+            Renderer3D::DrawMesh(geometry,scene.GetRuntimeRenderTransform(entity.GetUUID()),
+                color,glm::vec4(1),bool(color),static_cast<int>(raw));
+        }
+        const MeshComponent* target=nullptr;
+        if(preview && !terrainPreview && preview->mesh)
+            target=scene.m_Registry.try_get<MeshComponent>(entt::entity(preview->entity));
+        if(!target) preview=nullptr;
 
-        if (SyncPersistentGpuScene(scene)) {
+        if (preview) {
+            SubmitGeometry(*target,preview->mesh,preview->world,int(preview->entity));
+        } else if (SyncPersistentGpuScene(scene)) {
             CollectInteriorGpuObjects(Renderer3D::GetCameraPosition());
             if (Renderer3D::SubmitPersistentGpuScene(m_GpuScene)) {
                 for (size_t slot : m_FallbackProxySlots)
@@ -1126,6 +1183,7 @@ namespace TomCat {
         std::sort(m_Candidates.begin(), m_Candidates.end());
         m_Stats.SubmittedCandidates += m_Candidates.size();
         for (size_t i : m_Candidates)
-            SubmitProxySlot(scene, i);
+            if (!preview || uint32_t(m_Proxies[i].Entity)!=preview->entity)
+                SubmitProxySlot(scene, i);
     }
 }

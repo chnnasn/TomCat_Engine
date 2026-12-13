@@ -430,6 +430,10 @@ namespace TomCat {
                         SerializedAssetReferenceKind::Particle,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.ParticleSystem3D","Texture",entityPath,AssetType::Texture2D,
                         SerializedAssetReferenceKind::Particle,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Terrain","Data",entityPath,AssetType::Mesh,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Terrain","Albedo",entityPath,AssetType::Texture2D,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.MeshCollider3D","MeshHandle",entityPath,AssetType::Mesh,
                         SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,

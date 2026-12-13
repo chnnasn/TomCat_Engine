@@ -52,6 +52,7 @@ namespace TomCat {
 				|| std::is_same_v<T, SphereCollider3D>
 				|| std::is_same_v<T, CapsuleCollider3D>
 				|| std::is_same_v<T, MeshCollider3D>
+                || std::is_same_v<T, Terrain> || std::is_same_v<T, TerrainCollider>
 				|| std::is_same_v<T, CharacterController3D>
 				|| std::is_same_v<T, FixedJoint3D>
 				|| std::is_same_v<T, HingeJoint3D>

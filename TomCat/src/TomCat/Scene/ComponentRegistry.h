@@ -44,6 +44,8 @@ namespace TomCat {
 		inline constexpr uint64_t CameraBrain = 0x9f00000000000030ULL;
 		inline constexpr uint64_t VirtualCamera = 0x9f00000000000031ULL;
 		inline constexpr uint64_t TimelineDirector = 0x9f00000000000032ULL;
+        inline constexpr uint64_t Terrain = 0x9f00000000000033ULL;
+        inline constexpr uint64_t TerrainCollider = 0x9f00000000000034ULL;
         inline constexpr uint64_t Animator = 0x9f0000000000002dULL;
         inline constexpr uint64_t ParticleSystem = 0x9f0000000000002eULL;
         inline constexpr uint64_t ParticleSystem3D=0x9f0000000000001eULL;

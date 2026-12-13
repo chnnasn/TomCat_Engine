@@ -360,6 +360,8 @@ namespace TomCat {
 		bindType.template operator()<SphereCollider3D>();
 		bindType.template operator()<CapsuleCollider3D>();
 		bindType.template operator()<MeshCollider3D>();
+        bindType.template operator()<Terrain>();
+        bindType.template operator()<TerrainCollider>();
 		bindType.template operator()<CharacterController3D>();
 		bindType.template operator()<FixedJoint3D>();
 		bindType.template operator()<HingeJoint3D>();

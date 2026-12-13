@@ -1,4 +1,6 @@
 #include "TomCat/Core/Log.h"
+#include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Scene/TerrainSurfaceData.h"
 #include "TomCat/Physics3D/Physics3DWorld.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Scripting/ScriptGlue.h"
@@ -177,6 +179,63 @@ static void TestContinuousCCD()
 	Check(x < 2.0f, "Continuous CCD bullet tunneled through thin wall: x=" + std::to_string(x));
 	scene->OnRuntimeStop();
 	std::cout << "PASS TestContinuousCCD (stopped at x=" << x << ")\n";
+}
+
+static void TestTerrainCollider()
+{
+    TerrainSurfaceData data;
+    data.Stamp(data.RaiseLower,{256,256},24,1,0,0,true);
+    Check(data.Height(64,64)==0,"terrain went below zero");
+    data.Flatten(20);
+    data.Stamp(data.SetHeight,{256,256},40,1,5,0,false);
+    Check(!data.SetLimit(10) && data.Height(64,64)==5 && data.Height(16,16)==20,"terrain height limits");
+    auto saved=data.Encode();
+    data.Flatten(0);
+    Check(data.Decode(saved) && !data.Decode(saved.substr(1)) && data.Encode()==saved,"terrain source restore");
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+    data.Geometry(vertices,indices);
+    Check(vertices.size()==129*129 && indices.size()==128*128*6,"expected one open grid");
+    for(auto& v:vertices) Check(v.Normal.y>0 && v.Position.y>=0,"unexpected bottom or side wall");
+    auto root=std::filesystem::temp_directory_path()/("TomCatHeight_"+std::to_string(uint64_t(UUID{})));
+    Check(std::filesystem::create_directory(root),"terrain fixture directory");
+    struct Fixture {
+        std::filesystem::path path;
+        ~Fixture() {
+            AssetManager::Get().Shutdown();
+            std::error_code ec;
+            std::filesystem::remove_all(path,ec);
+        }
+    } cleanup{root};
+    std::filesystem::create_directory(root/"Assets");
+    auto& assets=AssetManager::Get();
+    Check(assets.Initialize(root/"Assets",root/"Library"),"terrain project");
+    auto file=root/"Assets"/"Landscape.obj";
+    std::ofstream(file,std::ios::binary)<<data.Obj();
+    auto handle=assets.ImportAsset(file);
+    Check(uint64_t(handle)!=0,"terrain mesh import");
+    auto scene=CreateRef<Scene>();
+    auto floor=scene->CreateEntity("Terrain");
+    floor.AddComponent<Terrain>().Data=handle;
+    floor.AddComponent<TerrainCollider>().Friction=.75f;
+    std::string doc,error;
+    Check(SceneArchiveCodec::Encode(scene,doc,error),"terrain encode: "+error);
+    auto restored=CreateRef<Scene>();
+    Check(SceneArchiveCodec::Decode({doc.begin(),doc.end()},restored,"terrain.tomcat",false),"terrain decode");
+    auto e=restored->FindEntityByUUID(floor.GetUUID());
+    Check(e && e.HasComponent<Terrain>() && e.HasComponent<TerrainCollider>() &&
+        !e.HasComponent<MeshCollider3D>() && e.ReadComponent<Terrain>().Data==handle &&
+        e.ReadComponent<TerrainCollider>().Friction==.75f,"dedicated terrain collider restore");
+    Check(restored->OnRuntimeStart(),"terrain physics startup");
+    auto ray=[&](float x){return restored->Raycast3D({x,40,256.5f},{0,-1,0},60,0xffff,false);};
+    auto low=ray(256.75f),high=ray(64.5f);
+    Check(low && high && low->Entity==e.GetUUID() && std::abs(low->Point.y-5)<.01f &&
+        std::abs(high->Point.y-20)<.01f,"terrain collider did not follow the 15m pit");
+    Check(!restored->CheckSphere3D({256,2,256},.5f),"terrain has solid underside");
+    e.GetComponent<TerrainCollider>().Enabled=false;
+    Check(!ray(256.75f),"disabled terrain collider still hit");
+    restored->OnRuntimeStop();
+    std::cout<<"PASS TestTerrainCollider\n";
 }
 
 static void TestMeshColliderNoGhostBounce()
@@ -1794,6 +1853,7 @@ int main()
 	run("TestBoxStackAndSleep", TestBoxStackAndSleep);
 	run("TestContinuousCCD", TestContinuousCCD);
 	run("TestMeshColliderNoGhostBounce", TestMeshColliderNoGhostBounce);
+    run("TestTerrainCollider",TestTerrainCollider);
 	run("TestCompoundAndImplicitStatic", TestCompoundAndImplicitStatic);
 	run("TestFreezeDOFsAndForceModes", TestFreezeDOFsAndForceModes);
 	run("TestCollisionTriggerAndLayerFiltering", TestCollisionTriggerAndLayerFiltering);
