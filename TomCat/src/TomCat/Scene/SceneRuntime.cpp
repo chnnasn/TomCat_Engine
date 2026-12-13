@@ -1409,13 +1409,14 @@ void Scene::SynchronizeRuntimeTransforms()
 			RenderCommand::Clear();
 			if (pixelFrame.Valid)
 				DrawPixelPerfectBackground(pixelFrame, camera.BackgroundColor);
+			const bool is3DCamera = camera._Camera.GetProjectionType() == SceneCamera::ProjectionType::Perspective;
 			const bool useView = pixelFrame.Valid || (mainCameraEntity.HasComponent<CameraBrain>()
 				&& mainCameraEntity.ReadComponent<CameraBrain>().Runtime.Valid);
 			if (useView)
 				Renderer3D::BeginScene(view);
 			else
 				Renderer3D::BeginScene(camera._Camera, cameraTransform);
-			Render3DComponents(false);
+			Render3DComponents(false, is3DCamera, is3DCamera);
 			Renderer3D::EndScene();
 			if (useView)
 				Renderer2D::BeginScene(view);
@@ -1603,14 +1604,14 @@ void Scene::SynchronizeRuntimeTransforms()
 		return false;
 	}
 
-	void Scene::OnUpdateEditor(Timestep ts, const RenderCameraView& view)
+	void Scene::OnUpdateEditor(Timestep ts, const RenderCameraView& view, bool allowSky, bool defaultSky)
 	{
 		TC_PROFILE_SCOPE("Scene Editor Render");
 		RenderTransformCacheScope transformCache(*this);
 		if (!m_RuntimeRunning)
 			{ UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds()); UpdateParticles3D(ts.GetSeconds(),true); AdvanceAnimations3D(ts.GetSeconds(),true); }
 		Renderer3D::BeginScene(view);
-		Render3DComponents(true);
+		Render3DComponents(true, allowSky, defaultSky);
 		Renderer3D::EndScene();
 		Renderer2D::BeginScene(view);
 

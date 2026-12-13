@@ -231,7 +231,7 @@ namespace TomCat {
 		// authoring plane in Scene view, observed by an editor camera view. Runtime and
 		// Game view rendering continue to map the same content to the real viewport.
 		void SetEditorPreviewEntity(UUID entity) { m_EditorPreviewEntity=entity; }
-		void OnUpdateEditor(Timestep ts, const RenderCameraView& view);
+		void OnUpdateEditor(Timestep ts, const RenderCameraView& view, bool allowSky = true, bool defaultSky = false);
 		// True when the Scene holds content that advances with time in the
 		// editor (3D animation, particle previews, ...). The editor Scene view
 		// is redrawn on demand, so this query decides whether the viewport has
@@ -518,7 +518,7 @@ namespace TomCat {
         void SubmitSkinnedMeshes(bool editor);
         void UpdateParticles3D(float delta,bool editor);
         void SubmitParticles3D(bool editor);
-        void Render3DComponents(bool editor);
+        void Render3DComponents(bool editor, bool allowSky = true, bool defaultSky = false);
         void Render2DComponents(const glm::mat4& viewProjection, RuntimeUIVisibilityMode visibility);
 		SceneRenderCache m_RenderCache;
         SceneChunkCache m_ChunkCache;

@@ -667,8 +667,8 @@ namespace TomCat {
 		m_Framebuffer->ClearAttachment(1, -1);
 
 		// Update
-		// Scene窗口始终使用EditorCamera渲染
-		m_ActiveScene->OnUpdateEditor(ts, m_EditorCamera.GetRenderView());
+		// Scene窗口始终使用EditorCamera渲染；仅 3D 模式渲染天空盒与方向坐标轴
+		m_ActiveScene->OnUpdateEditor(ts, m_EditorCamera.GetRenderView(), !m_Is2DMode, !m_Is2DMode);
 
 		// Editor overlays participate in the same ID attachment as ordinary scene
 		// geometry. Submit them before sampling so thin Camera/Canvas outlines and
@@ -924,6 +924,7 @@ namespace TomCat {
 			case EditorShortcutAction::ToggleScene2D:
 				m_Is2DMode = !m_Is2DMode;
 				m_EditorCamera.Set2DMode(m_Is2DMode);
+				m_SceneViewDirty = true;
 				// Persist the switch so the next session opens in the same
 				// projection mode instead of falling back to the template.
 				SaveSceneViewMode(m_Is2DMode);

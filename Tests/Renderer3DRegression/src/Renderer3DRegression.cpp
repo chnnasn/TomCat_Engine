@@ -2253,6 +2253,62 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             TestLightingPixels(hdr);
             buffer->Bind();
         }
+        {
+            // Verify 3D renders skybox by default (Scene 3D mode & Perspective Game view),
+            // while 2D never renders skybox (Scene 2D mode & Orthographic Game view use clear / camera color).
+            auto readCenter = [&]() -> std::array<uint8_t, 3> {
+                std::vector<uint8_t> px;
+                Check(buffer->ReadColorAttachment(0, px), "2D/3D sky separation readback failed");
+                const size_t idx = (64 * 128 + 64) * 4;
+                return { px[idx], px[idx + 1], px[idx + 2] };
+            };
+
+            Scene scene3D;
+            auto cam3D = scene3D.CreateEntity("MainCamera");
+            auto& c3 = cam3D.AddComponent<C_Camera>();
+            c3._Camera.SetPerspective(glm::radians(45.0f), 0.1f, 100.0f);
+            c3.BackgroundColor = { 0.9f, 0.1f, 0.1f, 1.0f };
+            scene3D.OnViewportResize(128, 128);
+            buffer->Bind();
+            buffer->ClearAttachment(1, -1);
+            scene3D.OnRenderRuntime();
+            const auto game3D = readCenter();
+            Check(!(game3D[0] > 200 && game3D[1] < 50 && game3D[2] < 50),
+                "3D Perspective Game view did not render default skybox over camera background");
+
+            SceneCamera editorPersp;
+            editorPersp.SetViewportSize(128, 128);
+            editorPersp.SetPerspective(glm::radians(45.0f), 0.1f, 100.0f);
+            RenderCameraView editorView{ editorPersp.GetProjection(), glm::vec3(0.0f) };
+            RenderCommand::SetClearColor({ 0.9f, 0.1f, 0.1f, 1.0f });
+            RenderCommand::Clear();
+            buffer->ClearAttachment(1, -1);
+            scene3D.OnUpdateEditor({}, editorView, true, true);
+            const auto scene3DPx = readCenter();
+            Check(!(scene3DPx[0] > 200 && scene3DPx[1] < 50 && scene3DPx[2] < 50),
+                "3D Scene view did not render default skybox");
+
+            RenderCommand::SetClearColor({ 0.9f, 0.1f, 0.1f, 1.0f });
+            RenderCommand::Clear();
+            buffer->ClearAttachment(1, -1);
+            scene3D.OnUpdateEditor({}, editorView, false, false);
+            const auto scene2DPx = readCenter();
+            Check(scene2DPx[0] > 200 && scene2DPx[1] < 50 && scene2DPx[2] < 50,
+                "2D Scene view unexpectedly rendered 3D skybox");
+
+            Scene scene2D;
+            auto cam2D = scene2D.CreateEntity("MainCamera");
+            auto& c2 = cam2D.AddComponent<C_Camera>();
+            c2._Camera.SetOrthographic(10.0f, 0.0f, 100.0f);
+            c2.BackgroundColor = { 0.1f, 0.85f, 0.2f, 1.0f };
+            scene2D.CreateEntity("Env").AddComponent<Environment3D>().ShowSky = true;
+            scene2D.OnViewportResize(128, 128);
+            buffer->ClearAttachment(1, -1);
+            scene2D.OnRenderRuntime();
+            const auto game2D = readCenter();
+            Check(game2D[0] < 60 && game2D[1] > 180 && game2D[2] < 80,
+                "2D Orthographic Game view unexpectedly rendered 3D skybox instead of Camera BackgroundColor");
+        }
         TestRiggedScene(buffer);
         TestCrossSceneReuseAndMultiPoseSkinning(buffer);
         TestDoubleSidedLighting(buffer);

@@ -946,9 +946,23 @@ namespace TomCat {
 				UUID(1000000000000000001ULL), "MainCamera");
 			auto& camera = mainCamera.AddComponent<C_Camera>();
 			if (templateName == "2D")
+			{
 				camera._Camera.SetOrthographic(10.0f, 0.0f, 1000.0f);
+			}
 			else
+			{
 				camera._Camera.SetPerspective(glm::radians(45.0f), 0.01f, 1000.0f);
+				Entity sun = scene->CreateEntityWithUUID(
+					UUID(1000000000000000002ULL), "Directional Light");
+				sun.AddComponent<Light3D>().Type = 0;
+				auto& sunTransform = sun.GetComponent<Transform>();
+				sunTransform._LocalRotation = glm::radians(glm::vec3(55.0f, -30.0f, 0.0f));
+				sunTransform._Rotation = sunTransform._LocalRotation;
+
+				Entity environment = scene->CreateEntityWithUUID(
+					UUID(1000000000000000003ULL), "Environment");
+				environment.AddComponent<Environment3D>().ShowSky = true;
+			}
 
 			SceneSerializer serializer(scene);
 			return serializer.Serialize(destination) && HasNonEmptySampleFile(destination);

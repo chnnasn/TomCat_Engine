@@ -446,6 +446,8 @@ namespace TomCat {
 			OnSceneStop();
 		m_EditorScene = CreateRef<Scene>();
 		m_EditorScene->SetSceneName("Untitled");
+		m_Is2DMode = m_CurrentProject && m_CurrentProject->GetConfig().Template == "2D";
+		m_EditorCamera.Set2DMode(m_Is2DMode);
 		m_EditorCamera.Reset3DView();
 		m_ActiveScene = m_EditorScene;
 		AddDefaultMainCamera();
@@ -466,10 +468,23 @@ namespace TomCat {
 
 		Entity mainCamera = m_ActiveScene->CreateEntity("MainCamera");
 		auto& camera = mainCamera.AddComponent<C_Camera>();
-		if (m_CurrentProject && m_CurrentProject->GetConfig().Template == "2D")
+		const bool is2DProject = m_CurrentProject && m_CurrentProject->GetConfig().Template == "2D";
+		if (is2DProject)
+		{
 			camera._Camera.SetOrthographic(10.0f, 0.0f, 1000.0f);
+		}
 		else
+		{
 			camera._Camera.SetPerspective(glm::radians(45.0f), 0.01f, 1000.0f);
+			Entity sun = m_ActiveScene->CreateEntity("Directional Light");
+			sun.AddComponent<Light3D>().Type = 0;
+			auto& sunTransform = sun.GetComponent<Transform>();
+			sunTransform._LocalRotation = glm::radians(glm::vec3(55.0f, -30.0f, 0.0f));
+			sunTransform._Rotation = sunTransform._LocalRotation;
+
+			Entity environment = m_ActiveScene->CreateEntity("Environment");
+			environment.AddComponent<Environment3D>().ShowSky = true;
+		}
 	}
 
 	bool EditorLayer::OpenProjectStartScene()

@@ -67,7 +67,7 @@ namespace TomCat {
         return true;
     }
 
-		void Scene::Render3DComponents(bool editor)
+		void Scene::Render3DComponents(bool editor, bool allowSky, bool defaultSky)
 		{
 			TC_PROFILE_SCOPE("Scene 3D Meshes");
             auto& scene=*this;
@@ -141,7 +141,12 @@ namespace TomCat {
                 environment.OutlineDepthSensitivity = e.OutlineDepthSensitivity;
                 environment.OutlineNormalSensitivity = e.OutlineNormalSensitivity;
             }
-            if ((environments.begin() != environments.end()) && chosen == UINT64_MAX) environment.AmbientIntensity = 0;
+            if (environments.begin() == environments.end())
+                environment.ShowSky = defaultSky;
+            else if (chosen == UINT64_MAX)
+                environment.AmbientIntensity = 0;
+            if (!allowSky)
+                environment.ShowSky = false;
             environment.Quality = AssetManager::Get().ResolveRenderQuality(environment.Quality);
             environment.DebugView = AssetManager::Get().GetRenderDebug();
             Renderer3D::SetLighting(renderLights, environment);
