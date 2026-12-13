@@ -7,6 +7,7 @@
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Editor/EditorRecoveryService.h"
 #include "TomCat/Lighting/LightmapBaker.h"
+#include "TomCat/Scene/OpenWorldToolchain.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Module/ModuleSystem.h"
 #include "TomCat/Scene/AnimationParticleMigrator.h"
@@ -56,7 +57,7 @@ namespace {
 #endif
 	}
 
-	enum class Command { Help, Cook, Build, Pak, FixScene, MigrateVfx, BakeLightmaps };
+	enum class Command { Help, Cook, Build, Pak, FixScene, MigrateVfx, BakeLightmaps, BuildHlod };
 
 	struct Options
 	{
@@ -89,6 +90,7 @@ namespace {
 			<< "  TomCatCLI fix-scene   --scene <level.tomcat> [--output <repaired.tomcat>]\n"
 			<< "  TomCatCLI bake-lightmaps --scene <level.tomcat> [--output <level.tclm>] [--resolution <256>]\n"
 			<< "                           [--samples <32>] [--bounces <2>] [--seed <1337>] [--incremental]\n"
+			<< "  TomCatCLI build-hlod  --scene <world.tcworld> [--incremental]\n"
 			<< "  TomCatCLI migrate-vfx --project <ProjectRootOrTcproj> [--analyze-only] [--output <stagingDir>]\n"
 			<< "                        [--apply] [--backup <backupDir>] [--upgrade-simulation]\n"
 			<< "                        [--recover <migration-journal.yaml>]\n\n"
@@ -138,6 +140,7 @@ namespace {
 		else if (command == "fix-scene") result.Operation = Command::FixScene;
 		else if (command == "migrate-vfx") result.Operation = Command::MigrateVfx;
 		else if (command == "bake-lightmaps") result.Operation = Command::BakeLightmaps;
+		else if (command == "build-hlod") result.Operation = Command::BuildHlod;
 		else if (command == "help" || command == "--help" || command == "-h")
 			return result;
 		else
@@ -454,6 +457,33 @@ namespace {
 		return 0;
 	}
 
+	int RunBuildHlod(const Options& options)
+	{
+		TomCat::WorldManifest manifest;
+		std::string err;
+		if (!manifest.LoadFromFile(options.ScenePath, &err))
+		{
+			std::cerr << "build-hlod: failed to load manifest: " << err << '\n';
+			return 6;
+		}
+		const auto validation = manifest.Validate();
+		if (!validation.Valid)
+		{
+			for (const auto& e : validation.Errors)
+				std::cerr << "build-hlod: manifest error: " << e << '\n';
+			return 7;
+		}
+		TomCat::BatchHlodBuildOptions opts;
+		opts.CellSize = manifest.CellSize;
+		opts.Incremental = options.IncrementalBake;
+		const auto report = TomCat::BatchHlodBuilder::Build({}, opts);
+		std::cout << "Built HLOD for world '" << manifest.WorldName << "' ("
+			<< manifest.Cells.size() << " cells, "
+			<< report.ClustersRebuilt << " rebuilt, "
+			<< report.ClustersReused << " reused)\n";
+		return 0;
+	}
+
 	int Run(const Options& options)
 	{
 		std::string error;
@@ -579,6 +609,8 @@ int main(int argc, char** nativeArgs)
 		exitCode = RunFixScene(options);
 	else if (options.Operation == Command::BakeLightmaps)
 		exitCode = RunBakeLightmaps(options);
+	else if (options.Operation == Command::BuildHlod)
+		exitCode = RunBuildHlod(options);
 	else if (options.Operation == Command::MigrateVfx)
 		exitCode = RunMigrateVfx(options);
 	else

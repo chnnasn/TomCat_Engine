@@ -23,6 +23,7 @@ public sealed class WorldPartition
     public int RetainRadius { get; }
     public float GraceSeconds { get; }
     public WorldCell Focus { get; private set; }
+    public Vector3 OriginOffset { get; set; }
     public string? Error { get; private set; }
     public bool Ready { get; private set; }
     public int ResidentCount => loaded.Count;
@@ -45,8 +46,9 @@ public sealed class WorldPartition
         if (tiles.Count == 0) throw new ArgumentException("Empty world manifest");
     }
 
-    public WorldCell CellAt(Vector3 point) => new(checked((int)Math.Floor(point.X / (double)size)),
-        checked((int)Math.Floor(point.Z / (double)size)));
+    public WorldCell CellAt(Vector3 point) => new(
+        checked((int)Math.Floor((point.X + (double)OriginOffset.X) / (double)size)),
+        checked((int)Math.Floor((point.Z + (double)OriginOffset.Z) / (double)size)));
 
     public bool IsLoaded(WorldCell cell) => tiles.TryGetValue(cell, out var scene) && loaded.Contains(scene);
     private SaveDocument State => state ??= SaveData.ReadDocument(slot) ?? new SaveDocument();
