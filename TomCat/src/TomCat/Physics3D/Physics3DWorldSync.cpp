@@ -206,12 +206,11 @@ namespace TomCat {
 		const float skin = std::clamp(cc->SkinWidth, 0.001f, 0.2f);
 		const float slope = std::clamp(cc->SlopeLimit, 0.0f, 89.0f);
 
+		const uint8_t entityLayer = ResolveEntityLayer(entity);
 		const uint16_t charLayer = cc->CollisionLayer ? cc->CollisionLayer : uint16_t(0x0001);
-		uint16_t matrixMask = 0;
-		for (uint8_t bit = 0; bit < 16; ++bit)
-			if ((charLayer & (uint16_t(1) << bit)) != 0)
-				matrixMask |= Settings.LayerCollisionMasks[bit];
-		const uint16_t effectiveMask = static_cast<uint16_t>(cc->CollisionMask & matrixMask);
+		const uint16_t effectiveMask = cc->CollisionMask;
+		const uint16_t charQueryLayer = ResolveQueryLayerBit(entityLayer, charLayer);
+		const uint16_t matrixMask = Settings.LayerCollisionMasks[entityLayer];
 
 		uint64_t defHash = 0x55aa55aaULL;
 		defHash = HashFloat(defHash, radius);
@@ -221,6 +220,7 @@ namespace TomCat {
 		defHash = HashFloat(defHash, skin);
 		defHash = HashFloat(defHash, cc->PushForce);
 		defHash = HashCombine(defHash, (uint64_t(charLayer) << 16) | uint64_t(effectiveMask));
+		defHash = HashCombine(defHash, (uint64_t(entityLayer) << 16) | uint64_t(matrixMask));
 
 		const uint64_t poseHash = HashVec3(HashVec3(0, worldPos), t._Rotation);
 		auto existing = Characters.find(uuid);
@@ -266,13 +266,14 @@ namespace TomCat {
 			const uint32_t innerRaw = innerID.GetIndexAndSequenceNumber();
 			BodyMetaMap.Insert(innerRaw, BodyMeta{
 				innerRaw, uuid, charLayer, effectiveMask, false, true, true,
-				0.5f, 0.0f, nullptr, 0
+				0.5f, 0.0f, nullptr, 0,
+				entityLayer, static_cast<uint16_t>(uint16_t(1u) << entityLayer), charQueryLayer
 			});
 		}
 
 		Characters[uuid] = {
 			character, innerID, defHash, poseHash,
-			charLayer, effectiveMask,
+			charLayer, effectiveMask, entityLayer,
 			cc->Offset, slope, std::max(0.0f, cc->StepOffset),
 			std::max(0.0f, cc->StickToFloorDistance), std::max(0.0f, cc->PushForce),
 			glm::vec3(0.0f), false, false,

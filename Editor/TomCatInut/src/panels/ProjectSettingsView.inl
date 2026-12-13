@@ -120,7 +120,7 @@
 			ImGui::Spacing();
 			ImGui::TextUnformatted("Layers");
 			ImGui::Separator();
-			ImGui::TextWrapped("Layer slots are stable. Clear a name to hide that layer from entity menus.");
+			ImGui::TextWrapped("Layer slots are stable and shared by Object headers, Physics 2D, and Physics 3D. Clear a name to hide that layer from entity menus.");
 			for (std::size_t layer = 0; layer < Physics2DLayerCount; ++layer)
 			{
 				ImGui::PushID(static_cast<int>(layer));
@@ -314,6 +314,7 @@
 			ImGui::Spacing();
 			ImGui::TextUnformatted("Physics 3D Layer Collision Matrix");
 			ImGui::Separator();
+			ImGui::TextWrapped("A checked cell allows the two named entity layers to collide. The matrix is symmetric.");
 			std::vector<uint8_t> namedLayers3D;
 			for (uint8_t layer = 0; layer < Physics2DLayerCount; ++layer)
 				if (!m_ProjectSettingsDraft.TagsAndLayers.LayerNames[layer].empty())

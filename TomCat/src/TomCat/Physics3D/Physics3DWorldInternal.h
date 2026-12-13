@@ -217,6 +217,8 @@ namespace TomCat {
 			bool IsTrigger = false;
 			float Friction = 0.5f;
 			float Restitution = 0.0f;
+			uint8_t EntityLayer = 0;
+			uint16_t QueryLayer = 0x0001;
 		};
 
 		struct CompoundMeta
@@ -238,6 +240,9 @@ namespace TomCat {
 			float Restitution = 0.0f;
 			std::shared_ptr<const CompoundMeta> CompoundData;
 			uint64_t ControllerOwner = 0;
+			uint8_t EntityLayer = 0;
+			uint16_t EntityLayerMask = 0x0001;
+			uint16_t QueryLayer = 0x0001;
 
 			uint64_t CollisionOwner() const { return ControllerOwner ? ControllerOwner : EntityUUID; }
 		};
@@ -348,7 +353,7 @@ namespace TomCat {
 				if (idx < meta.CompoundData->SubShapes.size())
 					return meta.CompoundData->SubShapes[idx];
 			}
-			return { meta.Layer, meta.Mask, meta.IsTrigger, meta.Friction, meta.Restitution };
+			return { meta.Layer, meta.Mask, meta.IsTrigger, meta.Friction, meta.Restitution, meta.EntityLayer, meta.QueryLayer };
 		}
 
 		struct MeshColliderSource
@@ -474,6 +479,42 @@ namespace TomCat {
 			return ((layerA & maskB) != 0) && ((layerB & maskA) != 0);
 		}
 
+		inline uint8_t ResolveEntityLayer(Entity entity)
+		{
+			if (!entity || !entity.HasComponent<EntityMetadata>())
+				return 0;
+			const uint8_t layer = entity.ReadComponent<EntityMetadata>().Layer;
+			return layer < 16 ? layer : uint8_t(0);
+		}
+
+		inline uint16_t ResolveQueryLayerBit(uint8_t entityLayer, uint16_t componentLayer)
+		{
+			if (entityLayer > 0 && entityLayer < 16)
+				return static_cast<uint16_t>(uint16_t(1u) << entityLayer);
+			return componentLayer ? componentLayer : uint16_t(0x0001);
+		}
+
+		inline bool CanEntityLayersCollide(const std::array<uint16_t, 16>& masks, uint8_t layerA, uint8_t layerB)
+		{
+			if (layerA >= 16 || layerB >= 16)
+				return false;
+			return ((masks[layerA] & (uint16_t(1u) << layerB)) != 0)
+				&& ((masks[layerB] & (uint16_t(1u) << layerA)) != 0);
+		}
+
+		inline bool CanEntityLayerCollideWithMask(const std::array<uint16_t, 16>& masks, uint8_t layerA, uint16_t entityLayerMaskB)
+		{
+			if (layerA >= 16)
+				return false;
+			for (uint8_t layerB = 0; layerB < 16; ++layerB)
+			{
+				if ((entityLayerMaskB & (uint16_t(1u) << layerB)) != 0
+					&& CanEntityLayersCollide(masks, layerA, layerB))
+					return true;
+			}
+			return false;
+		}
+
 	} // namespace Physics3DInternal
 
 	using namespace Physics3DInternal;
@@ -524,6 +565,7 @@ namespace TomCat {
 			uint64_t PoseHash = 0;
 			uint16_t Layer = 0x0001;
 			uint16_t Mask = 0xFFFF;
+			uint8_t EntityLayer = 0;
 			glm::vec3 Offset{ 0.0f };
 			float SlopeLimit = 45.0f;
 			float StepOffset = 0.35f;
@@ -583,7 +625,8 @@ namespace TomCat {
 					const bool hasCompound = (m1->CompoundData != nullptr) || (m2->CompoundData != nullptr);
 					const SubShapeMeta sub1 = ResolveSubShapeMeta(*m1, collisionResult.mSubShapeID1);
 					const SubShapeMeta sub2 = ResolveSubShapeMeta(*m2, collisionResult.mSubShapeID2);
-					if (!LayersMatch(sub1.Layer, sub1.Mask, sub2.Layer, sub2.Mask))
+					if (!LayersMatch(sub1.Layer, sub1.Mask, sub2.Layer, sub2.Mask)
+						|| !CanEntityLayersCollide(m_Owner.Settings.LayerCollisionMasks, sub1.EntityLayer, sub2.EntityLayer))
 					{
 						return hasCompound
 							? JPH::ValidateResult::RejectContact
@@ -681,7 +724,7 @@ namespace TomCat {
 					return false;
 				if (!m_IncludeTriggers && !meta->HasAnySolid)
 					return false;
-				return (meta->Layer & m_LayerMask) != 0;
+				return (meta->QueryLayer & m_LayerMask) != 0;
 			}
 
 			bool ShouldCollideLocked(const JPH::Body& body) const override
@@ -715,7 +758,7 @@ namespace TomCat {
 				const SubShapeMeta sub = ResolveSubShapeMeta(*meta, inSubShapeIDOfShape2);
 				if (!m_IncludeTriggers && sub.IsTrigger)
 					return false;
-				return (sub.Layer & m_LayerMask) != 0;
+				return (sub.QueryLayer & m_LayerMask) != 0;
 			}
 
 			bool ShouldCollide(const JPH::Shape*, const JPH::SubShapeID&,
@@ -734,8 +777,11 @@ namespace TomCat {
 		{
 		public:
 			CharacterBodyFilter(const BodyMetaTable& meta,
-				uint64_t selfEntityUUID, uint16_t selfLayer, uint16_t selfMask, uint32_t innerBodyRaw)
-				: m_Meta(meta), m_SelfUUID(selfEntityUUID), m_Layer(selfLayer), m_Mask(selfMask), m_InnerRaw(innerBodyRaw) {}
+				const std::array<uint16_t, 16>& layerMasks,
+				uint64_t selfEntityUUID, uint16_t selfLayer, uint16_t selfMask,
+				uint8_t selfEntityLayer, uint32_t innerBodyRaw)
+				: m_Meta(meta), m_LayerMasks(layerMasks), m_SelfUUID(selfEntityUUID),
+				m_Layer(selfLayer), m_Mask(selfMask), m_EntityLayer(selfEntityLayer), m_InnerRaw(innerBodyRaw) {}
 
 			bool ShouldCollide(const JPH::BodyID& bodyID) const override
 			{
@@ -749,7 +795,8 @@ namespace TomCat {
 					return false;
 				if (!meta->HasAnySolid)
 					return false; // Triggers do not physically block character movement
-				return LayersMatch(m_Layer, m_Mask, meta->Layer, meta->Mask);
+				return LayersMatch(m_Layer, m_Mask, meta->Layer, meta->Mask)
+					&& CanEntityLayerCollideWithMask(m_LayerMasks, m_EntityLayer, meta->EntityLayerMask);
 			}
 
 			bool ShouldCollideLocked(const JPH::Body& body) const override
@@ -759,9 +806,11 @@ namespace TomCat {
 
 		private:
 			const BodyMetaTable& m_Meta;
+			const std::array<uint16_t, 16>& m_LayerMasks;
 			uint64_t m_SelfUUID;
 			uint16_t m_Layer;
 			uint16_t m_Mask;
+			uint8_t m_EntityLayer;
 			uint32_t m_InnerRaw;
 		};
 
@@ -769,8 +818,9 @@ namespace TomCat {
 		{
 		public:
 			CharacterShapeFilter(const BodyMetaTable& meta,
-				uint16_t selfLayer, uint16_t selfMask)
-				: m_Meta(meta), m_Layer(selfLayer), m_Mask(selfMask) {}
+				const std::array<uint16_t, 16>& layerMasks,
+				uint16_t selfLayer, uint16_t selfMask, uint8_t selfEntityLayer)
+				: m_Meta(meta), m_LayerMasks(layerMasks), m_Layer(selfLayer), m_Mask(selfMask), m_EntityLayer(selfEntityLayer) {}
 
 			bool ShouldCollide(const JPH::Shape* inShape2, const JPH::SubShapeID& inSubShapeIDOfShape2) const override
 			{
@@ -784,7 +834,8 @@ namespace TomCat {
 				const SubShapeMeta sub = ResolveSubShapeMeta(*meta, inSubShapeIDOfShape2);
 				if (sub.IsTrigger)
 					return false;
-				return LayersMatch(m_Layer, m_Mask, sub.Layer, sub.Mask);
+				return LayersMatch(m_Layer, m_Mask, sub.Layer, sub.Mask)
+					&& CanEntityLayersCollide(m_LayerMasks, m_EntityLayer, sub.EntityLayer);
 			}
 
 			bool ShouldCollide(const JPH::Shape*, const JPH::SubShapeID&,
@@ -795,8 +846,10 @@ namespace TomCat {
 
 		private:
 			const BodyMetaTable& m_Meta;
+			const std::array<uint16_t, 16>& m_LayerMasks;
 			uint16_t m_Layer;
 			uint16_t m_Mask;
+			uint8_t m_EntityLayer;
 		};
 
 		Physics3DSettings Settings;
@@ -938,6 +991,7 @@ namespace TomCat {
 			bool IsTrigger = false;
 			uint16_t Layer = 0x0001;
 			uint16_t Mask = 0xFFFF;
+			uint8_t EntityLayer = 0;
 			float Friction = 0.5f;
 			float Restitution = 0.0f;
 			float Density = 1.0f;
@@ -951,6 +1005,7 @@ namespace TomCat {
 			bool IsTrigger = false;
 			uint16_t Layer = 0x0001;
 			uint16_t Mask = 0xFFFF;
+			uint8_t EntityLayer = 0;
 			float Friction = 0.5f;
 			float Restitution = 0.0f;
 			float Density = 1.0f;
@@ -968,6 +1023,9 @@ namespace TomCat {
 			std::shared_ptr<const CompoundMeta> CompoundData;
 			uint16_t MergedLayer = 0x0001;
 			uint16_t MergedMask = 0xFFFF;
+			uint8_t PrimaryEntityLayer = 0;
+			uint16_t MergedEntityLayerMask = 0x0001;
+			uint16_t MergedQueryLayer = 0x0001;
 			bool AllTriggers = false;
 			bool HasAnySolid = true;
 			float Friction = 0.5f;

@@ -131,6 +131,8 @@ namespace TomCat {
 			if (layer >= Physics2DLayerCount)
 				return false;
 			GetComponent<EntityMetadata>().Layer = layer;
+			if (m_Scene)
+				m_Scene->MarkEntityPhysics3DDirty(m_EntityHandle, false);
 			return true;
 		}
 

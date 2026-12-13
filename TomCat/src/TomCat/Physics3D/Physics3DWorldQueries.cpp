@@ -41,7 +41,7 @@ namespace TomCat {
 			normal,
 			hit.mFraction * maxDistance,
 			sub.IsTrigger,
-			sub.Layer
+			sub.QueryLayer
 		};
 	}
 
@@ -70,7 +70,7 @@ namespace TomCat {
 			const uint64_t dedupKey = HashCombine(hitMeta->EntityUUID, sub.IsTrigger ? 1ULL : 0ULL);
 			if (!seen.insert(dedupKey).second)
 				continue;
-			out.push_back({ UUID(hitMeta->EntityUUID), sub.IsTrigger, sub.Layer });
+			out.push_back({ UUID(hitMeta->EntityUUID), sub.IsTrigger, sub.QueryLayer });
 		}
 		std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return uint64_t(a.Entity) < uint64_t(b.Entity); });
 		return out;
@@ -132,7 +132,7 @@ namespace TomCat {
 		out.Normal = normal;
 		out.Distance = hit.mFraction * maxDistance;
 		out.IsTrigger = sub.IsTrigger;
-		out.CollisionLayer = sub.Layer;
+		out.CollisionLayer = sub.QueryLayer;
 		return out;
 	}
 
@@ -180,7 +180,7 @@ namespace TomCat {
 				normal,
 				hit.mFraction * maxDistance,
 				sub.IsTrigger,
-				sub.Layer
+				sub.QueryLayer
 			});
 		}
 		return results;

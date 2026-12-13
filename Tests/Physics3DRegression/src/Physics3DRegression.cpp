@@ -1672,6 +1672,90 @@ static void TestMultipleJointEndpoints()
 	std::cout << "PASS TestMultipleJointEndpoints\n";
 }
 
+static void TestUnifiedObjectLayerAndProjectMatrix()
+{
+	auto scene = CreateRef<Scene>();
+	ProjectSettings project;
+	project.TagsAndLayers.LayerNames[1] = "Player";
+	project.TagsAndLayers.LayerNames[2] = "Enemy";
+	// Layer 1 (Player) collides with Layer 0 (Default), ignores Layer 2 (Enemy).
+	project.Physics3D.SetLayersCollide(1, 2, false);
+	scene->SetPhysics3DSettings(ToRuntimePhysics3DSettings(project.Physics3D));
+
+	// Floor on Layer 0 (Default), colliders keep default CollisionLayer/Mask
+	auto floor = scene->CreateEntity("Floor");
+	Check(floor.SetLayer(0), "Failed to set floor layer 0");
+	SetPose(floor, { 0.0f, -0.5f, 0.0f });
+	floor.AddComponent<BoxCollider3D>().Size = { 10.0f, 0.5f, 10.0f };
+
+	// Enemy platform on Layer 2 above floor — Layer 1 ball should fall through it
+	auto enemyPlatform = scene->CreateEntity("EnemyPlatform");
+	Check(enemyPlatform.SetLayer(2), "Failed to set enemyPlatform layer 2");
+	SetPose(enemyPlatform, { 0.0f, 1.5f, 0.0f });
+	enemyPlatform.AddComponent<BoxCollider3D>().Size = { 4.0f, 0.25f, 4.0f };
+
+	// Player ball on Layer 1 dropped from y = 3.0
+	auto playerBall = scene->CreateEntity("PlayerBall");
+	Check(playerBall.SetLayer(1), "Failed to set playerBall layer 1");
+	SetPose(playerBall, { 0.0f, 3.0f, 0.0f });
+	playerBall.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+	playerBall.AddComponent<SphereCollider3D>().Radius = 0.4f;
+
+	// CharacterController3D on Layer 1 moving +X toward an Enemy wall (Layer 2) at x=2 and Default wall (Layer 0) at x=5
+	auto hero = scene->CreateEntity("Hero");
+	Check(hero.SetLayer(1), "Failed to set hero layer 1");
+	SetPose(hero, { 0.0f, 1.0f, 8.0f });
+	auto& cc = hero.AddComponent<CharacterController3D>();
+	cc.Radius = 0.4f;
+	cc.Height = 1.6f;
+
+	auto enemyWall = scene->CreateEntity("EnemyWall");
+	Check(enemyWall.SetLayer(2), "Failed to set enemyWall layer 2");
+	SetPose(enemyWall, { 2.0f, 1.0f, 8.0f });
+	enemyWall.AddComponent<BoxCollider3D>().Size = { 0.3f, 2.0f, 2.0f };
+
+	auto solidWall = scene->CreateEntity("SolidWall");
+	Check(solidWall.SetLayer(0), "Failed to set solidWall layer 0");
+	SetPose(solidWall, { 5.0f, 1.0f, 8.0f });
+	solidWall.AddComponent<BoxCollider3D>().Size = { 0.3f, 2.0f, 2.0f };
+
+	Check(scene->OnRuntimeStart(), "Failed to start unified layer scene");
+
+	// Spatial queries filter by EntityMetadata::Layer bit
+	auto hitEnemy = scene->Raycast3D({ 0.0f, 4.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, uint16_t(1u << 2), false);
+	Check(hitEnemy && hitEnemy->Entity == enemyPlatform.GetUUID() && hitEnemy->CollisionLayer == uint16_t(1u << 2),
+		"Raycast3D(layerMask=1<<2) did not hit EntityMetadata.Layer=2 entity");
+	auto hitDefault = scene->Raycast3D({ 0.0f, 2.5f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, uint16_t(1u << 0), false);
+	Check(hitDefault && hitDefault->Entity == floor.GetUUID() && hitDefault->CollisionLayer == uint16_t(1u << 0),
+		"Raycast3D(layerMask=1<<0) did not skip Layer 2 and hit Layer 0 floor");
+
+	// Dynamic layer change via SetLayer immediately updates 3D physics queries
+	Check(enemyWall.SetLayer(0), "Failed to switch enemyWall to layer 0");
+	scene->OnRuntimeStep(false);
+	auto switchedHit = scene->Raycast3D({ 0.5f, 1.0f, 8.0f }, { 1.0f, 0.0f, 0.0f }, 3.0f, uint16_t(1u << 0), false);
+	Check(switchedHit && switchedHit->Entity == enemyWall.GetUUID() && switchedHit->CollisionLayer == uint16_t(1u << 0),
+		"Runtime Entity::SetLayer did not update Physics3D query layer");
+	// Switch back to Layer 2 before stepping motion
+	Check(enemyWall.SetLayer(2), "Failed to restore enemyWall to layer 2");
+	scene->OnRuntimeStep(false);
+
+	for (int i = 0; i < 90; ++i)
+	{
+		scene->MoveCharacter3D(hero.GetUUID(), { 0.1f, 0.0f, 0.0f }, 1.0f / 60.0f);
+		scene->OnRuntimeStep(false);
+	}
+
+	const float ballY = playerBall.GetComponent<Transform>()._Translation.y;
+	Check(ballY > 0.1f && ballY < 1.1f,
+		"Layer 1 ball should pass through Layer 2 platform (y=1.5) and land on Layer 0 floor (y=0)");
+	const float heroX = hero.GetComponent<Transform>()._Translation.x;
+	Check(heroX > 3.0f && heroX < 4.7f,
+		"Layer 1 CharacterController3D should pass through Layer 2 wall (x=2) and stop at Layer 0 wall (x=5)");
+
+	scene->OnRuntimeStop();
+	std::cout << "PASS TestUnifiedObjectLayerAndProjectMatrix (ballY=" << ballY << ", heroX=" << heroX << ")\n";
+}
+
 static void TestPhysicsCapabilityPrefix()
 {
 	using namespace TomCat::Scripting;
@@ -1713,6 +1797,7 @@ int main()
 	run("TestCompoundAndImplicitStatic", TestCompoundAndImplicitStatic);
 	run("TestFreezeDOFsAndForceModes", TestFreezeDOFsAndForceModes);
 	run("TestCollisionTriggerAndLayerFiltering", TestCollisionTriggerAndLayerFiltering);
+	run("TestUnifiedObjectLayerAndProjectMatrix", TestUnifiedObjectLayerAndProjectMatrix);
 	run("TestSpatialQueries", TestSpatialQueries);
 	run("TestCharacterController3D", TestCharacterController3D);
 	run("TestJoints3D", TestJoints3D);

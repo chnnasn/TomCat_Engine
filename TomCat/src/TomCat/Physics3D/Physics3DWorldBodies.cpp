@@ -278,17 +278,16 @@ namespace TomCat {
 				relRot = -relRot;
 		}
 
+		const uint8_t entityLayer = ResolveEntityLayer(current);
 		auto hashCommon = [&](ColliderDesc& desc) {
-			uint16_t matrixMask = 0;
-			for (uint8_t bit = 0; bit < 16; ++bit)
-				if ((desc.Layer & (uint16_t(1) << bit)) != 0)
-					matrixMask |= Settings.LayerCollisionMasks[bit];
-			desc.Mask = static_cast<uint16_t>(desc.Mask & matrixMask);
+			desc.EntityLayer = entityLayer;
+			const uint16_t matrixMask = Settings.LayerCollisionMasks[entityLayer];
 			hash = HashQuantizedVec3(hash, desc.LocalPos);
 			hash = HashQuantized(hash, desc.LocalRot.x); hash = HashQuantized(hash, desc.LocalRot.y);
 			hash = HashQuantized(hash, desc.LocalRot.z); hash = HashQuantized(hash, desc.LocalRot.w);
 			hash = HashCombine(hash, desc.IsTrigger ? 1ULL : 0ULL);
 			hash = HashCombine(hash, (uint64_t(desc.Layer) << 16) | uint64_t(desc.Mask));
+			hash = HashCombine(hash, (uint64_t(desc.EntityLayer) << 16) | uint64_t(matrixMask));
 			hash = HashFloat(hash, desc.Density);
 			hash = HashFloat(hash, desc.Friction);
 			hash = HashFloat(hash, desc.Restitution);
@@ -462,6 +461,9 @@ namespace TomCat {
 		group.HasAnySolid = false;
 		group.MergedLayer = 0;
 		group.MergedMask = 0;
+		group.PrimaryEntityLayer = shapes[0].EntityLayer;
+		group.MergedEntityLayerMask = 0;
+		group.MergedQueryLayer = 0;
 		group.Friction = std::max(0.0f, shapes[0].Friction);
 		group.Restitution = std::clamp(shapes[0].Restitution, 0.0f, 1.0f);
 		std::shared_ptr<CompoundMeta> compoundMeta;
@@ -474,18 +476,26 @@ namespace TomCat {
 		for (const auto& s : shapes)
 		{
 			const uint16_t layer = s.Layer ? s.Layer : uint16_t(0x0001);
+			const uint8_t entLayer = s.EntityLayer < 16 ? s.EntityLayer : uint8_t(0);
+			const uint16_t queryLayer = ResolveQueryLayerBit(entLayer, layer);
 			if (compoundMeta)
 			{
 				compoundMeta->SubShapes.push_back({ layer, s.Mask, s.IsTrigger, std::max(0.0f, s.Friction),
-					std::clamp(s.Restitution, 0.0f, 1.0f) });
+					std::clamp(s.Restitution, 0.0f, 1.0f), entLayer, queryLayer });
 			}
 			group.AllTriggers &= s.IsTrigger;
 			group.HasAnySolid |= !s.IsTrigger;
 			group.MergedLayer |= layer;
 			group.MergedMask |= s.Mask;
+			group.MergedEntityLayerMask |= static_cast<uint16_t>(uint16_t(1u) << entLayer);
+			group.MergedQueryLayer |= queryLayer;
 		}
 		if (group.MergedLayer == 0)
 			group.MergedLayer = 0x0001;
+		if (group.MergedEntityLayerMask == 0)
+			group.MergedEntityLayerMask = 0x0001;
+		if (group.MergedQueryLayer == 0)
+			group.MergedQueryLayer = 0x0001;
 		group.CompoundData = std::move(compoundMeta);
 		return group;
 	}
@@ -651,7 +661,7 @@ namespace TomCat {
 				auto shape = InstantiateColliderDesc(d);
 				if (!shape)
 					continue;
-				CollectedShape cs{ shape, d.LocalPos, d.LocalRot, d.IsTrigger, d.Layer, d.Mask, d.Friction, d.Restitution, d.Density };
+				CollectedShape cs{ shape, d.LocalPos, d.LocalRot, d.IsTrigger, d.Layer, d.Mask, d.EntityLayer, d.Friction, d.Restitution, d.Density };
 				if (d.IsTrigger) triggerShapes.push_back(std::move(cs));
 				else solidShapes.push_back(std::move(cs));
 			}
@@ -750,7 +760,7 @@ namespace TomCat {
 			if (solidShapes.empty() && triggerShapes.empty())
 			{
 				solidShapes.push_back({ new JPH::EmptyShape(), glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
-					false, 0x0001, 0xFFFF, 0.5f, 0.0f, 1.0f });
+					false, 0x0001, 0xFFFF, ResolveEntityLayer(entity), 0.5f, 0.0f, 1.0f });
 				isEmptyPlaceholder = true;
 			}
 
@@ -825,7 +835,8 @@ namespace TomCat {
 				rawID, uuid, primaryGroup.MergedLayer, primaryGroup.MergedMask,
 				primaryGroup.AllTriggers, primaryGroup.HasAnySolid, false,
 				primaryGroup.Friction, primaryGroup.Restitution,
-				primaryGroup.CompoundData, 0
+				primaryGroup.CompoundData, 0,
+				primaryGroup.PrimaryEntityLayer, primaryGroup.MergedEntityLayerMask, primaryGroup.MergedQueryLayer
 			});
 
 			JPH::BodyID sensorBodyID;
@@ -853,7 +864,8 @@ namespace TomCat {
 							sensorRaw, uuid, sensorGroup.MergedLayer, sensorGroup.MergedMask,
 							true, false, false,
 							sensorGroup.Friction, sensorGroup.Restitution,
-							sensorGroup.CompoundData, 0
+							sensorGroup.CompoundData, 0,
+							sensorGroup.PrimaryEntityLayer, sensorGroup.MergedEntityLayerMask, sensorGroup.MergedQueryLayer
 						});
 					}
 				}
@@ -955,7 +967,8 @@ namespace TomCat {
 			rawID, uuid, primaryGroup.MergedLayer, primaryGroup.MergedMask,
 			primaryGroup.AllTriggers, primaryGroup.HasAnySolid, false,
 			primaryGroup.Friction, primaryGroup.Restitution,
-			primaryGroup.CompoundData, controllerOwner
+			primaryGroup.CompoundData, controllerOwner,
+			primaryGroup.PrimaryEntityLayer, primaryGroup.MergedEntityLayerMask, primaryGroup.MergedQueryLayer
 		});
 
 		JPH::BodyID sensorBodyID;
@@ -976,7 +989,8 @@ namespace TomCat {
 						sensorRaw, uuid, sensorGroup.MergedLayer, sensorGroup.MergedMask,
 						true, false, false,
 						sensorGroup.Friction, sensorGroup.Restitution,
-						sensorGroup.CompoundData, controllerOwner
+						sensorGroup.CompoundData, controllerOwner,
+						sensorGroup.PrimaryEntityLayer, sensorGroup.MergedEntityLayerMask, sensorGroup.MergedQueryLayer
 					});
 				}
 			}

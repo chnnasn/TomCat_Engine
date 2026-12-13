@@ -190,10 +190,10 @@ namespace TomCat {
 		ext.mWalkStairsStepForwardTest = 0.15f;
 
 		const uint32_t innerRaw = rec.InnerBodyID.IsInvalid() ? 0xFFFFFFFFu : rec.InnerBodyID.GetIndexAndSequenceNumber();
-		CharacterBodyFilter bodyFilter(BodyMetaMap, uuid, rec.Layer, rec.Mask, innerRaw);
+		CharacterBodyFilter bodyFilter(BodyMetaMap, Settings.LayerCollisionMasks, uuid, rec.Layer, rec.Mask, rec.EntityLayer, innerRaw);
 		JPH::DefaultBroadPhaseLayerFilter bpFilter(ObjectVsBroadPhaseFilter, ObjectLayers::MOVING);
 		JPH::DefaultObjectLayerFilter objFilter(ObjectLayerPairFilter, ObjectLayers::MOVING);
-		CharacterShapeFilter shapeFilter(BodyMetaMap, rec.Layer, rec.Mask);
+		CharacterShapeFilter shapeFilter(BodyMetaMap, Settings.LayerCollisionMasks, rec.Layer, rec.Mask, rec.EntityLayer);
 
 		ch.ExtendedUpdate(dt, gravity, ext, bpFilter, objFilter, bodyFilter, shapeFilter, *TempAllocator);
 

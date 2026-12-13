@@ -2689,7 +2689,7 @@ namespace TomCat {
                     const bool isSelected = !layerMixed && firstLayer == layer;
                     if (ImGui::Selectable(name.c_str(), isSelected) && !isSelected)
                     {
-                        for (Entity e : entities) e.GetComponent<EntityMetadata>().Layer = layer;
+                        for (Entity e : entities) e.SetLayer(layer);
                         m_Shared.MarkModified();
                     }
                     ImGui::PopID();
@@ -2703,7 +2703,7 @@ namespace TomCat {
             if(!descriptor.InspectorVisible || descriptor.Properties.empty()) continue;
             bool common=true;
             for(Entity e:entities) if(!descriptor.Has(e)) { common=false; break; }
-            if(common) DrawRegisteredComponent(descriptor,entities.front(),[this](){m_Shared.MarkModified();},true,&entities);
+            if(common) DrawRegisteredComponent(descriptor,entities.front(),[this](){m_Shared.MarkModified();},true,&entities,&m_Shared);
         }
     }
 
@@ -2923,7 +2923,7 @@ namespace TomCat {
 						const bool selected = metadata.Layer == layer;
 						if (ImGui::Selectable(layerName.c_str(), selected) && !selected)
 						{
-							metadata.Layer = layer;
+							entity.SetLayer(layer);
 							m_Shared.MarkModified();
 						}
 						if (selected)
