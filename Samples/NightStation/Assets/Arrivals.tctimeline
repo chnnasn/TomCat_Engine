@@ -1,0 +1,31 @@
+TomCatTimeline:
+  Version: 1
+  DurationTicks: 480000
+  DisplayRate: 30
+  Slots:
+    - {Id: 1, Name: Train, Kind: 5}
+    - {Id: 2, Name: Moving light rig, Kind: 5}
+  Tracks:
+    - Id: 1
+      Name: Arrival
+      Kind: 5
+      SlotId: 1
+      Clips:
+        - Id: 1
+          StartTick: 0
+          DurationTicks: 480000
+          Poses:
+            - {Tick: 0, Position: [-4,1.45,-14], RotationDegrees: [0,0,0], Scale: [2.6,2.9,11]}
+            - {Tick: 480000, Position: [-4,1.45,20], RotationDegrees: [0,0,0], Scale: [2.6,2.9,11]}
+    - Id: 2
+      Name: Passing lights
+      Kind: 5
+      SlotId: 2
+      Clips:
+        - Id: 2
+          StartTick: 0
+          DurationTicks: 480000
+          Poses:
+            - {Tick: 0, Position: [0,0,-1.2], RotationDegrees: [0,0,0], Scale: [1,1,1]}
+            - {Tick: 240000, Position: [0,0,1.2], RotationDegrees: [0,0,0], Scale: [1,1,1]}
+            - {Tick: 480000, Position: [0,0,-1.2], RotationDegrees: [0,0,0], Scale: [1,1,1]}

@@ -2042,6 +2042,75 @@ static void WriteDemo(const std::filesystem::path& path, bool primitives = false
     buffer->Unbind();
 }
 
+static void TestStationMotion()
+{
+    struct ProjectCopy {
+        std::filesystem::path Root = std::filesystem::temp_directory_path() /
+            ("tomcat_station_" + std::to_string(uint64_t(UUID())));
+        ~ProjectCopy() {
+            AssetManager::Get().Shutdown();
+            std::error_code ignored;
+            std::filesystem::remove_all(Root,ignored);
+        }
+    } copy;
+    const auto assets = copy.Root/"Assets";
+    std::filesystem::create_directories(assets);
+    for (auto file : {"Sprinter.gltf","Sprinter.gltf.tcmeta","Locomotion.tccontroller","Locomotion.tccontroller.tcmeta"})
+        std::filesystem::copy_file(std::filesystem::path("Samples/NightStation/Assets")/file,assets/file);
+    Check(AssetManager::Get().Initialize(assets,copy.Root/"Library"),"Station asset initialization");
+    for (int rate : {30,60,144}) {
+        auto scene = CreateRef<Scene>();
+        auto box = [&](glm::vec3 pos,glm::vec3 half) {
+            auto e = scene->CreateEntity("Collider");
+            scene->SetLocalTransform(e,pos,glm::vec3(0),glm::vec3(1));
+            e.AddComponent<BoxCollider3D>().Size=half;
+        };
+        box({0,-.5f,0},{20,.5f,20});
+        auto sign=scene->CreateEntityWithUUID(UUID(1005),"Station sign");
+        scene->SetLocalTransform(sign,{1,2,4},glm::vec3(0),glm::vec3(1));
+        auto button=scene->CreateEntityWithUUID(UUID(1006),"Button");
+        scene->SetLocalTransform(button,{.8f,1.5f,3},glm::vec3(0),glm::vec3(1));
+        box({0,1.5f,3},{12,1.5f,.1f});
+        auto player=scene->CreateEntity("Runner");
+        scene->SetLocalTransform(player,{0,.95f,0},glm::vec3(0,glm::pi<float>(),0),glm::vec3(1));
+        player.AddComponent<CharacterController3D>();
+        auto& mesh=player.AddComponent<SkinnedMeshComponent>();
+        mesh.MeshHandle=AssetHandle(820000000000000002ULL);
+        mesh.Skeleton=AssetHandle(820000000000000003ULL);
+        auto& anim=player.AddComponent<AnimatorComponent>();
+        anim.BindingKind=AnimatorTargetKind::Skeletal;
+        anim.ControllerHandle=AssetHandle(820000000000000007ULL);
+        anim.RootMotion=anim.AlwaysUpdate=true;
+        anim.RootMotionTarget=1;
+        Check(scene->OnRuntimeStart(),"Station motion startup");
+        for(int i=0;i<rate*3;++i) scene->OnUpdateRuntime(Timestep(1.f/rate),false);
+        auto pos=player.ReadComponent<Transform>()._Translation;
+        auto& motion=anim.Runtime.Motion;
+        std::cout<<"Station "<<rate<<" Hz: x="<<pos.x<<" z="<<pos.z<<" phase="<<anim.Runtime.Time
+            <<" steps="<<motion.StepId<<" owner="<<motion.Status<<" "<<anim.Runtime.Graph.LastDiagnostic<<std::endl;
+        Check(anim.Runtime.Graph.Graph && anim.Runtime.Graph.Graph->PoseProgram.size()==8 && !mesh.Bones.empty(),
+            "Pose graph or skeleton not sampled");
+        Check(std::abs(anim.Runtime.Time-3.f)<.025f,"Root clock advanced twice");
+        Check(pos.z>2.3f && pos.z<2.65f && motion.Requested.z>.02f && std::abs(motion.Actual.z)<.005f,
+            "Root motion did not stop at wall");
+        Check(scene->MoveCharacter3D(player.GetUUID(),{-.1f,0,0},1.f/60),"Manual override");
+        scene->OnUpdateRuntime(Timestep(1.f/60),false);
+        Check(motion.Status.find("Explicit")!=std::string::npos,"Root motion overwrote explicit move");
+        // Restart past the barrier. Verify a half-speed 2 m cycle over 10 seconds,
+        // with no catch-up movement after the controller has been blocked.
+        Check(scene->TeleportCharacter3D(player.GetUUID(),{0,.95f,4.f}),"Station teleport");
+        anim.Speed=.5f;
+        const auto before=motion.StepId;
+        for (int i=0; i<rate*10; ++i) scene->OnUpdateRuntime(Timestep(1.f/rate),false);
+        auto freePos=player.ReadComponent<Transform>()._Translation;
+        const auto steps=motion.StepId-before;
+        std::cout<<"Free motion: "<<steps<<" steps, z="<<freePos.z<<std::endl;
+        Check(steps>=599 && steps<=601 && std::abs(freePos.z-4.f-float(steps)/60.f)<.001f,
+            "Half-speed unblocked displacement mismatch");
+        scene->OnRuntimeStop();
+    }
+}
+
 static void TestRendering(const std::filesystem::path& demoPath = {}, bool primitives = false,
     const std::string& expectedBackend = {})
 {
@@ -2055,6 +2124,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
     std::cout << "Selected backend: " << backend << '\n';
     TestMeshBounds();
     TestImportedMeshCache();
+    TestStationMotion();
     {
         FramebufferSpecification spec;
         spec.Width = spec.Height = 128;
@@ -2210,6 +2280,27 @@ int main(int argc, char** argv)
     try {
         if(argc==3 && std::string_view(argv[1])=="--write-production") {
             WriteProductionScene(argv[2]);return 0;
+        }
+        if (argc==2 && std::string_view(argv[1])=="--station") {
+            WindowProps props("Station regression",128,128);
+            props.Visible=false;
+            Application app(props,false);
+            TestStationMotion();
+            return 0;
+        }
+        if (argc==2 && std::string_view(argv[1])=="--lighting") {
+            WindowProps props("Light grid regression",128,128);
+            props.Visible=false;
+            Application app(props,false);
+            for (auto format : {FramebufferTextureFormat::RGBA8,FramebufferTextureFormat::RGBA16F}) {
+                FramebufferSpecification spec;
+                spec.Width=spec.Height=128;
+                spec.Attachments={format,FramebufferTextureFormat::RED_INTEGER,FramebufferTextureFormat::Depth};
+                auto buffer=Framebuffer::Create(spec);
+                TestLightingPixels(buffer);
+                buffer->Unbind();
+            }
+            return 0;
         }
         TestFrustum();
         TestPrimitives();

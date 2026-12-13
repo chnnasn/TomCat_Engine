@@ -1,0 +1,53 @@
+TomCatAnimatorController:
+  Version: 4
+  PoseNodes:
+    - { Id: 1, Op: 0, Name: Locomotion }
+    - { Id: 2, Op: 1, Name: Breath, Clip: Idle }
+    - { Id: 3, Op: 5, Name: Upper body, A: 1, B: 2, Bone: Spine, Weight: 0.25 }
+    - { Id: 4, Op: 9, Name: Left contact, A: 3, Bone: LeftLeg, Middle: LeftShin, Tip: LeftFoot, Pole: [-0.15,0.5,1], Weight: 0.6, Sole: 0.09 }
+    - { Id: 5, Op: 9, Name: Right contact, A: 4, Bone: RightLeg, Middle: RightShin, Tip: RightFoot, Pole: [0.15,0.5,1], Weight: 0.6, Sole: 0.09 }
+    - { Id: 6, Op: 7, Name: Station sign, A: 5, Bone: Head, Axis: [0,0,-1], Target: 1005, Weight: 0.7 }
+    - { Id: 7, Op: 8, Name: Press button, A: 6, Bone: RightArm, Middle: RightForearm, Tip: RightHand, Pole: [0.85,0.8,0], Target: 1006, Parameter: 11 }
+    - { Id: 8, Op: 10, A: 7 }
+  TargetKind: Skeletal
+  InitialStateId: 20
+  BlendTrees:
+    - Id: 30
+      Mode: OneD
+      ParameterXId: 10
+      CycleSeconds: 1
+      Children:
+        - Id: 31
+          Threshold: 0
+          PhaseOffset: 0
+          ClipHandle: 0
+          ClipName: Idle
+        - Id: 32
+          Threshold: 2
+          PhaseOffset: 0
+          ClipHandle: 0
+          ClipName: Walk
+        - Id: 33
+          Threshold: 6
+          PhaseOffset: 0
+          ClipHandle: 0
+          ClipName: Run
+  InitialState: Locomotion
+  Parameters:
+    - Id: 10
+      Name: Speed
+      Type: 2
+      BoolValue: false
+      IntValue: 0
+      FloatValue: 6
+    - {Id: 11, Name: Reach, Type: 2, BoolValue: false, IntValue: 0, FloatValue: 0}
+  States:
+    - Id: 20
+      MotionKind: 5
+      ClipName: ""
+      TreeId: 30
+      Name: Locomotion
+      ClipHandle: 0
+      Speed: 1
+  Transitions:
+    []

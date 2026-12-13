@@ -2053,11 +2053,98 @@ static void TestCinematics(const char* samplePath)
 	Require(Near(brain.Runtime.Output.Lens,5),"Pixel Perfect lens takeover");
 }
 
+static void WriteNightStation(const std::filesystem::path& destination)
+{
+	using namespace TomCat;
+	std::ifstream file("Samples/Cinematics/Assets/Sprint.tomcat",std::ios::binary);
+	std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};
+	auto scene=CreateRef<Scene>();
+	Require(SceneArchiveCodec::Decode(bytes,scene,"Sprint.tomcat",false),"Read Sprint fixture");
+	scene->SetSceneName("Night Station");
+	auto get=[&](uint64_t id){ return scene->FindEntityByUUID(UUID(id)); };
+	auto actor=get(904);
+	auto& animator=actor.GetComponent<AnimatorComponent>();
+	animator.RootMotion=true; animator.RootBone=0; animator.RootMotionTarget=1;
+	auto& player=actor.AddComponent<CharacterController3D>();
+	player.Offset={0,.92f,0}; player.Radius=.32f;
+	scene->SetLocalTransform(actor,{-1,.03f,-3},{0,glm::radians(180.f),0},{1,1,1});
+	get(905).GetComponent<TimelineDirector>().PlayOnStart=false;
+	get(902).GetComponent<VirtualCamera>().Offset={-.95f,1.55f,-3.25f};
+	get(903).GetComponent<VirtualCamera>().Offset={.72f,1.28f,-2.85f};
+	auto& env=get(906).AddComponent<Environment3D>();
+	env.SkyColor={.008f,.016f,.05f,1}; env.GroundColor={.02f,.03f,.045f,1};
+	env.AmbientIntensity=.3f; env.BloomStrength=.17f;
+	get(906).GetComponent<Light3D>().Intensity=.45f;
+	auto floor=get(907);
+	floor.AddComponent<BoxCollider3D>();
+	auto& mat=floor.GetComponent<MeshComponent>();
+	mat.Metallic=.72f; mat.Roughness=.13f;
+	scene->SetLocalTransform(floor,{0,-.1f,1},{0,0,0},{16,.2f,22});
+	auto make=[&](uint64_t id,std::string name,glm::vec3 pos,glm::vec3 scale){
+		auto obj=scene->CreateEntityWithUUID(UUID(id),name);
+		Require(scene->SetLocalTransform(obj,pos,{0,0,0},scale),"Station transform");
+		return obj;
+	};
+	auto box=[&](uint64_t id,std::string name,glm::vec3 pos,glm::vec3 size,glm::vec3 color,bool solid=false,float glow=0.f){
+		auto obj=make(id,name,pos,size);
+		auto& m=obj.AddComponent<MeshComponent>();
+		m.PrimitiveType=1; m.Color=glm::vec4(color,1); m.Roughness=.22f; m.Metallic=.5f;
+		m.Emission=m.Color; m.EmissionIntensity=glow;
+		if (solid) obj.AddComponent<BoxCollider3D>();
+		return obj;
+	};
+	for (int i=0;i<3;++i)
+		box(1000+i,"Step "+std::to_string(i),{0,.075f*(i+1),-.5f+i*.6f},{4,.15f*(i+1),.6f},{.15f,.22f,.28f},true);
+	box(1003,"Platform",{0,.225f,3},{4,.45f,4},{.09f,.16f,.24f},true);
+	box(1004,"Barrier",{0,1.f,4.2f},{4,2,.2f},{.1f,.19f,.28f},true);
+	box(1005,"Station sign",{-.6f,2.35f,4.1f},{1.8f,.35f,.08f},{.08f,.7f,1},false,2);
+	box(1006,"Button",{-.1f,1.76f,4.015f},{.16f,.12f,.08f},{1,.29f,.03f},false,3);
+	auto train=box(1007,"Train",{-4,1.45f,0},{2.6f,2.9f,11},{.16f,.26f,.33f});
+	for (int i=0;i<7;++i)
+	{
+		auto window=box(1010+i,"Window",{-2.69f,1.87f,(i-3)*1.45f},{.04f,.84f,1.1f},{1,.65f,.25f},false,1.8f);
+		Require(scene->SetParent(window,train),"Train window");
+	}
+	auto stripe=box(1018,"Livery",{-2.675f,1,0},{.03f,.14f,10.95f},{1,.23f,.06f},false,.5f);
+	Require(scene->SetParent(stripe,train),"Train stripe");
+	box(1020,"Roof",{0,4.32f,1},{9,.12f,22},{.04f,.08f,.15f});
+	box(1021,"Sign frame",{-.6f,2.35f,4.17f},{1.96f,.5f,.12f},{.04f,.09f,.15f});
+	box(1022,"Button surround",{-.1f,1.76f,4.08f},{.32f,.32f,.08f},{.06f,.07f,.1f});
+	for (int i=0;i<5;++i)
+		box(1023+i,"Route marker",{-1.25f+.23f*i,2.36f,4.048f},{.11f,.19f,.03f},{.03f,.075f,.1f});
+	for (int i=0;i<2;++i)
+		box(1030+i,"Rail",{-4.75f+1.5f*i,.055f,1},{.12f,.11f,22},{.32f,.43f,.55f});
+	for (int i=0;i<14;++i)
+	{
+		float z=float(i)*1.5f-8;
+		box(1100+i,"Pillar",{3.8f,2.2f,z},{.18f,4.4f,.18f},{.12f,.18f,.25f});
+		box(1200+i,"Canopy strip",{.4f,4.2f,z},{7,.06f,.1f},{.45f,.77f,1},false,3);
+		box(1300+i,"Track edge",{-2.25f,.03f,z},{.12f,.05f,1.25f},{1,.45f,.05f},false,1);
+	}
+	auto rig=make(1400,"Moving lights",{0,0,0},{1,1,1});
+	auto& timetable=make(1401,"Arrivals",{0,0,0},{1,1,1}).AddComponent<TimelineDirector>();
+	timetable.PlayOnStart=timetable.Loop=true;
+	timetable.Timeline=AssetHandle(820000000000000010ULL);
+	timetable.Bindings={{1,1007},{2,1400}};
+	for (int i=0;i<256;++i)
+	{
+		auto lamp=make(2000+i,"Lamp "+std::to_string(i),{(i%8-3.5f)*1.35f,1.9f+.55f*(i%3),i/8*.63f-8},{1,1,1});
+		Require(scene->SetParent(lamp,rig),"Moving light");
+		auto& l=lamp.AddComponent<Light3D>();
+		l.Type=1; l.Range=3.3f; l.Intensity=.95f; l.CastShadows=false;
+		l.Color=i%5 ? glm::vec4(.14f,.48f,1,1) : glm::vec4(1,.38f,.05f,1);
+	}
+	std::string document,error;
+	Require(SceneArchiveCodec::Encode(scene,document,error),"Write station fixture");
+	std::ofstream(destination) << document;
+}
+
 int main(int argc,char** argv)
 {
 	try
 	{
 		TomCat::Log::Init();
+		if (argc==3 && std::string_view(argv[1])=="--write-station") { WriteNightStation(argv[2]); return 0; }
 		if (argc==2 && std::string_view(argv[1])=="--benchmark-cinematics") BenchmarkCinematics();
 		TestCinematics(argc==3 && std::string_view(argv[1])=="--write-cinematics" ? argv[2] : nullptr);
 		TestMultiSelectionPropertyTransaction();
