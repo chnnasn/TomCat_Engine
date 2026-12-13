@@ -312,10 +312,20 @@ namespace TomCat::FileSystem {
 			rename->RootDirectory = nullptr;
 			rename->FileNameLength = static_cast<DWORD>(nameBytes);
 			std::memcpy(rename->FileName, destinationName.data(), nameBytes);
-			if (!SetFileInformationByHandle(source, FileRenameInfo, rename,
-				static_cast<DWORD>(informationBytes)))
+			// A background reader can briefly hold an imported asset without
+			// FILE_SHARE_DELETE. Retry only the rename, retaining the pinned handles.
+			for (DWORD attempt = 0; ; ++attempt)
 			{
-				errorMessage = WindowsErrorMessage(GetLastError()) +
+				if (SetFileInformationByHandle(source, FileRenameInfo, rename,
+					static_cast<DWORD>(informationBytes)))
+					break;
+				const DWORD reason = GetLastError();
+				if (attempt < 4 && (reason == ERROR_SHARING_VIOLATION || reason == ERROR_ACCESS_DENIED))
+				{
+					Sleep(2u << attempt);
+					continue;
+				}
+				errorMessage = WindowsErrorMessage(reason) +
 					" (recovery data kept at '" + PathToUTF8(temporary) + "')";
 				CloseHandle(parent);
 				CloseHandle(source);

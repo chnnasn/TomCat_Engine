@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #ifdef TC_PLATFORM_WINDOWS
@@ -998,6 +999,28 @@ int main(int argc, char** argv)
 			"logging wrote TomCat.log into the installation directory");
 
 #ifdef TC_PLATFORM_WINDOWS
+		{
+			const auto mesh = logging.Path / "New Terrain.obj";
+			WriteText(mesh, "original");
+			auto holdReader = [&] {
+				HANDLE reader = CreateFileW(mesh.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+					OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+				Require(reader != INVALID_HANDLE_VALUE, "failed to hold terrain asset");
+				return reader;
+			};
+			std::string error;
+			HANDLE held = holdReader();
+			const bool replaced = TomCat::FileSystem::WriteFileAtomically(mesh, "blocked", error);
+			CloseHandle(held);
+			Require(!replaced && !error.empty() && ReadText(mesh) == "original",
+				"persistent lock must preserve original terrain asset");
+			std::jthread release([reader = holdReader()] {
+				Sleep(8);
+				CloseHandle(reader);
+			});
+			const bool saved = TomCat::FileSystem::WriteFileAtomically(mesh, "updated", error);
+			Require(saved && ReadText(mesh) == "updated", "transient terrain lock: " + error);
+		}
 		const std::filesystem::path blockedRoot = logging.Path / "BlockedLocalAppData";
 		WriteText(blockedRoot / "TomCat", "blocks directory creation");
 		RunChild(CurrentExecutablePath(), blockedRoot);
