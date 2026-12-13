@@ -1056,9 +1056,16 @@ namespace TomCat {
 		ScaleWithScreenSize = 1
 	};
 
+	enum class CanvasRenderMode : int32_t
+	{
+		ScreenSpaceOverlay = 0,
+		WorldSpace = 1
+	};
+
 	struct Canvas
 	{
 		bool Enabled = true;
+		CanvasRenderMode RenderMode = CanvasRenderMode::ScreenSpaceOverlay;
 		CanvasScaleMode ScaleMode = CanvasScaleMode::ScaleWithScreenSize;
 		glm::vec2 ReferenceResolution{ 1920.0f, 1080.0f };
 		float MatchWidthOrHeight = 0.5f;
@@ -1066,6 +1073,16 @@ namespace TomCat {
 		float ReferenceDPI = 96.0f;
 		int32_t SortingOrder = 0;
 		bool ScaleWithDPI = true;
+		float WorldPixelsPerUnit = 100.0f;
+		bool DepthTest = true;
+	};
+
+	enum class UIMaskShape : int32_t
+	{
+		Rect = 0,
+		Circle = 1,
+		RoundedRect = 2,
+		TextureAlpha = 3
 	};
 
 	struct RectTransform
@@ -1076,6 +1093,12 @@ namespace TomCat {
 		glm::vec2 AnchoredPosition{ 0.0f };
 		glm::vec2 SizeDelta{ 100.0f, 100.0f };
 		bool ClipChildren = false;
+		UIMaskShape MaskShape = UIMaskShape::Rect;
+		float MaskCornerRadius = 0.0f;
+		glm::vec2 MinSize{ 0.0f, 0.0f };
+		glm::vec2 PreferredSize{ -1.0f, -1.0f };
+		glm::vec2 FlexibleSize{ 0.0f, 0.0f };
+		bool IgnoreLayout = false;
 
 		// Layout-space rectangles written by RuntimeUISystem. RuntimeClipRect is a
 		// compatibility/diagnostic AABB; exact transformed clipping is retained in
@@ -1095,6 +1118,12 @@ namespace TomCat {
 		Radial360 = 3
 	};
 
+	enum class UIImageType : int32_t
+	{
+		Simple = 0,
+		Sliced = 1
+	};
+
 	struct UIImage
 	{
 		bool Enabled = true;
@@ -1102,6 +1131,10 @@ namespace TomCat {
 		glm::vec4 Color{ 1.0f };
 		bool RaycastTarget = true;
 		bool PreserveAspect = false;
+		UIImageType ImageType = UIImageType::Simple;
+		bool FillCenter = true;
+		// Fallback 9-slice border (left, bottom, right, top) in source pixels when sprite sub-asset has no border.
+		glm::vec4 SliceBorder{ 0.0f };
 		UIImageFillMethod FillMethod = UIImageFillMethod::None;
 		float FillAmount = 1.0f;
 	};
@@ -1150,6 +1183,10 @@ namespace TomCat {
 		glm::vec4 DisabledColor{ 0.52f, 0.52f, 0.52f, 0.5f };
 		float ColorMultiplier = 1.0f;
 		std::vector<UIButtonOnClickListener> OnClick;
+		UUID NavUp{ 0 };
+		UUID NavDown{ 0 };
+		UUID NavLeft{ 0 };
+		UUID NavRight{ 0 };
 
 		bool RuntimeHovered = false;
 		bool RuntimePressed = false;
@@ -1599,6 +1636,129 @@ namespace TomCat {
 
 		BallSocketJoint3D() = default;
 		BallSocketJoint3D(const BallSocketJoint3D&) = default;
+	};
+
+	// Advanced Rendering Components (P1-P3)
+	enum class ReflectionProbeUpdateMode : int32_t
+	{
+		Baked = 0,
+		ExternalCubemap = 1,
+		OnDemand = 2,
+		Realtime = 3
+	};
+
+	struct ReflectionProbeComponent
+	{
+		bool Enabled = true;
+		glm::vec3 CaptureOffset{ 0.0f };
+		glm::vec3 InfluenceBoxSize{ 10.0f, 10.0f, 10.0f };
+		glm::vec3 ProjectionBoxSize{ 10.0f, 10.0f, 10.0f };
+		int32_t Priority = 0;
+		float BlendDistance = 1.0f;
+		float Intensity = 1.0f;
+		int32_t Resolution = 128;
+		bool BoxProjection = true;
+		ReflectionProbeUpdateMode UpdateMode = ReflectionProbeUpdateMode::Baked;
+		AssetHandle ExternalCubemap{ 0 };
+		uint32_t CullingMask = 0xFFFFFFFFu;
+		std::string StaleReason;
+	};
+
+	struct DecalComponent
+	{
+		bool Enabled = true;
+		glm::vec3 BoxSize{ 2.0f, 2.0f, 1.0f };
+		AssetHandle AlbedoTexture{ 0 };
+		AssetHandle NormalTexture{ 0 };
+		glm::vec4 Color{ 1.0f };
+		float Roughness = 0.5f;
+		float MaxNormalAngleDeg = 60.0f;
+		uint32_t ReceiverLayerMask = 0xFFFFFFFFu;
+		bool AffectsAlbedo = true;
+		bool AffectsNormal = true;
+		bool AffectsRoughness = false;
+		int32_t Priority = 0;
+	};
+
+	struct WaterSurfaceComponent
+	{
+		bool Enabled = true;
+		glm::vec2 Size{ 32.0f, 32.0f };
+		glm::vec3 ShallowColor{ 0.12f, 0.52f, 0.58f };
+		glm::vec3 DeepColor{ 0.02f, 0.10f, 0.18f };
+		float AbsorptionDepth = 4.0f;
+		float RippleScale = 1.0f;
+		float RippleSpeed = 0.8f;
+		float FresnelPower = 5.0f;
+		float RefractionStrength = 0.025f;
+		bool EnableRefraction = true;
+	};
+
+	struct VolumetricFogComponent
+	{
+		bool Enabled = true;
+		glm::vec3 Albedo{ 0.65f, 0.72f, 0.82f };
+		float Density = 0.02f;
+		float Anisotropy = 0.35f;
+		float MaxDistance = 120.0f;
+		float TemporalBlend = 0.85f;
+	};
+
+	struct PortalRoomComponent
+	{
+		bool Enabled = true;
+		uint32_t RoomId = 0;
+		glm::vec3 BoundsHalfExtents{ 8.0f, 4.0f, 8.0f };
+	};
+
+	struct PortalComponent
+	{
+		bool Enabled = true;
+		uint32_t RoomA = 0;
+		uint32_t RoomB = 1;
+		glm::vec2 HalfSize{ 1.2f, 1.5f };
+		bool IsOpen = true;
+		bool CrossCell = false;
+	};
+
+	// Advanced Physics Components (P2-P3)
+	struct RagdollComponent
+	{
+		bool Enabled = true;
+		float TotalMass = 75.0f;
+		float RecoverBlendDuration = 0.35f;
+		bool StartPhysical = false;
+	};
+
+	struct VehicleComponent
+	{
+		bool Enabled = true;
+		float ChassisMass = 1400.0f;
+		float MaxEngineForce = 12000.0f;
+		float MaxBrakeForce = 18000.0f;
+		float MaxSteerAngleDeg = 30.0f;
+		float WheelRadius = 0.35f;
+		float SuspensionRestLength = 0.30f;
+	};
+
+	struct ClothComponent
+	{
+		bool Enabled = true;
+		int32_t Columns = 8;
+		int32_t Rows = 6;
+		float Spacing = 0.2f;
+		float SleepDistance = 60.0f;
+		int32_t Substeps = 2;
+		int32_t Iterations = 4;
+	};
+
+	struct SoftBodyComponent
+	{
+		bool Enabled = true;
+		float VolumeStiffness = 0.85f;
+		float Mass = 10.0f;
+		int32_t Iterations = 4;
+		bool VolumeMode = true;
 	};
 
 }

@@ -49,6 +49,16 @@ namespace TomCat {
         inline constexpr uint64_t LightProbeVolume = 0x9f00000000000035ULL;
         inline constexpr uint64_t DistantProxy = 0x9f00000000000036ULL;
         inline constexpr uint64_t Foliage = 0x9f00000000000037ULL;
+        inline constexpr uint64_t ReflectionProbe = 0x9f00000000000038ULL;
+        inline constexpr uint64_t Decal = 0x9f00000000000039ULL;
+        inline constexpr uint64_t WaterSurface = 0x9f0000000000003aULL;
+        inline constexpr uint64_t VolumetricFog = 0x9f0000000000003bULL;
+        inline constexpr uint64_t PortalRoom = 0x9f0000000000003cULL;
+        inline constexpr uint64_t Portal = 0x9f0000000000003dULL;
+        inline constexpr uint64_t Ragdoll = 0x9f0000000000003eULL;
+        inline constexpr uint64_t Vehicle = 0x9f0000000000003fULL;
+        inline constexpr uint64_t Cloth = 0x9f00000000000040ULL;
+        inline constexpr uint64_t SoftBody = 0x9f00000000000041ULL;
         inline constexpr uint64_t Animator = 0x9f0000000000002dULL;
         inline constexpr uint64_t ParticleSystem = 0x9f0000000000002eULL;
         inline constexpr uint64_t ParticleSystem3D=0x9f0000000000001eULL;
@@ -475,6 +485,9 @@ namespace TomCat {
 			inline constexpr uint64_t ReferenceDPI = 0x9f01200000000006ULL;
 			inline constexpr uint64_t SortingOrder = 0x9f01200000000007ULL;
 			inline constexpr uint64_t ScaleWithDPI = 0x9f01200000000008ULL;
+			inline constexpr uint64_t RenderMode = 0x9f01200000000009ULL;
+			inline constexpr uint64_t WorldPixelsPerUnit = 0x9f0120000000000aULL;
+			inline constexpr uint64_t DepthTest = 0x9f0120000000000bULL;
 		}
 		namespace RectTransformProperties {
 			inline constexpr uint64_t AnchorMin = 0x9f01300000000001ULL;
@@ -483,6 +496,12 @@ namespace TomCat {
 			inline constexpr uint64_t AnchoredPosition = 0x9f01300000000004ULL;
 			inline constexpr uint64_t SizeDelta = 0x9f01300000000005ULL;
 			inline constexpr uint64_t ClipChildren = 0x9f01300000000006ULL;
+			inline constexpr uint64_t MaskShape = 0x9f01300000000007ULL;
+			inline constexpr uint64_t MaskCornerRadius = 0x9f01300000000008ULL;
+			inline constexpr uint64_t MinSize = 0x9f01300000000009ULL;
+			inline constexpr uint64_t PreferredSize = 0x9f0130000000000aULL;
+			inline constexpr uint64_t FlexibleSize = 0x9f0130000000000bULL;
+			inline constexpr uint64_t IgnoreLayout = 0x9f0130000000000cULL;
 		}
 		namespace UIImageProperties {
 			inline constexpr uint64_t Enabled = 0x9f01400000000001ULL;
@@ -492,6 +511,9 @@ namespace TomCat {
 			inline constexpr uint64_t PreserveAspect = 0x9f01400000000005ULL;
 			inline constexpr uint64_t FillMethod = 0x9f01400000000006ULL;
 			inline constexpr uint64_t FillAmount = 0x9f01400000000007ULL;
+			inline constexpr uint64_t ImageType = 0x9f01400000000008ULL;
+			inline constexpr uint64_t FillCenter = 0x9f01400000000009ULL;
+			inline constexpr uint64_t SliceBorder = 0x9f0140000000000aULL;
 		}
 		namespace UITextProperties {
 			inline constexpr uint64_t Enabled = 0x9f01500000000001ULL;

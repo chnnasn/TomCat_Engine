@@ -3884,6 +3884,166 @@ namespace TomCat {
 			return d;
 		}
 
+		ComponentDescriptor MakeReflectionProbeDescriptor()
+		{
+			using C = ReflectionProbeComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::ReflectionProbe, "TomCat.ReflectionProbe", "Reflection Probe");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3400, "Enabled", &C::Enabled),
+				Vector3Property<C>(3401, "CaptureOffset", &C::CaptureOffset),
+				Vector3Property<C>(3402, "InfluenceBoxSize", &C::InfluenceBoxSize),
+				Vector3Property<C>(3403, "ProjectionBoxSize", &C::ProjectionBoxSize),
+				IntProperty<C>(3404, "Priority", &C::Priority),
+				FloatProperty<C>(3405, "BlendDistance", &C::BlendDistance, 0.0f),
+				FloatProperty<C>(3406, "Intensity", &C::Intensity, 0.0f),
+				IntProperty<C>(3407, "Resolution", &C::Resolution),
+				BoolProperty<C>(3408, "BoxProjection", &C::BoxProjection)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeDecalDescriptor()
+		{
+			using C = DecalComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::Decal, "TomCat.Decal", "Decal");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3500, "Enabled", &C::Enabled),
+				Vector3Property<C>(3501, "BoxSize", &C::BoxSize),
+				FloatProperty<C>(3502, "Roughness", &C::Roughness, 0.0f, 1.0f),
+				FloatProperty<C>(3503, "MaxNormalAngleDeg", &C::MaxNormalAngleDeg, 0.0f, 89.0f),
+				BoolProperty<C>(3504, "AffectsAlbedo", &C::AffectsAlbedo),
+				BoolProperty<C>(3505, "AffectsNormal", &C::AffectsNormal),
+				BoolProperty<C>(3506, "AffectsRoughness", &C::AffectsRoughness),
+				IntProperty<C>(3507, "Priority", &C::Priority)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeWaterSurfaceDescriptor()
+		{
+			using C = WaterSurfaceComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::WaterSurface, "TomCat.WaterSurface", "Water Surface");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3600, "Enabled", &C::Enabled),
+				Vector3Property<C>(3601, "ShallowColor", &C::ShallowColor),
+				Vector3Property<C>(3602, "DeepColor", &C::DeepColor),
+				FloatProperty<C>(3603, "AbsorptionDepth", &C::AbsorptionDepth, 0.05f),
+				FloatProperty<C>(3604, "RippleScale", &C::RippleScale, 0.01f),
+				FloatProperty<C>(3605, "RippleSpeed", &C::RippleSpeed, 0.0f),
+				FloatProperty<C>(3606, "FresnelPower", &C::FresnelPower, 1.0f),
+				FloatProperty<C>(3607, "RefractionStrength", &C::RefractionStrength, 0.0f),
+				BoolProperty<C>(3608, "EnableRefraction", &C::EnableRefraction)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeVolumetricFogDescriptor()
+		{
+			using C = VolumetricFogComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::VolumetricFog, "TomCat.VolumetricFog", "Volumetric Fog");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3700, "Enabled", &C::Enabled),
+				Vector3Property<C>(3701, "Albedo", &C::Albedo),
+				FloatProperty<C>(3702, "Density", &C::Density, 0.0f),
+				FloatProperty<C>(3703, "Anisotropy", &C::Anisotropy, -0.8f, 0.8f),
+				FloatProperty<C>(3704, "MaxDistance", &C::MaxDistance, 1.0f),
+				FloatProperty<C>(3705, "TemporalBlend", &C::TemporalBlend, 0.0f, 0.95f)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakePortalRoomDescriptor()
+		{
+			using C = PortalRoomComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::PortalRoom, "TomCat.PortalRoom", "Portal Room");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3800, "Enabled", &C::Enabled),
+				Vector3Property<C>(3801, "BoundsHalfExtents", &C::BoundsHalfExtents)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakePortalDescriptor()
+		{
+			using C = PortalComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::Portal, "TomCat.Portal", "Portal");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(3900, "Enabled", &C::Enabled),
+				BoolProperty<C>(3901, "IsOpen", &C::IsOpen),
+				BoolProperty<C>(3902, "CrossCell", &C::CrossCell)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeRagdollDescriptor()
+		{
+			using C = RagdollComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::Ragdoll, "TomCat.Ragdoll", "Ragdoll");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4000, "Enabled", &C::Enabled),
+				FloatProperty<C>(4001, "TotalMass", &C::TotalMass, 1.0f),
+				FloatProperty<C>(4002, "RecoverBlendDuration", &C::RecoverBlendDuration, 0.05f),
+				BoolProperty<C>(4003, "StartPhysical", &C::StartPhysical)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeVehicleDescriptor()
+		{
+			using C = VehicleComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::Vehicle, "TomCat.Vehicle", "Vehicle");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4100, "Enabled", &C::Enabled),
+				FloatProperty<C>(4101, "ChassisMass", &C::ChassisMass, 50.0f),
+				FloatProperty<C>(4102, "MaxEngineForce", &C::MaxEngineForce, 0.0f),
+				FloatProperty<C>(4103, "MaxBrakeForce", &C::MaxBrakeForce, 0.0f),
+				FloatProperty<C>(4104, "MaxSteerAngleDeg", &C::MaxSteerAngleDeg, 1.0f, 75.0f),
+				FloatProperty<C>(4105, "WheelRadius", &C::WheelRadius, 0.05f),
+				FloatProperty<C>(4106, "SuspensionRestLength", &C::SuspensionRestLength, 0.05f)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeClothDescriptor()
+		{
+			using C = ClothComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::Cloth, "TomCat.Cloth", "Cloth");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4200, "Enabled", &C::Enabled),
+				IntProperty<C>(4201, "Columns", &C::Columns),
+				IntProperty<C>(4202, "Rows", &C::Rows),
+				FloatProperty<C>(4203, "Spacing", &C::Spacing, 0.02f),
+				FloatProperty<C>(4204, "SleepDistance", &C::SleepDistance, 1.0f),
+				IntProperty<C>(4205, "Substeps", &C::Substeps),
+				IntProperty<C>(4206, "Iterations", &C::Iterations)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeSoftBodyDescriptor()
+		{
+			using C = SoftBodyComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::SoftBody, "TomCat.SoftBody", "Soft Body");
+			d.ScriptAccessible = d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4300, "Enabled", &C::Enabled),
+				FloatProperty<C>(4301, "VolumeStiffness", &C::VolumeStiffness, 0.0f, 1.0f),
+				FloatProperty<C>(4302, "Mass", &C::Mass, 0.1f),
+				IntProperty<C>(4303, "Iterations", &C::Iterations),
+				BoolProperty<C>(4304, "VolumeMode", &C::VolumeMode)
+			};
+			return d;
+		}
+
 	}
 
 	std::vector<ComponentDescriptor> MakeBuiltInComponentDescriptors()
@@ -3942,6 +4102,16 @@ namespace TomCat {
 		result.emplace_back(MakeHingeJoint3DDescriptor());
 		result.emplace_back(MakeDistanceJoint3DDescriptor());
 		result.emplace_back(MakeBallSocketJoint3DDescriptor());
+		result.emplace_back(MakeReflectionProbeDescriptor());
+		result.emplace_back(MakeDecalDescriptor());
+		result.emplace_back(MakeWaterSurfaceDescriptor());
+		result.emplace_back(MakeVolumetricFogDescriptor());
+		result.emplace_back(MakePortalRoomDescriptor());
+		result.emplace_back(MakePortalDescriptor());
+		result.emplace_back(MakeRagdollDescriptor());
+		result.emplace_back(MakeVehicleDescriptor());
+		result.emplace_back(MakeClothDescriptor());
+		result.emplace_back(MakeSoftBodyDescriptor());
 		return result;
 	}
 

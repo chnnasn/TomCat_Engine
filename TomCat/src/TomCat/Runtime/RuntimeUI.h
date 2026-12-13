@@ -84,24 +84,70 @@ namespace TomCat {
 	// color when they close. Everything else - malformed tags included -
 	// renders as literal text. A span's color replaces the component color
 	// while it is active; it never multiplies into it.
+	struct RichTextStyleSpan
+	{
+		size_t Begin = 0;
+		size_t End = 0;
+		glm::vec4 Color{ 1.0f };
+		bool Bold = false;
+		float SizeScale = 1.0f;
+		std::string LinkId;
+	};
+
+	struct RichTextInlineIcon
+	{
+		size_t VisibleOffset = 0;
+		std::string Name;
+		float SizeScale = 1.0f;
+	};
+
 	struct RichTextMarkup
 	{
 		// Tags stripped, literal text kept, ready for shaping.
 		std::string Visible;
 		// Non-overlapping byte ranges into Visible with their resolved colors.
 		std::vector<std::pair<std::pair<size_t, size_t>, glm::vec4>> Spans;
-		bool HasSpans() const { return !Spans.empty(); }
+		// Rich style spans (color, bold, font size scale, interactive link id).
+		std::vector<RichTextStyleSpan> StyleSpans;
+		// Inline icons positioned at visible byte offsets.
+		std::vector<RichTextInlineIcon> InlineIcons;
+		// Maps each visible byte index back to its source byte offset in the original string.
+		std::vector<size_t> VisibleToSourceOffset;
+		bool HasSpans() const { return !Spans.empty() || !StyleSpans.empty() || !InlineIcons.empty(); }
 	};
 
 	RichTextMarkup ParseRichTextColorTags(std::string_view text,
 		const glm::vec4& baseColor);
 	glm::vec4 RichTextColorAt(const RichTextMarkup& markup, size_t byteOffset,
 		const glm::vec4& baseColor);
+	RichTextStyleSpan RichTextStyleAt(const RichTextMarkup& markup, size_t byteOffset,
+		const glm::vec4& baseColor);
 
 	struct RuntimeUIClipRegion
 	{
 		UIRect Rectangle;
 		glm::mat4 Transform{ 1.0f };
+		UIMaskShape Shape = UIMaskShape::Rect;
+		float CornerRadius = 0.0f;
+
+		bool ContainsLocalPoint(const glm::vec2& localPoint) const;
+	};
+
+	enum class UINavigationDirection : uint8_t
+	{
+		Up = 0,
+		Down,
+		Left,
+		Right
+	};
+
+	struct WorldCanvasHit
+	{
+		bool Hit = false;
+		UUID CanvasEntity{ 0 };
+		UUID HitElement{ 0 };
+		glm::vec2 CanvasLocalPoint{ 0.0f };
+		float Distance = 0.0f;
 	};
 
 	struct RuntimeUILayoutSnapshot
@@ -122,6 +168,7 @@ namespace TomCat {
 		// so a rotated child remains clipped by its parent's visible rectangle.
 		std::map<UUID, std::vector<RuntimeUIClipRegion>> ClipRegions;
 		std::vector<UUID> RenderOrder;
+		std::vector<std::string> LayoutDiagnostics;
 	};
 
 	enum class RuntimeUIVisibilityMode : uint8_t
@@ -182,6 +229,10 @@ namespace TomCat {
 		bool GamepadSubmit = false;
 		bool GamepadSubmitHeld = false;
 		bool GamepadSubmitReleased = false;
+		bool NavUp = false;
+		bool NavDown = false;
+		bool NavLeft = false;
+		bool NavRight = false;
 	};
 
 	class RuntimeUISystem final
@@ -219,6 +270,26 @@ namespace TomCat {
 		static bool BuildImageGeometry(const UIRect& rectangle,
 			const UIRect& clip, float sourceAspect, const glm::vec2& uvMin,
 			const glm::vec2& uvMax, bool preserveAspect, UIImageGeometry& output);
+		static std::vector<UIImageGeometry> BuildSlicedImageGeometry(
+			const UIRect& rectangle, float sourceWidth, float sourceHeight,
+			const glm::vec2& uvMin, const glm::vec2& uvMax,
+			const glm::vec4& borderLBRT, bool fillCenter = true);
+		static std::string HitTestRichTextLink(const RichTextMarkup& markup,
+			const TextLayoutResult& layout, const glm::vec2& origin,
+			const glm::vec2& point);
+		static UUID FindSpatialNavigationTarget(const RuntimeUILayoutSnapshot& layout,
+			Scene& scene, UUID currentId, UINavigationDirection direction,
+			const std::vector<Entity>& candidates);
+		static void PushModalFocusScope(Scene& scene, UUID modalRootId);
+		static void PopModalFocusScope(Scene& scene);
+		static glm::mat4 BuildWorldCanvasTransform(Scene& scene, Entity canvasEntity,
+			const Canvas& canvas);
+		static WorldCanvasHit RaycastWorldCanvas(Scene& scene, Entity canvasEntity,
+			const glm::vec3& rayOrigin, const glm::vec3& rayDirection,
+			float maxOcclusionDistance = 1.0e9f,
+			RuntimeUIVisibilityMode visibility = RuntimeUIVisibilityMode::Gameplay);
+		static void RenderWorldCanvases(Scene& scene, const glm::mat4& viewProjection,
+			RuntimeUIVisibilityMode visibility = RuntimeUIVisibilityMode::Gameplay);
 		static void Reset(entt::registry& registry);
 		// Freeze whether Runtime UI owns the fixed input batch that is active on
 		// ScriptEngine. Call this after BeginFixedStep and before managed actions.

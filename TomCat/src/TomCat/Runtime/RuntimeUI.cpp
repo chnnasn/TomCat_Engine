@@ -578,13 +578,25 @@ namespace TomCat {
 			}
 			for (const TextGlyphQuad& glyph : layout.Glyphs)
 			{
+				const RichTextStyleSpan style = RichTextStyleAt(markup, glyph.SourceBegin, text.Color);
+				const float sz = std::clamp(style.SizeScale, 0.25f, 4.0f);
+				const float scaledW = glyph.Rect.Width * sz;
+				const float scaledH = glyph.Rect.Height * sz;
 				const UIRect original{ origin.x + glyph.Rect.X,
-					origin.y + glyph.Rect.Y, glyph.Rect.Width, glyph.Rect.Height };
-				glm::vec4 glyphColor = RichTextColorAt(markup, glyph.SourceBegin, text.Color);
+					origin.y + glyph.Rect.Y, scaledW, scaledH };
+				glm::vec4 glyphColor = style.Color;
 				glyphColor.a *= groupAlpha;
 				DrawClippedUIQuad(original, elementTransform, clipRegions,
 					font->GetTexture(), glyph.UVMin, glyph.UVMax,
 					glyphColor, entityID);
+				if (style.Bold)
+				{
+					const UIRect boldQuad{ original.X + std::max(0.75f, 0.04f * text.FontSize * canvasScale),
+						original.Y, original.Width, original.Height };
+					DrawClippedUIQuad(boldQuad, elementTransform, clipRegions,
+						font->GetTexture(), glyph.UVMin, glyph.UVMax,
+						glyphColor, entityID);
+				}
 			}
 		}
 
@@ -625,6 +637,9 @@ namespace TomCat {
 					{
 						Ref<Texture2D> texture;
 						glm::vec2 sourceUVMin(0.0f), sourceUVMax(1.0f);
+						float sourceWidth = rectangle->second.Width;
+						float sourceHeight = rectangle->second.Height;
+						glm::vec4 sliceBorder = image.SliceBorder;
 						float sourceAspect = rectangle->second.Width
 							/ std::max(rectangle->second.Height, 1.0e-6f);
 						if (static_cast<uint64_t>(image.Image) != 0)
@@ -632,8 +647,11 @@ namespace TomCat {
 							AssetManager& assets = AssetManager::Get();
 							texture = assets.LoadTexture(image.Image);
 							if (texture && texture->GetHeight() > 0)
-								sourceAspect = static_cast<float>(texture->GetWidth())
-									/ texture->GetHeight();
+							{
+								sourceWidth = static_cast<float>(texture->GetWidth());
+								sourceHeight = static_cast<float>(texture->GetHeight());
+								sourceAspect = sourceWidth / sourceHeight;
+							}
 							ResolvedSpriteAsset resolved;
 							SpriteRenderGeometry spriteGeometry;
 							if (texture && assets.ResolveSpriteAsset(image.Image, resolved)
@@ -643,8 +661,16 @@ namespace TomCat {
 							{
 								sourceUVMin = { spriteGeometry.UMin, spriteGeometry.VMin };
 								sourceUVMax = { spriteGeometry.UMax, spriteGeometry.VMax };
+								sourceWidth = static_cast<float>(resolved.Data.Width);
+								sourceHeight = static_cast<float>(resolved.Data.Height);
 								sourceAspect = spriteGeometry.Width
 									/ std::max(spriteGeometry.Height, 1.0e-6f);
+								if (resolved.Data.BorderLeft > 0.0f || resolved.Data.BorderBottom > 0.0f
+									|| resolved.Data.BorderRight > 0.0f || resolved.Data.BorderTop > 0.0f)
+								{
+									sliceBorder = { resolved.Data.BorderLeft, resolved.Data.BorderBottom,
+										resolved.Data.BorderRight, resolved.Data.BorderTop };
+								}
 							}
 						}
 
@@ -709,6 +735,20 @@ namespace TomCat {
 									DrawClippedRadial360UIQuad(geometry.Rect, elementTransform->second,
 										clipRegions->second, texture, geometry.UVMin, geometry.UVMax,
 										color, fill, static_cast<int>(static_cast<entt::entity>(entity)));
+								}
+								else if (image.ImageType == UIImageType::Sliced
+									&& image.FillMethod == UIImageFillMethod::None)
+								{
+									const auto slices = RuntimeUISystem::BuildSlicedImageGeometry(
+										geometry.Rect, sourceWidth, sourceHeight,
+										geometry.UVMin, geometry.UVMax, sliceBorder, image.FillCenter);
+									for (const auto& patch : slices)
+									{
+										DrawClippedUIQuad(patch.Rect,
+											elementTransform->second, clipRegions->second,
+											texture, patch.UVMin, patch.UVMax, color,
+											static_cast<int>(static_cast<entt::entity>(entity)));
+									}
 								}
 								else
 								{
@@ -887,6 +927,71 @@ namespace TomCat {
 				int32_t gridIndex = 0;
 				float gridRowHeight = 0.0f;
 				std::vector<float> gridColumnWidths;
+				std::vector<float> flexAllocatedSizes;
+				bool useFlexibleSizing = false;
+				if (group && group->Enabled && (group->Direction == UILayoutDirection::Horizontal || group->Direction == UILayoutDirection::Vertical))
+				{
+					const bool horiz = group->Direction == UILayoutDirection::Horizontal;
+					float sumMin = 0.0f;
+					float sumPref = 0.0f;
+					float sumFlex = 0.0f;
+					size_t countActive = 0;
+					struct ChildMeasure { float Min = 0.0f; float Pref = 0.0f; float Flex = 0.0f; };
+					std::vector<ChildMeasure> measures;
+					uint32_t preSlot = 0;
+					for (UUID childID : SceneValue.GetChildrenUUIDs(parent))
+					{
+						const uint32_t slot = preSlot++;
+						if (virtualized && slot >= virtualList->RuntimeVisibleCount) continue;
+						Entity child = SceneValue.FindEntityByUUID(childID);
+						if (!child || !child.HasComponent<RectTransform>() || child.HasComponent<Canvas>()
+							|| !IsVisible(SceneValue, child, Visibility))
+							continue;
+						const auto& rt = child.GetComponent<RectTransform>();
+						if (rt.IgnoreLayout) continue;
+						const bool hasHints = (rt.MinSize.x > 0.0f || rt.MinSize.y > 0.0f
+							|| rt.PreferredSize.x >= 0.0f || rt.PreferredSize.y >= 0.0f
+							|| rt.FlexibleSize.x > 0.0f || rt.FlexibleSize.y > 0.0f);
+						if (hasHints) useFlexibleSizing = true;
+						const UIRect base = ResolveAnchors(rt, contentRect, scale);
+						float minV = std::max(0.0f, (horiz ? rt.MinSize.x : rt.MinSize.y) * scale);
+						float prefRaw = horiz ? rt.PreferredSize.x : rt.PreferredSize.y;
+						float prefV = prefRaw >= 0.0f ? std::max(minV, prefRaw * scale)
+							: std::max(minV, horiz ? base.Width : base.Height);
+						float flexV = std::max(0.0f, horiz ? rt.FlexibleSize.x : rt.FlexibleSize.y);
+						measures.push_back({ minV, prefV, flexV });
+						sumMin += minV;
+						sumPref += prefV;
+						sumFlex += flexV;
+						++countActive;
+					}
+					if (useFlexibleSizing && countActive > 0)
+					{
+						const float totalPad = horiz ? (safePadding.x + safePadding.z) * scale : (safePadding.y + safePadding.w) * scale;
+						const float totalSpacing = countActive > 1 ? static_cast<float>(countActive - 1) * safeSpacing * scale : 0.0f;
+						const float avail = std::max(0.0f, (horiz ? contentRect.Width : contentRect.Height) - totalPad - totalSpacing);
+						flexAllocatedSizes.resize(measures.size(), 0.0f);
+						if (avail <= sumMin)
+						{
+							for (size_t i = 0; i < measures.size(); ++i)
+								flexAllocatedSizes[i] = measures[i].Min;
+						}
+						else if (avail <= sumPref)
+						{
+							const float extra = avail - sumMin;
+							const float denom = std::max(1e-5f, sumPref - sumMin);
+							for (size_t i = 0; i < measures.size(); ++i)
+								flexAllocatedSizes[i] = measures[i].Min + extra * ((measures[i].Pref - measures[i].Min) / denom);
+						}
+						else
+						{
+							const float surplus = avail - sumPref;
+							for (size_t i = 0; i < measures.size(); ++i)
+								flexAllocatedSizes[i] = measures[i].Pref + (sumFlex > 1e-5f ? surplus * (measures[i].Flex / sumFlex) : 0.0f);
+						}
+					}
+				}
+				size_t flexCursor = 0;
 				if (group && group->Enabled && group->Direction == UILayoutDirection::Grid && !group->ControlChildSize)
 				{
 					const int32_t cols = std::max(1, group->GridColumns);
@@ -916,16 +1021,26 @@ namespace TomCat {
 					Entity child = SceneValue.FindEntityByUUID(childID);
 					if (!child || !child.HasComponent<RectTransform>()
 						|| child.HasComponent<Canvas>()
-						|| !IsVisible(SceneValue, child, Visibility)
-						|| !Visited.emplace(static_cast<uint64_t>(childID)).second)
+						|| !IsVisible(SceneValue, child, Visibility))
 						continue;
+					if (!Visited.emplace(static_cast<uint64_t>(childID)).second)
+					{
+						Snapshot.LayoutDiagnostics.push_back("Cyclic UI hierarchy detected at entity " + std::to_string(static_cast<uint64_t>(childID)));
+						continue;
+					}
 					auto& rectTransform = child.GetComponent<RectTransform>();
 					UIRect rectangle = ResolveAnchors(rectTransform, contentRect, scale);
-					if (group && group->Enabled)
+					if (group && group->Enabled && !rectTransform.IgnoreLayout)
 					{
 						glm::vec2 controlled(rectangle.Width, rectangle.Height);
 						if (group->ControlChildSize && Finite(group->ChildSize))
 							controlled = glm::max(glm::vec2(0.0f), group->ChildSize * scale);
+						if (useFlexibleSizing && flexCursor < flexAllocatedSizes.size())
+						{
+							const float alloc = flexAllocatedSizes[flexCursor++];
+							if (group->Direction == UILayoutDirection::Horizontal) controlled.x = alloc;
+							else controlled.y = alloc;
+						}
 						if (group->Direction == UILayoutDirection::Horizontal)
 						{
 							rectangle = { horizontalCursor,
@@ -1010,7 +1125,8 @@ namespace TomCat {
 						inheritedClipRegions;
 					if (clipsChildren)
 						childClipRegions.push_back({ rectangle,
-							accumulatedTransform });
+							accumulatedTransform, rectTransform.MaskShape,
+							rectTransform.MaskCornerRadius * scale });
 					LayoutChildren(child, rectangle, childClip, scale,
 						accumulatedTransform, childClipRegions);
 				}
@@ -1038,7 +1154,7 @@ namespace TomCat {
 			{
 				if (!InvertUITransform(region.Transform, inverse)
 					|| !TransformUIPosition(inverse, point, local)
-					|| !region.Rectangle.Contains(local))
+					|| !region.ContainsLocalPoint(local))
 					return false;
 			}
 			return true;
@@ -1227,6 +1343,73 @@ namespace TomCat {
 				for (size_t i = 0; i < focusable.size(); ++i) SetFocus(focusable[i], i == index);
 				input.KeyboardMoveNext = input.KeyboardMovePrevious = false;
 				result.Handled = true;
+			}
+			if (input.NavUp || input.NavDown || input.NavLeft || input.NavRight)
+			{
+				auto found = std::find_if(focusable.begin(), focusable.end(), HasFocus);
+				Entity focusedEntity = found != focusable.end() ? *found : Entity{};
+				bool sliderConsumedAxis = false;
+				if (focusedEntity && focusedEntity.HasComponent<UISlider>())
+				{
+					const auto& slider = focusedEntity.GetComponent<UISlider>();
+					const float step = slider.WholeNumbers ? std::max(1.0f, slider.Step) : slider.Step > 0.0f ? slider.Step : (slider.Maximum - slider.Minimum) * 0.01f;
+					if (!slider.Vertical && (input.NavLeft || input.NavRight))
+					{
+						RuntimeUISystem::SetSliderValue(focusedEntity, slider.Value + (input.NavRight ? step : -step));
+						sliderConsumedAxis = true;
+						result.Handled = true;
+					}
+					else if (slider.Vertical && (input.NavUp || input.NavDown))
+					{
+						RuntimeUISystem::SetSliderValue(focusedEntity, slider.Value + (input.NavUp ? step : -step));
+						sliderConsumedAxis = true;
+						result.Handled = true;
+					}
+				}
+				if (!sliderConsumedAxis && !focusable.empty())
+				{
+					const UINavigationDirection dir = input.NavUp ? UINavigationDirection::Up
+						: input.NavDown ? UINavigationDirection::Down
+						: input.NavLeft ? UINavigationDirection::Left
+						: UINavigationDirection::Right;
+					const UUID currentId = focusedEntity ? focusedEntity.GetUUID() : focusable.front().GetUUID();
+					const UUID nextId = RuntimeUISystem::FindSpatialNavigationTarget(layout, scene, currentId, dir, focusable);
+					if (static_cast<uint64_t>(nextId) != 0)
+					{
+						Entity nextEntity = scene.FindEntityByUUID(nextId);
+						if (nextEntity)
+						{
+							for (Entity e : focusable) SetFocus(e, e == nextEntity);
+							if (auto itRect = layout.Rectangles.find(nextId); itRect != layout.Rectangles.end())
+							{
+								const UIRect elemRect = itRect->second;
+								for (Entity p = scene.GetParent(nextEntity); p; p = scene.GetParent(p))
+								{
+									if (!p.HasComponent<UIScrollView>() || !layout.Rectangles.contains(p.GetUUID())) continue;
+									auto& sv = p.GetComponent<UIScrollView>();
+									if (!sv.Enabled) continue;
+									const UIRect vp = layout.Rectangles.at(p.GetUUID());
+									const float sc = std::max(1e-5f, layout.Scales.at(p.GetUUID()));
+									if (sv.Vertical)
+									{
+										if (elemRect.Y < vp.Y)
+											sv.Offset.y += (vp.Y - elemRect.Y) / sc;
+										else if (elemRect.Y + elemRect.Height > vp.Y + vp.Height)
+											sv.Offset.y = std::max(0.0f, sv.Offset.y - ((elemRect.Y + elemRect.Height) - (vp.Y + vp.Height)) / sc);
+									}
+									if (sv.Horizontal)
+									{
+										if (elemRect.X < vp.X)
+											sv.Offset.x = std::max(0.0f, sv.Offset.x - (vp.X - elemRect.X) / sc);
+										else if (elemRect.X + elemRect.Width > vp.X + vp.Width)
+											sv.Offset.x += ((elemRect.X + elemRect.Width) - (vp.X + vp.Width)) / sc;
+									}
+								}
+							}
+							result.Handled = true;
+						}
+					}
+				}
 			}
 			if (Finite(input.ScrollDelta) && input.ScrollDelta != glm::vec2(0.0f))
 			{
@@ -1471,11 +1654,43 @@ namespace TomCat {
 			std::max(0.0f, maximumY - minimumY) };
 	}
 
+	bool RuntimeUIClipRegion::ContainsLocalPoint(const glm::vec2& localPoint) const
+	{
+		if (!Rectangle.Contains(localPoint))
+			return false;
+		if (Shape == UIMaskShape::Circle)
+		{
+			const float rx = std::max(Rectangle.Width * 0.5f, 1.0e-5f);
+			const float ry = std::max(Rectangle.Height * 0.5f, 1.0e-5f);
+			const float cx = Rectangle.X + rx;
+			const float cy = Rectangle.Y + ry;
+			const float dx = (localPoint.x - cx) / rx;
+			const float dy = (localPoint.y - cy) / ry;
+			return (dx * dx + dy * dy) <= 1.0f;
+		}
+		if (Shape == UIMaskShape::RoundedRect)
+		{
+			const float r = std::clamp(CornerRadius, 0.0f, std::min(Rectangle.Width, Rectangle.Height) * 0.5f);
+			if (r <= 0.0f) return true;
+			const float halfW = Rectangle.Width * 0.5f;
+			const float halfH = Rectangle.Height * 0.5f;
+			const float cx = Rectangle.X + halfW;
+			const float cy = Rectangle.Y + halfH;
+			const float qx = std::abs(localPoint.x - cx) - (halfW - r);
+			const float qy = std::abs(localPoint.y - cy) - (halfH - r);
+			const float ox = std::max(qx, 0.0f);
+			const float oy = std::max(qy, 0.0f);
+			return (ox * ox + oy * oy) <= (r * r);
+		}
+		return true;
+	}
+
 	RichTextMarkup ParseRichTextColorTags(std::string_view text,
 		const glm::vec4& baseColor)
 	{
 		RichTextMarkup result;
 		result.Visible.reserve(text.size());
+		result.VisibleToSourceOffset.reserve(text.size());
 		auto hexDigit = [](char value) -> int
 		{
 			if (value >= '0' && value <= '9') return value - '0';
@@ -1498,36 +1713,53 @@ namespace TomCat {
 			return true;
 		};
 		std::vector<glm::vec4> colorStack;
+		std::vector<bool> boldStack;
+		std::vector<float> sizeStack;
+		std::vector<std::string> linkStack;
 		glm::vec4 activeColor = baseColor;
-		size_t spanBegin = 0;
-		bool spanActive = false;
-		auto closeSpan = [&](size_t end)
+		bool activeBold = false;
+		float activeSizeScale = 1.0f;
+		std::string activeLink;
+
+		size_t colorSpanBegin = 0;
+		bool colorSpanActive = false;
+		size_t styleSpanBegin = 0;
+
+		auto closeColorSpan = [&](size_t end)
 		{
-			if (spanActive && end > spanBegin)
-				result.Spans.push_back({ { spanBegin, end }, activeColor });
-			spanActive = false;
+			if (colorSpanActive && end > colorSpanBegin)
+				result.Spans.push_back({ { colorSpanBegin, end }, activeColor });
+			colorSpanActive = false;
 		};
-		auto activate = [&](const glm::vec4& color, size_t position)
+		auto closeStyleSpan = [&](size_t end)
 		{
-			closeSpan(position);
+			if (end > styleSpanBegin && (activeColor != baseColor || activeBold || activeSizeScale != 1.0f || !activeLink.empty()))
+				result.StyleSpans.push_back({ styleSpanBegin, end, activeColor, activeBold, activeSizeScale, activeLink });
+			styleSpanBegin = end;
+		};
+		auto activateColor = [&](const glm::vec4& color, size_t position)
+		{
+			closeColorSpan(position);
+			closeStyleSpan(position);
 			activeColor = color;
-			spanBegin = position;
-			spanActive = color != baseColor;
+			colorSpanBegin = position;
+			colorSpanActive = color != baseColor;
 		};
+
 		for (size_t index = 0; index < text.size();)
 		{
 			if (matches(index, "</color>"))
 			{
 				if (colorStack.empty())
 				{
-					// A stray close tag is not markup; it renders literally.
 					result.Visible.push_back(text[index]);
+					result.VisibleToSourceOffset.push_back(index);
 					++index;
 					continue;
 				}
 				const glm::vec4 restored = colorStack.back();
 				colorStack.pop_back();
-				activate(restored, result.Visible.size());
+				activateColor(restored, result.Visible.size());
 				index += 8;
 				continue;
 			}
@@ -1536,33 +1768,114 @@ namespace TomCat {
 				size_t cursor = index + 8;
 				uint32_t channels[8] = {};
 				size_t digits = 0;
-				while (cursor < text.size() && digits < 8
-					&& hexDigit(text[cursor]) >= 0)
+				while (cursor < text.size() && digits < 8 && hexDigit(text[cursor]) >= 0)
 				{
 					channels[digits] = static_cast<uint32_t>(hexDigit(text[cursor]));
 					++digits;
 					++cursor;
 				}
-				if ((digits == 6 || digits == 8) && cursor < text.size()
-					&& text[cursor] == '>')
+				if ((digits == 6 || digits == 8) && cursor < text.size() && text[cursor] == '>')
 				{
 					constexpr float scale = 1.0f / 255.0f;
 					glm::vec4 color(0.0f, 0.0f, 0.0f, 1.0f);
 					color.r = (channels[0] * 16 + channels[1]) * scale;
 					color.g = (channels[2] * 16 + channels[3]) * scale;
 					color.b = (channels[4] * 16 + channels[5]) * scale;
-					color.a = digits == 8
-						? (channels[6] * 16 + channels[7]) * scale : 1.0f;
+					color.a = digits == 8 ? (channels[6] * 16 + channels[7]) * scale : 1.0f;
 					colorStack.push_back(activeColor);
-					activate(color, result.Visible.size());
+					activateColor(color, result.Visible.size());
 					index = cursor + 1;
 					continue;
 				}
 			}
+			if (matches(index, "<b>"))
+			{
+				closeStyleSpan(result.Visible.size());
+				boldStack.push_back(activeBold);
+				activeBold = true;
+				index += 3;
+				continue;
+			}
+			if (matches(index, "</b>"))
+			{
+				if (!boldStack.empty())
+				{
+					closeStyleSpan(result.Visible.size());
+					activeBold = boldStack.back();
+					boldStack.pop_back();
+					index += 4;
+					continue;
+				}
+			}
+			if (matches(index, "<size="))
+			{
+				size_t close = text.find('>', index + 6);
+				if (close != std::string_view::npos && close > index + 6 && close - (index + 6) <= 12)
+				{
+					std::string numStr(text.substr(index + 6, close - (index + 6)));
+					char* endPtr = nullptr;
+					float val = std::strtof(numStr.c_str(), &endPtr);
+					if (endPtr && *endPtr == '\0' && std::isfinite(val) && val > 0.0f)
+					{
+						closeStyleSpan(result.Visible.size());
+						sizeStack.push_back(activeSizeScale);
+						activeSizeScale = val > 4.0f ? std::clamp(val / 24.0f, 0.25f, 4.0f) : std::clamp(val, 0.25f, 4.0f);
+						index = close + 1;
+						continue;
+					}
+				}
+			}
+			if (matches(index, "</size>"))
+			{
+				if (!sizeStack.empty())
+				{
+					closeStyleSpan(result.Visible.size());
+					activeSizeScale = sizeStack.back();
+					sizeStack.pop_back();
+					index += 7;
+					continue;
+				}
+			}
+			if (matches(index, "<link="))
+			{
+				size_t close = text.find('>', index + 6);
+				if (close != std::string_view::npos && close > index + 6 && close - (index + 6) <= 128)
+				{
+					closeStyleSpan(result.Visible.size());
+					linkStack.push_back(activeLink);
+					activeLink = std::string(text.substr(index + 6, close - (index + 6)));
+					index = close + 1;
+					continue;
+				}
+			}
+			if (matches(index, "</link>"))
+			{
+				if (!linkStack.empty())
+				{
+					closeStyleSpan(result.Visible.size());
+					activeLink = linkStack.back();
+					linkStack.pop_back();
+					index += 7;
+					continue;
+				}
+			}
+			if (matches(index, "<icon="))
+			{
+				size_t close = text.find("/>", index + 6);
+				if (close != std::string_view::npos && close > index + 6 && close - (index + 6) <= 64)
+				{
+					result.InlineIcons.push_back({ result.Visible.size(),
+						std::string(text.substr(index + 6, close - (index + 6))), activeSizeScale });
+					index = close + 2;
+					continue;
+				}
+			}
 			result.Visible.push_back(text[index]);
+			result.VisibleToSourceOffset.push_back(index);
 			++index;
 		}
-		closeSpan(result.Visible.size());
+		closeColorSpan(result.Visible.size());
+		closeStyleSpan(result.Visible.size());
 		return result;
 	}
 
@@ -1573,6 +1886,15 @@ namespace TomCat {
 			if (byteOffset >= span.first.first && byteOffset < span.first.second)
 				return span.second;
 		return baseColor;
+	}
+
+	RichTextStyleSpan RichTextStyleAt(const RichTextMarkup& markup, size_t byteOffset,
+		const glm::vec4& baseColor)
+	{
+		for (const auto& span : markup.StyleSpans)
+			if (byteOffset >= span.Begin && byteOffset < span.End)
+				return span;
+		return { byteOffset, byteOffset, baseColor, false, 1.0f, {} };
 	}
 
 	namespace {
@@ -1814,15 +2136,18 @@ namespace TomCat {
 				if (rect) {
 					v2(rect->AnchorMin); v2(rect->AnchorMax); v2(rect->Pivot);
 					v2(rect->AnchoredPosition); v2(rect->SizeDelta); scalar(rect->ClipChildren);
+					scalar(rect->MaskShape); number(rect->MaskCornerRadius);
+					v2(rect->MinSize); v2(rect->PreferredSize); v2(rect->FlexibleSize); scalar(rect->IgnoreLayout);
 					// Also detect replaced/reset output components. These are captured
 					// after a build, so the builder's own writes do not invalidate it.
 					v4(rect->RuntimeRect); v4(rect->RuntimeClipRect); number(rect->RuntimeScale);
 				}
 				scalar(canvas != nullptr);
 				if (canvas) {
-					scalar(canvas->Enabled); scalar(canvas->ScaleMode); v2(canvas->ReferenceResolution);
+					scalar(canvas->Enabled); scalar(canvas->RenderMode); scalar(canvas->ScaleMode); v2(canvas->ReferenceResolution);
 					number(canvas->MatchWidthOrHeight); number(canvas->ScaleFactor);
 					number(canvas->ReferenceDPI); scalar(canvas->SortingOrder); scalar(canvas->ScaleWithDPI);
+					number(canvas->WorldPixelsPerUnit); scalar(canvas->DepthTest);
 				}
 				const auto* transform = registry.try_get<Transform>(value);
 				scalar(transform != nullptr);
@@ -1887,7 +2212,8 @@ namespace TomCat {
 		{
 			Entity entity(value, &scene);
 			const Canvas& canvas = registry.get<Canvas>(value);
-			if (canvas.Enabled && IsVisible(scene, entity, visibility))
+			if (canvas.Enabled && canvas.RenderMode == CanvasRenderMode::ScreenSpaceOverlay
+				&& IsVisible(scene, entity, visibility))
 				canvases.push_back({ entity, canvas.SortingOrder,
 					static_cast<uint64_t>(entity.GetUUID()) });
 		}
@@ -1960,7 +2286,8 @@ namespace TomCat {
 		{
 			Entity entity(value, &scene);
 			const Canvas& canvas = registry.get<Canvas>(value);
-			if (canvas.Enabled && IsVisible(scene, entity, visibility))
+			if (canvas.Enabled && canvas.RenderMode == CanvasRenderMode::ScreenSpaceOverlay
+				&& IsVisible(scene, entity, visibility))
 				canvases.push_back({ entity, canvas.SortingOrder,
 					static_cast<uint64_t>(entity.GetUUID()) });
 		}
@@ -2868,6 +3195,340 @@ namespace TomCat {
 	bool RuntimeUISystem::FocusButton(Scene& scene, Entity entity)
 	{
 		return FocusButton(scene, scene.m_Registry, entity);
+	}
+
+	std::vector<UIImageGeometry> RuntimeUISystem::BuildSlicedImageGeometry(
+		const UIRect& rectangle, float sourceWidth, float sourceHeight,
+		const glm::vec2& uvMin, const glm::vec2& uvMax,
+		const glm::vec4& borderLBRT, bool fillCenter)
+	{
+		std::vector<UIImageGeometry> patches;
+		if (rectangle.IsEmpty() || sourceWidth <= 1.0e-5f || sourceHeight <= 1.0e-5f)
+			return patches;
+
+		float left = std::max(0.0f, borderLBRT.x);
+		float bottom = std::max(0.0f, borderLBRT.y);
+		float right = std::max(0.0f, borderLBRT.z);
+		float top = std::max(0.0f, borderLBRT.w);
+
+		const float srcBorderH = left + right;
+		const float srcBorderV = bottom + top;
+		if (srcBorderH > sourceWidth && srcBorderH > 1.0e-5f)
+		{
+			const float s = sourceWidth / srcBorderH;
+			left *= s; right *= s;
+		}
+		if (srcBorderV > sourceHeight && srcBorderV > 1.0e-5f)
+		{
+			const float s = sourceHeight / srcBorderV;
+			bottom *= s; top *= s;
+		}
+
+		float dstLeft = left, dstRight = right, dstBottom = bottom, dstTop = top;
+		const float dstScaleX = (dstLeft + dstRight) > rectangle.Width && (dstLeft + dstRight) > 1.0e-5f
+			? rectangle.Width / (dstLeft + dstRight) : 1.0f;
+		const float dstScaleY = (dstBottom + dstTop) > rectangle.Height && (dstBottom + dstTop) > 1.0e-5f
+			? rectangle.Height / (dstBottom + dstTop) : 1.0f;
+		const float uniformScale = std::min(dstScaleX, dstScaleY);
+		dstLeft *= uniformScale;
+		dstRight *= uniformScale;
+		dstBottom *= uniformScale;
+		dstTop *= uniformScale;
+
+		const float xs[4] = { rectangle.X, rectangle.X + dstLeft, rectangle.X + rectangle.Width - dstRight, rectangle.X + rectangle.Width };
+		const float ys[4] = { rectangle.Y, rectangle.Y + dstBottom, rectangle.Y + rectangle.Height - dstTop, rectangle.Y + rectangle.Height };
+
+		const float uSpan = uvMax.x - uvMin.x;
+		const float vSpan = uvMax.y - uvMin.y;
+		const float us[4] = {
+			uvMin.x,
+			uvMin.x + uSpan * (left / sourceWidth),
+			uvMax.x - uSpan * (right / sourceWidth),
+			uvMax.x
+		};
+		const float vs[4] = {
+			uvMin.y,
+			uvMin.y + vSpan * (bottom / sourceHeight),
+			uvMax.y - vSpan * (top / sourceHeight),
+			uvMax.y
+		};
+
+		patches.reserve(9);
+		for (int row = 0; row < 3; ++row)
+		{
+			for (int col = 0; col < 3; ++col)
+			{
+				if (!fillCenter && row == 1 && col == 1)
+					continue;
+				const float w = xs[col + 1] - xs[col];
+				const float h = ys[row + 1] - ys[row];
+				if (w <= 1.0e-4f || h <= 1.0e-4f)
+					continue;
+				patches.push_back({
+					{ xs[col], ys[row], w, h },
+					{ us[col], vs[row] },
+					{ us[col + 1], vs[row + 1] }
+				});
+			}
+		}
+		return patches;
+	}
+
+	std::string RuntimeUISystem::HitTestRichTextLink(const RichTextMarkup& markup,
+		const TextLayoutResult& layout, const glm::vec2& origin,
+		const glm::vec2& point)
+	{
+		for (const TextGlyphQuad& glyph : layout.Glyphs)
+		{
+			const UIRect rect{ origin.x + glyph.Rect.X, origin.y + glyph.Rect.Y,
+				glyph.Rect.Width, glyph.Rect.Height };
+			if (!rect.Contains(point))
+				continue;
+			const RichTextStyleSpan style = RichTextStyleAt(markup, glyph.SourceBegin, glm::vec4(1.0f));
+			if (!style.LinkId.empty())
+				return style.LinkId;
+		}
+		return {};
+	}
+
+	UUID RuntimeUISystem::FindSpatialNavigationTarget(const RuntimeUILayoutSnapshot& layout,
+		Scene& scene, UUID currentId, UINavigationDirection direction,
+		const std::vector<Entity>& candidates)
+	{
+		Entity current = scene.FindEntityByUUID(currentId);
+		if (current && current.HasComponent<UIButton>())
+		{
+			const auto& btn = current.GetComponent<UIButton>();
+			UUID explicitId = UUID(0);
+			switch (direction)
+			{
+				case UINavigationDirection::Up: explicitId = btn.NavUp; break;
+				case UINavigationDirection::Down: explicitId = btn.NavDown; break;
+				case UINavigationDirection::Left: explicitId = btn.NavLeft; break;
+				case UINavigationDirection::Right: explicitId = btn.NavRight; break;
+			}
+			if (static_cast<uint64_t>(explicitId) != 0)
+			{
+				Entity target = scene.FindEntityByUUID(explicitId);
+				if (target && CanFocus(scene, target))
+					return explicitId;
+			}
+		}
+
+		auto curIt = layout.Rectangles.find(currentId);
+		if (curIt == layout.Rectangles.end())
+			return UUID(0);
+		const glm::vec2 curCenter(curIt->second.X + curIt->second.Width * 0.5f,
+			curIt->second.Y + curIt->second.Height * 0.5f);
+		glm::vec2 dirVec(0.0f);
+		switch (direction)
+		{
+			case UINavigationDirection::Up: dirVec = { 0.0f, 1.0f }; break;
+			case UINavigationDirection::Down: dirVec = { 0.0f, -1.0f }; break;
+			case UINavigationDirection::Left: dirVec = { -1.0f, 0.0f }; break;
+			case UINavigationDirection::Right: dirVec = { 1.0f, 0.0f }; break;
+		}
+
+		UUID bestId(0);
+		float bestScore = std::numeric_limits<float>::infinity();
+		for (Entity cand : candidates)
+		{
+			const UUID cid = cand.GetUUID();
+			if (cid == currentId) continue;
+			auto it = layout.Rectangles.find(cid);
+			if (it == layout.Rectangles.end()) continue;
+			const glm::vec2 cCenter(it->second.X + it->second.Width * 0.5f,
+				it->second.Y + it->second.Height * 0.5f);
+			const glm::vec2 delta = cCenter - curCenter;
+			const float primary = glm::dot(delta, dirVec);
+			if (primary <= 1.0e-3f)
+				continue;
+			const float dist = glm::length(delta);
+			const float perp = std::sqrt(std::max(0.0f, dist * dist - primary * primary));
+			const float score = primary + perp * 2.5f;
+			if (score < bestScore)
+			{
+				bestScore = score;
+				bestId = cid;
+			}
+		}
+		return bestId;
+	}
+
+	namespace {
+		struct ModalFocusEntry
+		{
+			UUID ModalRoot{ 0 };
+			UUID SavedFocus{ 0 };
+		};
+		std::unordered_map<const Scene*, std::vector<ModalFocusEntry>> s_ModalFocusStacks;
+	}
+
+	void RuntimeUISystem::PushModalFocusScope(Scene& scene, UUID modalRootId)
+	{
+		UUID savedFocus(0);
+		auto& reg = scene.GetRegistry();
+		for (auto e : reg.view<UIButton>())
+			if (reg.get<UIButton>(e).RuntimeFocused) { savedFocus = Entity(e, &scene).GetUUID(); break; }
+		if (static_cast<uint64_t>(savedFocus) == 0)
+		{
+			for (auto e : reg.view<UISlider>())
+				if (reg.get<UISlider>(e).RuntimeFocused) { savedFocus = Entity(e, &scene).GetUUID(); break; }
+		}
+		s_ModalFocusStacks[&scene].push_back({ modalRootId, savedFocus });
+
+		Entity root = scene.FindEntityByUUID(modalRootId);
+		if (root)
+		{
+			std::vector<UUID> queue = { modalRootId };
+			for (size_t i = 0; i < queue.size(); ++i)
+			{
+				Entity cur = scene.FindEntityByUUID(queue[i]);
+				if (!cur) continue;
+				if (CanFocus(scene, cur))
+				{
+					FocusButton(scene, cur);
+					return;
+				}
+				for (UUID c : scene.GetChildrenUUIDs(cur))
+					queue.push_back(c);
+			}
+		}
+	}
+
+	void RuntimeUISystem::PopModalFocusScope(Scene& scene)
+	{
+		auto it = s_ModalFocusStacks.find(&scene);
+		if (it == s_ModalFocusStacks.end() || it->second.empty())
+			return;
+		const ModalFocusEntry top = it->second.back();
+		it->second.pop_back();
+		if (static_cast<uint64_t>(top.SavedFocus) != 0)
+		{
+			Entity prev = scene.FindEntityByUUID(top.SavedFocus);
+			if (prev && CanFocus(scene, prev))
+				FocusButton(scene, prev);
+		}
+	}
+
+	glm::mat4 RuntimeUISystem::BuildWorldCanvasTransform(Scene& scene, Entity canvasEntity,
+		const Canvas& canvas)
+	{
+		const float ppu = std::max(1.0f, canvas.WorldPixelsPerUnit);
+		const float invScale = 1.0f / ppu;
+		const glm::vec2 refRes = glm::max(glm::vec2(1.0f), canvas.ReferenceResolution);
+		const glm::mat4 world = scene.GetRuntimeRenderTransform(canvasEntity.GetUUID());
+		return world
+			* glm::scale(glm::mat4(1.0f), glm::vec3(invScale, invScale, invScale))
+			* glm::translate(glm::mat4(1.0f), glm::vec3(-refRes.x * 0.5f, -refRes.y * 0.5f, 0.0f));
+	}
+
+	WorldCanvasHit RuntimeUISystem::RaycastWorldCanvas(Scene& scene, Entity canvasEntity,
+		const glm::vec3& rayOrigin, const glm::vec3& rayDirection,
+		float maxOcclusionDistance, RuntimeUIVisibilityMode visibility)
+	{
+		WorldCanvasHit hit;
+		if (!canvasEntity || !canvasEntity.HasComponent<Canvas>())
+			return hit;
+		const Canvas& canvas = canvasEntity.GetComponent<Canvas>();
+		if (!canvas.Enabled || canvas.RenderMode != CanvasRenderMode::WorldSpace)
+			return hit;
+
+		const float dirLen = glm::length(rayDirection);
+		if (dirLen <= 1.0e-6f)
+			return hit;
+		const glm::vec3 dir = rayDirection / dirLen;
+
+		const glm::mat4 canvasToWorld = BuildWorldCanvasTransform(scene, canvasEntity, canvas);
+		const float det = glm::determinant(canvasToWorld);
+		if (!std::isfinite(det) || std::abs(det) <= 1.0e-10f)
+			return hit;
+		const glm::mat4 worldToCanvas = glm::inverse(canvasToWorld);
+
+		const glm::vec3 localOrigin = glm::vec3(worldToCanvas * glm::vec4(rayOrigin, 1.0f));
+		const glm::vec3 localDir = glm::vec3(worldToCanvas * glm::vec4(dir, 0.0f));
+		if (std::abs(localDir.z) <= 1.0e-6f)
+			return hit;
+
+		const float t = -localOrigin.z / localDir.z;
+		if (t < 0.0f)
+			return hit;
+		const glm::vec3 worldHitPoint = rayOrigin + dir * t;
+		const float worldDist = glm::length(worldHitPoint - rayOrigin);
+		if (canvas.DepthTest && worldDist > maxOcclusionDistance)
+			return hit;
+
+		const glm::vec2 canvasPt(localOrigin.x + localDir.x * t, localOrigin.y + localDir.y * t);
+		const glm::vec2 refRes = glm::max(glm::vec2(1.0f), canvas.ReferenceResolution);
+		if (canvasPt.x < 0.0f || canvasPt.y < 0.0f || canvasPt.x > refRes.x || canvasPt.y > refRes.y)
+			return hit;
+
+		RuntimeUILayoutSnapshot snapshot;
+		snapshot.ViewportWidth = static_cast<uint32_t>(refRes.x);
+		snapshot.ViewportHeight = static_cast<uint32_t>(refRes.y);
+		snapshot.DPI = canvas.ReferenceDPI;
+		const UIRect rootRect{ 0.0f, 0.0f, refRes.x, refRes.y };
+		LayoutBuilder builder{ scene, scene.GetRegistry(), snapshot, visibility, false };
+		builder.Visited.emplace(static_cast<uint64_t>(canvasEntity.GetUUID()));
+		snapshot.Rectangles[canvasEntity.GetUUID()] = rootRect;
+		snapshot.Clips[canvasEntity.GetUUID()] = rootRect;
+		snapshot.Scales[canvasEntity.GetUUID()] = 1.0f;
+		snapshot.Transforms[canvasEntity.GetUUID()] = glm::mat4(1.0f);
+		const std::vector<RuntimeUIClipRegion> rootClip = { { rootRect, glm::mat4(1.0f) } };
+		snapshot.ClipRegions[canvasEntity.GetUUID()] = rootClip;
+		snapshot.RenderOrder.push_back(canvasEntity.GetUUID());
+		builder.LayoutChildren(canvasEntity, rootRect, rootRect, 1.0f, glm::mat4(1.0f), rootClip);
+
+		hit.Hit = true;
+		hit.CanvasEntity = canvasEntity.GetUUID();
+		hit.CanvasLocalPoint = canvasPt;
+		hit.Distance = worldDist;
+		for (auto it = snapshot.RenderOrder.rbegin(); it != snapshot.RenderOrder.rend(); ++it)
+		{
+			Entity elem = scene.FindEntityByUUID(*it);
+			if (elem && elem != canvasEntity && IsRaycastTarget(scene, elem)
+				&& ContainsTransformedPoint(snapshot, *it, canvasPt))
+			{
+				hit.HitElement = *it;
+				break;
+			}
+		}
+		return hit;
+	}
+
+	void RuntimeUISystem::RenderWorldCanvases(Scene& scene, const glm::mat4& viewProjection,
+		RuntimeUIVisibilityMode visibility)
+	{
+		auto& registry = scene.GetRegistry();
+		for (const entt::entity value : registry.view<Canvas, ID>())
+		{
+			Entity entity(value, &scene);
+			const Canvas& canvas = registry.get<Canvas>(value);
+			if (!canvas.Enabled || canvas.RenderMode != CanvasRenderMode::WorldSpace
+				|| !IsVisible(scene, entity, visibility))
+				continue;
+
+			const glm::vec2 refRes = glm::max(glm::vec2(1.0f), canvas.ReferenceResolution);
+			RuntimeUILayoutSnapshot snapshot;
+			snapshot.ViewportWidth = static_cast<uint32_t>(refRes.x);
+			snapshot.ViewportHeight = static_cast<uint32_t>(refRes.y);
+			snapshot.DPI = canvas.ReferenceDPI;
+			const UIRect rootRect{ 0.0f, 0.0f, refRes.x, refRes.y };
+			LayoutBuilder builder{ scene, registry, snapshot, visibility, false };
+			builder.Visited.emplace(static_cast<uint64_t>(entity.GetUUID()));
+			snapshot.Rectangles[entity.GetUUID()] = rootRect;
+			snapshot.Clips[entity.GetUUID()] = rootRect;
+			snapshot.Scales[entity.GetUUID()] = 1.0f;
+			snapshot.Transforms[entity.GetUUID()] = glm::mat4(1.0f);
+			const std::vector<RuntimeUIClipRegion> rootClip = { { rootRect, glm::mat4(1.0f) } };
+			snapshot.ClipRegions[entity.GetUUID()] = rootClip;
+			snapshot.RenderOrder.push_back(entity.GetUUID());
+			builder.LayoutChildren(entity, rootRect, rootRect, 1.0f, glm::mat4(1.0f), rootClip);
+
+			const glm::mat4 worldMvp = viewProjection * BuildWorldCanvasTransform(scene, entity, canvas);
+			RenderCommand::SetDepthTest(canvas.DepthTest);
+			RenderUILayout(scene, snapshot, visibility, worldMvp);
+		}
 	}
 
 }

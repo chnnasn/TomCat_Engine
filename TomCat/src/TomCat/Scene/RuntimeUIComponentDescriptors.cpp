@@ -310,10 +310,22 @@ namespace TomCat {
 					using namespace ComponentIds;
 					return propertyId == UIImageProperties::FillMethod
 						|| propertyId == UIImageProperties::FillAmount
+						|| propertyId == UIImageProperties::ImageType
+						|| propertyId == UIImageProperties::FillCenter
+						|| propertyId == UIImageProperties::SliceBorder
 						|| propertyId == UITextProperties::OutlineColor
 						|| propertyId == UITextProperties::OutlineWidth
 						|| propertyId == UITextProperties::VerticalAlignment
 						|| propertyId == CanvasProperties::ScaleWithDPI
+						|| propertyId == CanvasProperties::RenderMode
+						|| propertyId == CanvasProperties::WorldPixelsPerUnit
+						|| propertyId == CanvasProperties::DepthTest
+						|| propertyId == RectTransformProperties::MaskShape
+						|| propertyId == RectTransformProperties::MaskCornerRadius
+						|| propertyId == RectTransformProperties::MinSize
+						|| propertyId == RectTransformProperties::PreferredSize
+						|| propertyId == RectTransformProperties::FlexibleSize
+						|| propertyId == RectTransformProperties::IgnoreLayout
 						|| propertyId == UILayoutGroupProperties::GridColumns;
 				};
 				if (!propertiesNode || !propertiesNode.IsSequence()
@@ -512,7 +524,11 @@ namespace TomCat {
 			MemberProperty(CanvasProperties::ScaleFactor, "ScaleFactor", "Scale Factor", &::TomCat::Canvas::ScaleFactor, FiniteFloat(0.01f, 100.0f)),
 			MemberProperty(CanvasProperties::ReferenceDPI, "ReferenceDPI", "Reference DPI", &::TomCat::Canvas::ReferenceDPI, FiniteFloat(1.0f, 1000.0f)),
 			MemberProperty(CanvasProperties::SortingOrder, "SortingOrder", "Sorting Order", &::TomCat::Canvas::SortingOrder),
-			MemberProperty(CanvasProperties::ScaleWithDPI, "ScaleWithDPI", "Scale With DPI", &::TomCat::Canvas::ScaleWithDPI)
+			MemberProperty(CanvasProperties::ScaleWithDPI, "ScaleWithDPI", "Scale With DPI", &::TomCat::Canvas::ScaleWithDPI),
+			MemberProperty(CanvasProperties::RenderMode, "RenderMode", "Render Mode", &::TomCat::Canvas::RenderMode,
+				[](const CanvasRenderMode& value, std::string& error) { if (value < CanvasRenderMode::ScreenSpaceOverlay || value > CanvasRenderMode::WorldSpace) { error = "invalid Canvas render mode"; return false; } return true; }),
+			MemberProperty(CanvasProperties::WorldPixelsPerUnit, "WorldPixelsPerUnit", "World Pixels Per Unit", &::TomCat::Canvas::WorldPixelsPerUnit, FiniteFloat(1.0f, 10000.0f)),
+			MemberProperty(CanvasProperties::DepthTest, "DepthTest", "Depth Test", &::TomCat::Canvas::DepthTest)
 		}, [](const ::TomCat::Canvas& value, std::string& error) { if (value.ReferenceResolution.x <= 0.0f || value.ReferenceResolution.y <= 0.0f) { error = "Canvas reference resolution must be positive"; return false; } return true; }));
 
 		result.push_back(MakeDescriptor<::TomCat::RectTransform>(
@@ -523,7 +539,14 @@ namespace TomCat {
 			MemberProperty(RectTransformProperties::Pivot, "Pivot", "Pivot", &::TomCat::RectTransform::Pivot, FiniteVector2()),
 			MemberProperty(RectTransformProperties::AnchoredPosition, "AnchoredPosition", "Anchored Position", &::TomCat::RectTransform::AnchoredPosition, FiniteVector2()),
 			MemberProperty(RectTransformProperties::SizeDelta, "SizeDelta", "Size Delta", &::TomCat::RectTransform::SizeDelta, FiniteVector2()),
-			MemberProperty(RectTransformProperties::ClipChildren, "ClipChildren", "Clip Children", &::TomCat::RectTransform::ClipChildren)
+			MemberProperty(RectTransformProperties::ClipChildren, "ClipChildren", "Clip Children", &::TomCat::RectTransform::ClipChildren),
+			MemberProperty(RectTransformProperties::MaskShape, "MaskShape", "Mask Shape", &::TomCat::RectTransform::MaskShape,
+				[](const UIMaskShape& value, std::string& error) { if (value < UIMaskShape::Rect || value > UIMaskShape::TextureAlpha) { error = "invalid UIMaskShape"; return false; } return true; }),
+			MemberProperty(RectTransformProperties::MaskCornerRadius, "MaskCornerRadius", "Mask Corner Radius", &::TomCat::RectTransform::MaskCornerRadius, FiniteFloat(0.0f, 10000.0f)),
+			MemberProperty(RectTransformProperties::MinSize, "MinSize", "Min Size", &::TomCat::RectTransform::MinSize, FiniteVector2()),
+			MemberProperty(RectTransformProperties::PreferredSize, "PreferredSize", "Preferred Size", &::TomCat::RectTransform::PreferredSize, FiniteVector2()),
+			MemberProperty(RectTransformProperties::FlexibleSize, "FlexibleSize", "Flexible Size", &::TomCat::RectTransform::FlexibleSize, FiniteVector2()),
+			MemberProperty(RectTransformProperties::IgnoreLayout, "IgnoreLayout", "Ignore Layout", &::TomCat::RectTransform::IgnoreLayout)
 		}, [](const ::TomCat::RectTransform& value, std::string& error) {
 			if (glm::any(glm::lessThan(value.AnchorMin, glm::vec2(0.0f))) || glm::any(glm::greaterThan(value.AnchorMax, glm::vec2(1.0f))) || glm::any(glm::greaterThan(value.AnchorMin, value.AnchorMax)) || glm::any(glm::lessThan(value.Pivot, glm::vec2(0.0f))) || glm::any(glm::greaterThan(value.Pivot, glm::vec2(1.0f)))) { error = "RectTransform anchors/pivot must be ordered in [0, 1]"; return false; } return true; }));
 
@@ -535,6 +558,14 @@ namespace TomCat {
 			MemberProperty(UIImageProperties::Color, "Color", "Color", &::TomCat::UIImage::Color, FiniteColor()),
 			MemberProperty(UIImageProperties::RaycastTarget, "RaycastTarget", "Raycast Target", &::TomCat::UIImage::RaycastTarget),
 			MemberProperty(UIImageProperties::PreserveAspect, "PreserveAspect", "Preserve Aspect", &::TomCat::UIImage::PreserveAspect),
+			MemberProperty(UIImageProperties::ImageType, "ImageType", "Image Type", &::TomCat::UIImage::ImageType,
+				[](const UIImageType& value, std::string& error) {
+					if (value < UIImageType::Simple || value > UIImageType::Sliced)
+					{ error = "invalid UIImage type"; return false; }
+					return true;
+				}),
+			MemberProperty(UIImageProperties::FillCenter, "FillCenter", "Fill Center", &::TomCat::UIImage::FillCenter),
+			MemberProperty(UIImageProperties::SliceBorder, "SliceBorder", "Slice Border", &::TomCat::UIImage::SliceBorder, FiniteColor()),
 			MemberProperty(UIImageProperties::FillMethod, "FillMethod", "Fill Method", &::TomCat::UIImage::FillMethod,
 				[](const UIImageFillMethod& value, std::string& error) {
 					if (value < UIImageFillMethod::None || value > UIImageFillMethod::Radial360)

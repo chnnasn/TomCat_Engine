@@ -3669,6 +3669,177 @@ namespace TomCat::Tests {
 		RequireUI(acquire()->Rectangles.count(deleted) == 0, "deleted entity retained cached geometry");
 	}
 
+	void TestUIDeepeningFeatures()
+	{
+		using namespace TomCat;
+
+		// 1. 9-slice geometry & proportional compression when rect < border sum.
+		{
+			const UIRect big{ 0.0f, 0.0f, 200.0f, 100.0f };
+			const auto slices = RuntimeUISystem::BuildSlicedImageGeometry(
+				big, 64.0f, 64.0f, { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 16.0f, 16.0f, 16.0f, 16.0f }, true);
+			RequireUI(slices.size() == 9, "9-slice did not produce 9 patches");
+			RequireUI(std::abs(slices[0].Rect.Width - 16.0f) < 0.01f && std::abs(slices[0].Rect.Height - 16.0f) < 0.01f,
+				"9-slice corner distorted on normal rect");
+			RequireUI(std::abs(slices[4].Rect.Width - 168.0f) < 0.01f && std::abs(slices[4].Rect.Height - 68.0f) < 0.01f,
+				"9-slice center stretch incorrect");
+
+			// Compressed small button (width 16 < left+right 32 -> uniform scale 0.5).
+			const UIRect tiny{ 0.0f, 0.0f, 16.0f, 16.0f };
+			const auto tinySlices = RuntimeUISystem::BuildSlicedImageGeometry(
+				tiny, 64.0f, 64.0f, { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 16.0f, 16.0f, 16.0f, 16.0f }, true);
+			RequireUI(tinySlices.size() == 4, "Compressed 9-slice should collapse center and keep 4 corners");
+			RequireUI(std::abs(tinySlices[0].Rect.Width - 8.0f) < 0.01f, "Compressed 9-slice border did not scale proportionally");
+		}
+
+		// 2. Non-rectangular Circle & RoundedRect Mask hit testing.
+		{
+			RuntimeUIClipRegion circleMask{ { 0.0f, 0.0f, 100.0f, 100.0f }, glm::mat4(1.0f), UIMaskShape::Circle, 0.0f };
+			RequireUI(circleMask.ContainsLocalPoint({ 50.0f, 50.0f }), "Circle mask rejected center");
+			RequireUI(!circleMask.ContainsLocalPoint({ 2.0f, 2.0f }), "Circle mask accepted outside corner");
+
+			RuntimeUIClipRegion roundedMask{ { 0.0f, 0.0f, 100.0f, 100.0f }, glm::mat4(1.0f), UIMaskShape::RoundedRect, 20.0f };
+			RequireUI(roundedMask.ContainsLocalPoint({ 50.0f, 50.0f }), "RoundedRect mask rejected center");
+			RequireUI(!roundedMask.ContainsLocalPoint({ 1.0f, 1.0f }), "RoundedRect mask accepted clipped corner");
+		}
+
+		// 3. RichText bold, size, inline icon, link tags + unknown literal preservation.
+		{
+			const glm::vec4 base(1.0f);
+			const auto markup = ParseRichTextColorTags(
+				"Hi <b><size=1.5><link=docs>Link</link></size></b><icon=coin/><unknown>", base);
+			RequireUI(markup.Visible == "Hi Link<unknown>", "RichText visible text mismatch");
+			RequireUI(markup.InlineIcons.size() == 1 && markup.InlineIcons[0].Name == "coin",
+				"RichText inline icon missing");
+			const auto linkStyle = RichTextStyleAt(markup, 3, base);
+			RequireUI(linkStyle.Bold && std::abs(linkStyle.SizeScale - 1.5f) < 0.01f && linkStyle.LinkId == "docs",
+				"RichText nested bold/size/link span failed");
+			RequireUI(markup.VisibleToSourceOffset.size() == markup.Visible.size(),
+				"RichText source-offset mapping size mismatch");
+		}
+
+		// 4. Flexible auto-layout sizing (Min / Preferred / Flexible).
+		{
+			Scene scene;
+			Entity canvas = scene.CreateEntity("Canvas");
+			auto& c = canvas.AddComponent<Canvas>();
+			c.ScaleMode = CanvasScaleMode::ConstantPixelSize;
+			Entity row = scene.CreateEntity("Row");
+			scene.SetParent(row, canvas);
+			auto& rowRt = row.AddComponent<RectTransform>();
+			rowRt.AnchorMin = { 0.0f, 0.0f }; rowRt.AnchorMax = { 0.0f, 0.0f };
+			rowRt.Pivot = { 0.0f, 0.0f }; rowRt.SizeDelta = { 300.0f, 40.0f };
+			auto& lg = row.AddComponent<UILayoutGroup>();
+			lg.Direction = UILayoutDirection::Horizontal;
+			lg.Spacing = 0.0f;
+
+			Entity a = scene.CreateEntity("A");
+			scene.SetParent(a, row);
+			auto& aRt = a.AddComponent<RectTransform>();
+			aRt.MinSize = { 40.0f, 20.0f }; aRt.PreferredSize = { 50.0f, 20.0f }; aRt.FlexibleSize = { 1.0f, 0.0f };
+
+			Entity b = scene.CreateEntity("B");
+			scene.SetParent(b, row);
+			auto& bRt = b.AddComponent<RectTransform>();
+			bRt.MinSize = { 40.0f, 20.0f }; bRt.PreferredSize = { 50.0f, 20.0f }; bRt.FlexibleSize = { 3.0f, 0.0f };
+
+			const auto snap = RuntimeUISystem::BuildLayout(scene, 800, 600);
+			// Surplus = 300 - 100 = 200; A gets 50 + 50 = 100, B gets 50 + 150 = 200.
+			RequireUI(std::abs(snap.Rectangles.at(a.GetUUID()).Width - 100.0f) < 0.5f,
+				"Flexible layout item A width incorrect");
+			RequireUI(std::abs(snap.Rectangles.at(b.GetUUID()).Width - 200.0f) < 0.5f,
+				"Flexible layout item B width incorrect");
+		}
+
+		// 5. Spatial focus navigation, modal focus stack, and slider non-conflict.
+		{
+			Scene scene;
+			Entity ev = scene.CreateEntity("EventSystem");
+			ev.AddComponent<UIEventSystem>();
+			Entity canvas = scene.CreateEntity("Canvas");
+			canvas.AddComponent<Canvas>().ScaleMode = CanvasScaleMode::ConstantPixelSize;
+
+			Entity btnTop = scene.CreateEntity("BtnTop");
+			scene.SetParent(btnTop, canvas);
+			auto& topRt = btnTop.AddComponent<RectTransform>();
+			topRt.AnchorMin = topRt.AnchorMax = { 0.0f, 0.0f };
+			topRt.AnchoredPosition = { 100.0f, 300.0f }; topRt.SizeDelta = { 100.0f, 40.0f };
+			btnTop.AddComponent<UIButton>();
+
+			Entity sliderEnt = scene.CreateEntity("SliderMid");
+			scene.SetParent(sliderEnt, canvas);
+			auto& midRt = sliderEnt.AddComponent<RectTransform>();
+			midRt.AnchorMin = midRt.AnchorMax = { 0.0f, 0.0f };
+			midRt.AnchoredPosition = { 100.0f, 200.0f }; midRt.SizeDelta = { 100.0f, 40.0f };
+			auto& slider = sliderEnt.AddComponent<UISlider>();
+			slider.Value = 0.5f; slider.Step = 0.1f; slider.Vertical = false;
+
+			Entity btnBot = scene.CreateEntity("BtnBot");
+			scene.SetParent(btnBot, canvas);
+			auto& botRt = btnBot.AddComponent<RectTransform>();
+			botRt.AnchorMin = botRt.AnchorMax = { 0.0f, 0.0f };
+			botRt.AnchoredPosition = { 100.0f, 100.0f }; botRt.SizeDelta = { 100.0f, 40.0f };
+			btnBot.AddComponent<UIButton>();
+
+			RuntimeUISystem::FocusButton(scene, btnTop);
+			RuntimeUIInputFrame inDown{}; inDown.NavDown = true;
+			RuntimeUISystem::UpdateWithInput(scene, 800, 600, 96.0f, inDown);
+			RequireUI(sliderEnt.GetComponent<UISlider>().RuntimeFocused, "NavDown did not move focus to slider");
+
+			// Horizontal slider: NavRight adjusts value without stealing focus; NavDown navigates to BtnBot.
+			RuntimeUIInputFrame inRight{}; inRight.NavRight = true;
+			RuntimeUISystem::UpdateWithInput(scene, 800, 600, 96.0f, inRight);
+			RequireUI(sliderEnt.GetComponent<UISlider>().Value > 0.55f && sliderEnt.GetComponent<UISlider>().RuntimeFocused,
+				"Horizontal slider NavRight did not adjust value");
+
+			RuntimeUISystem::UpdateWithInput(scene, 800, 600, 96.0f, inDown);
+			RequireUI(btnBot.GetComponent<UIButton>().RuntimeFocused,
+				"NavDown did not leave horizontal slider to BtnBot");
+
+			// Modal focus stack save & restore.
+			RuntimeUISystem::PushModalFocusScope(scene, btnTop.GetUUID());
+			RequireUI(btnTop.GetComponent<UIButton>().RuntimeFocused, "Modal push did not focus modal button");
+			RuntimeUISystem::PopModalFocusScope(scene);
+			RequireUI(btnBot.GetComponent<UIButton>().RuntimeFocused, "Modal pop did not restore previous focus");
+		}
+
+		// 6. World-Space Canvas raycast and depth occlusion.
+		{
+			Scene scene;
+			Entity worldCanvas = scene.CreateEntity("WorldCanvas");
+			auto& tr = worldCanvas.GetComponent<Transform>();
+			tr._Translation = tr._LocalTranslation = { 0.0f, 1.0f, -5.0f };
+			auto& c = worldCanvas.AddComponent<Canvas>();
+			c.RenderMode = CanvasRenderMode::WorldSpace;
+			c.ReferenceResolution = { 200.0f, 100.0f };
+			c.WorldPixelsPerUnit = 100.0f; // 2m x 1m world plane
+			c.DepthTest = true;
+
+			Entity btn = scene.CreateEntity("DoorBtn");
+			scene.SetParent(btn, worldCanvas);
+			auto& rt = btn.AddComponent<RectTransform>();
+			rt.AnchorMin = { 0.0f, 0.0f }; rt.AnchorMax = { 1.0f, 1.0f }; rt.SizeDelta = { 0.0f, 0.0f };
+			btn.AddComponent<UIImage>().RaycastTarget = true;
+
+			// Unoccluded ray from origin towards -Z hits center of WorldCanvas at distance 5m.
+			const auto hit = RuntimeUISystem::RaycastWorldCanvas(scene, worldCanvas,
+				{ 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, -1.0f }, 10.0f);
+			RequireUI(hit.Hit && hit.HitElement == btn.GetUUID() && std::abs(hit.Distance - 5.0f) < 0.05f,
+				"WorldSpace Canvas raycast missed button");
+
+			// Wall at 3m occludes DepthTest=true WorldCanvas.
+			const auto occluded = RuntimeUISystem::RaycastWorldCanvas(scene, worldCanvas,
+				{ 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, -1.0f }, 3.0f);
+			RequireUI(!occluded.Hit, "WorldSpace Canvas should be occluded by wall at 3m when DepthTest=true");
+
+			// Explicit DepthTest=false allows pass-through.
+			c.DepthTest = false;
+			const auto through = RuntimeUISystem::RaycastWorldCanvas(scene, worldCanvas,
+				{ 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, -1.0f }, 3.0f);
+			RequireUI(through.Hit, "WorldSpace Canvas with DepthTest=false should pass through");
+		}
+	}
+
 	void RunRuntimeUIRegression()
 	{
 		const std::filesystem::path executableDirectory = GetExecutableDirectory();
@@ -3706,6 +3877,7 @@ namespace TomCat::Tests {
 		TestCoinRunnerHUD();
 		TestCookedRuntimeUIRoundTrip();
 		TestPublishedFontSourceReuse();
+		TestUIDeepeningFeatures();
 	}
 
 }
