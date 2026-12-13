@@ -1,0 +1,206 @@
+// Included inside Renderer3D's private namespace. All passes read a completed
+// attachment and write a different target. RG stores min depth and coverage.
+struct ScreenLighting
+{
+    Ref<Framebuffer> Normals, Depth[3], Raw, Filtered, Reflection;
+    std::array<Ref<Shader>,5> Programs;
+
+    void Release()
+    {
+        Normals.reset();
+        for (auto& fb : Depth) fb.reset();
+        Raw.reset(); Filtered.reset(); Reflection.reset();
+    }
+
+    void Evaluate(RenderState& target, bool ultra, bool ao)
+    {
+        auto& api = RenderCommand::GetRendererAPI();
+        auto size = api.GetViewportSize();
+        auto work = ultra ? size : (size+1u)/2u;
+        auto saved = RenderCommand::CaptureState();
+        static constexpr auto vertex = R"(#version 450 core
+layout(location=0) out vec2 uv;
+void main(){vec2 p=vec2((gl_VertexIndex<<1)&2,gl_VertexIndex&2);uv=p;gl_Position=vec4(p*2.-1.,0,1);}
+)";
+        static constexpr auto common = R"(#version 450 core
+layout(location=0) in vec2 uv;
+layout(location=0) out vec4 o;
+layout(std140,binding=0) uniform Camera { mat4 vp; mat4 invVP; vec4 eye; };
+layout(binding=0) uniform sampler2D scene;
+layout(binding=1) uniform sampler2D depth;
+layout(binding=2) uniform sampler2D geometry;
+layout(binding=3) uniform sampler2D level1;
+layout(binding=4) uniform sampler2D level2;
+layout(binding=5) uniform sampler2D level3;
+vec3 world(vec2 at,float d) {
+ vec4 h=invVP*vec4(at*2.-1.,d*2.-1.,1.);
+ return h.xyz/h.w;
+}
+float metric(vec3 p) {
+ vec3 axis=normalize(world(vec2(.5),.8)-world(vec2(.5),0.));
+ return dot(p-world(vec2(.5),0.),axis)+.001;
+}
+vec3 normalAt(vec2 p) { return texture(geometry,clamp(p,vec2(.001),vec2(.999))).xyz; }
+bool outside(vec2 p) { return any(lessThanEqual(p,vec2(0)))||any(greaterThanEqual(p,vec2(1))); }
+)";
+        static const char* body[] = {
+R"(
+void main(){
+ float d=texture(depth,uv).r;
+ if(d>=.999999){o=vec4(0);return;}
+ vec3 p=world(uv,d);
+ vec2 px=1./vec2(textureSize(depth,0));
+ vec3 dp[2];
+ for(int i=0;i<2;++i){
+  vec2 off=i==0?vec2(px.x,0):vec2(0,px.y);
+  vec3 a=world(uv+off,texture(depth,uv+off).r)-p;
+  vec3 b=p-world(uv-off,texture(depth,uv-off).r);
+  dp[i]=dot(a,a)<dot(b,b)?a:b;
+ }
+ vec3 n=cross(dp[0],dp[1]);
+ n=dot(n,n)>1e-15?normalize(n):vec3(0);
+ if(dot(n,eye.xyz-p)<0.) n=-n;
+ o=vec4(n,min(metric(p),65000.));
+})",
+R"(
+void main(){
+ ivec2 start=ivec2(gl_FragCoord.xy)*2, extent=textureSize(scene,0);
+ float nearest=65504.;
+ for(int y=0;y<2;++y) for(int x=0;x<2;++x){
+  ivec2 at=start+ivec2(x,y);
+  if(any(greaterThanEqual(at,extent))) continue;
+  vec4 t=texelFetch(scene,at,0);
+  float d=textureSize(scene,0).x==textureSize(depth,0).x && textureSize(scene,0).y==textureSize(depth,0).y?t.a:t.r;
+  if(d>0.) nearest=min(nearest,d);
+ }
+ o=vec4(nearest,0,0,1);
+})",
+R"(
+void main(){
+ vec4 g=texture(geometry,uv);
+ if(g.w<=0. || dot(g.xyz,g.xyz)<.2){o=vec4(1,0,0,1);return;}
+ vec3 n=normalize(g.xyz), p=world(uv,texture(depth,uv).r);
+ vec3 v=normalize(world(uv,0.)-p);
+ vec2 pixel=1./vec2(textureSize(depth,0));
+ float radius=clamp(.8/max(length(world(uv+vec2(pixel.x,0),texture(depth,uv).r)-p),.0001),2.,96.);
+ float jitter=fract(dot(floor(uv/pixel),vec2(.75487766,.56984029)));
+ float visibility=0.;
+ for(int i=0;i<SLICES;++i){
+  float a=3.14159265*(float(i)+jitter)/float(SLICES);
+  vec2 dir=vec2(cos(a),sin(a))*pixel;
+  vec3 tangent=world(uv+dir,texture(depth,uv).r)-p;
+  vec3 plane=normalize(cross(tangent,v));
+  vec3 projected=n-plane*dot(n,plane);
+  float len=length(projected);
+  if(len<.001) continue;
+  float angle=acos(clamp(dot(projected/len,v),-1.,1.))*sign(dot(projected,tangent));
+  for(int side=-1;side<=1;side+=2){
+   float best=-1.;
+   for(int j=1;j<=STEPS;++j){
+    vec2 at=uv+dir*float(side)*max(1.,radius*(float(j)-.5*jitter)/float(STEPS));
+    if(outside(at)) break;
+    float z=texture(depth,at).r;
+    if(z>=.999999) continue;
+    vec3 d=world(at,z)-p;
+    float r=length(d);
+    if(r<.002 || r>.8) continue;
+    float h=dot(d/r,v)-.025;
+    best=max(best,mix(h,-1.,smoothstep(.45,.8,r)));
+   }
+   float horizon=float(side)*min(acos(clamp(best,-1.,1.)),1.5707963+float(side)*angle);
+   visibility+=len*.25*(cos(angle)+2.*horizon*sin(angle)-cos(2.*horizon-angle));
+  }
+ }
+ o=vec4(clamp(visibility/float(SLICES),0.,1.),g.w,0,1);
+})",
+R"(
+void main(){
+ vec4 g=texture(geometry,uv);
+ if(g.w<=0.){o=vec4(1);return;}
+ vec2 px=1./vec2(textureSize(scene,0));
+ float sum=0.,weight=0.;
+ for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
+  vec2 at=clamp(uv+vec2(x,y)*px,.5*px,1.-.5*px);
+  vec2 raw=texture(scene,at).rg;
+  float w=exp(-abs(raw.y-g.w)*40./max(1.,g.w))*
+    pow(max(dot(g.xyz,normalAt(at)),0.),8.)/(1.+float(x*x+y*y));
+  sum+=raw.x*w;weight+=w;
+ }
+ o=vec4(weight>.0001?sum/weight:1.,g.w,0,1);
+})",
+R"(
+void main(){
+ o=vec4(0);
+ vec4 g=texture(geometry,uv);
+ if(g.w<=0. || dot(g.xyz,g.xyz)<.5) return;
+ vec3 p=world(uv,texture(depth,uv).r), n=normalize(g.xyz);
+ vec3 ray=reflect(normalize(p-world(uv,0.)),n);
+ vec3 start=p+n*.025;
+ float t=.04, prev=0.;
+ for(int i=0;i<RAYS;++i){
+  vec3 q=start+t*ray;
+  vec4 clip=vp*vec4(q,1);
+  if(clip.w<=0.||abs(clip.z)>=clip.w) break;
+  vec2 at=clip.xy/clip.w*.5+.5;
+  if(outside(at)) break;
+  float z=metric(q);
+  float stepSize=.04+t*.055;
+  float coarse=texture(level3,at).r;
+  if(z<coarse-.3){prev=t;t+=stepSize*4.;continue;}
+  if(z<texture(level2,at).r-.15){prev=t;t+=stepSize*2.;continue;}
+  if(z>=texture(level1,at).r-.02){
+   float gap=z-texture(geometry,at).w;
+   if(gap>0. && gap<.12+stepSize && dot(normalAt(at),ray)<-.02){
+    for(int j=0;j<5;++j){
+     float mid=(prev+t)*.5;
+     vec3 samplePoint=start+mid*ray;
+     vec4 h=vp*vec4(samplePoint,1);
+     vec2 coord=h.xy/h.w*.5+.5;
+     if(metric(samplePoint)>texture(geometry,coord).w){t=mid;at=coord;}else prev=mid;
+    }
+    vec2 edge=min(at,1.-at);
+    float confidence=smoothstep(0.,.08,min(edge.x,edge.y))*(1.-smoothstep(6.,20.,t));
+    o=vec4(texture(scene,at).rgb,confidence);
+    return;
+   }
+  }
+  prev=t;t+=stepSize;
+ }
+})"};
+        auto pass = [&](int i, Ref<Framebuffer>& dst, glm::uvec2 extent, FramebufferTextureFormat format) {
+            if (!dst) {
+                FramebufferSpecification spec;
+                spec.Width=extent.x; spec.Height=extent.y; spec.Attachments={format};
+                dst=Framebuffer::Create(spec);
+            } else if (dst->GetSpecification().Width!=extent.x || dst->GetSpecification().Height!=extent.y)
+                dst->Resize(extent.x,extent.y);
+            dst->Bind();
+            if (!Programs[i]) {
+                std::string defines=ultra?"\n#define SLICES 4\n#define STEPS 6\n#define RAYS 64\n":
+                    "\n#define SLICES 3\n#define STEPS 4\n#define RAYS 32\n";
+                Programs[i]=Shader::Create("TomCat.ScreenLighting."+std::to_string(i)+(ultra?".Ultra":".High"),
+                    vertex,std::string(common)+defines+body[i]);
+            }
+            Programs[i]->Bind();
+            api.DrawFullscreenColorPass();
+        };
+        using Format=FramebufferTextureFormat;
+        target.BindHdrSource(0,1);
+        pass(0,Normals,size,Format::RGBA16F);
+        auto extent=size;
+        for (int i=0;i<3;++i) {
+            (i?Depth[i-1]:Normals)->BindColorAttachment(0);
+            extent=(extent+1u)/2u;
+            pass(1,Depth[i],extent,Format::RG16F);
+        }
+        Normals->BindColorAttachment(2);
+        if (ao) {
+            pass(2,Raw,work,Format::RG16F);
+            Raw->BindColorAttachment(0);
+            pass(3,Filtered,size,Format::RG16F);
+        } else { Raw.reset(); Filtered.reset(); }
+        target.BindHdrSource(0,1);
+        for (int i=0;i<3;++i) Depth[i]->BindColorAttachment(3+i);
+        pass(4,Reflection,work,Format::RGBA16F);
+    }
+};

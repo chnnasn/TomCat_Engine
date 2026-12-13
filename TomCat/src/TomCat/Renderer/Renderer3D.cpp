@@ -60,12 +60,14 @@ namespace TomCat
             uint16_t Depth;
             unsigned Lod = 0;
         };
+#include "ScreenLighting.inl"
         struct Data
         {
             Ref<Shader> Lit, LitColorOnly, Depth, Sky;
             Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO;
             Ref<Texture2D> BoneTexture;
             Ref<Texture2D> LightGrid;
+            ScreenLighting Effects[2];
             uint32_t GridSlot = 0, GridRows = 0;
             std::vector<glm::vec4> GridData;
 
@@ -579,11 +581,34 @@ void main() {
   result+=brdf*light.colorIntensity.rgb*light.colorIntensity.a*nl*atten*shadow;
  }
  vec3 f=fresnel(nv,f0);
+ float occlusion=1.;
+ vec4 reflection=vec4(0);
+#ifdef TC_LIGHT_GRID
+ if(u_Environment.w>0.) {
+  vec4 clip=u_VP*vec4(v_Position,1.);
+  vec2 uv=clip.xy/clip.w*.5+.5;
+  vec4 value=texture(u_AO,uv);
+  occlusion=clamp(1.-(1.-value.r)*max(0.,u_Environment.w-.001),0.,1.);
+  reflection=texture(u_Reflection,uv);
+  float debugMode=gridFetch(0).w;
+  if(debugMode>=2.) {
+   vec3 visual=debugMode==2.?value.xyz*.5+.5:debugMode==3.?vec3(min(value.x/30.,1.)):
+      debugMode==6.?vec3(reflection.w):vec3(value.r);
+   color=vec4(visual,1);
+#ifndef TC_COLOR_ONLY
+   entity=u_Entity.x;
+#endif
+   return;
+  }
+  reflection.w*=1.-smoothstep(.15,.75,rough);
+ }
+#endif
 #ifdef TC_BAKED_IBL
  vec3 diffuse=texture(u_Irradiance,envUV(n)).rgb;
  vec3 specular=textureLod(u_Prefilter,envUV(reflect(-v,n)),rough*4.0).rgb;
  vec2 brdf=texture(u_Brdf,vec2(nv,rough)).rg;
- result+=((1.0-f)*(1.0-metal)*base.rgb*diffuse+specular*(f0*brdf.x+brdf.y))*u_Ground.a*ao;
+ vec3 indirect=(1.0-f)*(1.0-metal)*base.rgb*diffuse*occlusion;
+ result+=(indirect*u_Ground.a+mix(specular*u_Ground.a,reflection.rgb,reflection.w)*(f0*brdf.x+brdf.y))*ao;
 #else
  result+=((1.0-f)*(1.0-metal)*base.rgb*environment(n)+f*environment(reflect(-v,n)))*u_Ground.a*ao;
 #endif
@@ -1428,6 +1453,8 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         if (grid) {
             s.GridSlot = s.BoneTexSlot + 1;
             iblBindings += "#define TC_LIGHT_GRID\nlayout(binding=" + std::to_string(s.GridSlot) + ") uniform sampler2D u_LightGrid;\n";
+            iblBindings += "layout(binding=" + std::to_string(s.GridSlot+1) + ") uniform sampler2D u_AO;\n";
+            iblBindings += "layout(binding=" + std::to_string(s.GridSlot+2) + ") uniform sampler2D u_Reflection;\n";
         }
         const std::string skinFunctions = SkinFunctions(s.BoneTexSlot);
         const std::string meshFragment=header+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
@@ -1499,7 +1526,11 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             litShader->Bind();
             litShader->SetInt("u_Panorama", 1);
             litShader->SetInt("u_ShadowMap", 0);
-            if (grid) litShader->SetInt("u_LightGrid",s.GridSlot);
+            if (grid) {
+                litShader->SetInt("u_LightGrid",s.GridSlot);
+                litShader->SetInt("u_AO",s.GridSlot+1);
+                litShader->SetInt("u_Reflection",s.GridSlot+2);
+            }
             litShader->SetIntArray("u_Albedos", initSlots.data(), s.AlbedoSlots);
             if (bakedIBL) {
                 const auto slot = s.AlbedoSlots + 2;
@@ -1806,7 +1837,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         }
         state->RestoreTarget();
         {
-            DrawGroup mainPass;
+            auto bindMain = [&]() {
             s.Lit->Bind();
             BindEnvironment(s.Lit);
             if (s.IBL.Source) {
@@ -1827,8 +1858,14 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 s.SpotTarget->BindDepthAttachment(s.AlbedoSlots+5);
                 s.Lit->SetInt("u_SpotMap",s.AlbedoSlots+5);
             }
-            if (s.GridSlot) (tiled ? s.LightGrid : s.WhiteTexture)->Bind(s.GridSlot);
-            DrawPass(s.Camera.VP, false);
+            if (s.GridSlot) {
+                (tiled ? s.LightGrid : s.WhiteTexture)->Bind(s.GridSlot);
+                s.WhiteTexture->Bind(s.GridSlot+1);
+                s.WhiteTexture->Bind(s.GridSlot+2);
+            }
+            };
+            bindMain();
+            { DrawGroup mainPass; DrawPass(s.Camera.VP, false); }
             if (env.ShowSky)
             {
                 RenderCommand::SetDepthLessEqual(true);
@@ -1839,6 +1876,45 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 s.Stats.DrawCalls++;
                 RenderCommand::SetDepthLessEqual(false);
                 RenderCommand::SetDepthWrite(true);
+            }
+            // Freeze opaque color and depth before transparent draws. Reuse the PBR
+            // material shader for composition so only indirect lighting is replaced.
+            const bool ultra = env.Quality >= 3;
+            auto& effects = s.Effects[ultra];
+            s.Effects[!ultra].Release();
+            if (tiled && b.Counts.y && env.Quality >= 2 && hasGeometry) {
+                bool complete = false;
+                try {
+                    effects.Evaluate(*state,ultra,env.AOStrength>0);
+                    complete = true;
+                } catch (const std::exception& ex) {
+                    TC_Core_Warn("Screen lighting unavailable: {0}",ex.what());
+                    effects.Release();
+                    s.Stats.QualityReason = "Screen pass unavailable";
+                }
+                state->RestoreTarget();
+                bindMain();
+                if (complete) {
+                    s.Stats.EffectiveQuality = ultra ? 3 : 2;
+                    s.Stats.QualityReason = ultra ? "Forward+ / full resolution" : "Forward+ / half resolution";
+                    auto ao = env.DebugView==2 ? effects.Normals : env.DebugView==3 ? effects.Depth[2] :
+                        env.DebugView==4 ? effects.Raw : effects.Filtered;
+                    if (ao) ao->BindColorAttachment(s.GridSlot+1);
+                    effects.Reflection->BindColorAttachment(s.GridSlot+2);
+                    b.Environment.w = .001f + std::max(0.f,env.AOStrength);
+                    s.LightingUBO->SetData(&b,sizeof(b));
+                    RenderCommand::SetDepthTest(true);
+                    RenderCommand::SetDepthLessEqual(true);
+                    RenderCommand::SetDepthWrite(false);
+                    { DrawGroup composition; DrawPass(s.Camera.VP,false); }
+                    RenderCommand::SetDepthLessEqual(false);
+                    RenderCommand::SetDepthWrite(true);
+                    b.Environment.w = 0;
+                    s.LightingUBO->SetData(&b,sizeof(b));
+                }
+            } else {
+                effects.Release();
+                if (env.Quality>=2 && tiled && !b.Counts.y) s.Stats.QualityReason="HDR depth unavailable";
             }
             if(s.HasTransparent) {
                 RenderCommand::SetDepthWrite(false);RenderCommand::SetBlending(true);
@@ -1862,7 +1938,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             stylized.OutlineThickness = env.OutlineThickness;
             stylized.OutlineDepthSensitivity = env.OutlineDepthSensitivity;
             stylized.OutlineNormalSensitivity = env.OutlineNormalSensitivity;
-            PostProcessPipeline::Get().Apply3D(*state,s.Camera.VP,s.Camera.InverseVP,env.Exposure,env.Saturation,env.BloomStrength,env.AOStrength,stylized);
+            PostProcessPipeline::Get().Apply3D(*state,s.Camera.VP,s.Camera.InverseVP,env.Exposure,env.Saturation,env.BloomStrength,s.Stats.EffectiveQuality>=2 ? 0.f : env.AOStrength,stylized);
         }
         state.reset();
         s.Stats.CpuFlushMs += std::chrono::duration<float, std::milli>(Clock::now() - flushStarted).count();

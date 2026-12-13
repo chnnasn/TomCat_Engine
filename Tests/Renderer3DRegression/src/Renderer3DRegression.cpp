@@ -1913,6 +1913,24 @@ static void TestLightingPixels(const Ref<Framebuffer>& buffer)
         environment.Quality=0;
         if(count==17) Check(render(false,lamps)==unlit,"Legacy light cap changed");
     }
+    if (buffer->GetSpecification().Attachments.Attachments[0].TextureFormat==FramebufferTextureFormat::RGBA16F) {
+        for (int quality : {2,3,2}) {
+            environment.Quality=quality;
+            environment.AmbientIntensity=0;
+            environment.AOStrength=0;
+            auto direct=render(false,{local});
+            environment.AOStrength=1;
+            Check(render(false,{local})==direct && Renderer3D::GetStats().EffectiveQuality==quality
+                && buffer->ReadPixel(1,64,64)==200,"Screen lighting altered direct light or picking");
+            for (int mode : {2,3,4,5,6}) {
+                environment.DebugView=mode;
+                render(true,{local});
+            }
+            environment.DebugView=0;
+        }
+        environment.AmbientIntensity=.03f; environment.Quality=0; environment.AOStrength=.8f;
+        Check(render(false,{local})==reference,"Screen lighting leaked into compatibility view");
+    }
     Check(render(true,{light},true)==render(false,{light}),"Alpha-cutout shadow or color discarded incorrectly");
     auto shadowed = render(true,{light}); light.CastShadows = false; auto unshadowed = render(true,{light});
     int shadowPixels = 0;
