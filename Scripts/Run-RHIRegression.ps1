@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'CMakeTools.ps1')
 $savedEnvironment = @{}
-foreach ($name in @('TC_RENDERER', 'TC_VULKAN_VALIDATION', 'TC_VULKAN_DEVICE', 'TC_RHI_TEST_VIEWPORTS', 'TC_IMGUI_VIEWPORTS', 'PATH')) {
+foreach ($name in @('TC_RENDERER', 'TC_VULKAN_VALIDATION', 'TC_VULKAN_DEVICE', 'TC_OPENGL_DEVICE', 'TC_RHI_TEST_VIEWPORTS', 'TC_IMGUI_VIEWPORTS', 'PATH')) {
     $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 Push-Location $repositoryRoot
@@ -22,11 +22,14 @@ try {
     $env:TC_RENDERER = $Backend
     $env:TC_VULKAN_VALIDATION = if ($Validation -and $Backend -ne 'opengl') { '1' } else { $null }
     $env:TC_VULKAN_DEVICE = $Device
+    $env:TC_OPENGL_DEVICE = $Device
     $env:TC_RHI_TEST_VIEWPORTS = if ($MultiViewport) { '1' } else { $null }
     $env:TC_IMGUI_VIEWPORTS = $null
     $env:PATH = (Join-Path $repositoryRoot 'vendor/VulkanSDK/Bin') + ';' + $env:PATH
     $rhiExe = Join-Path (Get-TomCatTargetOutputDirectory -RepositoryRoot $repositoryRoot -Configuration $Configuration -Target 'RHIRegression') 'RHIRegression.exe'
-    & $rhiExe
+    $rhiArguments = @()
+    if ($Backend -ne 'auto') { $rhiArguments += @('--expect-backend', $Backend) }
+    & $rhiExe @rhiArguments
     if ($LASTEXITCODE -ne 0) { throw "RHI regression failed ($Backend, exit $LASTEXITCODE)" }
     $renderer3DArguments = @('--gpu')
     if ($Backend -ne 'auto') { $renderer3DArguments += @('--expect-backend', $Backend) }

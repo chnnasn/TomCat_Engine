@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include <platform/Window/HighPerformanceGpu.h>
 #include "TomCat/Core/Application.h"
 #include "TomCat/Renderer/Renderer.h"
 #include "TomCat/Renderer/Renderer2D.h"
