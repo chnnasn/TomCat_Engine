@@ -1,4 +1,6 @@
 #include "EditorLayer.h"
+#include "TomCat/Lighting/LightmapBaker.h"
+#include "TomCat/Scene/SceneOpenWorld.h"
 #include "EditorStartupWindow.h"
 #include "EditorPlayToolbar.h"
 #include "SceneToolbarDrawing.h"
@@ -249,6 +251,7 @@ namespace TomCat {
 				ImGui::Separator();
                 ImGui::MenuItem("Asset Inspector",nullptr,&m_ShowAssetInspector);
                 ImGui::MenuItem("Runtime Scenes", nullptr, &m_ShowRuntimeScenes);
+                ImGui::MenuItem("Lighting & GI", nullptr, &m_ShowLightingPanel);
                 ImGui::MenuItem("Voxel & Tile Terrain",nullptr,&m_TerrainPanel.Visible,m_CurrentProject!=nullptr);
                 ImGui::MenuItem("Editor Preferences", nullptr, &m_ShowEditorPreferences);
                 if (ImGui::BeginMenu("Layouts"))
@@ -270,7 +273,54 @@ namespace TomCat {
 				if (loadedModules.empty())
 					ImGui::MenuItem("No modules loaded", nullptr, false, false);
 				for (const auto& module : loadedModules)
-					ImGui::MenuItem(module.DisplayName.c_str(), nullptr, false, false);
+				{
+					std::string label = module.DisplayName + " (" + module.Version + ")";
+					if (module.ReloadCount > 0)
+						label += " [r" + std::to_string(module.ReloadCount) + "]";
+					ImGui::MenuItem(label.c_str(), nullptr, false, false);
+				}
+				if (!loadedModules.empty())
+				{
+					ImGui::Separator();
+					if (ImGui::MenuItem("Reload Modified Modules"))
+					{
+						std::vector<std::string> reloaded;
+						std::string reloadErr;
+						const bool ok = ModuleSystem::Get().ReloadModifiedModules(reloaded, reloadErr);
+						if (!reloaded.empty())
+						{
+							m_ConsolePanel.Push(ConsoleMessageSeverity::Info,
+								"Hot-reloaded " + std::to_string(reloaded.size()) + " modified module(s)", "Modules");
+						}
+						else if (ok)
+						{
+							m_ConsolePanel.Push(ConsoleMessageSeverity::Info, "No modified modules detected", "Modules");
+						}
+						if (!ok)
+						{
+							m_ConsolePanel.Push(ConsoleMessageSeverity::Error, reloadErr, "Modules");
+							m_ShowConsolePanel = true;
+						}
+					}
+					if (ImGui::BeginMenu("Reload Module"))
+					{
+						for (const auto& module : loadedModules)
+						{
+							if (ImGui::MenuItem(module.Name.c_str()))
+							{
+								std::string reloadErr;
+								if (ModuleSystem::Get().ReloadModule(module.Name, reloadErr))
+									m_ConsolePanel.Push(ConsoleMessageSeverity::Info, "Hot-reloaded module: " + module.Name, "Modules");
+								else
+								{
+									m_ConsolePanel.Push(ConsoleMessageSeverity::Error, reloadErr, "Modules");
+									m_ShowConsolePanel = true;
+								}
+							}
+						}
+						ImGui::EndMenu();
+					}
+				}
 				for (const auto& panel:ModuleSystem::Get().GetPanels()) {
                     bool open=m_OpenModulePanels.contains(panel.Id);
                     if(ImGui::MenuItem((panel.Title+"##"+panel.Id).c_str(),nullptr,&open)) {
@@ -527,6 +577,114 @@ namespace TomCat {
         m_ConsolePanel.SetErrorPauseCallback([this] { if (m_SceneState == SceneState::Play) OnScenePause(); });
         m_ConsolePanel.SetOpenSourceCallback([this](const std::filesystem::path& path, uint32_t line, uint32_t column) { m_ContentBrowserPanel.OpenDiagnosticSource(path, line, column); });
         if (ShouldRenderDockPanel("Profiler")) m_ProfilerPanel.OnImGuiRender(&m_ShowProfilerPanel, m_AutomationCapturing);
+        if (m_ShowLightingPanel)
+        {
+            PrepareEditorToolWindow(ImVec2(420, 520));
+            if (BeginEditorWindow("Lighting & GI", &m_ShowLightingPanel))
+            {
+                if (ImGui::CollapsingHeader("Lightmap Bake Settings", ImGuiTreeNodeFlags_DefaultOpen))
+                {
+                    int res = static_cast<int>(m_LightmapBakeSettings.AtlasResolution);
+                    if (ImGui::SliderInt("Atlas Resolution", &res, 64, 1024))
+                        m_LightmapBakeSettings.AtlasResolution = static_cast<uint32_t>(std::max(64, res));
+                    ImGui::DragFloat("Texels Per Unit", &m_LightmapBakeSettings.TexelsPerUnit, 0.25f, 0.5f, 32.0f);
+                    int samples = static_cast<int>(m_LightmapBakeSettings.SamplesPerTexel);
+                    if (ImGui::SliderInt("Samples / Texel", &samples, 4, 128))
+                        m_LightmapBakeSettings.SamplesPerTexel = static_cast<uint32_t>(samples);
+                    int probeSamples = static_cast<int>(m_LightmapBakeSettings.ProbeSamples);
+                    if (ImGui::SliderInt("Probe Samples", &probeSamples, 16, 256))
+                        m_LightmapBakeSettings.ProbeSamples = static_cast<uint32_t>(probeSamples);
+                    int bounces = static_cast<int>(m_LightmapBakeSettings.Bounces);
+                    if (ImGui::SliderInt("Bounces", &bounces, 1, 4))
+                        m_LightmapBakeSettings.Bounces = static_cast<uint32_t>(bounces);
+                    int seed = static_cast<int>(m_LightmapBakeSettings.Seed);
+                    if (ImGui::InputInt("Seed", &seed))
+                        m_LightmapBakeSettings.Seed = static_cast<uint32_t>(std::max(0, seed));
+                    ImGui::DragFloat("Indirect Intensity", &m_LightmapBakeSettings.IndirectIntensity, 0.05f, 0.0f, 4.0f);
+                    InspectorUI::Toggle("Filter Atlas", &m_LightmapBakeSettings.FilterAtlas);
+                    InspectorUI::Toggle("Generate Mipmaps", &m_LightmapBakeSettings.GenerateMipmaps);
+
+                    if (m_ActiveScene)
+                    {
+                        if (ImGui::Button("Bake Lightmaps"))
+                        {
+                            const auto snap = LightmapBaker::CaptureSnapshot(*m_ActiveScene);
+                            auto next = LightmapBaker::Bake(snap, m_LightmapBakeSettings);
+                            if (next.Succeeded)
+                            {
+                                LightmapBaker::ApplyBakeResultToScene(*m_ActiveScene, next);
+                                m_LastLightmapBake = std::move(next);
+                                m_ConsolePanel.Push(ConsoleMessageSeverity::Info,
+                                    "Lightmap bake completed in " + std::to_string(m_LastLightmapBake.ElapsedMs) + " ms", "Lighting");
+                            }
+                        }
+                        ImGui::SameLine();
+                        if (m_LastLightmapBake.Succeeded && ImGui::Button("Incremental Rebake"))
+                        {
+                            const auto snap = LightmapBaker::CaptureSnapshot(*m_ActiveScene);
+                            auto next = LightmapBaker::BakeIncremental(snap, m_LastLightmapBake, m_LightmapBakeSettings);
+                            if (next.Succeeded)
+                            {
+                                LightmapBaker::ApplyBakeResultToScene(*m_ActiveScene, next);
+                                m_LastLightmapBake = std::move(next);
+                                m_ConsolePanel.Push(ConsoleMessageSeverity::Info,
+                                    "Incremental rebake: " + std::to_string(m_LastLightmapBake.RebakedInstances)
+                                    + " rebaked, " + std::to_string(m_LastLightmapBake.ReusedInstances) + " reused", "Lighting");
+                            }
+                        }
+                    }
+                }
+                if (ImGui::CollapsingHeader("Bake Diagnostics (Read-Only)", ImGuiTreeNodeFlags_DefaultOpen))
+                {
+                    if (m_LastLightmapBake.Succeeded)
+                    {
+                        ImGui::Text("Atlas Pages: %zu (%ux%u)", m_LastLightmapBake.Pages.size(),
+                            m_LastLightmapBake.Settings.AtlasResolution, m_LastLightmapBake.Settings.AtlasResolution);
+                        ImGui::Text("Instances: %u total (%u rebaked / %u reused)",
+                            m_LastLightmapBake.TotalInstances, m_LastLightmapBake.RebakedInstances, m_LastLightmapBake.ReusedInstances);
+                        ImGui::Text("Light Probes: %u total (%u rebaked / %u reused)",
+                            m_LastLightmapBake.TotalProbes, m_LastLightmapBake.RebakedProbes, m_LastLightmapBake.ReusedProbes);
+                        ImGui::Text("Last Bake Time: %.1f ms", m_LastLightmapBake.ElapsedMs);
+                    }
+                    else
+                    {
+                        ImGui::TextDisabled("No baked lightmap in current session.");
+                    }
+                }
+                if (m_ActiveScene)
+                {
+                    Entity selected = m_SceneHierarchyPanel.GetSelectedEntity();
+                    if (selected && (selected.HasComponent<DistantProxy>() || selected.HasComponent<FoliageComponent>()))
+                    {
+                        if (ImGui::CollapsingHeader("Selected Open-World Tools", ImGuiTreeNodeFlags_DefaultOpen))
+                        {
+                            if (selected.HasComponent<DistantProxy>())
+                            {
+                                auto& dp = selected.GetComponent<DistantProxy>();
+                                ImGui::Text("Distant Proxy Active: %s", dp.ActiveInLastFrame ? "Yes (Proxied)" : "No (Detailed)");
+                                if (ImGui::Button("Build Distant Proxy Mesh"))
+                                    OpenWorldSystems::BuildDistantProxyMesh(*m_ActiveScene, selected);
+                            }
+                            if (selected.HasComponent<FoliageComponent>())
+                            {
+                                auto& fc = selected.GetComponent<FoliageComponent>();
+                                fc.EnsureInstancesDecoded();
+                                ImGui::Text("Foliage Instances: %zu (%u visible)", fc.Instances.size(), fc.VisibleInLastFrame);
+                                if (ImGui::Button("Scatter 20x20m Plane"))
+                                    OpenWorldSystems::ScatterFoliageOnPlane(fc, selected.GetComponent<Transform>()._Translation, glm::vec2(10.0f));
+                                ImGui::SameLine();
+                                if (ImGui::Button("Clear Foliage"))
+                                {
+                                    fc.Instances.clear();
+                                    fc.SyncEncodedFromInstances();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ImGui::End();
+        }
         if (m_ShowRuntimeScenes)
         {
             PrepareEditorToolWindow(ImVec2(720,520));

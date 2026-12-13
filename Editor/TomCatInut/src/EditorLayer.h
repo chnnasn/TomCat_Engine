@@ -20,6 +20,7 @@
 #include "TomCat/Scripting/DotNetHost.h"
 #include "Scripting/ScriptMetadataCache.h"
 #include "EditorViewportHandles.h"
+#include "TomCat/Lighting/LightmapBaker.h"
 #include "EditorBuildController.h"
 #include "Automation/AutomationServer.h"
 #include "TomCat/Core/Input.h"
@@ -399,6 +400,9 @@ namespace TomCat {
         uint32_t m_TabContextDockID = 0;
         bool m_ShowAssetInspector = false;
         bool m_ShowRuntimeScenes = false;
+        bool m_ShowLightingPanel = false;
+        LightmapBakeSettings m_LightmapBakeSettings;
+        LightmapBakeResult m_LastLightmapBake;
         TerrainPanel m_TerrainPanel;
         TerrainSurfaceTool m_Surface;
         std::unordered_set<std::string> m_OpenModulePanels;

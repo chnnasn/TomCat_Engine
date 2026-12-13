@@ -407,6 +407,61 @@ namespace {
         Require(!host.LoadCookedModules(payload, error), "missing runtime dependency accepted");
         Require(!host.HasModule("TestWeather"), "failed package left module loaded");
     }
+	void TestModuleHotReloadAndRollback(TestProject& project, const std::filesystem::path& moduleLibrary)
+	{
+		std::string error;
+		auto& host = TomCat::ModuleSystem::Get();
+		// Ensure manifest is enabled with Version 1.0.0.
+		const auto manifestPath = project.ModuleDirectory / "module.tomcat";
+		const auto dllDest = project.ModuleDirectory / "lib" / "TestModule.dll";
+		project.WriteFile(manifestPath,
+			"ModuleVersion: 1\nName: TestWeather\nDisplayName: Test Weather Module\n"
+			"Version: 1.0.0\nLibrary: lib/TestModule.dll\nEnabled: true\n");
+		std::filesystem::copy_file(moduleLibrary, dllDest, std::filesystem::copy_options::overwrite_existing);
+
+		Require(host.LoadProjectModules(project.Root.Path, error, true, TomCatModule::HostKind::Editor),
+			"hot-reload initial load failed: " + error);
+		const auto before = host.GetLoadedModules();
+		Require(before.size() == 1 && before[0].Name == "TestWeather"
+			&& before[0].ShadowCopied && before[0].ReloadCount == 0 && before[0].Version == "1.0.0",
+			"loaded editor module was not shadow-copied");
+
+		// Overwrite source DLL WHILE loaded (proves shadow-copy avoids Windows DLL locks)
+		// and bump manifest version to 1.1.0.
+		std::filesystem::copy_file(moduleLibrary, dllDest, std::filesystem::copy_options::overwrite_existing);
+		project.WriteFile(manifestPath,
+			"ModuleVersion: 1\nName: TestWeather\nDisplayName: Test Weather Module\n"
+			"Version: 1.1.0\nLibrary: lib/TestModule.dll\nEnabled: true\n");
+
+		const auto modified = host.GetModifiedModules();
+		Require(modified.size() == 1 && modified[0] == "TestWeather",
+			"GetModifiedModules failed to detect updated module");
+
+		std::vector<std::string> reloaded;
+		Require(host.ReloadModifiedModules(reloaded, error)
+			&& reloaded.size() == 1 && reloaded[0] == "TestWeather",
+			"ReloadModifiedModules failed: " + error);
+		const auto after = host.GetLoadedModules();
+		Require(after.size() == 1 && after[0].ReloadCount == 1 && after[0].Version == "1.1.0",
+			"reloaded module metadata did not advance");
+		Require(host.GetEditorCommands().size() == 1 && !host.GetPanels().empty(),
+			"hot-reloaded module did not re-register commands and panels");
+
+		// Overwrite source DLL with corrupt bytes -> ReloadModule must fail AND roll back to working 1.1.0.
+		project.WriteFile(dllDest, "NOT_A_VALID_DLL_IMAGE");
+		Require(!host.ReloadModule("TestWeather", error) && !error.empty(),
+			"corrupt hot-reload was unexpectedly accepted");
+		Require(host.HasModule("TestWeather"),
+			"failed hot-reload did not roll back to the previous working module");
+		const auto rolledBack = host.GetLoadedModules();
+		Require(rolledBack.size() == 1 && rolledBack[0].Version == "1.1.0",
+			"rolled-back module lost previous metadata");
+
+		// Restore valid DLL and unload cleanly.
+		std::filesystem::copy_file(moduleLibrary, dllDest, std::filesystem::copy_options::overwrite_existing);
+		Require(host.UnloadAllModules(error), "hot-reload cleanup failed: " + error);
+	}
+
 	void TestDisabledModuleIsSkipped(TestProject& project)
 	{
 		// Rewrite the manifest with Enabled: false.
@@ -456,6 +511,7 @@ int main()
 		std::cout << "EXIT TestEditorCommandRoundTrip" << std::endl;
 		std::cout << "ENTER TestDisabledModuleIsSkipped" << std::endl;
 		TestPublishedModule(project);
+		TestModuleHotReloadAndRollback(project, moduleLibrary);
         TestDisabledModuleIsSkipped(project);
 		std::cout << "EXIT TestDisabledModuleIsSkipped" << std::endl;
 

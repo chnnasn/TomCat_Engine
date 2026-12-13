@@ -125,6 +125,16 @@ namespace TomCat {
 		using TomCatModuleMainFn = uint32_t (TC_MODULE_CALL*)(
 			const TomCatModule::ModuleHostApiV1*,
 			const TomCatModule::ModuleContextV1*);
+		using TomCatModuleShutdownFn = void (TC_MODULE_CALL*)();
+
+		uint64_t CurrentProcessIdForShadow()
+		{
+#ifdef TC_PLATFORM_WINDOWS
+			return static_cast<uint64_t>(::GetCurrentProcessId());
+#else
+			return static_cast<uint64_t>(::getpid());
+#endif
+		}
 
 		uint64_t DeriveProviderID(std::string_view name)
 		{
@@ -377,7 +387,7 @@ namespace TomCat {
 			const std::filesystem::path libraryPath = manifestPath.parent_path()
 				/ manifest.Library;
 			std::string moduleError;
-			if (!LoadModule(libraryPath, manifest, projectDirectory, moduleError))
+			if (!LoadModule(libraryPath, manifest, projectDirectory, moduleError, manifestPath, 0))
 			{
 				TC_Core_Error("Module '{0}' failed to load: {1}", manifest.Name,
 					moduleError);
@@ -387,9 +397,74 @@ namespace TomCat {
 		return true;
 	}
 
+	bool ModuleSystem::StageShadowCopy(const std::filesystem::path& sourceLibrary,
+		const ModuleManifest& manifest,
+		const std::filesystem::path& projectDirectory,
+		std::filesystem::path& outShadowDir,
+		std::filesystem::path& outShadowLibrary,
+		std::string& error)
+	{
+		outShadowDir.clear();
+		outShadowLibrary.clear();
+		const uint64_t gen = ++m_ShadowGeneration;
+		std::filesystem::path shadowRoot = projectDirectory.empty()
+			? (std::filesystem::temp_directory_path() / "TomCatModuleHotReload")
+			: (projectDirectory / "Library" / "ModuleHotReload");
+		outShadowDir = shadowRoot / (manifest.Name + "_" + std::to_string(CurrentProcessIdForShadow()) + "_" + std::to_string(gen));
+		std::error_code ec;
+		std::filesystem::create_directories(outShadowDir, ec);
+		if (ec)
+		{
+			error = "failed to create module shadow directory: " + ec.message();
+			outShadowDir.clear();
+			return false;
+		}
+		outShadowLibrary = outShadowDir / sourceLibrary.filename();
+		std::filesystem::copy_file(sourceLibrary, outShadowLibrary, std::filesystem::copy_options::overwrite_existing, ec);
+		if (ec)
+		{
+			error = "failed to shadow-copy module library: " + ec.message();
+			std::error_code rmEc;
+			std::filesystem::remove_all(outShadowDir, rmEc);
+			outShadowDir.clear();
+			outShadowLibrary.clear();
+			return false;
+		}
+		// Copy optional sibling PDB (best-effort) for debugger symbols.
+		std::filesystem::path pdb = sourceLibrary;
+		pdb.replace_extension(".pdb");
+		if (std::filesystem::is_regular_file(pdb, ec) && !ec)
+		{
+			std::error_code pdbEc;
+			std::filesystem::copy_file(pdb, outShadowDir / pdb.filename(), std::filesystem::copy_options::overwrite_existing, pdbEc);
+		}
+		// Copy declared RuntimeFiles beside the shadow DLL.
+		const std::filesystem::path sourceDir = sourceLibrary.parent_path();
+		for (const auto& rf : manifest.RuntimeFiles)
+		{
+			const std::filesystem::path srcFile = sourceDir / rf.filename();
+			if (std::filesystem::is_regular_file(srcFile, ec) && !ec)
+			{
+				std::filesystem::copy_file(srcFile, outShadowDir / rf.filename(), std::filesystem::copy_options::overwrite_existing, ec);
+				if (ec)
+				{
+					error = "failed to shadow-copy module runtime file: " + ec.message();
+					std::error_code rmEc;
+					std::filesystem::remove_all(outShadowDir, rmEc);
+					outShadowDir.clear();
+					outShadowLibrary.clear();
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	bool ModuleSystem::LoadModule(const std::filesystem::path& libraryPath,
 		const ModuleManifest& manifest,
-		const std::filesystem::path& projectDirectory, std::string& error)
+		const std::filesystem::path& projectDirectory, std::string& error,
+		const std::filesystem::path& manifestPath,
+		uint32_t reloadCount)
 	{
 		if (!manifest.EngineBuildID.empty()
 			&& manifest.EngineBuildID != Version::EngineBuildID)
@@ -408,22 +483,45 @@ namespace TomCat {
 			return false;
 		}
 
+		const auto sourceWriteTime = std::filesystem::last_write_time(libraryPath, fileCode);
+		const auto sourceFileSize = std::filesystem::file_size(libraryPath, fileCode);
+		std::filesystem::file_time_type manifestWriteTime{};
+		if (!manifestPath.empty())
+		{
+			std::error_code mEc;
+			manifestWriteTime = std::filesystem::last_write_time(manifestPath, mEc);
+		}
+
+		std::filesystem::path actualLoadPath = libraryPath;
+		std::filesystem::path shadowDir;
+		const bool useShadow = m_HotReloadShadowCopy && m_HostKind == TomCatModule::HostKind::Editor
+			&& m_CookedModuleRoot.empty();
+		if (useShadow)
+		{
+			std::filesystem::path shadowLib;
+			if (!StageShadowCopy(libraryPath, manifest, projectDirectory, shadowDir, shadowLib, error))
+				return false;
+			actualLoadPath = shadowLib;
+		}
+
 #ifdef TC_PLATFORM_WINDOWS
-		HMODULE library = ::LoadLibraryExW(libraryPath.c_str(), nullptr,
+		HMODULE library = ::LoadLibraryExW(actualLoadPath.c_str(), nullptr,
 			LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 		if (!library)
 		{
 			error = "LoadLibrary failed with error "
 				+ std::to_string(::GetLastError());
+			if (!shadowDir.empty()) { std::error_code ec; std::filesystem::remove_all(shadowDir, ec); }
 			return false;
 		}
 		const auto mainFn = reinterpret_cast<TomCatModuleMainFn>(
 			::GetProcAddress(library, "TomCatModuleMain"));
 #else
-		void* library = dlopen(PathToUTF8(libraryPath).c_str(), RTLD_NOW | RTLD_LOCAL);
+		void* library = dlopen(PathToUTF8(actualLoadPath).c_str(), RTLD_NOW | RTLD_LOCAL);
 		if (!library)
 		{
 			error = "dlopen failed";
+			if (!shadowDir.empty()) { std::error_code ec; std::filesystem::remove_all(shadowDir, ec); }
 			return false;
 		}
 		const auto mainFn = reinterpret_cast<TomCatModuleMainFn>(
@@ -437,12 +535,21 @@ namespace TomCat {
 #else
 			dlclose(library);
 #endif
+			if (!shadowDir.empty()) { std::error_code ec; std::filesystem::remove_all(shadowDir, ec); }
 			return false;
 		}
 
 		LoadedModule loaded;
 		loaded.Manifest = manifest;
 		loaded.Path = libraryPath;
+		loaded.ManifestPath = manifestPath;
+		loaded.ProjectDirectory = projectDirectory;
+		loaded.LoadedLibraryPath = actualLoadPath;
+		loaded.ShadowDirectory = shadowDir;
+		loaded.SourceWriteTime = sourceWriteTime;
+		loaded.SourceFileSize = sourceFileSize;
+		loaded.ManifestWriteTime = manifestWriteTime;
+		loaded.ReloadCount = reloadCount;
 		loaded.LibraryHandle = library;
 
 		// Registration context: modules stamp descriptors with their own
@@ -485,6 +592,18 @@ namespace TomCat {
 
 	bool ModuleSystem::UnloadModule(LoadedModule& loaded, std::string& error)
 	{
+		if (loaded.LibraryHandle)
+		{
+#ifdef TC_PLATFORM_WINDOWS
+			const auto shutdownFn = reinterpret_cast<TomCatModuleShutdownFn>(
+				::GetProcAddress(static_cast<HMODULE>(loaded.LibraryHandle), "TomCatModuleShutdown"));
+#else
+			const auto shutdownFn = reinterpret_cast<TomCatModuleShutdownFn>(
+				dlsym(loaded.LibraryHandle, "TomCatModuleShutdown"));
+#endif
+			if (shutdownFn)
+				shutdownFn();
+		}
 		if (loaded.ProviderId != 0)
 		{
 			// No live entities here: module unloads happen between editor scene
@@ -521,7 +640,200 @@ namespace TomCat {
 			dlclose(loaded.LibraryHandle);
 #endif
 		loaded.LibraryHandle = nullptr;
+		if (!loaded.ShadowDirectory.empty())
+		{
+			std::error_code cleanupEc;
+			std::filesystem::remove_all(loaded.ShadowDirectory, cleanupEc);
+			loaded.ShadowDirectory.clear();
+		}
 		return true;
+	}
+
+	bool ModuleSystem::ReloadModule(const std::string& name, std::string& error)
+	{
+		error.clear();
+		if (m_HostKind == TomCatModule::HostKind::Player || !m_CookedModuleRoot.empty())
+		{
+			error = "Module hot-reload is only available in Editor mode";
+			return false;
+		}
+
+		// Locate the loaded module and copy its metadata before releasing the mutex.
+		LoadedModule targetCopy;
+		size_t foundIndex = SIZE_MAX;
+		{
+			std::lock_guard lock(m_Mutex);
+			for (size_t i = 0; i < m_Loaded.size(); ++i)
+			{
+				if (m_Loaded[i].Manifest.Name == name)
+				{
+					foundIndex = i;
+					targetCopy = m_Loaded[i];
+					break;
+				}
+			}
+		}
+		if (foundIndex == SIZE_MAX)
+		{
+			error = "Module '" + name + "' is not loaded";
+			return false;
+		}
+
+		// Re-read manifest if present and validate before unloading the working module.
+		ModuleManifest nextManifest = targetCopy.Manifest;
+		std::filesystem::path nextLibraryPath = targetCopy.Path;
+		if (!targetCopy.ManifestPath.empty())
+		{
+			std::string parseError;
+			if (!ParseManifest(targetCopy.ManifestPath, nextManifest, parseError))
+			{
+				error = "Hot-reload aborted (invalid manifest): " + parseError;
+				return false;
+			}
+			if (nextManifest.Name != name)
+			{
+				error = "Hot-reload aborted: manifest Name changed from '" + name + "' to '" + nextManifest.Name + "'";
+				return false;
+			}
+			nextLibraryPath = targetCopy.ManifestPath.parent_path() / nextManifest.Library;
+		}
+		if (!nextManifest.EngineBuildID.empty() && nextManifest.EngineBuildID != Version::EngineBuildID)
+		{
+			error = "Hot-reload aborted: EngineBuildID mismatch (" + nextManifest.EngineBuildID + ")";
+			return false;
+		}
+		std::error_code fileEc;
+		if (!std::filesystem::is_regular_file(nextLibraryPath, fileEc))
+		{
+			error = "Hot-reload aborted: updated library missing at " + PathToUTF8(nextLibraryPath);
+			return false;
+		}
+
+		// Preserve a backup copy of the currently running DLL so we can roll back if the new DLL fails init.
+		std::filesystem::path backupDir;
+		std::filesystem::path backupLib;
+		if (!targetCopy.LoadedLibraryPath.empty() && std::filesystem::is_regular_file(targetCopy.LoadedLibraryPath, fileEc))
+		{
+			std::string backupErr;
+			(void)StageShadowCopy(targetCopy.LoadedLibraryPath, targetCopy.Manifest, targetCopy.ProjectDirectory, backupDir, backupLib, backupErr);
+		}
+
+		// Extract and unload the old module (without holding m_Mutex across shutdown callbacks).
+		LoadedModule oldModule;
+		{
+			std::lock_guard lock(m_Mutex);
+			auto it = std::find_if(m_Loaded.begin(), m_Loaded.end(),
+				[&name](const LoadedModule& m) { return m.Manifest.Name == name; });
+			if (it == m_Loaded.end())
+			{
+				error = "Module '" + name + "' was unloaded concurrently";
+				if (!backupDir.empty()) { std::error_code ec; std::filesystem::remove_all(backupDir, ec); }
+				return false;
+			}
+			oldModule = std::move(*it);
+			m_Loaded.erase(it);
+		}
+
+		std::string unloadError;
+		if (!UnloadModule(oldModule, unloadError))
+		{
+			error = "Hot-reload failed to unload previous module '" + name + "': " + unloadError;
+			if (!backupDir.empty()) { std::error_code ec; std::filesystem::remove_all(backupDir, ec); }
+			return false;
+		}
+
+		// Load the updated module; on failure, roll back to the preserved backup DLL.
+		std::string loadError;
+		if (!LoadModule(nextLibraryPath, nextManifest, oldModule.ProjectDirectory, loadError,
+			oldModule.ManifestPath, oldModule.ReloadCount + 1))
+		{
+			error = "Hot-reload failed for '" + name + "': " + loadError;
+			if (!backupLib.empty())
+			{
+				std::string rollbackError;
+				if (LoadModule(backupLib, oldModule.Manifest, oldModule.ProjectDirectory, rollbackError,
+					oldModule.ManifestPath, oldModule.ReloadCount))
+				{
+					// Restore source path identity on the rolled-back entry so future reloads track the authored DLL.
+					std::lock_guard lock(m_Mutex);
+					for (auto& m : m_Loaded)
+					{
+						if (m.Manifest.Name == name)
+						{
+							m.Path = oldModule.Path;
+							m.SourceWriteTime = oldModule.SourceWriteTime;
+							m.SourceFileSize = oldModule.SourceFileSize;
+							m.ManifestWriteTime = oldModule.ManifestWriteTime;
+							break;
+						}
+					}
+					error += " (rolled back to previous module version)";
+				}
+				std::error_code rmEc;
+				std::filesystem::remove_all(backupDir, rmEc);
+			}
+			return false;
+		}
+
+		if (!backupDir.empty())
+		{
+			std::error_code rmEc;
+			std::filesystem::remove_all(backupDir, rmEc);
+		}
+		TC_Core_Info("Hot-reloaded module '{0}' (reload #{1})", name, oldModule.ReloadCount + 1);
+		return true;
+	}
+
+	std::vector<std::string> ModuleSystem::GetModifiedModules() const
+	{
+		std::vector<std::string> modified;
+		std::lock_guard lock(m_Mutex);
+		if (m_HostKind != TomCatModule::HostKind::Editor || !m_CookedModuleRoot.empty())
+			return modified;
+		for (const auto& m : m_Loaded)
+		{
+			std::error_code ec;
+			if (std::filesystem::is_regular_file(m.Path, ec) && !ec)
+			{
+				const auto wt = std::filesystem::last_write_time(m.Path, ec);
+				const auto sz = std::filesystem::file_size(m.Path, ec);
+				if (!ec && (wt != m.SourceWriteTime || sz != m.SourceFileSize))
+				{
+					modified.push_back(m.Manifest.Name);
+					continue;
+				}
+			}
+			if (!m.ManifestPath.empty() && std::filesystem::is_regular_file(m.ManifestPath, ec) && !ec)
+			{
+				const auto mwt = std::filesystem::last_write_time(m.ManifestPath, ec);
+				if (!ec && mwt != m.ManifestWriteTime)
+					modified.push_back(m.Manifest.Name);
+			}
+		}
+		return modified;
+	}
+
+	bool ModuleSystem::ReloadModifiedModules(std::vector<std::string>& reloadedNames, std::string& error)
+	{
+		reloadedNames.clear();
+		error.clear();
+		const auto modified = GetModifiedModules();
+		bool allOk = true;
+		for (const auto& name : modified)
+		{
+			std::string modErr;
+			if (ReloadModule(name, modErr))
+			{
+				reloadedNames.push_back(name);
+			}
+			else
+			{
+				allOk = false;
+				if (!error.empty()) error += "; ";
+				error += modErr;
+			}
+		}
+		return allOk;
 	}
 
 	bool ModuleSystem::UnloadAllModules(std::string& error)
@@ -600,7 +912,7 @@ namespace TomCat {
 		{
 			info.push_back(LoadedModuleInfo{ loaded.Manifest.Name,
 				loaded.Manifest.DisplayName, loaded.Manifest.Version,
-				loaded.Path });
+				loaded.Path, loaded.ReloadCount, !loaded.ShadowDirectory.empty() });
 		}
 		return info;
 	}
