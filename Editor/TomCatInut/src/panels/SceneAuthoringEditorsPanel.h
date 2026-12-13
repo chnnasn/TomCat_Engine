@@ -205,6 +205,8 @@ namespace TomCat {
 
 		struct AnimatorControllerAssetEditorState
 		{
+			AnimatorGraphView PoseView;
+			bool ShowPose = false;
 			AnimatorGraphView Graph;
 			AssetHandle Handle = AssetHandle(0);
 			std::filesystem::path Path;

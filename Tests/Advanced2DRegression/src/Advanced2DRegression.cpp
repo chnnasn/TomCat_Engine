@@ -1686,6 +1686,49 @@ static void BenchmarkCinematics()
 	}
 }
 
+#include "TomCat/Scene/PoseSolver.h"
+
+static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
+{
+	using namespace TomCat;
+	std::string text,error;
+	controller.Version=4;
+	auto& nodes=controller.PoseNodes;
+	nodes.resize(4);
+	for (int i=0;i<4;++i) nodes[i].Id=i+1;
+	nodes[1].Op=PoseOp::Clip; nodes[1].Clip="Run";
+	nodes[2].Op=PoseOp::Additive; nodes[2].A=1; nodes[2].B=2; nodes[2].Bone="Hips/Spine";
+	nodes[3].Op=PoseOp::Output; nodes[3].A=3;
+	AnimatorControllerAsset copy;
+	Require(AnimatorControllerAssetCodec::Encode(controller,text,error) &&
+		AnimatorControllerAssetCodec::Decode(text,copy,error) && copy.PoseNodes.at(2).Bone=="Hips/Spine","Pose v4 round trip");
+	nodes[2].A=3;
+	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Pose cycle accepted");
+	nodes[2].A=1; nodes[2].Parameter=1234;
+	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Unbound float port accepted");
+	SkeletonArtifact rig;
+	rig.Bones.resize(3);
+	rig.Bones[0].Name="Hips"; rig.Bones[1].Name="Spine"; rig.Bones[2].Name="Hand";
+	rig.Bones[1].Parent=0; rig.Bones[2].Parent=1;
+	Require(PoseSolver::Resolve(rig,"Hips/Spine")==1 && PoseSolver::Resolve(rig,"Wrong/Spine")==-1,"Mask path mismatch");
+	PoseSolver::Pose pose(3);
+	pose[1].Translation=pose[2].Translation={1,0,0};
+	for (glm::vec3 target : {glm::vec3(1,1,0),glm::vec3(5,0,0),glm::vec3(-1,0,0)})
+	{
+		Require(PoseSolver::TwoBone(rig,pose,0,1,2,target,{0,0,1},1),"IK chain rejected");
+		auto result=PoseSolver::Global(rig,pose,2);
+		Require(glm::distance(result.Translation,glm::length(target)>2 ? glm::normalize(target)*2.f : target)<.002f,"IK residual");
+	}
+	BonePose dst,src,ref;
+	src.Translation={2,4,6}; src.Scale={3,3,3};
+	Require(PoseSolver::Layer(dst,src,&ref,.5f) && dst.Translation==glm::vec3(1,2,3) && dst.Scale==glm::vec3(2),"Additive weights");
+	ref.Scale.x=0;
+	Require(!PoseSolver::Layer(dst,src,&ref,1),"Zero reference accepted");
+	pose[0]={};
+	Require(PoseSolver::Aim(rig,pose,0,{0,0,1},{1,0,0},.35f,.3f,1) &&
+		Near((pose[0].Rotation*glm::vec3(0,0,1)).x,std::sin(.35f)),"Aim limit");
+}
+
 static void TestCinematics(const char* samplePath)
 {
 	using namespace TomCat;
@@ -1702,6 +1745,7 @@ static void TestCinematics(const char* samplePath)
 		{32,2,0,AssetHandle(0),"Walk"},{33,6,0,AssetHandle(0),"Run"}}});
 	Require(AnimatorControllerAssetCodec::Encode(controller,text,error), "Tree encode");
 	Require(AnimatorControllerAssetCodec::Decode(text,controller,error), "Tree decode");
+	TestPoseGraph(controller);
 	const auto& tree=controller.BlendTrees.front();
 	Require(tree.Evaluate(-1).Right==0 && tree.Evaluate(2).Left==1 && tree.Evaluate(7).Left==2,"Tree endpoints");
 	auto graph=CreateRef<CompiledAnimatorGraph>();

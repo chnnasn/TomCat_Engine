@@ -380,6 +380,17 @@ namespace TomCat {
 				std::string Status;
 				bool Prepared = false;
 			} Motion;
+			struct LayerState {
+				double Time = 0;
+				bool Trigger = false;
+				uint64_t Platform = 0;
+				glm::vec3 Anchor{0}, Origin{0};
+				int Root = -1, Middle = -1, Tip = -1;
+				std::vector<uint16_t> Mask;
+			};
+			std::unordered_map<uint64_t, LayerState> Layers;
+			float IKResidual = 0;
+
 
 			uint64_t PoseRevision = 1;
 			uint64_t EvaluatedPoseRevision = 0;

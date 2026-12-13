@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #include "Scene.h"
 #include "Entity.h"
+#include "PoseSolver.h"
 #include "TomCat/Scripting/ScriptEngine.h"
 #include "TomCat/Asset/TimelineAsset.h"
 #include "TomCat/Asset/Advanced2DAuthoringAssets.h"
@@ -471,6 +472,7 @@ namespace TomCat {
 			if (rt.Graph.Graph != compiled)
 			{
 				AnimatorCore::BindGraph(rt.Graph, compiled);
+				rt.Layers.clear();
 				++rt.PoseRevision;
 			}
 			rt.Graph.ClipOverrides = a.ClipOverrides;
@@ -488,6 +490,7 @@ namespace TomCat {
 
 			if (modelPtr != state.ModelIdentity)
 			{
+				state.Layers.clear();
 				state.CheckedClip = AssetHandle(0);
 				state.Overlay.CheckedClip = AssetHandle(0);
 				state.ModelIdentity = modelPtr;
@@ -497,6 +500,36 @@ namespace TomCat {
 			}
 
 			HydrateUnifiedSkeletalController(a);
+
+			auto& instance = state.Graph;
+			if (instance.Graph && hasRig && !instance.Graph->PoseProgram.empty())
+			{
+				const auto& rig = mesh->Model->GetSkeleton();
+				if (state.CurrentRig && state.CurrentRig != &rig && !state.ExternalSkeleton) state.Layers.clear();
+				for (const auto& n : instance.Graph->PoseProgram)
+				{
+					auto [it, fresh] = state.Layers.try_emplace(n.Id);
+					auto& layer = it->second;
+					if (fresh)
+					{
+						layer.Root = PoseSolver::Resolve(rig, n.Bone);
+						layer.Middle = PoseSolver::Resolve(rig, n.Middle);
+						layer.Tip = PoseSolver::Resolve(rig, n.Tip);
+						if ((n.Op == PoseOp::LayerMask || n.Op == PoseOp::Additive) && !n.Bone.empty() && layer.Root >= 0)
+							for (size_t i=0; i<rig.Bones.size(); ++i)
+								if (rig.IsDescendantOf(int(i), layer.Root)) layer.Mask.push_back(uint16_t(i));
+					}
+					if (n.Op == PoseOp::OneShot && n.Parameter)
+					{
+						bool active = instance.Parameters[instance.Graph->FindParameterById(n.Parameter)].BoolValue;
+						if (active && !layer.Trigger) layer.Time = 0;
+						layer.Trigger = active;
+					}
+					if (advanceClock && !instance.Paused && !instance.Stopped)
+						layer.Time += delta * n.Speed * std::clamp(a.Speed,0.f,100.f);
+				}
+				if (advanceClock) ++state.PoseRevision;
+			}
 
 			const bool loopDefault = (a.LoopOverride != AnimatorLoopOverride::Once);
 			const bool useGraph = !state.DirectSkeletalOverrideActive
@@ -816,7 +849,145 @@ namespace TomCat {
 				glm::eulerAngles(glm::normalize(q*root.Rotation)),tr._LocalScale);
 		}
 
-		void EvaluateUnifiedSkeletalPose(SkinnedMeshComponent& mesh, AnimatorComponent& a)
+		void EvaluatePoseProgram(Scene& scene, Entity actor, const SkinnedMeshComponent& mesh,
+			AnimatorComponent& animator, PoseSolver::Pose& pose)
+		{
+			using namespace PoseSolver;
+			auto& state = animator.Runtime;
+			auto& instance = state.Graph;
+			const auto& program = instance.Graph->PoseProgram;
+			if (program.empty() || state.Directed.Owner) return;
+			const auto& rig = mesh.Model->GetSkeleton();
+			auto world = actor.ReadComponent<Transform>().GetTransform();
+			if (std::abs(glm::determinant(world)) < 1e-8f) return;
+			auto inverse = glm::inverse(world);
+			auto uses = instance.Graph->PoseUses;
+			std::unordered_map<uint64_t, Pose> cache;
+			std::unordered_map<uint64_t, const PoseNode*> sources;
+			std::unordered_set<uint64_t> invalid;
+			state.IKResidual = 0;
+			auto sample = [&](const PoseNode& n, double t, bool loop, Pose& out) {
+				if (n.Op == PoseOp::BlendTree)
+				{
+					auto& tree = instance.Graph->BlendTrees.at(n.Tree);
+					float value = instance.Parameters[instance.Graph->FindParameterById(tree.ParameterXId)].FloatValue;
+					return SampleMotion(rig, mesh.MeshHandle, {}, &tree, value, t, loop, out, &instance);
+				}
+				auto kind = uint64_t(n.Asset) ? AnimatorMotionKind::SkeletalClipAsset : AnimatorMotionKind::SkeletalClipName;
+				return SampleMotion(rig, mesh.MeshHandle, {kind,n.Asset,n.Clip}, nullptr, 0, t, loop, out);
+			};
+			auto duration = [&](const PoseNode& n) -> double {
+				if (n.Op == PoseOp::BlendTree) return instance.Graph->BlendTrees.at(n.Tree).CycleSeconds;
+				auto kind = uint64_t(n.Asset) ? AnimatorMotionKind::SkeletalClipAsset : AnimatorMotionKind::SkeletalClipName;
+				auto clip = ResolveMotionRefForSkeleton(rig,mesh.MeshHandle,{kind,n.Asset,n.Clip});
+				return clip.Valid ? clip.Rig->Clips[clip.ClipIndex].Duration : 0;
+			};
+			for (const auto& n : program)
+			{
+				auto& layer = state.Layers[n.Id];
+				auto& result = cache[n.Id];
+				auto fail = [&](const char* msg) {
+					instance.LastDiagnostic = "Pose node " + std::to_string(n.Id) + ": " + msg;
+				};
+				if (!n.A)
+				{
+					if (n.Op == PoseOp::StateMachine) result = pose;
+					else
+					{
+						sources[n.Id] = &n;
+						double time = n.Sync && instance.ActiveDuration > 0 ?
+							instance.Clock.LoopTime / instance.ActiveDuration * duration(n) : layer.Time;
+						if (!sample(n,time,true,result))
+						{
+							result = pose;
+							invalid.insert(n.Id);
+							fail("missing motion");
+						}
+					}
+					continue;
+				}
+				auto& base = cache.at(n.A);
+				if (--uses[n.A] == 0) result.swap(base);
+				else result = base;
+				if (n.Op == PoseOp::Output) { pose.swap(result); return; }
+				float w = n.Weight;
+				if (n.Parameter && n.Op != PoseOp::OneShot)
+					w *= std::clamp(instance.Parameters[instance.Graph->FindParameterById(n.Parameter)].FloatValue,0.f,1.f);
+				if (w <= 0) { layer.Platform=0; continue; }
+				if (n.B)
+				{
+					if (invalid.contains(n.B)) continue;
+					auto* source = sources.contains(n.B) ? sources[n.B] : nullptr;
+					Pose reference, shot;
+					if (n.Op == PoseOp::OneShot)
+					{
+						if ((n.Parameter && !layer.Trigger) || !source || layer.Time >= duration(*source) ||
+							!sample(*source,layer.Time,false,shot)) continue;
+					}
+					if (n.Op == PoseOp::Additive && n.ReferenceTime >= 0 &&
+						(!source || !sample(*source,n.ReferenceTime,false,reference))) { fail("invalid reference"); continue; }
+					const auto& overlay = shot.empty() ? cache.at(n.B) : shot;
+					bool masked = (n.Op == PoseOp::Additive || n.Op == PoseOp::LayerMask) && !n.Bone.empty();
+					if (masked && layer.Root < 0) { fail("missing or ambiguous mask"); continue; }
+					auto apply = [&](size_t i) {
+						if (int(i) == state.ExtractBone) return;
+						auto& ref = reference.empty() ? rig.Bones[i].Rest : reference[i];
+						if (!Layer(result[i],overlay[i],n.Op == PoseOp::Additive ? &ref : nullptr,w))
+							fail("zero reference scale");
+					};
+					if (masked) for (auto i : layer.Mask) apply(i);
+					else for (size_t i=0; i<result.size(); ++i) apply(i);
+					if (--uses[n.B]==0) cache.erase(n.B);
+					continue;
+				}
+				if (layer.Root < 0) { fail("missing or ambiguous bone"); continue; }
+				glm::vec3 point = n.Point;
+				if (n.Target)
+				{
+					Entity target = scene.FindEntityByUUID(UUID(n.Target));
+					if (!target || !target.HasComponent<Transform>()) { fail("missing target"); continue; }
+					point = target.ReadComponent<Transform>()._Translation;
+				}
+				glm::vec3 normal(0,1,0);
+				if (n.Op == PoseOp::FootPlacement)
+				{
+					if (layer.Tip < 0) continue;
+					glm::vec3 ankle = world * glm::vec4(Global(rig,result,layer.Tip).Translation,1);
+					auto hits = scene.RaycastAll3D(ankle+glm::vec3(0,.5f,0),{0,-1,0},1.25f);
+					auto hit = std::find_if(hits.begin(),hits.end(),[&](auto& h){return h.Entity!=actor.GetUUID() && !h.IsTrigger;});
+					if (hit == hits.end()) { layer.Platform=0; continue; }
+					normal = hit->Normal;
+					point = hit->Point + normal*n.Sole;
+					auto platform = scene.FindEntityByUUID(hit->Entity);
+					if (n.Parameter && platform && platform.HasComponent<Transform>())
+					{
+						auto support = platform.ReadComponent<Transform>().GetTransform();
+						if (std::abs(glm::determinant(support))<1e-7f) continue;
+						if (layer.Platform != uint64_t(hit->Entity) || glm::distance(layer.Origin,glm::vec3(world[3]))>1.f)
+							layer.Anchor = glm::inverse(support)*glm::vec4(point,1);
+						layer.Platform = uint64_t(hit->Entity);
+						layer.Origin = world[3];
+						point = support*glm::vec4(layer.Anchor,1);
+					}
+				}
+				point = inverse*glm::vec4(point,1);
+				if (n.Op == PoseOp::AimIK)
+				{
+					if (!Aim(rig,result,layer.Root,n.Axis,point,n.Yaw,n.Pitch,w)) fail("invalid aim");
+				}
+				else if (TwoBone(rig,result,layer.Root,layer.Middle,layer.Tip,point,n.Pole,w))
+				{
+					auto tip = Global(rig,result,layer.Tip);
+					state.IKResidual = std::max(state.IKResidual,glm::distance(point,tip.Translation));
+					if (n.Op == PoseOp::FootPlacement)
+						Turn(rig,result,layer.Tip,glm::slerp(glm::quat(1,0,0,0),
+							Arc(tip.Rotation*glm::vec3(0,1,0),glm::transpose(glm::mat3(world))*normal),w));
+				}
+				else fail("invalid two-bone chain");
+			}
+		}
+
+		void EvaluateUnifiedSkeletalPose(Scene& scene, Entity actor, SkinnedMeshComponent& mesh, AnimatorComponent& a)
 		{
 			const auto& rig = mesh.Model->GetSkeleton();
 			auto& state = a.Runtime;
@@ -955,6 +1126,8 @@ namespace TomCat {
 						}
 					}
 				}
+
+				if (useGraph) EvaluatePoseProgram(scene, actor, mesh, a, pose);
 
 				// Bone overrides
 				for (const auto& bo : state.BoneOverrides)
@@ -1174,7 +1347,7 @@ namespace TomCat {
 			if (hasValidMesh && (a.AlwaysUpdate || sockets.contains(entity.GetUUID()))
 				&& (a.Runtime.EvaluatedPoseRevision != a.Runtime.PoseRevision || !mesh->Palette || mesh->Bones.empty()))
 			{
-				EvaluateUnifiedSkeletalPose(*mesh, a);
+				EvaluateUnifiedSkeletalPose(*this, entity, *mesh, a);
 			}
 		}
 
@@ -1248,7 +1421,7 @@ namespace TomCat {
 				if (unified->Runtime.EvaluatedPoseRevision != unified->Runtime.PoseRevision
 					|| !mesh.Palette || mesh.Bones.empty())
 				{
-					EvaluateUnifiedSkeletalPose(mesh, *unified);
+					EvaluateUnifiedSkeletalPose(*this, entity, mesh, *unified);
 				}
 			}
 			else if (a && a->Enabled)

@@ -384,6 +384,64 @@ namespace TomCat {
 			}
 		}
 
+		if (!input.PoseNodes.empty())
+		{
+			if (input.TargetKind != AnimatorTargetKind::Skeletal || input.PoseNodes.size() > 256)
+			{ outError = "Pose graph requires a skeletal target and at most 256 nodes"; return false; }
+			std::unordered_map<uint64_t, const PoseNode*> nodes;
+			uint64_t output = 0;
+			for (const auto& n : input.PoseNodes)
+			{
+				auto fail = [&](const char* what) {
+					outError = "Pose node " + std::to_string(n.Id) + ": " + what;
+					return false;
+				};
+				if (!n.Id || !nodes.emplace(n.Id, &n).second) return fail("missing or duplicate ID");
+				if (n.Op < PoseOp::StateMachine || n.Op > PoseOp::Output) return fail("unknown operation");
+				if (n.Op == PoseOp::Output)
+				{
+					if (output) return fail("multiple outputs");
+					output = n.Id;
+				}
+				if ((n.Op >= PoseOp::Blend) != bool(n.A) ||
+					(n.Op >= PoseOp::Blend && n.Op <= PoseOp::OneShot) != bool(n.B)) return fail("invalid pose ports");
+				if (n.Op == PoseOp::BlendTree && !compiled.BlendTrees.contains(n.Tree)) return fail("missing blend tree");
+				if (n.Op == PoseOp::Clip && !uint64_t(n.Asset) && n.Clip.empty()) return fail("missing clip");
+				if (n.Parameter)
+				{
+					auto i = compiled.FindParameterById(n.Parameter);
+					if (i >= compiled.Parameters.size() || compiled.Parameters[i].Type !=
+						(n.Op == PoseOp::OneShot ? AnimatorParameterType::Bool : AnimatorParameterType::Float))
+						return fail("parameter port has wrong type");
+				}
+				if (n.Op >= PoseOp::AimIK && n.Op <= PoseOp::FootPlacement &&
+					(n.Bone.empty() || (n.Op != PoseOp::AimIK && (n.Middle.empty() || n.Tip.empty()))))
+					return fail("incomplete IK chain");
+				auto finite = [](glm::vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+				if (!(n.Weight >= 0 && n.Weight <= 1 && n.Speed >= 0 && n.Speed <= 100 &&
+					n.Yaw >= 0 && n.Yaw <= 3.142f && n.Pitch >= 0 && n.Pitch <= 1.571f &&
+					std::isfinite(n.Sole) && std::isfinite(n.ReferenceTime) &&
+					finite(n.Point) && finite(n.Pole) && finite(n.Axis))) return fail("invalid settings");
+				if (n.A) ++compiled.PoseUses[n.A];
+				if (n.B) ++compiled.PoseUses[n.B];
+			}
+			std::unordered_map<uint64_t,int> color;
+			auto visit = [&](auto&& self, uint64_t id) -> bool {
+				if (!id || color[id] == 2) return true;
+				if (!nodes.contains(id) || color[id] == 1)
+				{ outError = "Missing or cyclic pose input " + std::to_string(id); return false; }
+				color[id] = 1;
+				const auto& n = *nodes.at(id);
+				if (!self(self, n.A) || !self(self, n.B)) return false;
+				color[id] = 2;
+				compiled.PoseProgram.push_back(n);
+				return true;
+			};
+			if (!visit(visit, output)) return false;
+			if (!output || compiled.PoseProgram.size() != nodes.size())
+			{ outError = "Every pose node must reach one output"; return false; }
+		}
+
 		// 2. States
 		compiled.States.reserve(input.States.size());
 		for (size_t i = 0; i < input.States.size(); ++i)

@@ -4,6 +4,7 @@
 #include "TomCat/Core/Base.h"
 
 #include <array>
+#include <glm/vec3.hpp>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -169,6 +170,20 @@ namespace TomCat {
 		uint64_t RestartEpoch = 0;
 	};
 
+	enum class PoseOp { StateMachine, Clip, BlendTree, Blend, LayerMask, Additive, OneShot, AimIK, TwoBoneIK, FootPlacement, Output };
+
+	struct PoseNode
+	{
+		uint64_t Id = 0, A = 0, B = 0, Tree = 0, Parameter = 0, Target = 0;
+		PoseOp Op = PoseOp::StateMachine;
+		std::string Name, Clip, Bone, Middle, Tip;
+		AssetHandle Asset{0};
+		float Weight = 1, Speed = 1, ReferenceTime = -1;
+		bool Sync = false;
+		glm::vec3 Point{0}, Pole{0,0,1}, Axis{0,0,1};
+		float Yaw = 1.04719755f, Pitch = .61086524f, Sole = .06f;
+	};
+
 	struct AnimatorGraphBuildInput
 	{
 		AnimatorTargetKind TargetKind = AnimatorTargetKind::Sprite;
@@ -179,6 +194,7 @@ namespace TomCat {
 		uint64_t InitialStateId = 0;
 		std::vector<AnimatorParameter> Parameters;
 		std::vector<BlendTree1D> BlendTrees;
+		std::vector<PoseNode> PoseNodes;
 		std::vector<AnimatorState> States;
 		std::vector<AnimatorTransition> Transitions;
 	};
@@ -234,6 +250,8 @@ namespace TomCat {
 		uint32_t InitialStateIndex = InvalidIndex;
 		std::vector<Parameter> Parameters;
 		std::unordered_map<uint64_t, BlendTree1D> BlendTrees;
+		std::vector<PoseNode> PoseProgram;
+		std::unordered_map<uint64_t, uint32_t> PoseUses;
 		std::vector<State> States;
 		std::vector<Transition> Transitions;
 		std::unordered_map<std::string, uint32_t> NameToParamIndex;

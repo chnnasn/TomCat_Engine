@@ -412,6 +412,7 @@ namespace TomCat {
 		build.Parameters = Parameters;
 		build.Transitions = Transitions;
 		build.BlendTrees = BlendTrees;
+		build.PoseNodes = PoseNodes;
 		for (const auto& src : States)
 		{
 			AnimatorState state;
@@ -435,9 +436,9 @@ namespace TomCat {
 	{
 		error.clear();
 		if (asset.Version != Advanced2DAuthoringAssetSchemaVersion
-			&& asset.Version != AnimatorControllerAssetSchemaVersionV2 && asset.Version != 3)
+			&& asset.Version != AnimatorControllerAssetSchemaVersionV2 && asset.Version != 3 && asset.Version != 4)
 		{
-			error = "Animator Controller Version must be 1, 2 or 3";
+			error = "Animator Controller Version must be 1, 2, 3 or 4";
 			return false;
 		}
 		if (asset.TargetKind != AnimatorTargetKind::Sprite
@@ -481,13 +482,13 @@ namespace TomCat {
 			}
 		}
 
-		if ((asset.Version == 3) != !asset.BlendTrees.empty() || asset.BlendTrees.size() > kMaximumControllerItems)
+		if ((asset.Version == 4) != !asset.PoseNodes.empty() || (asset.Version < 4 && (asset.Version == 3) != !asset.BlendTrees.empty()) || asset.BlendTrees.size() > kMaximumControllerItems)
 		{
 			error = "Blend Trees require Controller v3 and at least one tree";
 			return false;
 		}
 		std::unordered_set<uint64_t> stateIds, paramIds;
-		if (asset.Version == 3)
+		if (asset.Version >= 3)
 		{
 			for (const auto& p : asset.Parameters)
 				if (!p.Id || !paramIds.insert(p.Id).second)
@@ -506,11 +507,11 @@ namespace TomCat {
 				|| (asset.TargetKind == AnimatorTargetKind::Skeletal && !state.ClipName.empty());
 			const bool tree = state.MotionKind == AnimatorMotionKind::BlendTree;
 			if (!IsValidName(state.Name)
-				|| (asset.Version == 3 && (!state.Id || !stateIds.insert(state.Id).second))
-				|| (tree != (state.TreeId != 0)) || (tree && asset.Version != 3)
-				|| (asset.Version==3 && !tree && state.MotionKind != (uint64_t(state.ClipHandle)
+				|| (asset.Version >= 3 && (!state.Id || !stateIds.insert(state.Id).second))
+				|| (tree != (state.TreeId != 0)) || (tree && asset.Version < 3)
+				|| (asset.Version>=3 && !tree && state.MotionKind != (uint64_t(state.ClipHandle)
 					? AnimatorMotionKind::SkeletalClipAsset : AnimatorMotionKind::SkeletalClipName))
-				|| (asset.Version==3 && state.Name==asset.InitialState && asset.InitialStateId && state.Id!=asset.InitialStateId)
+				|| (asset.Version>=3 && state.Name==asset.InitialState && asset.InitialStateId && state.Id!=asset.InitialStateId)
 				|| tree == hasClip
 				|| !stateNames.emplace(state.Name).second
 				|| !std::isfinite(state.Speed) || state.Speed <= 0.0f)
@@ -589,7 +590,7 @@ namespace TomCat {
 
 	void AnimatorControllerAssetCodec::UpgradeToV2(AnimatorControllerAsset& asset)
 	{
-		asset.Version = asset.BlendTrees.empty() ? AnimatorControllerAssetSchemaVersionV2 : 3;
+		asset.Version = !asset.PoseNodes.empty() ? 4 : asset.BlendTrees.empty() ? AnimatorControllerAssetSchemaVersionV2 : 3;
 		for (auto& p : asset.Parameters)
 		{
 			if (p.Id == 0)
@@ -657,7 +658,40 @@ namespace TomCat {
 				<< (asset.TargetKind == AnimatorTargetKind::Skeletal ? "Skeletal" : "Sprite")
 				<< YAML::Key << "InitialStateId" << YAML::Value << asset.InitialStateId;
 		}
-		if (asset.Version == 3)
+		if (asset.Version == 4)
+		{
+			output << YAML::Key << "PoseNodes" << YAML::Value << YAML::BeginSeq;
+			for (const auto& n : asset.PoseNodes)
+			{
+				output << YAML::BeginMap
+					<< YAML::Key << "Op" << YAML::Value << int(n.Op)
+					<< YAML::Key << "Asset" << YAML::Value << uint64_t(n.Asset);
+				output << YAML::Key << "Id" << YAML::Value << n.Id;
+				output << YAML::Key << "A" << YAML::Value << n.A;
+				output << YAML::Key << "B" << YAML::Value << n.B;
+				output << YAML::Key << "Tree" << YAML::Value << n.Tree;
+				output << YAML::Key << "Target" << YAML::Value << n.Target;
+				output << YAML::Key << "Parameter" << YAML::Value << n.Parameter;
+				output << YAML::Key << "Name" << YAML::Value << n.Name;
+				output << YAML::Key << "Clip" << YAML::Value << n.Clip;
+				output << YAML::Key << "Bone" << YAML::Value << n.Bone;
+				output << YAML::Key << "Middle" << YAML::Value << n.Middle;
+				output << YAML::Key << "Tip" << YAML::Value << n.Tip;
+				output << YAML::Key << "Weight" << YAML::Value << n.Weight;
+				output << YAML::Key << "Speed" << YAML::Value << n.Speed;
+				output << YAML::Key << "ReferenceTime" << YAML::Value << n.ReferenceTime;
+				output << YAML::Key << "Yaw" << YAML::Value << n.Yaw;
+				output << YAML::Key << "Pitch" << YAML::Value << n.Pitch;
+				output << YAML::Key << "Sole" << YAML::Value << n.Sole;
+				output << YAML::Key << "Sync" << YAML::Value << n.Sync;
+				output << YAML::Key << "Point" << YAML::Value << YAML::Flow << YAML::BeginSeq << n.Point.x << n.Point.y << n.Point.z << YAML::EndSeq;
+				output << YAML::Key << "Pole" << YAML::Value << YAML::Flow << YAML::BeginSeq << n.Pole.x << n.Pole.y << n.Pole.z << YAML::EndSeq;
+				output << YAML::Key << "Axis" << YAML::Value << YAML::Flow << YAML::BeginSeq << n.Axis.x << n.Axis.y << n.Axis.z << YAML::EndSeq;
+				output << YAML::EndMap;
+			}
+			output << YAML::EndSeq;
+		}
+		if (asset.Version >= 3)
 		{
 			output << YAML::Key << "BlendTrees" << YAML::Value << YAML::BeginSeq;
 			for (const auto& tree : asset.BlendTrees)
@@ -779,12 +813,17 @@ namespace TomCat {
 				return false;
 			}
 			const uint32_t version = node["Version"].as<uint32_t>();
-			const bool isV2 = (version == AnimatorControllerAssetSchemaVersionV2 || version == 3);
+			const bool isV2 = (version == AnimatorControllerAssetSchemaVersionV2 || version == 3 || version == 4);
 			if (version == Advanced2DAuthoringAssetSchemaVersion)
 			{
 				if (!HasExactKeys(node, { "Version", "InitialState", "Parameters",
 					"States", "Transitions" }, "$.TomCatAnimatorController", error))
 					return false;
+			}
+			else if (version == 4)
+			{
+				if (!HasAllowedKeys(node, {"Version","TargetKind","InitialState","Parameters","States","Transitions","BlendTrees","PoseNodes"},
+					{"InitialStateId"}, "Controller v4", error)) return false;
 			}
 			else if (version == 3)
 			{
@@ -801,7 +840,7 @@ namespace TomCat {
 			}
 			else
 			{
-				error = "Animator Controller Version must be 1, 2 or 3";
+				error = "Animator Controller Version must be 1, 2, 3 or 4";
 				return false;
 			}
 
@@ -862,7 +901,39 @@ namespace TomCat {
 				decoded.Parameters.push_back(std::move(parameter));
 			}
 
-			if (version == 3)
+			if (version == 4)
+			{
+				if (!RequireSequence(node["PoseNodes"], 256, "PoseNodes", error)) return false;
+				for (const auto& item : node["PoseNodes"])
+				{
+					PoseNode n;
+					n.Op = static_cast<PoseOp>(item["Op"].as<int>());
+					n.Asset = AssetHandle(item["Asset"].as<uint64_t>(0));
+					if (item["Id"]) n.Id = item["Id"].as<uint64_t>();
+					if (item["A"]) n.A = item["A"].as<uint64_t>();
+					if (item["B"]) n.B = item["B"].as<uint64_t>();
+					if (item["Tree"]) n.Tree = item["Tree"].as<uint64_t>();
+					if (item["Target"]) n.Target = item["Target"].as<uint64_t>();
+					if (item["Parameter"]) n.Parameter = item["Parameter"].as<uint64_t>();
+					if (item["Name"]) n.Name = item["Name"].as<std::string>();
+					if (item["Clip"]) n.Clip = item["Clip"].as<std::string>();
+					if (item["Bone"]) n.Bone = item["Bone"].as<std::string>();
+					if (item["Middle"]) n.Middle = item["Middle"].as<std::string>();
+					if (item["Tip"]) n.Tip = item["Tip"].as<std::string>();
+					if (item["Weight"]) n.Weight = item["Weight"].as<float>();
+					if (item["Speed"]) n.Speed = item["Speed"].as<float>();
+					if (item["ReferenceTime"]) n.ReferenceTime = item["ReferenceTime"].as<float>();
+					if (item["Yaw"]) n.Yaw = item["Yaw"].as<float>();
+					if (item["Pitch"]) n.Pitch = item["Pitch"].as<float>();
+					if (item["Sole"]) n.Sole = item["Sole"].as<float>();
+					if (item["Sync"]) n.Sync = item["Sync"].as<bool>();
+					if (item["Point"]) for (int j=0; j<3; ++j) n.Point[j] = item["Point"][j].as<float>();
+					if (item["Pole"]) for (int j=0; j<3; ++j) n.Pole[j] = item["Pole"][j].as<float>();
+					if (item["Axis"]) for (int j=0; j<3; ++j) n.Axis[j] = item["Axis"][j].as<float>();
+					decoded.PoseNodes.push_back(std::move(n));
+				}
+			}
+			if (version >= 3)
 			{
 				if (!RequireSequence(node["BlendTrees"], kMaximumControllerItems, "BlendTrees", error)) return false;
 				for (const auto& t : node["BlendTrees"])
@@ -893,7 +964,7 @@ namespace TomCat {
 			{
 				const std::string path = "$.TomCatAnimatorController.States["
 					+ std::to_string(index) + "]";
-				const bool ok = version == 3 ? HasAllowedKeys(states[index], {"Id","Name","Speed","MotionKind"},
+				const bool ok = version >= 3 ? HasAllowedKeys(states[index], {"Id","Name","Speed","MotionKind"},
 					{"TreeId","ClipHandle","ClipName"},path,error) : isV2
 					? HasAllowedKeys(states[index],
 						{ "Name", "ClipHandle", "Speed" }, { "Id", "MotionKind", "ClipName" }, path, error)
@@ -904,8 +975,8 @@ namespace TomCat {
 				AnimatorControllerAsset::State state;
 				state.Name = states[index]["Name"].as<std::string>();
 				state.ClipHandle = AssetHandle(
-					version == 3 && !states[index]["ClipHandle"] ? 0 : states[index]["ClipHandle"].as<uint64_t>());
-				if (version == 3 && states[index]["TreeId"]) state.TreeId = states[index]["TreeId"].as<uint64_t>();
+					version >= 3 && !states[index]["ClipHandle"] ? 0 : states[index]["ClipHandle"].as<uint64_t>());
+				if (version >= 3 && states[index]["TreeId"]) state.TreeId = states[index]["TreeId"].as<uint64_t>();
 				state.Speed = states[index]["Speed"].as<float>();
 				if (isV2)
 				{
@@ -1014,6 +1085,9 @@ namespace TomCat {
 	{
 		if (!ValidateVisitor(visitor, error) || !Validate(asset, error))
 			return false;
+		for (const auto& n : asset.PoseNodes)
+			if (uint64_t(n.Asset) && !VisitReference(n.Asset, AssetType::SkeletalClip,
+				AuthoringAssetReferenceKind::AnimatorStateMotion, "PoseNode[" + std::to_string(n.Id) + "]", visitor,error)) return false;
 		for (const auto& tree : asset.BlendTrees)
 			for (const auto& c : tree.Children)
 				if (uint64_t(c.ClipHandle) && !VisitReference(c.ClipHandle, AssetType::SkeletalClip,

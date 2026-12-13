@@ -41,6 +41,7 @@ namespace TomCat {
 		};
 		std::vector<State> States;
 		std::vector<BlendTree1D> BlendTrees;
+		std::vector<PoseNode> PoseNodes;
 		AnimatorGraphBuildInput BuildGraph(uint64_t revision) const;
 		std::vector<AnimatorTransition> Transitions;
 	};

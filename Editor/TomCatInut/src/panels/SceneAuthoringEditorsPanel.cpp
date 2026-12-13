@@ -196,7 +196,7 @@ namespace TomCat {
 			editor.Message="Read-only or externally modified Controller. Revert to reload.";
 			return false;
 		}
-		if (!editor.Asset.BlendTrees.empty()) AnimatorControllerAssetCodec::UpgradeToV2(editor.Asset);
+		if (!editor.Asset.BlendTrees.empty() || !editor.Asset.PoseNodes.empty()) AnimatorControllerAssetCodec::UpgradeToV2(editor.Asset);
 		if (!editor.Loaded || !AnimatorControllerAssetCodec::Encode(editor.Asset,
 			document, error) || !FileSystem::WriteFileAtomically(editor.Path,
 			document, error))
@@ -410,7 +410,17 @@ namespace TomCat {
 				}
 			editor.Tree=0;
 		}
-		ImGui::BeginDisabled(!asset.BlendTrees.empty());
+		if (asset.TargetKind == AnimatorTargetKind::Skeletal)
+		{
+			if (ImGui::Button(editor.ShowPose ? "State Machine" : "Pose Graph"))
+				editor.ShowPose = !editor.ShowPose;
+			if (editor.ShowPose)
+			{
+#include "PoseGraphEditor.inl"
+				return;
+			}
+		}
+		ImGui::BeginDisabled(!asset.BlendTrees.empty() || !asset.PoseNodes.empty());
 		const char* targetKinds[] = { "Sprite", "Skeletal" };
 		int targetKind = static_cast<int>(asset.TargetKind);
 		if (InspectorUI::Combo("Target Kind", &targetKind, targetKinds, 2))
@@ -593,7 +603,7 @@ namespace TomCat {
 					state.MotionKind=AnimatorMotionKind::BlendTree;
 					state.ClipHandle=AssetHandle(0);
 					state.ClipName.clear();
-					asset.Version=3;
+					asset.Version=asset.PoseNodes.empty()?3:4;
 					editor.Dirty=true;
 				}
 				if (!asset.BlendTrees.empty() && InspectorUI::BeginCombo("Reuse tree","Select"))
