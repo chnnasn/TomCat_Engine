@@ -9,6 +9,7 @@
 #include "TomCat/Renderer/PostProcessPipeline.h"
 #include "TomCat/Renderer/Frustum.h"
 #include "TomCat/Renderer/GpuScene.h"
+#include "TomCat/Renderer/LightGrid.h"
 #include "TomCat/RHI/RenderDevice.h"
 #include <algorithm>
 #include <chrono>
@@ -70,6 +71,10 @@ namespace TomCat
             ScreenLighting Effects[2];
             uint32_t GridSlot = 0, GridRows = 0;
             std::vector<glm::vec4> GridData;
+            std::vector<glm::ivec4> GridBounds;
+            std::vector<int> GridCoverage;
+            Ref<LightGridCompute> GridCompute;
+            bool GridChecked = false;
 
             uint32_t BoneTexSlot = 0;
             uint32_t BoneTexRows = 0;
@@ -299,7 +304,14 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
                 s.GridRows = rows;
             }
             auto& data = s.GridData;
-            data.assign(GridWidth * rows, glm::vec4(0));
+            data.resize(base);
+            s.GridBounds.assign(1+count,glm::ivec4(0,0,-1,-1));
+            s.GridBounds[0] = {tiles.x,tiles.y,count,base};
+            // Four corner updates per light give exact overflow diagnostics
+            // without waiting on a GPU readback or walking the light lists.
+            auto& coverage = s.GridCoverage;
+            int pitch = tiles.x+1;
+            coverage.assign(pitch * (tiles.y+1),0);
             data[0] = {float(extent.x), float(extent.y), float(base), float(s.Environment.DebugView)};
             s.Stats.LightTiles = tiles.x * tiles.y;
             s.Stats.OverflowTiles = 0;
@@ -328,21 +340,68 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
                         hi = tile(glm::vec2(mx)+1e-5f);
                     }
                 }
-                for (int y = lo.y; y <= hi.y; ++y)
-                    for (int x = lo.x; x <= hi.x; ++x) {
-                        int pos = base + TileStride * (x + tiles.x*y);
-                        int n = int(data[pos].x);
-                        if (n > TileEntries) continue;
-                        if (n == TileEntries) ++s.Stats.OverflowTiles;
-                        else data[pos+1+n/4][n%4] = float(i);
-                        data[pos].x += 1;
-                    }
+                s.GridBounds[i+1] = glm::ivec4(lo,hi);
+                ++coverage[lo.x+pitch*lo.y];
+                --coverage[hi.x+1+pitch*lo.y];
+                --coverage[lo.x+pitch*(hi.y+1)];
+                ++coverage[hi.x+1+pitch*(hi.y+1)];
             }
-            s.Stats.LightGridBytes = uint32_t(data.size()*sizeof(glm::vec4));
+            for (int y=0; y<tiles.y; ++y) {
+                int row=0;
+                for (int x=0; x<tiles.x; ++x) {
+                    int pos = y*pitch+x;
+                    row += coverage[pos];
+                    coverage[pos] = row + (y ? coverage[pos-pitch] : 0);
+                    if (coverage[pos]>TileEntries) ++s.Stats.OverflowTiles;
+                }
+            }
+            s.Stats.LightGridBytes = uint32_t(GridWidth*rows*sizeof(glm::vec4));
             s.Stats.LightGridMs = std::chrono::duration<float,std::milli>(Clock::now()-start).count();
             s.Lighting.Counts.z = tiles.x;
             s.Lighting.Counts.w = count;
             return true;
+        }
+
+        void UploadLightGrid() {
+            auto start = Clock::now();
+            bool computed = false;
+#ifndef TC_PLATFORM_WEB
+            try {
+                if (!s.GridChecked) {
+                    s.GridChecked = true;
+                    if (!std::getenv("TC_FORWARD_PLUS_CPU")) {
+                        if (RendererAPI::GetAPI()==RendererAPI::API::OpenGL)
+                            s.GridCompute = CreateOpenGLLightGrid();
+                        if (RendererAPI::GetAPI()==RendererAPI::API::Vulkan)
+                            s.GridCompute = CreateVulkanLightGrid();
+                    }
+                }
+                if (s.GridCompute) computed = s.GridCompute->Dispatch(*s.LightGrid,s.GridBounds,s.GridData);
+            } catch (const std::exception& error) {
+                TC_Core_Warn("Forward+ compute unavailable: {0}",error.what());
+                s.GridCompute.reset();
+            }
+#endif
+            if (computed) {
+                s.Stats.QualityReason = "Forward+ (GPU tiles)";
+            } else {
+                auto& data = s.GridData;
+                data.resize(GridWidth * s.GridRows,glm::vec4(0));
+                const auto info = s.GridBounds.front();
+                for (int i=0; i<info.z; ++i) {
+                    auto rect = s.GridBounds[1+i];
+                    for (int y=rect.y; y<=rect.w; ++y)
+                        for (int x=rect.x; x<=rect.z; ++x) {
+                            int pos = info.w + TileStride*(x+info.x*y);
+                            int n = int(data[pos].x);
+                            if (n > TileEntries) continue;
+                            if (n < TileEntries) data[pos+1+n/4][n%4] = float(i);
+                            data[pos].x += 1;
+                        }
+                }
+                s.LightGrid->SetData(data.data(),s.Stats.LightGridBytes);
+            }
+            s.Stats.LightGridMs += std::chrono::duration<float,std::milli>(Clock::now()-start).count();
         }
         const std::string MeshVertex = R"GLSL(
 layout(location=0) in vec3 a_Position;
@@ -1703,6 +1762,8 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         b.Counts.y=state->BindHdrSource(0,1)?1:0;
         b.Counts.x = static_cast<int>(std::min(s.Lights.size(), size_t(MaxLights)));
         const int requested = int(std::min(s.Lights.size(), LightLimit()));
+        s.Stats.LightTiles = s.Stats.OverflowTiles = s.Stats.LightGridBytes = 0;
+        s.Stats.LightGridMs = 0;
         bool tiled = false;
         if (env.Quality > 0) {
             try { tiled = BuildLightGrid(RenderCommand::GetRendererAPI().GetViewportSize(), requested); }
@@ -1743,7 +1804,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             }
         }
         s.CameraUBO->SetData(&s.Camera, sizeof(s.Camera));
-        if (tiled) s.LightGrid->SetData(s.GridData.data(), s.Stats.LightGridBytes);
+        if (tiled) UploadLightGrid();
         if (hasGeometry) UpdateIBL();
         s.LightingUBO->SetData(&b, sizeof(b));
         MaterialTable defaults{};

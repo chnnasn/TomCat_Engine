@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #ifndef TC_PLATFORM_WEB
 #include "TomCat/Renderer/GpuScene.h"
+#include "TomCat/Renderer/LightGrid.h"
 #include "OpenGLApi.h"
 #include "OpenGLBuffer.h"
 #include <stdexcept>
@@ -72,6 +73,37 @@ struct Program {
     }
     ~Program() {
         glDeleteProgram(Id);
+    }
+};
+class GLGrid final : public LightGridCompute {
+    Program Kernel{LightGridKernel};
+    Buffer Output;
+  public:
+    bool Dispatch(Texture2D& texture, std::span<const glm::ivec4> bounds,
+                  std::span<const glm::vec4> lights) override {
+        auto bytes = bounds.size_bytes() + size_t(texture.GetWidth()) * texture.GetHeight() * 16;
+        GLint64 limit;
+        glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&limit);
+        if (bytes > size_t(limit)) return false;
+        BufferBinding storage(GL_SHADER_STORAGE_BUFFER, GL_SHADER_STORAGE_BUFFER_BINDING);
+        IndexedBinding slot(GL_SHADER_STORAGE_BUFFER, 0, GL_SHADER_STORAGE_BUFFER_BINDING,
+                            GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        BufferBinding unpack(GL_PIXEL_UNPACK_BUFFER, GL_PIXEL_UNPACK_BUFFER_BINDING);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER,Output.Id);
+        glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,nullptr,GL_STREAM_COPY);
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER,0,bounds.size_bytes(),bounds.data());
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER,bounds.size_bytes(),lights.size_bytes(),lights.data());
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,Output.Id);
+        GLint previous;
+        glGetIntegerv(GL_CURRENT_PROGRAM,&previous);
+        glUseProgram(Kernel.Id);
+        glDispatchCompute(bounds[0].x,bounds[0].y,1);
+        glUseProgram(previous);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER,Output.Id);
+        glTextureSubImage2D(texture.GetRendererID(),0,0,0,texture.GetWidth(),texture.GetHeight(),
+                            GL_RGBA,GL_FLOAT,reinterpret_cast<const void*>(bounds.size_bytes()));
+        return true;
     }
 };
 class GLStream final : public GpuDrawStream {
@@ -233,6 +265,9 @@ class GLStream final : public GpuDrawStream {
     }
 };
 } // namespace
+Ref<LightGridCompute> CreateOpenGLLightGrid() {
+    return GLAD_GL_VERSION_4_5 ? std::make_shared<GLGrid>() : nullptr;
+}
 Ref<GpuDrawStream> CreateOpenGLDrawStream() {
     return GLAD_GL_VERSION_4_5 ? std::make_shared<GLStream>() : nullptr;
 }

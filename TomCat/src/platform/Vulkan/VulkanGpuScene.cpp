@@ -1,6 +1,7 @@
 #include "tcpch.h"
 #ifndef TC_PLATFORM_WEB
 #include "TomCat/Renderer/GpuScene.h"
+#include "TomCat/Renderer/LightGrid.h"
 #include "VulkanShader.h"
 #include <shaderc/shaderc.hpp>
 
@@ -41,13 +42,13 @@ struct Kernels {
         VulkanCheck(status, "Create scene compute pipeline");
         return handle;
     }
-    void Init() {
+    void Init(bool grid = false) {
         VkDescriptorSetLayoutBinding bindings[5]{};
         for (uint32_t i = 0; i < 5; ++i)
             bindings[i] = {i, i == 3 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
                            VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        set.bindingCount = 5;
+        set.bindingCount = grid ? 1 : 5;
         set.pBindings = bindings;
         VulkanCheck(vkCreateDescriptorSetLayout(Device, &set, nullptr, &Descriptors),
                     "Create scene compute descriptors");
@@ -55,11 +56,72 @@ struct Kernels {
         layout.setLayoutCount = 1;
         layout.pSetLayouts = &Descriptors;
         VulkanCheck(vkCreatePipelineLayout(Device, &layout, nullptr, &Layout), "Create scene compute layout");
+        if (grid) {
+            Cull = Compile(LightGridKernel);
+            return;
+        }
         Pyramid = Compile(GpuPyramidKernel());
         Cull = Compile(GpuCullKernel());
     }
 };
 using Allocation = std::shared_ptr<VulkanBufferAllocation>;
+class VKGrid final : public LightGridCompute {
+    std::shared_ptr<VulkanDevice> Device;
+    std::shared_ptr<Kernels> Programs;
+    Allocation Output;
+  public:
+    explicit VKGrid(std::shared_ptr<VulkanDevice> device)
+        : Device(std::move(device)), Programs(std::make_shared<Kernels>(Device->Device)) {
+        Programs->Init(true);
+    }
+    bool Dispatch(Texture2D& texture, std::span<const glm::ivec4> bounds,
+                  std::span<const glm::vec4> lights) override {
+        auto bytes = bounds.size_bytes() + size_t(texture.GetWidth()) * texture.GetHeight() * 16;
+        if (bytes > Device->Properties.limits.maxStorageBufferRange) return false;
+        auto image = static_cast<VulkanTexture2D&>(texture).NativeImage();
+        if (!Output || Output->Size < bytes)
+            Output = Device->Buffer(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        const auto rect = Device->Upload(bounds.size_bytes(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,bounds.data(),16);
+        const auto prefix = Device->Upload(lights.size_bytes(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,lights.data(),16);
+        auto set = Device->AllocateDescriptor(Programs->Descriptors);
+        VkDescriptorBufferInfo info{Output->Buffer,0,bytes};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &info;
+        vkUpdateDescriptorSets(Device->Device,1,&write,0,nullptr);
+        Device->Keep(Programs);
+        Device->Keep(Output);
+        Device->Keep(image);
+        auto cb = Device->Commands();
+        // A previous view may still be reading this buffer or sampling the image.
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        VkBufferCopy a{rect.Offset,0,rect.Size}, b{prefix.Offset,rect.Size,prefix.Size};
+        vkCmdCopyBuffer(cb,rect.Buffer,Output->Buffer,1,&a);
+        vkCmdCopyBuffer(cb,prefix.Buffer,Output->Buffer,1,&b);
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,Programs->Layout,0,1,&set,0,nullptr);
+        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_COMPUTE,Programs->Cull);
+        vkCmdDispatch(cb,bounds[0].x,bounds[0].y,1);
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT);
+        VkBufferImageCopy copy{};
+        copy.bufferOffset = rect.Size;
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        copy.imageExtent = {texture.GetWidth(),texture.GetHeight(),1};
+        vkCmdCopyBufferToImage(cb,Output->Buffer,image->Image,VK_IMAGE_LAYOUT_GENERAL,1,&copy);
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
+        return true;
+    }
+};
 class VKStream final : public GpuDrawStream {
     std::shared_ptr<VulkanDevice> Device;
     std::shared_ptr<Kernels> Programs;
@@ -216,6 +278,10 @@ class VKStream final : public GpuDrawStream {
     }
 };
 } // namespace
+Ref<LightGridCompute> CreateVulkanLightGrid() {
+    auto device = VulkanDevice::Current();
+    return device->ComputeQueue ? std::make_shared<VKGrid>(device) : nullptr;
+}
 Ref<GpuDrawStream> CreateVulkanDrawStream() {
     auto device = VulkanDevice::Current();
     return device->ComputeQueue && device->Features.multiDrawIndirect && device->Features.drawIndirectFirstInstance
