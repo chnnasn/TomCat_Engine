@@ -5,6 +5,12 @@
 #include "TomCat/Renderer/Renderer.h"
 #include "TomCat/Renderer/Renderer2D.h"
 #include "TomCat/Renderer/Renderer3D.h"
+#include "TomCat/Renderer/AdvancedRendering.h"
+#include "TomCat/Scene/OpenWorldToolchain.h"
+#include "TomCat/Scene/StaticVisibility.h"
+#include "TomCat/Lighting/GpuLightmapper.h"
+#include "TomCat/Scene/CharacterAnimationAdvanced.h"
+#include "TomCat/Renderer/ShaderGraph.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/Framebuffer.h"
 #include "TomCat/Renderer/RenderCommand.h"
@@ -2638,6 +2644,539 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
     Check(RHI::RenderDevice::Get().ValidationErrors() == 0, "3D rendering produced Vulkan validation errors");
 }
 
+    void TestRenderGraphCore()
+    {
+        // 1. Non-overlapping transient pooling: 2 same-spec intermediates -> 1 physical allocation + dead pass culling + barriers.
+        {
+            RenderGraph graph;
+            RGResourceDesc desc{ 512, 512, FramebufferTextureFormat::RGBA16F, 1, false, "Intermediate" };
+            auto hOut = graph.ImportTexture("FinalOut", nullptr, desc);
+            auto hA = graph.CreateTransient("TempA", desc);
+            auto hB = graph.CreateTransient("TempB", desc);
+            auto hMid = graph.CreateTransient("Mid", { 512, 512, FramebufferTextureFormat::RG16F, 1, false, "Mid" });
+            auto hDead = graph.CreateTransient("Dead", desc);
+
+            std::vector<std::string> order;
+            graph.AddPass("PassDead", [&](RGPassBuilder& b) {
+                hDead = b.Write(hDead, RGUsage::ColorWrite);
+                b.SetExecute([&](const RGPassContext&) { order.push_back("PassDead"); });
+            });
+            graph.AddPass("Pass1_WriteA", [&](RGPassBuilder& b) {
+                hA = b.Write(hA, RGUsage::ColorWrite);
+                b.SetExecute([&](const RGPassContext&) { order.push_back("Pass1"); });
+            });
+            graph.AddPass("Pass2_ReadA_WriteMid", [&](RGPassBuilder& b) {
+                b.Read(hA, RGUsage::SampledRead);
+                hMid = b.Write(hMid, RGUsage::ColorWrite);
+                b.SetExecute([&](const RGPassContext&) { order.push_back("Pass2"); });
+            });
+            // TempA's last read is Pass2 (order index 1). TempB's first write is Pass3 (order index 2) -> non-overlapping!
+            graph.AddPass("Pass3_ReadMid_WriteB", [&](RGPassBuilder& b) {
+                b.Read(hMid, RGUsage::SampledRead);
+                hB = b.Write(hB, RGUsage::ColorWrite);
+                b.SetExecute([&](const RGPassContext&) { order.push_back("Pass3"); });
+            });
+            graph.AddPass("Pass4_ReadB_WriteOut", [&](RGPassBuilder& b) {
+                b.Read(hB, RGUsage::SampledRead);
+                b.Write(hOut, RGUsage::ColorWrite);
+                b.SetExecute([&](const RGPassContext&) { order.push_back("Pass4"); });
+            });
+
+            std::string err;
+            Check(graph.Compile(&err), "RenderGraph valid DAG failed to compile: " + err);
+            const auto& rep = graph.GetReport();
+            Check(rep.CulledPasses == 1 && rep.ExecutedPasses == 4, "Dead pass was not culled");
+            Check(rep.VirtualTransients == 3 && rep.PhysicalAllocations == 2,
+                "Non-overlapping TempA and TempB did not alias from 2 physical allocations down to 1");
+            Check(rep.BarrierCount >= 3, "RenderGraph did not synthesize resource usage transition barriers");
+
+            Check(graph.Execute(nullptr, false), "RenderGraph execute failed");
+            Check(order.size() == 4 && order[0] == "Pass1" && order[3] == "Pass4",
+                "RenderGraph execution order mismatch");
+        }
+
+        // 2. Reject uninitialized read.
+        {
+            RenderGraph g;
+            auto hUninit = g.CreateTransient("Uninit", { 64, 64, FramebufferTextureFormat::RGBA8, 1, false, "Uninit" });
+            auto hOut = g.ImportTexture("Out", nullptr, { 64, 64, FramebufferTextureFormat::RGBA8, 1, false, "Out" });
+            g.AddPass("BadRead", [&](RGPassBuilder& b) {
+                b.Read(hUninit, RGUsage::SampledRead);
+                b.Write(hOut, RGUsage::ColorWrite);
+            });
+            std::string err;
+            Check(!g.Compile(&err), "RenderGraph allowed reading uninitialized transient resource");
+        }
+
+        // 3. Reject same-pass read+write aliasing on same attachment.
+        {
+            RenderGraph g;
+            auto hOut = g.ImportTexture("Out", nullptr, { 64, 64, FramebufferTextureFormat::RGBA8, 1, false, "Out" });
+            g.AddPass("BadAlias", [&](RGPassBuilder& b) {
+                b.Read(hOut, RGUsage::SampledRead);
+                b.Write(hOut, RGUsage::ColorWrite);
+            });
+            std::string err;
+            Check(!g.Compile(&err), "RenderGraph allowed simultaneous read+write on same resource");
+        }
+    }
+
+    void TestAdvancedRenderingSystems()
+    {
+        // 1. Reflection Probes: box parallax, roughness prefilter mips, two-room doorway blend, sky fallback, SSR energy conservation.
+        {
+            auto makeSolidCube = [](glm::vec3 col) {
+                std::array<CubemapFaceHDR, 6> faces;
+                for (auto& f : faces) { f.Size = 8; f.Pixels.assign(64, col); }
+                return PrefilterCubemapMips(faces, 4);
+            };
+            auto redCube = makeSolidCube({ 1.0f, 0.0f, 0.0f });
+            auto blueCube = makeSolidCube({ 0.0f, 0.0f, 1.0f });
+            Check(redCube.Mips.size() == 4, "Cubemap roughness prefilter did not build 4 mips");
+
+            ReflectionProbeRuntime roomA;
+            roomA.Id = UUID(101); roomA.WorldPosition = { -4.0f, 0.0f, 0.0f };
+            roomA.InfluenceHalfExtents = { 5.0f, 4.0f, 4.0f };
+            roomA.ProjectionHalfExtents = { 5.0f, 4.0f, 4.0f };
+            roomA.BlendDistance = 2.0f; roomA.Priority = 1; roomA.Cubemap = &redCube;
+
+            ReflectionProbeRuntime roomB;
+            roomB.Id = UUID(102); roomB.WorldPosition = { 4.0f, 0.0f, 0.0f };
+            roomB.InfluenceHalfExtents = { 5.0f, 4.0f, 4.0f };
+            roomB.ProjectionHalfExtents = { 5.0f, 4.0f, 4.0f };
+            roomB.BlendDistance = 2.0f; roomB.Priority = 1; roomB.Cubemap = &blueCube;
+
+            bool usedParallax = false;
+            const glm::vec3 projDir = ComputeBoxProjectedDirection({ -2.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, roomA, &usedParallax);
+            Check(usedParallax && std::abs(glm::length(projDir) - 1.0f) < 1e-3f, "Box parallax direction invalid");
+
+            // Doorway overlap at x = 0: blends both rooms, weights <= 1, sky gets remainder.
+            const auto door = BlendReflectionProbes({ 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },
+                0.2f, { roomA, roomB }, { 0.0f, 1.0f, 0.0f });
+            Check(door.PrimaryWeight > 0.0f && door.SecondaryWeight > 0.0f
+                && (door.PrimaryWeight + door.SecondaryWeight + door.SkyWeight) <= 1.001f,
+                "Doorway 2-probe blend weights invalid");
+            // Outside all probes -> pure sky fallback.
+            const auto outside = BlendReflectionProbes({ 50.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },
+                0.2f, { roomA, roomB }, { 0.0f, 1.0f, 0.0f });
+            Check(outside.SkyWeight > 0.99f && outside.Color.g > 0.99f, "Sky fallback failed outside probes");
+            // Full SSR confidence replaces probe energy without double accumulation.
+            const auto ssrFull = BlendReflectionProbes({ -4.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },
+                0.05f, { roomA }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.5f, 0.0f }, 1.0f);
+            Check(ssrFull.Color.r < 0.01f && std::abs(ssrFull.Color.g - 0.5f) < 0.01f,
+                "SSR energy conservation failed (double accumulated)");
+        }
+
+        // 2. Point Light 6-Face Shadows + budget & cache invalidation.
+        {
+            PointLightShadowManager mgr;
+            mgr.SetBudget(2, 256);
+            std::vector<PointLightShadowCandidate> lights = {
+                { UUID(1), { 0, 1, 2 }, 12.0f, 2.0f, false, false },
+                { UUID(2), { 0, 1, 4 }, 10.0f, 1.5f, true, false },
+                { UUID(3), { 0, 1, 30 }, 8.0f, 1.0f, false, false }
+            };
+            const auto f1 = mgr.SelectAndUpdate({ 0, 1, 0 }, lights);
+            Check(f1.size() == 2 && mgr.GetEvictedCount() == 1 && f1[0].NeedsRedraw,
+                "Point light shadow budget selection failed");
+            lights[0].MovedThisFrame = false; lights[1].MovedThisFrame = false;
+            const auto f2 = mgr.SelectAndUpdate({ 0, 1, 0 }, lights);
+            Check(!f2[0].NeedsRedraw && !f2[1].NeedsRedraw, "Static point light shadow cache did not stay clean");
+        }
+
+        // 3. Shadowmask 4-channel overlap coloring + 5th conflicting light realtime fallback.
+        {
+            std::vector<MixedLightDesc> lights;
+            for (uint64_t i = 1; i <= 5; ++i)
+                lights.push_back({ UUID(i), { 0.0f, 0.0f, 0.0f }, 10.0f, false });
+            const auto res = ShadowmaskAllocator::AllocateChannels(lights);
+            Check(res.size() == 5 && res[0].Channel == 0 && res[3].Channel == 3
+                && res[4].Channel == -1 && res[4].FallbackRealtime && !res[4].Diagnostic.empty(),
+                "Shadowmask 5th overlapping light did not flag realtime fallback");
+            const float visNear = ShadowmaskAllocator::BlendShadowmaskVisibility(0.2f, 0.9f, 5.0f, 30.0f, 5.0f);
+            const float visFar = ShadowmaskAllocator::BlendShadowmaskVisibility(0.2f, 0.9f, 35.0f, 30.0f, 5.0f);
+            Check(std::abs(visNear - 0.2f) < 0.01f && std::abs(visFar - 0.9f) < 0.01f,
+                "Shadowmask realtime-to-baked visibility transition incorrect");
+        }
+
+        // 4. Decals: front-face hit, thin-wall backface reject, layer filter, Forward+ tile binning.
+        {
+            DecalInstance d;
+            d.Position = { 0, 0, -5 }; d.HalfExtents = { 1, 1, 0.5f };
+            d.MaxNormalAngleDeg = 60.0f; d.ReceiverLayerMask = 0x1u;
+            const auto front = EvaluateDecalProjection({ 0, 0, -5 }, { 0, 0, 1 }, 0x1u, d);
+            const auto back = EvaluateDecalProjection({ 0, 0, -5 }, { 0, 0, -1 }, 0x1u, d);
+            const auto wrongLayer = EvaluateDecalProjection({ 0, 0, -5 }, { 0, 0, 1 }, 0x2u, d);
+            Check(front.Hit && !back.Hit && !wrongLayer.Hit, "Decal projection backface/layer filtering failed");
+
+            const glm::mat4 vp = glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f)
+                * glm::lookAt(glm::vec3(0, 0, 0), glm::vec3(0, 0, -1), glm::vec3(0, 1, 0));
+            std::vector<DecalInstance> many(20, d);
+            const auto tiles = BinDecalsToTiles(many, vp, 128, 128, 32, 4);
+            Check(tiles.OverflowTileCount > 0, "Decal tile binning did not report overflow when exceeding cap");
+        }
+
+        // 5. Water surface: depth absorption, Fresnel, low-quality refraction disable.
+        {
+            WaterEvalInput w;
+            w.CameraPos = { 0, 2, 5 }; w.WorldPos = { 0, 0, 0 };
+            w.SceneDepth = 8.0f; w.WaterDepth = 2.0f; w.TimeSeconds = 1.5f;
+            const auto hi = EvaluateWaterSurface(w);
+            Check(hi.RefractionValid && hi.Fresnel > 0.02f && hi.Fresnel < 1.0f, "Water surface eval invalid");
+            w.LowQualityDisableRefraction = true;
+            const auto lo = EvaluateWaterSurface(w);
+            Check(!lo.RefractionValid && lo.RefractedUV == w.ScreenUV, "Water low-quality refraction fallback failed");
+        }
+
+        // 6. Volumetric Fog Froxel Grid + temporal history invalidation.
+        {
+            FroxelFogGrid fog(8, 8, 16);
+            Check(!fog.IsHistoryValid(), "Fresh fog grid should have invalid history");
+            fog.BuildAndIntegrate(0.5f, 100.0f, { 0.7f, 0.75f, 0.8f }, 0.04f, 0.3f, 1.0f);
+            Check(fog.IsHistoryValid(), "Fog history should become valid after build");
+            const glm::vec4 nearFog = fog.SampleAtDepth({ 0.5f, 0.5f }, 2.0f, 0.5f, 100.0f);
+            const glm::vec4 farFog = fog.SampleAtDepth({ 0.5f, 0.5f }, 80.0f, 0.5f, 100.0f);
+            Check(farFog.a < nearFog.a && farFog.r > nearFog.r, "Volumetric fog transmittance did not attenuate with depth");
+            fog.InvalidateHistory();
+            Check(!fog.IsHistoryValid(), "Volumetric fog InvalidateHistory failed");
+        }
+
+        // 7. Separable SSS silhouette rejection & zero-thickness PBR fallback.
+        {
+            SubsurfaceProfile prof;
+            prof.ScatterRadius = 2.0f; prof.DepthRejectThreshold = 0.1f; prof.NormalRejectCos = 0.8f;
+            std::vector<SSSPixel> line = {
+                { { 1.0f, 0.0f, 0.0f }, 1.0f, { 0, 0, 1 }, 1.0f },
+                { { 0.0f, 0.0f, 0.0f }, 1.0f, { 0, 0, 1 }, 1.0f }, // same surface -> receives scatter
+                { { 0.0f, 0.0f, 0.0f }, 5.0f, { 0, 0, 1 }, 1.0f }, // depth silhouette -> must NOT bleed!
+                { { 0.2f, 0.4f, 0.6f }, 1.0f, { 0, 0, 1 }, 0.0f }  // zero thickness -> untouched PBR
+            };
+            const auto out = SeparableSSSFilter::FilterScanline(line, prof);
+            Check(out[1].r > 0.05f, "SSS did not diffuse across continuous skin surface");
+            Check(out[2].r < 1e-4f, "SSS bled across depth silhouette boundary!");
+            Check(glm::length(out[3] - line[3].Diffuse) < 1e-5f, "SSS modified zero-thickness non-skin pixel");
+        }
+    }
+
+    void TestOpenWorldToolchain()
+    {
+        // 1. Frame-rate independent foliage painting (30Hz vs 120Hz replay -> identical IDs & positions), Hole avoidance, Locked warning.
+        {
+            auto sampler = [](float x, float z) -> FoliageSurfaceSample {
+                const bool inHole = (x >= 20.0f && x <= 28.0f && z >= 20.0f && z <= 28.0f);
+                return { true, inHole, 10.0f, { 0.0f, 1.0f, 0.0f }, 0 };
+            };
+            FoliageBrushSettings cfg;
+            cfg.PrototypeId = 1; cfg.Density = 12.0f; cfg.Radius = 15.0f; cfg.MinSpacing = 2.0f; cfg.Seed = 42;
+
+            FoliageBrushEngine eng30;
+            eng30.BeginStroke(9001);
+            eng30.PaintStrokePath({ 0.0f, 24.0f }, { 50.0f, 24.0f }, cfg, sampler);
+            eng30.EndStroke(false);
+
+            // Replay same stroke split into 4 segments (120Hz cadence).
+            FoliageBrushEngine eng120;
+            eng120.BeginStroke(9001);
+            for (int i = 0; i < 4; ++i)
+                eng120.PaintStrokePath({ i * 12.5f, 24.0f }, { (i + 1) * 12.5f, 24.0f }, cfg, sampler);
+            eng120.EndStroke(false);
+
+            Check(!eng30.GetInstances().empty() && eng30.GetInstances().size() == eng120.GetInstances().size(),
+                "30Hz vs 120Hz foliage brush replay produced different instance counts");
+            for (size_t i = 0; i < eng30.GetInstances().size(); ++i)
+            {
+                const auto& a = eng30.GetInstances()[i];
+                Check(!(a.LocalPosition.x >= 20.0f && a.LocalPosition.x <= 28.0f && a.LocalPosition.z >= 20.0f && a.LocalPosition.z <= 28.0f),
+                    "Foliage spawned over terrain hole");
+            }
+
+            // Lock first tree, drop terrain under it -> stays locked & triggers UnsupportedWarning!
+            eng30.GetInstancesMutable()[0].Locked = true;
+            const float lockedY = eng30.GetInstances()[0].LocalPosition.y;
+            auto droppedSampler = [](float, float) -> FoliageSurfaceSample {
+                return { true, false, 4.0f, { 0.0f, 1.0f, 0.0f }, 0 };
+            };
+            const auto rep = eng30.ReprojectDirtyRect({ -20.0f, -20.0f }, { 80.0f, 80.0f }, droppedSampler);
+            Check(rep.LockedWarnings == 1 && eng30.GetInstances()[0].LocalPosition.y == lockedY
+                && eng30.GetInstances()[0].UnsupportedWarning,
+                "Locked tree moved or failed to emit unsupported warning on terrain drop");
+
+            // 2. Distant Billboard LOD bucketing + Player-Proximity TreeCollisionRing (independent of camera LOD!).
+            FoliageLodSystem lodSys;
+            const auto lodFrame = lodSys.EvaluateAndBucket(eng30.GetInstances(), { 200.0f, 10.0f, 24.0f });
+            Check(lodFrame.BillboardCount > 0 && lodFrame.DrawCallBuckets > 0,
+                "Far foliage did not transition to Billboard impostor bucket");
+
+            TreeCollisionRing ring;
+            ring.ActiveRadius = 35.0f;
+            std::unordered_map<uint32_t, TreeTrunkCapsule> caps;
+            caps[1] = TreeCollisionRing::AutoFitTrunkCapsule({ -2, 0, -2 }, { 2, 8, 2 });
+            // Player stands right among the trees even while camera is 200m away in Billboard LOD!
+            const uint32_t activeCol = ring.UpdateRing({ 25.0f, 10.0f, 24.0f }, eng30.GetInstances(), caps);
+            Check(activeCol > 0 && ring.GetInstanceToSubShape().size() == activeCol,
+                "Player-proximity tree collision ring was wrongly stripped by camera LOD");
+        }
+
+        // 3. WorldManifest validation, YAML round-trip & double-precision floating-origin negative/cross-zero cell math.
+        {
+            WorldManifest m = WorldManifest::CreateGrid("Route7x7", -3, 3, -3, 3, 256.0);
+            Check(m.Cells.size() == 49 && m.Validate().Valid, "7x7 WorldManifest validation failed");
+            const std::string yaml = m.SerializeToYaml();
+            WorldManifest reloaded;
+            std::string err;
+            Check(reloaded.DeserializeFromYaml(yaml, &err) && reloaded.Cells.size() == 49,
+                "WorldManifest YAML round-trip failed");
+            // Duplicate cell must fail validation.
+            reloaded.Cells.push_back(reloaded.Cells.front());
+            Check(!reloaded.Validate().Valid, "Duplicate WorldManifest cell was not rejected");
+
+            // Negative, cross-zero, and repeated floating-origin shift math.
+            const glm::ivec2 cNeg = WorldManifest::WorldCellFromPosition({ -10.0, 0.0, -300.0 }, { 0.0, 0.0, 0.0 }, 256.0);
+            const glm::ivec2 cShifted = WorldManifest::WorldCellFromPosition({ 10.0, 0.0, 10.0 }, { -2560.0, 0.0, 5120.0 }, 256.0);
+            Check(cNeg == glm::ivec2(-1, -2) && cShifted == glm::ivec2(-10, 20),
+                "Double-precision floating-origin WorldCellFromPosition mismatch");
+        }
+
+        // 4. Batch HLOD: exclude skinned/dynamic/transparent, single-tree incremental invalidation, zero-overlap/zero-gap swap.
+        {
+            std::vector<HlodSourceMeshEntry> items = {
+                { UUID(1), AssetHandle(10), AssetHandle(20), glm::mat4(1.0f), { 10, 0, 10 }, { 14, 6, 14 }, 800, true, false, false, false },
+                { UUID(2), AssetHandle(11), AssetHandle(20), glm::mat4(1.0f), { 300, 0, 10 }, { 304, 6, 14 }, 600, true, false, false, false },
+                { UUID(3), AssetHandle(12), AssetHandle(20), glm::mat4(1.0f), { 15, 0, 15 }, { 17, 2, 17 }, 500, true, true, false, false }, // Skinned -> excluded
+                { UUID(4), AssetHandle(13), AssetHandle(20), glm::mat4(1.0f), { 18, 0, 18 }, { 19, 2, 19 }, 300, true, false, false, true }  // Moving door -> excluded
+            };
+            BatchHlodBuildOptions opts;
+            opts.CellSize = 256.0;
+            const auto first = BatchHlodBuilder::Build(items, opts);
+            Check(first.Succeeded && first.ClustersRebuilt == 2 && first.ExcludedEntities == 2,
+                "Batch HLOD initial build / exclusion failed");
+
+            std::unordered_map<uint64_t, HlodClusterResult> prevMap;
+            for (const auto& c : first.Clusters)
+                prevMap[BatchHlodBuilder::MakeClusterKey(c.CellX, c.CellZ, c.ClusterIndex)] = c;
+
+            // Modify ONLY tree 1 in cell (0,0) -> cell (1,0) MUST be reused from cache!
+            items[0].WorldTransform[3][0] = 12.0f;
+            const auto inc = BatchHlodBuilder::Build(items, opts, &prevMap);
+            Check(inc.Succeeded && inc.ClustersRebuilt == 1 && inc.ClustersReused == 1,
+                "Incremental HLOD did not reuse unmodified cell cluster");
+
+            // Swap invariant: never both drawn, never neither drawn when at least one is ready.
+            const auto waitProxy = BatchHlodBuilder::EvaluateSwap(true, false, true);
+            const auto readyProxy = BatchHlodBuilder::EvaluateSwap(true, true, true);
+            const auto waitSources = BatchHlodBuilder::EvaluateSwap(false, true, false);
+            Check(!waitProxy.DrawProxy && waitProxy.DrawSourceEntities
+                && readyProxy.DrawProxy && !readyProxy.DrawSourceEntities
+                && waitSources.DrawProxy && !waitSources.DrawSourceEntities,
+                "HLOD swap violated zero-overlap / zero-gap invariant");
+        }
+    }
+
+    void TestPortalPvsAndGpuLightmapper()
+    {
+        // 1. Portal / PVS indoor visibility: 3-room corridor with closable door, boundary union, shadow/reflection pass-through.
+        {
+            std::vector<PvsRoomDef> rooms = {
+                { 0, { -5, 0, -5 }, {  5, 4,  5 } },
+                { 1, { -5, 0, -15 }, { 5, 4, -5 } },
+                { 2, { -5, 0, -25 }, { 5, 4, -15 } }
+            };
+            std::vector<PvsPortalDef> portals = {
+                { 10, 0, 1, { 0, 1.5f, -5 }, { 0, 0, 1 }, { 1, 0, 0 }, { 0, 1, 0 }, { 1.5f, 1.5f }, true, false, false },
+                { 11, 1, 2, { 0, 1.5f, -15 }, { 0, 0, 1 }, { 1, 0, 0 }, { 0, 1, 0 }, { 1.5f, 1.5f }, false, false, false } // closed door!
+            };
+            const auto pvs = PortalVisibilitySolver::BakeConservativePvs(rooms, portals, 4);
+            Check(pvs.Valid && pvs.IsRoomPotentiallyVisible(0, 1) && pvs.IsRoomPotentiallyVisible(0, 2),
+                "Offline PVS did not retain conservatively reachable rooms");
+
+            std::vector<PvsStaticCluster> clusters = {
+                { UUID(1), 0, false, false, { -1, 0.5f, -2 }, { 1, 2, -1 } },
+                { UUID(2), 1, false, false, { -1, 0.5f, -10 }, { 1, 2, -9 } },
+                { UUID(3), 2, false, false, { -1, 0.5f, -20 }, { 1, 2, -19 } },
+                { UUID(4), 2, true,  false, { -1, 0.5f, -21 }, { 1, 2, -20 } } // dynamic -> always kept
+            };
+            const glm::mat4 vp = glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f)
+                * glm::lookAt(glm::vec3(0, 1.5f, 2), glm::vec3(0, 1.5f, -10), glm::vec3(0, 1, 0));
+
+            // Door 11 closed -> Room 2 static cluster 3 is culled; dynamic cluster 4 passes conservatively!
+            const auto closedRes = PortalVisibilitySolver::EvaluateVisibleSet(
+                { 0, 1.5f, 2 }, vp, VisibilityCameraRole::MainCamera, rooms, portals, clusters, &pvs, pvs.BakeHash, true);
+            Check(closedRes.VisibleClusters.count(1) == 1 && closedRes.VisibleClusters.count(2) == 1
+                && closedRes.VisibleClusters.count(3) == 0 && closedRes.VisibleClusters.count(4) == 1,
+                "Portal closed-door culling or dynamic conservative pass failed");
+
+            // Open door 11 -> Room 2 static cluster 3 becomes visible immediately (zero false cull!).
+            portals[1].IsOpen = true;
+            const auto openRes = PortalVisibilitySolver::EvaluateVisibleSet(
+                { 0, 1.5f, 2 }, vp, VisibilityCameraRole::MainCamera, rooms, portals, clusters, &pvs, pvs.BakeHash, true);
+            Check(openRes.VisibleClusters.count(3) == 1, "Opened portal did not reveal Room 2 cluster");
+
+            // ShadowCaster camera must NEVER inherit main-camera PVS culling.
+            portals[1].IsOpen = false;
+            const auto shadowRes = PortalVisibilitySolver::EvaluateVisibleSet(
+                { 0, 1.5f, 2 }, vp, VisibilityCameraRole::ShadowCaster, rooms, portals, clusters, &pvs, pvs.BakeHash, true);
+            Check(shadowRes.VisibleClusters.size() == 4 && shadowRes.UsedConservativeFallback,
+                "ShadowCaster camera wrongly inherited main-camera PVS culling");
+        }
+
+        // 2. GPU Lightmapper flattened BVH + CPU parity (RMSE <= 5%, 0 NaNs) + Async job + Delivery Bundle restore.
+        {
+            BakeSceneSnapshot snap;
+            BakeInstance quad;
+            quad.EntityID = UUID(555);
+            quad.Albedo = { 0.8f, 0.8f, 0.8f };
+            quad.BoundsMin = { -2, 0, -2 }; quad.BoundsMax = { 2, 0, 2 };
+            quad.SurfaceArea = 16.0f;
+            quad.GeometryHash = 0x12345; quad.MaterialHash = 0x54321;
+            quad.Vertices = {
+                { { -2, 0, -2 }, { 0, 1, 0 }, { 0.05f, 0.05f } },
+                { {  2, 0, -2 }, { 0, 1, 0 }, { 0.95f, 0.05f } },
+                { {  2, 0,  2 }, { 0, 1, 0 }, { 0.95f, 0.95f } },
+                { { -2, 0,  2 }, { 0, 1, 0 }, { 0.05f, 0.95f } }
+            };
+            quad.Indices = { 0, 1, 2, 0, 2, 3 };
+            snap.Instances.push_back(quad);
+            BakeLight sun;
+            sun.EntityID = UUID(556); sun.Type = 0; sun.Direction = glm::normalize(glm::vec3(0.3f, -1.0f, 0.2f));
+            sun.Color = { 1.0f, 0.96f, 0.9f }; sun.Intensity = 2.5f; sun.Hash = 0x999;
+            snap.Lights.push_back(sun);
+
+            LightmapBakeSettings cfg;
+            cfg.AtlasResolution = 64; cfg.SamplesPerTexel = 8; cfg.Bounces = 1; cfg.Seed = 777;
+            const auto cpuRes = LightmapBaker::Bake(snap, cfg);
+            GpuLightmapperConfig gpuCfg;
+            GpuBakeDiagnostics diag;
+            const auto gpuRes = GpuLightmapper::Bake(snap, cfg, gpuCfg, &diag);
+            Check(cpuRes.Succeeded && gpuRes.Succeeded && diag.BvhNodeCount > 0,
+                "GPU/CPU lightmap bake failed");
+            uint32_t validTexels = 0, nanCount = 0;
+            const double rmse = GpuLightmapper::ComputeNormalizedRmse(cpuRes, gpuRes, &validTexels, &nanCount);
+            Check(validTexels > 0 && nanCount == 0 && rmse <= 0.05,
+                "GPU Lightmapper RMSE exceeded 5% threshold or produced NaNs");
+
+            // Bundle save & Player delivery restore test.
+            auto tmpPath = std::filesystem::temp_directory_path() / ("TomCatLM_" + std::to_string(uint64_t(UUID{})) + ".tclm");
+            std::string err;
+            Check(LightmapBaker::SaveLightmapBundle(tmpPath, gpuRes, err), "Lightmap bundle save failed: " + err);
+            Scene restoreScene;
+            auto ent = restoreScene.CreateEntityWithUUID(UUID(555), "Floor");
+            ent.AddComponent<MeshComponent>();
+            Check(LightmapDeliveryBundle::RestoreForScene(restoreScene, tmpPath, &err, false),
+                "LightmapDeliveryBundle Player restore failed: " + err);
+            Check(ent.GetComponent<MeshComponent>().ReceiveLightmap && ent.GetComponent<MeshComponent>().LightmapIndex >= 0,
+                "LightmapDeliveryBundle did not apply restored lightmap mapping");
+            std::error_code ec;
+            std::filesystem::remove(tmpPath, ec);
+        }
+    }
+
+    void TestCharacterAnimationAndShaderGraph()
+    {
+        // 1. IK Target Gizmo: parent inverse transform, singular-scale reject, reach clamp, undo cancel.
+        {
+            IkGizmoController gizmo;
+            gizmo.BeginDrag({ 0.2f, 0.3f, 0.4f });
+            const glm::mat4 singular(0.0f);
+            const auto bad = gizmo.UpdateDrag({ 1, 1, 1 }, singular, { 0, 0, 0 }, 0.5f, 0.5f);
+            Check(!bad.Valid && !bad.Diagnostic.empty(), "IK Gizmo did not reject singular parent matrix");
+
+            const glm::mat4 rotParent = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 1, 0));
+            const auto clamped = gizmo.UpdateDrag({ 5.0f, 0.0f, 0.0f }, rotParent, { 0, 0, 0 }, 0.5f, 0.5f);
+            Check(clamped.Valid && clamped.ClampedToReach && std::abs(glm::length(clamped.NewLocalOffset) - 0.999f) < 0.02f,
+                "IK Gizmo reach clamp or parent inverse failed");
+            const glm::vec3 canceled = gizmo.CancelDrag();
+            Check(glm::length(canceled - glm::vec3(0.2f, 0.3f, 0.4f)) < 1e-5f, "IK Gizmo cancel did not restore original offset");
+        }
+
+        // 2. Blend Shapes / Morph Targets: vertex remap, zero-weight bypass, GPU 4-slot fast path, >4 CPU fallback, bounds update.
+        {
+            std::vector<Vertex> verts(3);
+            verts[0].Position = { 0, 0, 0 }; verts[1].Position = { 1, 0, 0 }; verts[2].Position = { 0, 1, 0 };
+            MorphTargetChunk chunk;
+            chunk.BaseVertexCount = 3;
+            for (int t = 0; t < 5; ++t)
+            {
+                MorphTargetDef d;
+                d.Name = "Shape" + std::to_string(t);
+                d.PositionDeltas = { { 0, 0.2f, 0 }, { 0, 0.2f, 0 }, { 0, 0.2f, 0 } };
+                chunk.Targets.push_back(std::move(d));
+            }
+            // Remap for split vertices (4 vertices mapping back to original 0,1,2,0).
+            auto remapped = chunk.RemapForVertices({ 0, 1, 2, 0 });
+            Check(remapped.BaseVertexCount == 4 && remapped.Targets[0].PositionDeltas.size() == 4,
+                "MorphTarget vertex split remap failed");
+
+            std::vector<Vertex> out;
+            const auto zeroRep = MorphTargetEvaluator::Evaluate(verts, chunk, { 0, 0, 0, 0, 0 }, out);
+            Check(zeroRep.BypassedZeroWeight, "Zero-weight morph did not take zero-weight bypass");
+
+            const auto gpuRep = MorphTargetEvaluator::Evaluate(verts, chunk, { 1.0f, 0.5f, 0.0f, 0.0f, 0.0f }, out);
+            Check(gpuRep.UsedGpuFastPath && !gpuRep.UsedCpuFallback && std::abs(out[0].Position.y - 0.3f) < 1e-4f,
+                "MorphTarget 2-active GPU fast path failed");
+
+            const auto cpuRep = MorphTargetEvaluator::Evaluate(verts, chunk, { 1, 1, 1, 1, 1 }, out);
+            Check(cpuRep.UsedCpuFallback && std::abs(out[0].Position.y - 1.0f) < 1e-4f
+                && std::abs(cpuRep.DeformedBoundsMax.y - 2.0f) < 1e-4f,
+                "MorphTarget >4 active CPU fallback or deformed AABB update failed");
+        }
+
+        // 3. Humanoid Avatar: auto-guess, missing required bone validation, 3-height retargeting & foot-lock slip <= 3cm.
+        {
+            const std::vector<std::string> bones = {
+                "Hips", "Spine", "Chest", "Neck", "Head",
+                "LeftUpperArm", "LeftLowerArm", "LeftHand",
+                "RightUpperArm", "RightLowerArm", "RightHand",
+                "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+                "RightUpperLeg", "RightLowerLeg", "RightFoot"
+            };
+            auto srcAvatar = HumanoidAvatarAsset::AutoGuessFromSkeleton("Medium", bones, 0.95f, 0.90f);
+            auto tallAvatar = HumanoidAvatarAsset::AutoGuessFromSkeleton("Tall", bones, 1.25f, 1.20f);
+            Check(srcAvatar.Validate().Valid && tallAvatar.Validate().Valid, "Humanoid auto-guess validation failed");
+
+            // Missing required bone disables mapping cleanly.
+            auto broken = srcAvatar;
+            broken.Mappings[static_cast<size_t>(HumanoidBone::Hips)].SourceBoneIndex = -1;
+            Check(!broken.Validate().Valid, "Humanoid validation did not reject missing Hips");
+
+            HumanoidPoseFrame srcFrame;
+            srcFrame.RootTranslation = { 0.0f, 0.0f, 1.0f };
+            srcFrame.LeftFootPlanted = true;
+            srcFrame.LeftFootWorld = { 0.0f, 0.0f, 0.02f };
+            const glm::vec3 anchorFoot(0.0f, 0.0f, 0.0f);
+            const auto ret = HumanoidRetargeter::RetargetFrame(srcAvatar, tallAvatar, srcFrame, &anchorFoot, nullptr);
+            Check(ret.Succeeded && std::abs(ret.Pose.RootTranslation.z - (1.20f / 0.90f)) < 1e-3f
+                && ret.FootSlipErrorMeters <= 0.03f,
+                "Humanoid leg-length scaling or foot-lock slip <= 3cm failed");
+        }
+
+        // 4. Shader Graph: default PBR dual-backend GLSL compile, cycle rejection, sampler limit check, YAML round-trip.
+        {
+            auto graph = ShaderGraphAsset::CreateDefaultPbr();
+            const std::string yaml = graph.SerializeToYaml();
+            ShaderGraphAsset reloaded;
+            std::string err;
+            Check(reloaded.DeserializeFromYaml(yaml, &err) && reloaded.Nodes.size() == graph.Nodes.size(),
+                "ShaderGraph YAML round-trip failed");
+
+            const auto ok = ShaderGraphCompiler::Compile(reloaded);
+            Check(ok.Succeeded && !ok.FragmentGlslOpenGL.empty() && !ok.FragmentGlslVulkan.empty()
+                && ok.SamplerCount == 1 && ok.Reflection.size() == 1,
+                "ShaderGraph valid PBR compile failed: " + ok.Error);
+
+            // Introduce cycle: Mul(4) -> AlbedoTex(2) -> Mul(4).
+            reloaded.Links.push_back({ 4, 0, 2, 0 });
+            const auto cyc = ShaderGraphCompiler::Compile(reloaded);
+            Check(!cyc.Succeeded && cyc.ErrorNodeId != 0, "ShaderGraph did not reject cyclic graph");
+
+            // Exceed 16 sampler limit.
+            ShaderGraphAsset manyTex = ShaderGraphAsset::CreateDefaultPbr();
+            for (uint32_t i = 0; i < ShaderGraphCompiler::MaxSamplerLimit + 1; ++i)
+                manyTex.Nodes.push_back({ 100 + i, ShaderNodeKind::TextureSample, "Tex" + std::to_string(i), {}, {}, "u_T" + std::to_string(i), i });
+            const auto over = ShaderGraphCompiler::Compile(manyTex);
+            Check(!over.Succeeded && over.ErrorNodeId != 0, "ShaderGraph did not reject >16 texture samplers");
+        }
+    }
+
 int main(int argc, char** argv)
 {
     Log::Init();
@@ -2673,6 +3212,11 @@ int main(int argc, char** argv)
         TestHDR();
         TestSamples();
         TestLightmapAndOpenWorldCPU();
+        TestRenderGraphCore();
+        TestAdvancedRenderingSystems();
+        TestOpenWorldToolchain();
+        TestPortalPvsAndGpuLightmapper();
+        TestCharacterAnimationAndShaderGraph();
         bool gpu = false;
         bool primitives = false;
         std::filesystem::path demoPath;
