@@ -32,6 +32,7 @@ namespace TomCat {
 		std::filesystem::path ScreenshotPath;
 		uint32_t Frames = 0;
 		int Quality = -1;
+		uint32_t BenchmarkFps = 0;
 		// --headless: render into a hidden window. Unlike a visible window it
 		// is never occluded, never takes focus and ignores DPI-scaled capture.
 		bool Headless = false;

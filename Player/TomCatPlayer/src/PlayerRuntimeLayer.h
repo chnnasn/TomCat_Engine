@@ -5,6 +5,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include "PlayerMemory.h"
+#include <chrono>
 #include <string>
 
 namespace TomCat {
@@ -24,6 +26,7 @@ namespace TomCat {
 		// 0 runs until the game quits.
 		uint32_t Frames = 0;
 		bool ShowStartupVideo = false;
+		uint32_t BenchmarkFps = 0;
 	};
 
 	class PlayerRuntimeLayer final : public Layer
@@ -60,6 +63,9 @@ namespace TomCat {
 		void WriteFrameMetrics(bool final);
 		std::ofstream m_FrameMetrics;
 		uint64_t m_LastMetric = 0;
+		PlayerMemory m_Memory;
+		uint32_t m_BenchmarkFps = 0;
+		std::chrono::steady_clock::time_point m_NextFrame{};
 		bool WriteScreenshot(std::string& error);
 
 	private:

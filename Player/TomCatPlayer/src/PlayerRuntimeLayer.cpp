@@ -17,6 +17,7 @@
 #include <system_error>
 #include <TomCat/Audio/AudioEngine.h>
 #include <sstream>
+#include <thread>
 
 namespace TomCat {
 	namespace {
@@ -181,7 +182,8 @@ namespace TomCat {
 	PlayerRuntimeLayer::PlayerRuntimeLayer(std::filesystem::path packagePath,
 		uint32_t viewportWidth, uint32_t viewportHeight,
 		PlayerAutomationOptions automation)
-		: Layer("PlayerRuntimeLayer"), m_ShowStartupVideo(automation.ShowStartupVideo), m_PackagePath(std::move(packagePath)),
+		: Layer("PlayerRuntimeLayer"), m_ShowStartupVideo(automation.ShowStartupVideo),
+		m_BenchmarkFps(automation.BenchmarkFps), m_PackagePath(std::move(packagePath)),
 		m_ViewportWidth(viewportWidth), m_ViewportHeight(viewportHeight),
 		m_RenderDiagnosticsPath(std::move(automation.RenderDiagnosticsPath)),
 		m_AudioDiagnosticsPath(std::move(automation.AudioDiagnosticsPath)),
@@ -203,8 +205,18 @@ namespace TomCat {
 			else
 			{
 				m_FrameMetrics.imbue(std::locale::classic());
-				m_FrameMetrics << "Frame,CpuMs,GpuMs,DrawCalls,TrackedBytes\n";
+				m_FrameMetrics << "Frame,CpuMs,GpuMs,DrawCalls,TrackedBytes,WorkingSetBytes,PrivateBytes,AvailableBytes,LocalGpuBytes,LocalGpuBudgetBytes\n";
 			}
+		}
+		if (m_BenchmarkFps && !m_FrameMetrics.is_open())
+		{
+			Fail("Benchmark requires a writable TC_PLAYER_FRAME_CSV file", 6);
+			return;
+		}
+		if (m_BenchmarkFps)
+		{
+			m_Memory.Sample();
+			if (auto reason = m_Memory.StopReason()) { Fail(reason, 6); return; }
 		}
 		if (!m_FrameTracePath.empty() || m_FrameMetrics.is_open())
 			FrameProfiler::Get().SetRecording(true);
@@ -347,16 +359,19 @@ namespace TomCat {
 		// Leave the latest frames in the ring for asynchronous GPU timestamps.
 		// Stream older summaries so long benchmarks do not retain full traces.
 		auto history = FrameProfiler::Get().Summaries();
-		const size_t pending = final ? 0 : 32;
+		const size_t pending = final ? 0 : (m_BenchmarkFps ? 4 : 32);
 		for (size_t i=0; i+pending<history.size(); ++i)
 		{
 			const auto& f = history[i];
 			if (f.ID <= m_LastMetric) continue;
 			const auto& r = f.Resources;
 			m_FrameMetrics << f.ID << ',' << f.CpuMilliseconds << ',' << f.GpuMilliseconds
-				<< ',' << f.DrawCalls << ',' << r.TextureBytes+r.BufferBytes+r.FramebufferBytes << '\n';
+				<< ',' << f.DrawCalls << ',' << r.TextureBytes+r.BufferBytes+r.FramebufferBytes
+				<< ',' << m_Memory.Working << ',' << m_Memory.Private << ',' << m_Memory.Free
+				<< ',' << m_Memory.Local << ',' << m_Memory.Budget << '\n';
 			m_LastMetric = f.ID;
 		}
+		m_FrameMetrics.flush();
 	}
 
 	void PlayerRuntimeLayer::OnDetach()
@@ -393,6 +408,28 @@ namespace TomCat {
 	{
 		if (!m_SceneManager)
 			return;
+		if (m_BenchmarkFps)
+		{
+			// Limit wall time independently of the fixed simulation delta. Never
+			// catch up with a burst of frames after a slow frame or a stall.
+			std::this_thread::sleep_until(m_NextFrame);
+			m_NextFrame = std::chrono::steady_clock::now() + std::chrono::nanoseconds(
+				(1000000000LL+m_BenchmarkFps-1)/m_BenchmarkFps);
+		}
+		if (m_FrameMetrics.is_open() && m_Frame % (m_BenchmarkFps ? m_BenchmarkFps : 60) == 0)
+		{
+			m_Memory.Sample();
+			WriteFrameMetrics(false);
+			if (m_BenchmarkFps)
+			{
+				const char* reason = m_Memory.StopReason();
+				if (reason || !m_FrameMetrics)
+				{
+					Fail(reason ? reason : "Cannot write benchmark metrics", 6);
+					return;
+				}
+			}
+		}
 		const bool hasWindow = Application::Get().HasWindow();
 		if (hasWindow)
 		{
@@ -428,7 +465,6 @@ namespace TomCat {
 		if (!m_RenderDiagnosticsPath.empty() && (m_Frame % 60) == 0)
 			WriteRenderDiagnostics();
 		if (!m_AudioDiagnosticsPath.empty() && (m_Frame % 60) == 0) WriteAudioDiagnostics();
-		if (m_FrameMetrics.is_open() && m_Frame % 120 == 0) WriteFrameMetrics(false);
 		++m_Frame;
 		if (m_ExitAfterFrames != 0 && m_Frame >= m_ExitAfterFrames
 			&& m_SceneManager)

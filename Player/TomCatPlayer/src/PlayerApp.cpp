@@ -314,6 +314,7 @@ namespace TomCat {
 						automation.AudioDiagnosticsPath = resolveFromLaunchDirectory(command.AudioDiagnosticsPath);
 						automation.FrameTracePath = resolveFromLaunchDirectory(command.FrameTracePath);
 						automation.Frames = command.Frames;
+						automation.BenchmarkFps = command.BenchmarkFps;
 						SetTestArguments(command.TestArguments);
 						SetFixedFrameDelta(command.FixedDelta);
 						PushLayer(new PlayerRuntimeLayer(plan.PackagePath,

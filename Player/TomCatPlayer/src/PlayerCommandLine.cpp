@@ -77,7 +77,7 @@ namespace TomCat {
 			const bool takesValue = name == "--package" || name == "--render-diag"
 				|| name == "--audio-diag" || name == "--frame-trace"
 				|| name == "--screenshot" || name == "--frames"
-				|| name == "--quality" || name == "--fixed-delta" || name == "--test-arg";
+				|| name == "--benchmark-fps" || name == "--quality" || name == "--fixed-delta" || name == "--test-arg";
 			if (!takesValue || index + 1 >= args.Count)
 			{
 				result.Error = "unsupported or incomplete command line";
@@ -91,6 +91,14 @@ namespace TomCat {
 					? "the package path cannot be empty"
 					: std::string(name) + " requires a non-empty value";
 				break;
+			}
+			if (name == "--benchmark-fps")
+			{
+				double fps = 0;
+				if (result.BenchmarkFps || !parsePositive(text, 30, fps) || fps != std::floor(fps))
+					result.Error = "--benchmark-fps requires one integer from 1 to 30";
+				else result.BenchmarkFps = static_cast<uint32_t>(fps);
+				continue;
 			}
 			if (name == "--quality")
 			{
@@ -146,6 +154,9 @@ namespace TomCat {
 			target = UTF8ToPath(std::string(text));
 			sawPackage = sawPackage || name == "--package";
 		}
+		if (result.Error.empty() && result.BenchmarkFps &&
+			(!result.Headless || !result.Frames || result.Frames > 1800))
+			result.Error = "Benchmark requires --headless and --frames 1..1800";
 		if (result.Error.empty())
 		{
 			if (!sawPackage)
@@ -215,6 +226,7 @@ namespace TomCat {
 			"  --screenshot <out.png>      Save frame --frames N (default 60) as PNG, then exit\n"
 			"  --audio-diag <file.json>    Snapshot source clip, playback state, bus and volume\n"
 			"  --frame-trace <file.json>   Export the last 240 CPU/GPU frames on exit\n"
+			"  --benchmark-fps <1..30>   Limit a finite headless benchmark and enable memory guards\n"
 			"  --quality <0..3>            Save compatibility, standard, high or ultra preset\n"
 			"  --frames <N>                Exit after N frames\n"
 			"  --headless                  Render into a hidden window (no focus or occlusion)\n"
