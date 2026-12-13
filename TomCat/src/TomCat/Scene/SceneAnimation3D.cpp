@@ -4,6 +4,7 @@
 #include "PoseSolver.h"
 #include "TomCat/Scripting/ScriptEngine.h"
 #include "TomCat/Asset/TimelineAsset.h"
+#include "TomCat/Asset/BoneSampling.h"
 #include "TomCat/Asset/Advanced2DAuthoringAssets.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/Model.h"
@@ -675,21 +676,27 @@ namespace TomCat {
 				if (!(duration > 0)) return false;
 				const double period=tree ? tree->CycleSeconds : duration;
 				if (!(period>0)) return false;
-				auto at=[&](double u,std::vector<BonePose>& dst){
-					float t=float(std::clamp(u,0.,1.)*duration);
-					if (clip.External) rig.SampleFrom(*clip.Rig,clip.ClipIndex,t,dst);
-					else rig.Sample(clip.ClipIndex,t,dst);
-				};
 				double end=time/period+phase;
-				at(loop ? end-std::floor(end) : end,result);
-				if (extract<0) return true;
+				auto seconds = [&](double u) { return float(std::clamp(u,0.,1.)*duration); };
+				const float now = seconds(loop ? end-std::floor(end) : end);
+				if (extract<0) {
+					if (clip.External) rig.SampleFrom(*clip.Rig,clip.ClipIndex,now,result);
+					else rig.Sample(clip.ClipIndex,now,result);
+					return true;
+				}
+				if (size_t(extract)>=rig.Bones.size()) return false;
+				auto at = [&](float t) {
+					return SampleLocalBone(rig,extract,clip.External ? clip.Rig : nullptr,clip.ClipIndex,t);
+				};
+				// During extraction the whole tree blends one local delta per leaf.
+				// The visible pose is still evaluated separately after physics.
+				result.resize(1);
+				auto& root=result.front();
+				root=at(now);
 				// Compute a per-leaf delta before blending, so changing weights cannot
 				// move the actor between unrelated absolute root positions.
 				double begin=std::max(0.,time-step)/period+phase;
-				std::vector<BonePose> previous;
-				at(loop ? begin-std::floor(begin) : begin,previous);
-				auto& root=result[extract];
-				const auto& start=previous[extract];
+				const auto start=at(seconds(loop ? begin-std::floor(begin) : begin));
 				if (rigid)
 				{
 					// Concatenate inverse(start) * cycle^n * end in local space.
@@ -698,10 +705,9 @@ namespace TomCat {
 					double n = loop ? std::floor(end)-std::floor(begin) : 0;
 					if (n >= 1)
 					{
-						std::vector<BonePose> first, last;
-						at(0, first); at(1, last);
-						auto turn = last[extract].Rotation * glm::inverse(first[extract].Rotation);
-						auto stride = last[extract].Translation - turn * first[extract].Translation;
+						const auto first=at(0), last=at(duration);
+						auto turn = last.Rotation * glm::inverse(first.Rotation);
+						auto stride = last.Translation - turn * first.Translation;
 						for (; n >= 1; n = std::floor(n / 2))
 						{
 							if (std::fmod(n, 2.) >= 1)
@@ -722,17 +728,16 @@ namespace TomCat {
 				if (loop && std::floor(end)>std::floor(begin))
 				{
 					double cycles=std::floor(end)-std::floor(begin);
-					std::vector<BonePose> first,last;
-					at(0,first); at(1,last);
-					delta+=float(cycles)*(last[extract].Translation-first[extract].Translation);
-					auto cycle=last[extract].Rotation*glm::inverse(first[extract].Rotation);
+					const auto first=at(0), last=at(duration);
+					delta+=float(cycles)*(last.Translation-first.Translation);
+					auto cycle=last.Rotation*glm::inverse(first.Rotation);
 					auto power=glm::quat(1,0,0,0);
 					for (;cycles>=1;cycles=std::floor(cycles/2))
 					{
 						if (std::fmod(cycles,2.)>=1) power=glm::normalize(power*cycle);
 						cycle=glm::normalize(cycle*cycle);
 					}
-					rotation=root.Rotation*glm::inverse(first[extract].Rotation)*power*first[extract].Rotation*glm::inverse(start.Rotation);
+					rotation=root.Rotation*glm::inverse(first.Rotation)*power*first.Rotation*glm::inverse(start.Rotation);
 				}
 				root.Translation=delta;
 				root.Rotation=glm::normalize(rotation);
@@ -833,7 +838,7 @@ namespace TomCat {
 					asset,state.CurrentRig->Clips[state.Current].Name};
 				if (!evaluate(m,state.Time,a.LoopOverride!=AnimatorLoopOverride::Once,1,roots)) return;
 			}
-			const auto& root=roots[a.RootBone];
+			const auto& root=roots.front();
 			auto& tr=entity.ReadComponent<Transform>();
 			if (a.RootMotionTarget != 0)
 			{

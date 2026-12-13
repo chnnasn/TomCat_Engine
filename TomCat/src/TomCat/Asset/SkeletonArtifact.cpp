@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "SkeletonArtifact.h"
+#include "BoneSampling.h"
 #include <algorithm>
 #include <glm/gtc/matrix_transform.hpp>
 #include <bit>
@@ -104,11 +105,33 @@ namespace TomCat {
             if (cursor == ancestorIndex) return true;
         return false;
     }
+    static void ApplyTrack(BonePose& pose, const BoneTrack& track, float time) {
+        pose.Translation = Interpolate(track.Position,time,pose.Translation);
+        pose.Rotation = Interpolate(track.Rotation,time,pose.Rotation);
+        pose.Scale = Interpolate(track.Scale,time,pose.Scale);
+    }
+    BonePose SampleLocalBone(const SkeletonArtifact& rig, int bone,
+                             const SkeletonArtifact* source, int clip, float time) {
+        if (bone < 0 || size_t(bone) >= rig.Bones.size()) return {};
+        auto pose = rig.Bones[bone].Rest;
+        const auto& clips = source ? source->Clips : rig.Clips;
+        if (clip < 0 || size_t(clip) >= clips.size()) return pose;
+        const auto& name = rig.Bones[bone].Name;
+        // SampleFrom maps to the first matching destination, even for legacy
+        // assets with duplicate names. Preserve channel order for split tracks.
+        if (source && rig.FindBone(name) != bone) return pose;
+        for (const auto& track : clips[clip].Tracks) {
+            if (source) {
+                if (track.Bone >= source->Bones.size() || source->Bones[track.Bone].Name != name) continue;
+            } else if (track.Bone != uint32_t(bone)) continue;
+            ApplyTrack(pose,track,time);
+        }
+        return pose;
+    }
     void SkeletonArtifact::Sample(int index,float time,std::vector<BonePose>& pose) const {
         pose.resize(Bones.size());for(size_t i=0;i<Bones.size();++i)pose[i]=Bones[i].Rest;
         if(index<0 || size_t(index)>=Clips.size())return;
-        for(const auto& t:Clips[index].Tracks){auto& p=pose[t.Bone];p.Translation=Interpolate(t.Position,time,p.Translation);
-            p.Rotation=Interpolate(t.Rotation,time,p.Rotation);p.Scale=Interpolate(t.Scale,time,p.Scale);}
+        for(const auto& t:Clips[index].Tracks) ApplyTrack(pose[t.Bone],t,time);
     }
     void SkeletonArtifact::SampleFrom(const SkeletonArtifact& sourceRig,int index,float time,std::vector<BonePose>& pose) const {
         pose.resize(Bones.size());for(size_t i=0;i<Bones.size();++i)pose[i]=Bones[i].Rest;
@@ -117,10 +140,7 @@ namespace TomCat {
             if(t.Bone>=sourceRig.Bones.size())continue;
             const int dst=FindBone(sourceRig.Bones[t.Bone].Name);
             if(dst<0)continue;
-            auto& p=pose[dst];
-            p.Translation=Interpolate(t.Position,time,p.Translation);
-            p.Rotation=Interpolate(t.Rotation,time,p.Rotation);
-            p.Scale=Interpolate(t.Scale,time,p.Scale);
+            ApplyTrack(pose[dst],t,time);
         }
     }
     void SkeletonArtifact::Matrices(std::span<const BonePose> pose,std::vector<glm::mat4>& globals,std::vector<glm::mat4>& skin) const {

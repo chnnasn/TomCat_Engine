@@ -1,5 +1,6 @@
 #include "TomCat/Core/Log.h"
 #include "TomCat/Asset/TimelineAsset.h"
+#include "TomCat/Asset/BoneSampling.h"
 #include "../../../Editor/TomCatInut/src/EditorPropertyTransaction.h"
 #include "TomCat/Scene/Advanced2D.h"
 #include "TomCat/Scene/ParticleCore.h"
@@ -1714,6 +1715,31 @@ static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
 	rig.Bones.resize(3);
 	rig.Bones[0].Name="Hips"; rig.Bones[1].Name="Spine"; rig.Bones[2].Name="Hand";
 	rig.Bones[1].Parent=0; rig.Bones[2].Parent=1;
+	{
+		auto source=rig;
+		auto& tracks=source.Clips.emplace_back().Tracks;
+		auto& translate=tracks.emplace_back();
+		translate.Bone=1;
+		translate.Position={{0,{1,0,3}},{1,{4,0,9}}};
+		auto& turn=tracks.emplace_back();
+		turn.Bone=1;
+		turn.Rotation={{0,{1,0,0,0}},{1,glm::angleAxis(1.1f,glm::vec3(0,1,0))}};
+		auto dest=rig;
+		std::swap(dest.Bones[2].Name,dest.Bones[1].Name);
+		dest.Bones[2].Rest.Scale=glm::vec3(2);
+		auto check=[](const BonePose& a,const BonePose& b) {
+			Require(a.Translation==b.Translation && a.Rotation==b.Rotation && a.Scale==b.Scale,
+				"Local extraction must equal full pose sampling");
+		};
+		for(float t : {0.f,.33f,1.f}) {
+			std::vector<BonePose> whole;
+			source.Sample(0,t,whole);
+			check(SampleLocalBone(source,1,nullptr,0,t),whole[1]);
+			dest.SampleFrom(source,0,t,whole);
+			check(SampleLocalBone(dest,2,&source,0,t),whole[2]);
+			check(SampleLocalBone(dest,1,&source,0,t),whole[1]);
+		}
+	}
 	Require(PoseSolver::Resolve(rig,"Hips/Spine")==1 && PoseSolver::Resolve(rig,"Wrong/Spine")==-1,"Mask path mismatch");
 	PoseSolver::Pose pose(3);
 	Require(std::abs(PoseSolver::HipDrop({0,2,0},{0,1,0},{0,0,0},{0,-.2f,0})-.2f)<1e-5f &&
