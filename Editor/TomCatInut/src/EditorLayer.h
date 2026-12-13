@@ -8,6 +8,11 @@
 #include "EditorIcons.h"
 #include "panels/TerrainPanel.h"
 #include "panels/TerrainSurfaceTool.h"
+#include "panels/InputActionsPanel.h"
+#include "panels/FoliagePanel.h"
+#include "panels/WorldPartitionPanel.h"
+#include "panels/ShaderGraphPanel.h"
+#include "panels/HumanoidAvatarPanel.h"
 #include "panels/SceneHierarchyPanel.h"
 
 #include "TomCat/Editor/EditorCamera.h"
@@ -21,6 +26,7 @@
 #include "Scripting/ScriptMetadataCache.h"
 #include "EditorViewportHandles.h"
 #include "TomCat/Lighting/LightmapBaker.h"
+#include "TomCat/Lighting/GpuLightmapper.h"
 #include "EditorBuildController.h"
 #include "Automation/AutomationServer.h"
 #include "TomCat/Core/Input.h"
@@ -401,8 +407,22 @@ namespace TomCat {
         bool m_ShowAssetInspector = false;
         bool m_ShowRuntimeScenes = false;
         bool m_ShowLightingPanel = false;
+        bool m_ShowInputActionsPanel = false;
+        InputActionsPanel m_InputActionsPanel;
+        bool m_ShowFoliagePanel = false;
+        FoliagePanel m_FoliagePanel;
+        bool m_ShowWorldPartitionPanel = false;
+        WorldPartitionPanel m_WorldPartitionPanel;
+        bool m_ShowShaderGraphPanel = false;
+        ShaderGraphPanel m_ShaderGraphPanel;
+        bool m_ShowHumanoidAvatarPanel = false;
+        HumanoidAvatarPanel m_HumanoidAvatarPanel;
         LightmapBakeSettings m_LightmapBakeSettings;
         LightmapBakeResult m_LastLightmapBake;
+        AsyncLightmapBakeJob m_AsyncLightmapJob;
+        GpuBakeDiagnostics m_LastGpuBakeDiag;
+        bool m_LightmapUseGpu = false;
+        uint64_t m_LightmapSceneVersion = 1;
         TerrainPanel m_TerrainPanel;
         TerrainSurfaceTool m_Surface;
         std::unordered_set<std::string> m_OpenModulePanels;

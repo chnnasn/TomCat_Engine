@@ -252,6 +252,11 @@ namespace TomCat {
                 ImGui::MenuItem("Asset Inspector",nullptr,&m_ShowAssetInspector);
                 ImGui::MenuItem("Runtime Scenes", nullptr, &m_ShowRuntimeScenes);
                 ImGui::MenuItem("Lighting & GI", nullptr, &m_ShowLightingPanel);
+                ImGui::MenuItem("Input Actions", nullptr, &m_ShowInputActionsPanel);
+                ImGui::MenuItem("Foliage", nullptr, &m_ShowFoliagePanel);
+                ImGui::MenuItem("World Partition", nullptr, &m_ShowWorldPartitionPanel);
+                ImGui::MenuItem("Shader Graph", nullptr, &m_ShowShaderGraphPanel);
+                ImGui::MenuItem("Humanoid Avatar", nullptr, &m_ShowHumanoidAvatarPanel);
                 ImGui::MenuItem("Voxel & Tile Terrain",nullptr,&m_TerrainPanel.Visible,m_CurrentProject!=nullptr);
                 ImGui::MenuItem("Editor Preferences", nullptr, &m_ShowEditorPreferences);
                 if (ImGui::BeginMenu("Layouts"))
@@ -577,6 +582,24 @@ namespace TomCat {
         m_ConsolePanel.SetErrorPauseCallback([this] { if (m_SceneState == SceneState::Play) OnScenePause(); });
         m_ConsolePanel.SetOpenSourceCallback([this](const std::filesystem::path& path, uint32_t line, uint32_t column) { m_ContentBrowserPanel.OpenDiagnosticSource(path, line, column); });
         if (ShouldRenderDockPanel("Profiler")) m_ProfilerPanel.OnImGuiRender(&m_ShowProfilerPanel, m_AutomationCapturing);
+        if (m_ShowInputActionsPanel)
+        {
+            if (m_CurrentProject)
+                m_InputActionsPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());
+            m_InputActionsPanel.OnImGuiRender(&m_ShowInputActionsPanel, ImGui::GetTime());
+        }
+        if (m_ShowFoliagePanel)
+            m_FoliagePanel.OnImGuiRender(&m_ShowFoliagePanel, m_ActiveScene.get(), m_SceneState == SceneState::Play);
+        if (m_ShowWorldPartitionPanel)
+        {
+            if (m_CurrentProject)
+                m_WorldPartitionPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());
+            m_WorldPartitionPanel.OnImGuiRender(&m_ShowWorldPartitionPanel, m_SceneState == SceneState::Play);
+        }
+        if (m_ShowShaderGraphPanel)
+            m_ShaderGraphPanel.OnImGuiRender(&m_ShowShaderGraphPanel);
+        if (m_ShowHumanoidAvatarPanel)
+            m_HumanoidAvatarPanel.OnImGuiRender(&m_ShowHumanoidAvatarPanel);
         if (m_ShowLightingPanel)
         {
             PrepareEditorToolWindow(ImVec2(420, 520));
@@ -603,33 +626,45 @@ namespace TomCat {
                     ImGui::DragFloat("Indirect Intensity", &m_LightmapBakeSettings.IndirectIntensity, 0.05f, 0.0f, 4.0f);
                     InspectorUI::Toggle("Filter Atlas", &m_LightmapBakeSettings.FilterAtlas);
                     InspectorUI::Toggle("Generate Mipmaps", &m_LightmapBakeSettings.GenerateMipmaps);
+                    InspectorUI::Toggle("Use GPU Lightmapper (with CPU Fallback)", &m_LightmapUseGpu);
 
                     if (m_ActiveScene)
                     {
-                        if (ImGui::Button("Bake Lightmaps"))
+                        LightmapBakeResult asyncResult;
+                        bool versionMatched = false;
+                        if (m_AsyncLightmapJob.PollCompleted(m_LightmapSceneVersion, asyncResult, versionMatched, &m_LastGpuBakeDiag))
                         {
-                            const auto snap = LightmapBaker::CaptureSnapshot(*m_ActiveScene);
-                            auto next = LightmapBaker::Bake(snap, m_LightmapBakeSettings);
-                            if (next.Succeeded)
+                            if (asyncResult.Succeeded && versionMatched)
                             {
-                                LightmapBaker::ApplyBakeResultToScene(*m_ActiveScene, next);
-                                m_LastLightmapBake = std::move(next);
+                                LightmapBaker::ApplyBakeResultToScene(*m_ActiveScene, asyncResult);
+                                m_LastLightmapBake = std::move(asyncResult);
                                 m_ConsolePanel.Push(ConsoleMessageSeverity::Info,
-                                    "Lightmap bake completed in " + std::to_string(m_LastLightmapBake.ElapsedMs) + " ms", "Lighting");
+                                    "Async lightmap bake completed in " + std::to_string(m_LastLightmapBake.ElapsedMs) + " ms", "Lighting");
+                            }
+                            else if (asyncResult.Canceled)
+                            {
+                                m_ConsolePanel.Push(ConsoleMessageSeverity::Warning, "Async lightmap bake canceled; previous bake preserved.", "Lighting");
                             }
                         }
-                        ImGui::SameLine();
-                        if (m_LastLightmapBake.Succeeded && ImGui::Button("Incremental Rebake"))
+
+                        if (m_AsyncLightmapJob.IsRunning())
                         {
-                            const auto snap = LightmapBaker::CaptureSnapshot(*m_ActiveScene);
-                            auto next = LightmapBaker::BakeIncremental(snap, m_LastLightmapBake, m_LightmapBakeSettings);
-                            if (next.Succeeded)
+                            ImGui::ProgressBar(m_AsyncLightmapJob.GetProgress(), ImVec2(-1.0f, 0.0f), m_AsyncLightmapJob.GetStage().c_str());
+                            if (ImGui::Button("Cancel Bake"))
+                                m_AsyncLightmapJob.RequestCancel();
+                        }
+                        else
+                        {
+                            if (ImGui::Button("Bake Lightmaps (Async)"))
                             {
-                                LightmapBaker::ApplyBakeResultToScene(*m_ActiveScene, next);
-                                m_LastLightmapBake = std::move(next);
-                                m_ConsolePanel.Push(ConsoleMessageSeverity::Info,
-                                    "Incremental rebake: " + std::to_string(m_LastLightmapBake.RebakedInstances)
-                                    + " rebaked, " + std::to_string(m_LastLightmapBake.ReusedInstances) + " reused", "Lighting");
+                                m_AsyncLightmapJob.Start(*m_ActiveScene, m_LightmapSceneVersion,
+                                    m_LightmapBakeSettings, m_LightmapUseGpu, false);
+                            }
+                            ImGui::SameLine();
+                            if (m_LastLightmapBake.Succeeded && ImGui::Button("Incremental Rebake"))
+                            {
+                                m_AsyncLightmapJob.Start(*m_ActiveScene, m_LightmapSceneVersion,
+                                    m_LightmapBakeSettings, false, true, &m_LastLightmapBake);
                             }
                         }
                     }
