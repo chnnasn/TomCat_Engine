@@ -34,6 +34,15 @@ cl.exe /nologo /utf-8 /EHsc /std:c++20 /Fo:build/RenderSafety.obj /Fe:build/Rend
 ./build/RenderSafety.exe
 ```
 
+已有结果可以离线复核，无需启动 CLI、Player 或图形设备。下例读取最近一份 Vulkan 混合负载的 CSV。请在运行结束后执行，短测需要同时指定原来的 `--frames` 和 `--warmup`。
+
+```powershell
+$capture = Get-ChildItem build/NightStationMetrics/combined-vulkan-*.csv | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+python -B Scripts/BenchmarkNightStation.py --analyze $capture.FullName
+```
+
+同名 JSON 存在时，`RootAndPoseMs` 先按帧累加根运动准备和骨骼姿势更新，再计算中位数与 P95。只统计测量区间内两个阶段都存在且没有丢弃采样的帧。默认完整压测的 JSON 最多覆盖其中 236 帧。内存 `delta` 为测量区间末次与首次采样之差，负值表示减少。单次差值不能证明或排除泄漏。
+
 ### GPU 压测保护
 
 曾出现系统级图形故障的设备应暂停 GPU 验证。CLI Cook、隐藏窗口和 Renderer3DRegression 的 `--station`、`--lighting` 均可能初始化图形设备。帧率和内存保护不能阻止驱动或系统崩溃。

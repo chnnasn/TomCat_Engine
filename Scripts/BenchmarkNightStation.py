@@ -128,6 +128,36 @@ def verify_device(log, backend, expected):
     print(f"{backend} device: {adapters[-1] if adapters else 'unreported'}")
 
 
+def pose_samples(trace, frames, warmup):
+    """FrameProfiler writes each frame's CPU scopes before its Frame record."""
+    names = ("Prepare root motion", "Advance skeletal poses")
+    times = {}
+    samples = []
+    for event in json.loads(trace.read_bytes())["traceEvents"]:
+        name = event["name"]
+        if name in names:
+            duration = float(event["dur"]) / 1000
+            if not math.isfinite(duration) or duration < 0:
+                raise ValueError(f"Invalid {name} duration in {trace}")
+            times[name] = times.get(name, 0) + duration
+        elif name == "Frame" and "args" in event:
+            args = event["args"]
+            if (warmup < args["frame"] <= frames - 4 and not args["droppedScopes"]
+                    and len(times) == len(names)):
+                samples.append(sum(times.values()))
+            times.clear()
+    return samples
+
+
+def print_times(key, samples):
+    values = sorted(samples)
+    if values:
+        print(f"{key} n={len(values)} median={statistics.median(values):.3f} "
+              f"P95={values[math.ceil(.95 * len(values)) - 1]:.3f}", end=" ")
+    else:
+        print(key, "unavailable", end=" ")
+
+
 def summarize(path, frames=1504, warmup=300):
     with path.open(encoding="utf8") as stream:
         all_rows = list(csv.DictReader(stream))
@@ -140,23 +170,28 @@ def summarize(path, frames=1504, warmup=300):
             raise ValueError(f"Invalid {key} in {path}")
     print(path.name, end=" ")
     for key in ("CpuMs", "GpuMs"):
-        values = sorted(float(row[key]) for row in rows if float(row[key]) >= 0)
-        if values:
-            print(f"{key} n={len(values)} median={statistics.median(values):.3f} "
-                  f"P95={values[math.ceil(.95 * len(values)) - 1]:.3f}", end=" ")
-        else:
-            print(key, "unavailable", end=" ")
+        print_times(key, (float(row[key]) for row in rows if float(row[key]) >= 0))
+    trace = path.with_suffix(".json")
+    if trace.is_file():
+        print_times("RootAndPoseMs", pose_samples(trace, frames, warmup))
     for key in ("TrackedBytes", "WorkingSetBytes", "PrivateBytes", "LocalGpuBytes"):
-        peak = max(int(r[key]) for r in rows)
-        if peak >= 0:
-            print(f"{key} peak={peak/2**20:.2f} MiB", end=" ")
+        values = [int(r[key]) for r in rows]
+        if max(values) >= 0:
+            print(f"{key} peak={max(values)/2**20:.2f} MiB", end=" ")
+            if values[0] >= 0 and values[-1] >= 0:
+                print(f"delta={(values[-1]-values[0])/2**20:+.2f} MiB", end=" ")
+    ratios = [int(r["LocalGpuBytes"])/int(r["LocalGpuBudgetBytes"]) for r in rows
+              if int(r["LocalGpuBytes"]) >= 0 and int(r["LocalGpuBudgetBytes"]) > 0]
+    if ratios:
+        print(f"MaxGpuBudgetUsage={max(ratios):.2%}", end=" ")
     print(flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--player", type=Path, required=True, help="Staged Release Player with its managed runtime")
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--player", type=Path, help="Staged Release Player with its managed runtime")
+    parser.add_argument("--analyze", type=Path, nargs="+", help="Read existing frame CSVs and matching traces offline")
     parser.add_argument("--output", type=Path, default=ROOT / "build/NightStationMetrics")
     parser.add_argument("--cases", nargs="+", choices=["station", "actors", "combined"],
                         default=["station"])
@@ -171,10 +206,18 @@ def main():
     parser.add_argument("--cook-only", action="store_true")
     parser.add_argument("--reuse-packages", action="store_true")
     args = parser.parse_args()
-    if not args.allow_gpu:
-        parser.error("GPU runs are disabled. Both Cook and Player require --allow-gpu")
     if not (0 <= args.warmup < args.frames - 4 and args.frames <= 1800):
         parser.error("Use 5..1800 frames and leave at least five frames after warmup")
+    if args.analyze:
+        if args.allow_gpu or args.cook_only or args.reuse_packages or args.expect_device:
+            parser.error("--analyze reads metrics only, without launching or selecting a GPU")
+        for path in args.analyze:
+            summarize(path, args.frames, args.warmup)
+        return
+    if not args.allow_gpu:
+        parser.error("GPU runs are disabled. Both Cook and Player require --allow-gpu")
+    if not args.cli or not args.player:
+        parser.error("GPU runs require --cli and --player")
     if args.cook_only and args.reuse_packages:
         parser.error("--cook-only and --reuse-packages are mutually exclusive")
     guarded_session(lambda: execute(args), ROOT / "build/NightStation.guard")

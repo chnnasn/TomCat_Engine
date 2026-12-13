@@ -2,6 +2,7 @@
 from pathlib import Path
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,40 @@ class BenchmarkTests(unittest.TestCase):
             result.write_text("Frame,CpuMs\n1,3\n")
             with self.assertRaises(ValueError):
                 bench.summarize(result)
+
+    def test_scope_order_and_sampling_window(self):
+        with tempfile.TemporaryDirectory() as folder:
+            trace = Path(folder) / "frames.json"
+            events = []
+            for i in range(1, 10):
+                events.append({"name": "Prepare root motion", "dur": 1000 * i})
+                if i != 3:
+                    events.append({"name": "Advance skeletal poses", "dur": 500})
+                if i == 2:
+                    events.append({"name": "Prepare root motion", "dur": 250})
+                events.append({"name": "Frame", "args": {"frame": i, "droppedScopes": int(i == 4)}})
+            trace.write_text(json.dumps({"traceEvents": events}))
+            self.assertEqual(bench.pose_samples(trace, 9, 1), [2.75, 5.5])
+
+    def test_offline_analysis(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "metrics.csv"
+            path.write_text("Frame,CpuMs,GpuMs,TrackedBytes,WorkingSetBytes,PrivateBytes,"
+                            "AvailableBytes,LocalGpuBytes,LocalGpuBudgetBytes\n" +
+                            "".join(f"{i},10,{-1 if i == 2 else i},0,0,{i*2**20},0,{i},10\n"
+                                    for i in range(1, 8)))
+            args = ["test", "--analyze", str(path), "--frames", "7", "--warmup", "1"]
+            output = io.StringIO()
+            with patch.object(sys, "argv", args), patch.object(bench, "guarded_session") as launch, \
+                    contextlib.redirect_stdout(output):
+                bench.main()
+                launch.assert_not_called()
+            self.assertIn("GpuMs n=1 median=3.000", output.getvalue())
+            self.assertIn("PrivateBytes peak=3.00 MiB delta=+1.00 MiB", output.getvalue())
+            self.assertIn("MaxGpuBudgetUsage=30.00%", output.getvalue())
+            with patch.object(sys, "argv", args + ["--allow-gpu"]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                bench.main()
 
     def test_device_and_validation_log(self):
         with tempfile.TemporaryDirectory() as folder:
