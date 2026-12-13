@@ -40,6 +40,7 @@
 | 组件设计原则、控件样式、布局、交互与验收模板 | [编辑器组件设计规范](EDITOR_COMPONENT_DESIGN.zh-CN.md) | — |
 | 2D/3D 动画与粒子统一、数据迁移与实施阶段（方案） | [Animator 与粒子统一方案](ANIMATION_PARTICLE_UNIFICATION_PLAN.zh-CN.md) | — |
 | 虚拟相机、Animator Blend Tree、Timeline 联动 | [六秒演出与使用说明](../Samples/Cinematics/README.zh-CN.md) · [技术与编辑器方案](CINEMATICS_PLAN.zh-CN.md) | — |
+| 角色控制器、动画层、IK、姿势图与 Forward+、GTAO、SSR | [角色动画与高级 3D 渲染实施方案](CHARACTER_RENDERING_PLAN.zh-CN.md) · [夜间车站示例](../Samples/NightStation/README.zh-CN.md) · [RTX 5060 Laptop 双后端实测](../Samples/NightStation/VALIDATION.zh-CN.md) | — |
 | RHI 分层、Vulkan 后端、运行与 GPU 回归 | [RHI 与 Vulkan](RHI_VULKAN.zh-CN.md) | — |
 | P0 自动回归与交互缺口（历史） | — | [2026-09-30 验收](P0_ACCEPTANCE_2026-09-30.md) |
 | HUD、字体、构建与 soak（历史） | [2026-10-01/02 验收](PRODUCTION_ACCEPTANCE.md) | — |
