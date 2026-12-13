@@ -1,6 +1,8 @@
 #include "tcpch.h"
 #include "TomCat/Renderer/GpuExecutionError.h"
 #include "TomCat/Renderer/ScreenLightingBudget.h"
+#include "TomCat/Renderer/RenderGraph.h"
+#include "TomCat/Module/ModuleSystem.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/Renderer/RenderCommand.h"
 #include "TomCat/Renderer/Shader.h"
@@ -89,6 +91,8 @@ namespace TomCat
             Ref<Texture2D> BoneTexture;
             Ref<Texture2D> LightGrid;
             ScreenLighting Effects[2];
+            bool UseRenderGraph = true;
+            RGCompileReport LastRenderGraphReport;
             uint32_t GridSlot = 0, GridRows = 0, GridUploadRows = 0;
             std::vector<glm::vec4> GridData;
             std::vector<glm::ivec4> GridBounds;
@@ -2377,7 +2381,59 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 }
                 bool complete = false;
                 try {
-                    effects.Evaluate(effects.OpaqueMRT, ultra, env.AOStrength > 0, wantsRealtimeGI);
+                    if (s.UseRenderGraph) {
+                        RenderGraph graph;
+                        RGResourceDesc desc{ size.x, size.y, FramebufferTextureFormat::RGBA16F, 1, false, "OpaqueMRT" };
+                        auto hOpaque = graph.ImportTexture("OpaqueMRT", effects.OpaqueMRT, desc);
+                        auto hNormals = graph.CreateTransient("ScreenNormals", { size.x, size.y, FramebufferTextureFormat::RGBA16F, 1, false, "ScreenNormals" });
+                        auto hDepth = graph.CreateTransient("HiZDepth", { (size.x + 1u) / 2u, (size.y + 1u) / 2u, FramebufferTextureFormat::RG16F, 1, false, "HiZDepth" });
+                        auto hAO = graph.CreateTransient("GTAO", { size.x, size.y, FramebufferTextureFormat::RG16F, 1, false, "GTAO" });
+                        auto hSSR = graph.CreateTransient("SSR", { (size.x + 1u) / 2u, (size.y + 1u) / 2u, FramebufferTextureFormat::RGBA16F, 1, false, "SSR" });
+                        auto hSSGI = graph.CreateTransient("SSGI", { (size.x + 1u) / 2u, (size.y + 1u) / 2u, FramebufferTextureFormat::RGBA16F, 1, false, "SSGI" });
+                        auto hOut = graph.ImportTexture("ScreenCompositeOut", nullptr, desc);
+
+                        graph.AddPass("ScreenLightingEvaluate", [&](RGPassBuilder& b) {
+                            b.Read(hOpaque, RGUsage::SampledRead);
+                            hNormals = b.Write(hNormals, RGUsage::ColorWrite);
+                            hDepth = b.Write(hDepth, RGUsage::ColorWrite);
+                            if (env.AOStrength > 0) hAO = b.Write(hAO, RGUsage::ColorWrite);
+                            hSSR = b.Write(hSSR, RGUsage::ColorWrite);
+                            if (wantsRealtimeGI) hSSGI = b.Write(hSSGI, RGUsage::ColorWrite);
+                            b.SetExecute([&](const RGPassContext&) {
+                                effects.Evaluate(effects.OpaqueMRT, ultra, env.AOStrength > 0, wantsRealtimeGI);
+                            });
+                        });
+                        graph.AddPass("ScreenComposite", [&](RGPassBuilder& b) {
+                            b.Read(hOpaque, RGUsage::SampledRead);
+                            b.Read(hNormals, RGUsage::SampledRead);
+                            b.Read(hDepth, RGUsage::SampledRead);
+                            if (env.AOStrength > 0) b.Read(hAO, RGUsage::SampledRead);
+                            b.Read(hSSR, RGUsage::SampledRead);
+                            if (wantsRealtimeGI) b.Read(hSSGI, RGUsage::SampledRead);
+                            b.Write(hOut, RGUsage::ColorWrite);
+                            b.SetSideEffect(true);
+                            b.SetExecute([&](const RGPassContext&) {
+                                state->CopyDepthAndPickingFrom(effects.OpaqueMRT);
+                                auto savedComp = RenderCommand::CaptureState();
+                                effects.Composite(effects.OpaqueMRT, *state, ultra, env.DebugView,
+                                                  env.AOStrength, env.AmbientIntensity,
+                                                  s.IBL.Prefilter, s.WhiteTexture,
+                                                  wantsRealtimeGI ? env.RealtimeGIIntensity : 0.0f);
+                                TomCatModule::RenderPassContextV1 hookCtx{};
+                                hookCtx.Width = size.x;
+                                hookCtx.Height = size.y;
+                                hookCtx.Hook = TomCatModule::RenderPassHookPoint::AfterOpaque;
+                                ModuleSystem::Get().ExecuteRenderPasses(TomCatModule::RenderPassHookPoint::AfterOpaque, hookCtx);
+                            });
+                        });
+                        std::string graphErr;
+                        if (!graph.Compile(&graphErr))
+                            throw std::runtime_error("RenderGraph compile failed: " + graphErr);
+                        graph.Execute(nullptr, false);
+                        s.LastRenderGraphReport = graph.GetReport();
+                    } else {
+                        effects.Evaluate(effects.OpaqueMRT, ultra, env.AOStrength > 0, wantsRealtimeGI);
+                    }
                     effects.FailedSize = {};
                     complete = true;
                 } catch (const GpuExecutionError&) { throw; }
@@ -2387,17 +2443,20 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                     TC_Core_Warn("Screen lighting unavailable: {0}", ex.what());
                     s.Stats.QualityReason = "Screen pass unavailable";
                 }
-                state->CopyDepthAndPickingFrom(effects.OpaqueMRT);
+                if (!s.UseRenderGraph || !complete)
+                    state->CopyDepthAndPickingFrom(effects.OpaqueMRT);
                 if (complete) {
                     s.Stats.EffectiveQuality = ultra ? 3 : 2;
                     s.Stats.QualityReason = wantsRealtimeGI
                         ? (ultra ? "Clustered Forward+ / MRT + SSGI full resolution" : "Clustered Forward+ / MRT + SSGI half resolution")
                         : (ultra ? "Clustered Forward+ / MRT full resolution" : "Clustered Forward+ / MRT half resolution");
-                    auto savedComp = RenderCommand::CaptureState();
-                    effects.Composite(effects.OpaqueMRT, *state, ultra, env.DebugView,
-                                      env.AOStrength, env.AmbientIntensity,
-                                      s.IBL.Prefilter, s.WhiteTexture,
-                                      wantsRealtimeGI ? env.RealtimeGIIntensity : 0.0f);
+                    if (!s.UseRenderGraph) {
+                        auto savedComp = RenderCommand::CaptureState();
+                        effects.Composite(effects.OpaqueMRT, *state, ultra, env.DebugView,
+                                          env.AOStrength, env.AmbientIntensity,
+                                          s.IBL.Prefilter, s.WhiteTexture,
+                                          wantsRealtimeGI ? env.RealtimeGIIntensity : 0.0f);
+                    }
                 } else {
                     state->RestoreTarget();
                     bindMain(false);
@@ -2600,5 +2659,17 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         stats.StatsView = s.StatsView;
         stats.GpuCountsWindow = s.StatsWindowHasGpuCounts ? s.StatsWindow : 0;
         return stats;
+    }
+    void Renderer3D::SetUseRenderGraph(bool enabled)
+    {
+        s.UseRenderGraph = enabled;
+    }
+    bool Renderer3D::IsUsingRenderGraph()
+    {
+        return s.UseRenderGraph;
+    }
+    RGCompileReport Renderer3D::GetLastRenderGraphReport()
+    {
+        return s.LastRenderGraphReport;
     }
 } // namespace TomCat

@@ -480,6 +480,45 @@ namespace {
 			"a disabled module was loaded");
 	}
 
+	void TestRenderPassHookAndAutoDisable()
+	{
+		static int s_okCalls = 0;
+		static int s_failCalls = 0;
+		auto okPass = [](const TomCatModule::RenderPassContextV1* ctx) -> int32_t {
+			if (!ctx || ctx->Size < sizeof(TomCatModule::RenderPassContextV1))
+				return TomCatModule::ModuleStatusInvalidArgument;
+			s_okCalls++;
+			return TomCatModule::ModuleStatusSuccess;
+		};
+		auto failPass = [](const TomCatModule::RenderPassContextV1*) -> int32_t {
+			s_failCalls++;
+			return TomCatModule::ModuleStatusRejected;
+		};
+		s_okCalls = 0;
+		s_failCalls = 0;
+		auto& ms = TomCat::ModuleSystem::Get();
+		Require(ms.RegisterRenderPass("ok_pass", TomCatModule::RenderPassHookPoint::AfterOpaque, okPass, "TestRenderMod")
+			== TomCatModule::ModuleStatusSuccess, "ok_pass registration failed");
+		Require(ms.RegisterRenderPass("fail_pass", TomCatModule::RenderPassHookPoint::AfterOpaque, failPass, "TestRenderMod")
+			== TomCatModule::ModuleStatusSuccess, "fail_pass registration failed");
+
+		TomCatModule::RenderPassContextV1 ctx{};
+		ctx.Width = 1280;
+		ctx.Height = 720;
+		ctx.Hook = TomCatModule::RenderPassHookPoint::AfterOpaque;
+		// First execution: ok_pass runs, fail_pass runs once and gets auto-disabled.
+		Require(ms.ExecuteRenderPasses(TomCatModule::RenderPassHookPoint::AfterOpaque, ctx) == 1,
+			"expected 1 successful render pass on first frame");
+		// Second execution: fail_pass must NOT run again.
+		Require(ms.ExecuteRenderPasses(TomCatModule::RenderPassHookPoint::AfterOpaque, ctx) == 1,
+			"expected 1 successful render pass on second frame");
+		Require(s_okCalls == 2 && s_failCalls == 1,
+			"failing render pass was not disabled after error");
+		ms.UnregisterRenderPassesForOwner("TestRenderMod");
+		Require(ms.ExecuteRenderPasses(TomCatModule::RenderPassHookPoint::AfterOpaque, ctx) == 0,
+			"render pass was not drained on owner unregister");
+	}
+
 }
 
 int main()
@@ -513,6 +552,7 @@ int main()
 		TestPublishedModule(project);
 		TestModuleHotReloadAndRollback(project, moduleLibrary);
         TestDisabledModuleIsSkipped(project);
+		TestRenderPassHookAndAutoDisable();
 		std::cout << "EXIT TestDisabledModuleIsSkipped" << std::endl;
 
 		std::cout << "PASS module SDK: manifest validation and discovery, "

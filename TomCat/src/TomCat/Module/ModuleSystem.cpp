@@ -119,6 +119,9 @@ namespace TomCat {
             host.RegisterPanel=[](const char* id,const char* label,TomCatModule::PanelCallback draw){
                 return ModuleSystem::Get().RegisterPanel(id,label,draw);
             };
+            host.RegisterRenderPass=[](const char* id,TomCatModule::RenderPassHookPoint hook,TomCatModule::RenderPassCallback exec){
+                return ModuleSystem::Get().RegisterRenderPass(id,hook,exec);
+            };
 			return host;
 		}
 
@@ -622,6 +625,8 @@ namespace TomCat {
 			(void)importers.Unregister(type);
 		loaded.RegisteredImporters.clear();
 		std::erase_if(m_Panels,[&](const ModulePanel& panel){return panel.Owner==loaded.Manifest.Name;});
+		// Stop and drain plugin render passes before releasing the module library.
+		std::erase_if(m_RenderPasses, [&](const ModuleRenderPass& pass) { return pass.Owner == loaded.Manifest.Name; });
         m_Commands.erase(std::remove_if(m_Commands.begin(), m_Commands.end(),
 			[&loaded](const ModuleEditorCommand& command)
 			{
@@ -891,6 +896,88 @@ namespace TomCat {
         std::lock_guard lock(m_Mutex);
         return m_Panels;
     }
+
+	int32_t ModuleSystem::RegisterRenderPass(const char* id, TomCatModule::RenderPassHookPoint hook,
+		TomCatModule::RenderPassCallback execute, const char* explicitOwner)
+	{
+		using namespace TomCatModule;
+		std::lock_guard lock(m_Mutex);
+		if (!id || !*id || !execute)
+			return ModuleStatusInvalidArgument;
+		if (static_cast<uint32_t>(hook) > static_cast<uint32_t>(RenderPassHookPoint::AfterTonemap))
+			return ModuleStatusInvalidArgument;
+		const std::string owner = explicitOwner ? std::string(explicitOwner)
+			: (m_PendingModule ? m_PendingModule->Manifest.Name : std::string("Host"));
+		const std::string key = owner + "." + id;
+		for (const auto& existing : m_RenderPasses)
+			if (existing.Id == key)
+				return ModuleStatusRejected;
+		m_RenderPasses.push_back({ owner, key, hook, execute, false, {} });
+		return ModuleStatusSuccess;
+	}
+
+	std::vector<ModuleRenderPass> ModuleSystem::GetRenderPasses() const
+	{
+		std::lock_guard lock(m_Mutex);
+		return m_RenderPasses;
+	}
+
+	uint32_t ModuleSystem::ExecuteRenderPasses(TomCatModule::RenderPassHookPoint hook,
+		const TomCatModule::RenderPassContextV1& context)
+	{
+		std::vector<ModuleRenderPass> snapshot;
+		{
+			std::lock_guard lock(m_Mutex);
+			snapshot = m_RenderPasses;
+		}
+		uint32_t executed = 0;
+		for (const auto& pass : snapshot)
+		{
+			if (pass.Disabled || pass.Hook != hook || !pass.Execute)
+				continue;
+			int32_t status = TomCatModule::ModuleStatusRejected;
+			try
+			{
+				status = pass.Execute(&context);
+			}
+			catch (const std::exception& ex)
+			{
+				std::lock_guard lock(m_Mutex);
+				for (auto& target : m_RenderPasses)
+				{
+					if (target.Id == pass.Id)
+					{
+						target.Disabled = true;
+						target.FailureReason = ex.what();
+						break;
+					}
+				}
+				continue;
+			}
+			if (status != TomCatModule::ModuleStatusSuccess)
+			{
+				std::lock_guard lock(m_Mutex);
+				for (auto& target : m_RenderPasses)
+				{
+					if (target.Id == pass.Id)
+					{
+						target.Disabled = true;
+						target.FailureReason = "RenderPass returned error status " + std::to_string(status);
+						break;
+					}
+				}
+				continue;
+			}
+			executed++;
+		}
+		return executed;
+	}
+
+	void ModuleSystem::UnregisterRenderPassesForOwner(const std::string& owner)
+	{
+		std::lock_guard lock(m_Mutex);
+		std::erase_if(m_RenderPasses, [&](const ModuleRenderPass& pass) { return pass.Owner == owner; });
+	}
 
     void ModuleSystem::PublishEditorCommand(const std::string& label,
 		void (*callback)())

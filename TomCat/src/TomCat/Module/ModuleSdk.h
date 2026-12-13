@@ -67,6 +67,28 @@ namespace TomCatModule {
         bool (TC_MODULE_CALL* Button)(const char*)=nullptr;
     };
     using PanelCallback = void (TC_MODULE_CALL*)(const EditorPanelFrame*);
+
+	enum class RenderPassHookPoint : uint32_t
+	{
+		AfterOpaque = 0,
+		BeforeTransparent = 1,
+		BeforeTonemap = 2,
+		AfterTonemap = 3
+	};
+
+	struct RenderPassContextV1
+	{
+		uint32_t Size = sizeof(RenderPassContextV1);
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+		RenderPassHookPoint Hook = RenderPassHookPoint::AfterOpaque;
+		uint64_t SceneColorHandle = 0;
+		uint64_t SceneDepthHandle = 0;
+	};
+
+	// Returns 0 on success; nonzero disables the pass while preserving original scene output.
+	using RenderPassCallback = int32_t (TC_MODULE_CALL*)(const RenderPassContextV1*);
+
     struct ModuleHostApiV1
 	{
 		uint32_t Version = ModuleAbiCurrent;
@@ -93,6 +115,8 @@ namespace TomCatModule {
 		void (TC_MODULE_CALL* LogError)(const char* message) = nullptr;
         // Optional tail. Check Size before use. Frame and UI functions are borrowed for one call.
         int32_t (TC_MODULE_CALL* RegisterPanel)(const char* id, const char* title, PanelCallback draw)=nullptr;
+        // Optional versioned RenderGraph hook registration.
+        int32_t (TC_MODULE_CALL* RegisterRenderPass)(const char* id, RenderPassHookPoint hook, RenderPassCallback execute)=nullptr;
 	};
 
 	inline constexpr int32_t ModuleStatusSuccess = 0;

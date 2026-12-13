@@ -40,6 +40,16 @@ namespace TomCat {
         TomCatModule::PanelCallback Draw=nullptr;
     };
 
+	struct ModuleRenderPass
+	{
+		std::string Owner;
+		std::string Id;
+		TomCatModule::RenderPassHookPoint Hook = TomCatModule::RenderPassHookPoint::AfterOpaque;
+		TomCatModule::RenderPassCallback Execute = nullptr;
+		bool Disabled = false;
+		std::string FailureReason;
+	};
+
     struct LoadedModuleInfo
 	{
 		std::string Name;
@@ -122,6 +132,12 @@ namespace TomCat {
 		// unload can remove it before the library is released.
 		int32_t RegisterPanel(const char*,const char*,TomCatModule::PanelCallback);
         std::vector<ModulePanel> GetPanels() const;
+		int32_t RegisterRenderPass(const char* id, TomCatModule::RenderPassHookPoint hook,
+			TomCatModule::RenderPassCallback execute, const char* explicitOwner = nullptr);
+		std::vector<ModuleRenderPass> GetRenderPasses() const;
+		uint32_t ExecuteRenderPasses(TomCatModule::RenderPassHookPoint hook,
+			const TomCatModule::RenderPassContextV1& context);
+		void UnregisterRenderPassesForOwner(const std::string& owner);
         void RecordModuleImporter(AssetType type);
 
 	private:
@@ -160,6 +176,7 @@ namespace TomCat {
 		std::vector<LoadedModule> m_Loaded;
 		std::vector<ModuleEditorCommand> m_Commands;
         std::vector<ModulePanel> m_Panels;
+		std::vector<ModuleRenderPass> m_RenderPasses;
 		LoadedModule* m_PendingModule = nullptr;
 		mutable std::mutex m_Mutex;
 		TomCatModule::HostKind m_HostKind = TomCatModule::HostKind::Editor;

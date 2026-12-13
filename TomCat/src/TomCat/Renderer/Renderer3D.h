@@ -3,6 +3,7 @@
 #include "TomCat/Core/Base.h"
 #include "TomCat/Renderer/Camera.h"
 #include "TomCat/Renderer/RenderCameraView.h"
+#include "TomCat/Renderer/RenderGraph.h"
 #include "TomCat/Renderer/Mesh.h"
 #include "TomCat/Renderer/Texture.h"
 
@@ -134,6 +135,12 @@ namespace TomCat {
 		static Statistics GetStats();
 		// Waits for this window's GPU counts. For tests and offline captures only.
 		static Statistics GetStatsBlocking();
+
+		// RenderGraph pilot switch for ScreenLighting composite chain (default enabled;
+		// toggleable to legacy direct path for A/B HDR parity verification).
+		static void SetUseRenderGraph(bool enabled);
+		static bool IsUsingRenderGraph();
+		static RGCompileReport GetLastRenderGraphReport();
 	};
 
 }
