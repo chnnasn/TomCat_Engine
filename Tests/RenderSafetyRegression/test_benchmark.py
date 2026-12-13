@@ -59,6 +59,28 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.summarize(result)
 
+    def test_device_and_validation_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "player.log"
+            for backend, prefix in [("opengl", "Renderer"), ("vulkan", "Vulkan device")]:
+                log.write_text(f"TomCat: {prefix}: Test GPU 1\n")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    bench.verify_device(log, backend, "Test GPU")
+                with self.assertRaises(RuntimeError):
+                    bench.verify_device(log, backend, "Test GPU 2")
+                log.write_text(log.read_text() + "Vulkan validation ERROR: invalid access\n")
+                with self.assertRaises(RuntimeError):
+                    bench.verify_device(log, backend, "Test GPU")
+
+    def test_invalid_warmup_cannot_launch(self):
+        with patch.object(bench, "execute") as run, contextlib.redirect_stderr(io.StringIO()):
+            for frames, warmup in [(4,0), (12,8), (2000,0), (50,-1)]:
+                args = ["test", "--cli", "cli", "--player", "player", "--allow-gpu",
+                        "--frames", str(frames), "--warmup", str(warmup)]
+                with patch.object(sys, "argv", args), self.assertRaises(SystemExit):
+                    bench.main()
+            run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

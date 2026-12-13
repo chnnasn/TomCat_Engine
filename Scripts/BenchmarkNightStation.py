@@ -1,5 +1,6 @@
 """Cook reproducible 1080p Night Station workloads without modifying the source project."""
 import argparse
+import contextlib
 import csv
 import json
 import math
@@ -16,11 +17,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Samples/NightStation"
 
 
-def guarded_run(command, *, timeout, env=None, metrics=None):
+def guarded_run(command, *, timeout, env=None, metrics=None, log=None):
     """Stop this invocation on failure. Never retry the next case automatically."""
     start = progress = time.monotonic()
     previous = None
-    with subprocess.Popen(command, env=env) as child:
+    output = log.open("xb") if log else contextlib.nullcontext()
+    with output as stream, subprocess.Popen(command, env=env, stdout=stream,
+                                            stderr=subprocess.STDOUT if stream else None) as child:
         try:
             while child.poll() is None:
                 now = time.monotonic()
@@ -113,12 +116,24 @@ def cook(cli, output, case):
     return package
 
 
-def summarize(path):
+def verify_device(log, backend, expected):
+    text = log.read_text(encoding="utf8", errors="replace")
+    if "Vulkan validation ERROR" in text or "VK_ERROR_DEVICE_LOST" in text:
+        raise RuntimeError(f"GPU error in {log}")
+    prefix = "Vulkan device: " if backend == "vulkan" else "Renderer: "
+    adapters = [line.split(prefix, 1)[1] for line in text.splitlines() if prefix in line
+                and "(TC_RENDERER=" not in line]
+    if expected and not any(expected.casefold() in name.casefold() for name in adapters):
+        raise RuntimeError(f"Expected {expected} on {backend}, got {adapters}. Inspect {log}")
+    print(f"{backend} device: {adapters[-1] if adapters else 'unreported'}")
+
+
+def summarize(path, frames=1504, warmup=300):
     with path.open(encoding="utf8") as stream:
         all_rows = list(csv.DictReader(stream))
-        if len(all_rows) != 1504 or any(int(r["Frame"]) != i for i, r in enumerate(all_rows, 1)):
+        if len(all_rows) != frames or any(int(r["Frame"]) != i for i, r in enumerate(all_rows, 1)):
             raise ValueError(f"Incomplete frame sequence in {path}")
-        rows = all_rows[300:1500]
+        rows = all_rows[warmup:-4]
     for key in ("CpuMs", "GpuMs", "TrackedBytes", "WorkingSetBytes", "PrivateBytes",
                 "AvailableBytes", "LocalGpuBytes", "LocalGpuBudgetBytes"):
         if any(not math.isfinite(float(row[key])) for row in all_rows):
@@ -131,7 +146,11 @@ def summarize(path):
                   f"P95={values[math.ceil(.95 * len(values)) - 1]:.3f}", end=" ")
         else:
             print(key, "unavailable", end=" ")
-    print(f"peak tracked MiB={max(int(r['TrackedBytes']) for r in rows)/2**20:.2f}", flush=True)
+    for key in ("TrackedBytes", "WorkingSetBytes", "PrivateBytes", "LocalGpuBytes"):
+        peak = max(int(r[key]) for r in rows)
+        if peak >= 0:
+            print(f"{key} peak={peak/2**20:.2f} MiB", end=" ")
+    print(flush=True)
 
 
 def main():
@@ -144,6 +163,9 @@ def main():
     parser.add_argument("--backends", nargs="+", choices=["opengl", "vulkan"], default=["opengl"])
     parser.add_argument("--runs", type=int, choices=range(1,4), default=1)
     parser.add_argument("--fps", type=int, choices=range(1,31), default=15)
+    parser.add_argument("--frames", type=int, default=1504)
+    parser.add_argument("--warmup", type=int, default=300)
+    parser.add_argument("--expect-device", help="Require a matching GPU name in each Player log")
     parser.add_argument("--allow-gpu", action="store_true",
                         help="Explicitly allow GPU access, including CLI cooking")
     parser.add_argument("--cook-only", action="store_true")
@@ -151,6 +173,8 @@ def main():
     args = parser.parse_args()
     if not args.allow_gpu:
         parser.error("GPU runs are disabled. Both Cook and Player require --allow-gpu")
+    if not (0 <= args.warmup < args.frames - 4 and args.frames <= 1800):
+        parser.error("Use 5..1800 frames and leave at least five frames after warmup")
     if args.cook_only and args.reuse_packages:
         parser.error("--cook-only and --reuse-packages are mutually exclusive")
     guarded_session(lambda: execute(args), ROOT / "build/NightStation.guard")
@@ -167,13 +191,18 @@ def execute(args):
             for i in range(1, args.runs+1):
                 result = output / f"{case}-{backend}-{i}-{time.time_ns()}.csv"
                 env = dict(os.environ, TC_RENDERER=backend, TC_PLAYER_FRAME_CSV=str(result))
+                if backend == "vulkan" and args.expect_device:
+                    env["TC_VULKAN_DEVICE"] = args.expect_device
+                log = result.with_suffix(".log")
+                print(f"Starting {result.stem}, {args.frames} frames at up to {args.fps} FPS", flush=True)
                 guarded_run([args.player.resolve(), "--package", package, "--headless",
                                 "--benchmark-fps", str(args.fps),
-                                "--fixed-delta", "0.016666667", "--frames", "1504",
+                                "--fixed-delta", "0.016666667", "--frames", str(args.frames),
                                 "--frame-trace", result.with_suffix(".json"),
                                 "--screenshot", result.with_suffix(".png")], env=env,
-                            timeout=120 + 2*1504/args.fps, metrics=result)
-                summarize(result)
+                            timeout=120 + 2*args.frames/args.fps, metrics=result, log=log)
+                verify_device(log, backend, args.expect_device)
+                summarize(result, args.frames, args.warmup)
 
 
 if __name__ == "__main__":
