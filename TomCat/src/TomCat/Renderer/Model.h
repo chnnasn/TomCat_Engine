@@ -28,6 +28,7 @@ namespace TomCat {
 		Model() = default;
         Ref<Mesh> GetParticleGeometry(AssetHandle source);
         const SkeletonArtifact& GetSkeleton() const {return m_Rig;}
+		static Ref<Model> CreateSkeletonOnly(SkeletonArtifact rig) { auto m = CreateRef<Model>(); m->m_Rig = std::move(rig); return m; }
 
 		static Ref<Model> FromArtifact(const class MeshArtifact& artifact);
 

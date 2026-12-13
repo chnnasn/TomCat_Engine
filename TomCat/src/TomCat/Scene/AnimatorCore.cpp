@@ -451,6 +451,77 @@ namespace TomCat {
 			{ outError = "Every pose node must reach one output"; return false; }
 		}
 
+		// Pre-index BlendTrees and PoseProgram into contiguous arrays so runtime
+		// evaluation requires zero hash-map lookups or per-node ID searches.
+		compiled.BlendTreeList.reserve(compiled.BlendTrees.size());
+		compiled.CompiledBlendTrees.reserve(compiled.BlendTrees.size());
+		for (const auto& [treeId, tree] : compiled.BlendTrees)
+		{
+			const uint32_t idx = static_cast<uint32_t>(compiled.BlendTreeList.size());
+			compiled.IdToBlendTreeIndex.emplace(treeId, idx);
+			compiled.BlendTreeList.push_back(tree);
+		}
+		for (const auto& tree : compiled.BlendTreeList)
+		{
+			CompiledBlendTree cbt;
+			cbt.Id = tree.Id;
+			cbt.ParamXIndex = tree.ParameterXId ? compiled.FindParameterById(tree.ParameterXId) : InvalidIndex;
+			cbt.ParamYIndex = tree.ParameterYId ? compiled.FindParameterById(tree.ParameterYId) : InvalidIndex;
+			cbt.ChildTreeIndex.fill(-1);
+			for (size_t ci = 0; ci < tree.Children.size() && ci < 32; ++ci)
+			{
+				if (tree.Children[ci].TreeId)
+				{
+					auto it = compiled.IdToBlendTreeIndex.find(tree.Children[ci].TreeId);
+					if (it != compiled.IdToBlendTreeIndex.end())
+						cbt.ChildTreeIndex[ci] = static_cast<int32_t>(it->second);
+				}
+			}
+			compiled.CompiledBlendTrees.push_back(cbt);
+		}
+		if (!compiled.PoseProgram.empty())
+		{
+			std::unordered_map<uint64_t, int32_t> idToIndex;
+			idToIndex.reserve(compiled.PoseProgram.size());
+			for (size_t i = 0; i < compiled.PoseProgram.size(); ++i)
+				idToIndex.emplace(compiled.PoseProgram[i].Id, static_cast<int32_t>(i));
+
+			compiled.CompiledPoseProgram.resize(compiled.PoseProgram.size());
+			for (size_t i = 0; i < compiled.PoseProgram.size(); ++i)
+			{
+				const auto& n = compiled.PoseProgram[i];
+				auto& cn = compiled.CompiledPoseProgram[i];
+				if (n.A) cn.InputA = idToIndex.at(n.A);
+				if (n.B) cn.InputB = idToIndex.at(n.B);
+				if (n.Tree)
+				{
+					auto it = compiled.IdToBlendTreeIndex.find(n.Tree);
+					if (it != compiled.IdToBlendTreeIndex.end())
+						cn.TreeIndex = static_cast<int32_t>(it->second);
+				}
+				if (n.Parameter) cn.ParameterIndex = compiled.FindParameterById(n.Parameter);
+				auto useIt = compiled.PoseUses.find(n.Id);
+				cn.StaticUses = (useIt != compiled.PoseUses.end()) ? useIt->second : 0u;
+				cn.IsTimedSource = (n.Op == PoseOp::Clip || n.Op == PoseOp::BlendTree);
+				if (n.Op == PoseOp::FootPlacement) compiled.HasFootPlacement = true;
+				if (n.Target != 0) compiled.HasSceneTargets = true;
+			}
+			for (size_t i = 0; i < compiled.PoseProgram.size(); ++i)
+			{
+				const auto& n = compiled.PoseProgram[i];
+				if (n.Op != PoseOp::FootPlacement) continue;
+				for (size_t j = 0; j < compiled.PoseProgram.size(); ++j)
+				{
+					const auto& other = compiled.PoseProgram[j];
+					if (other.Op == PoseOp::FootPlacement && other.A == n.Id)
+					{
+						compiled.CompiledPoseProgram[i].FootPartnerIndex = static_cast<int32_t>(j);
+						break;
+					}
+				}
+			}
+		}
+
 		// 2. States
 		compiled.States.reserve(input.States.size());
 		for (size_t i = 0; i < input.States.size(); ++i)

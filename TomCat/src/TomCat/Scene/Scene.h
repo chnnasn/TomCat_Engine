@@ -620,6 +620,9 @@ namespace TomCat {
 		std::unordered_set<entt::entity> m_Render3DSurfaceChanges;
 		std::vector<entt::entity> m_DirtyRender3DMarks;
 		std::vector<entt::entity> m_DestroyedRender3DEntities;
+		std::vector<entt::entity> m_AnimActorsScratch;
+		std::unordered_set<uint64_t> m_AnimDirectedScratch;
+		std::unordered_set<uint64_t> m_AnimSocketsScratch;
 		std::unordered_map<CollisionListenerHandle, CollisionEnter3DCallback> m_CollisionEnter3DListeners;
 		std::unordered_map<CollisionListenerHandle, CollisionStay3DCallback> m_CollisionStay3DListeners;
 		std::unordered_map<CollisionListenerHandle, CollisionExit3DCallback> m_CollisionExit3DListeners;

@@ -243,6 +243,25 @@ namespace TomCat {
 			std::vector<Condition> Conditions;
 		};
 
+		struct CompiledPoseNode
+		{
+			int32_t InputA = -1;
+			int32_t InputB = -1;
+			int32_t TreeIndex = -1;
+			uint32_t ParameterIndex = InvalidIndex;
+			uint32_t StaticUses = 0;
+			int32_t FootPartnerIndex = -1;
+			bool IsTimedSource = false;
+		};
+
+		struct CompiledBlendTree
+		{
+			uint64_t Id = 0;
+			uint32_t ParamXIndex = InvalidIndex;
+			uint32_t ParamYIndex = InvalidIndex;
+			std::array<int32_t, 32> ChildTreeIndex{};
+		};
+
 		AnimatorTargetKind TargetKind = AnimatorTargetKind::Sprite;
 		uint32_t SchemaVersion = 1;
 		uint64_t ContentRevision = 0;
@@ -250,8 +269,14 @@ namespace TomCat {
 		uint32_t InitialStateIndex = InvalidIndex;
 		std::vector<Parameter> Parameters;
 		std::unordered_map<uint64_t, BlendTree1D> BlendTrees;
+		std::vector<BlendTree1D> BlendTreeList;
+		std::unordered_map<uint64_t, uint32_t> IdToBlendTreeIndex;
+		std::vector<CompiledBlendTree> CompiledBlendTrees;
 		std::vector<PoseNode> PoseProgram;
+		std::vector<CompiledPoseNode> CompiledPoseProgram;
 		std::unordered_map<uint64_t, uint32_t> PoseUses;
+		bool HasFootPlacement = false;
+		bool HasSceneTargets = false;
 		std::vector<State> States;
 		std::vector<Transition> Transitions;
 		std::unordered_map<std::string, uint32_t> NameToParamIndex;

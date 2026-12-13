@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TomCat/Asset/Asset.h"
+#include "TomCat/Asset/SkeletonArtifact.h"
 #include "AnimatorCore.h"
 #include "Cinematics.h"
 #include "ParticleCore.h"
@@ -70,8 +71,92 @@ namespace TomCat {
         AssetHandle CheckedSkeleton{0}, SkeletonOwner{0};
         uint64_t SkeletonRevision=~uint64_t(0);
     };
+    enum class AnimationLODTier : uint8_t
+    {
+        Full = 0,        // 0..10m: 60 Hz, full IK
+        Reduced30Hz = 1, // 10..25m: 30 Hz, simplified IK (FootPlacement only)
+        Low15Hz = 2,     // 25..50m: 15 Hz, disable non-essential IK
+        Distant10Hz = 3  // >50m: 7.5 Hz, disable all IK
+    };
+
+    // Per-animator reusable pose buffers and compiled skeleton bindings.
+    // Eliminates steady-state heap allocations and per-frame hash-map lookups.
+    struct AnimationScratchBuffer
+    {
+        struct ResolvedClipEntry
+        {
+            const SkeletonArtifact* Rig = nullptr;
+            Ref<const SkeletonArtifact> ExternalOwner;
+            int ClipIndex = -1;
+            bool External = false;
+            bool Valid = false;
+        };
+        struct FootContact
+        {
+            glm::vec3 Point{ 0.0f }, Normal{ 0.0f, 1.0f, 0.0f };
+            float Drop = 0.0f;
+            bool Valid = false;
+            bool Evaluated = false;
+        };
+        struct PendingFootQuery
+        {
+            int32_t NodeIndex = -1;
+            int32_t PartnerIndex = -1;
+            glm::vec3 AnkleWorld{ 0.0f };
+            glm::vec3 HipWorld{ 0.0f };
+            glm::vec3 KneeWorld{ 0.0f };
+            float Weight = 0.0f;
+        };
+
+        std::vector<BonePose> BasePose;
+        std::vector<BonePose> BlendPose;
+        std::vector<BonePose> TransitionPose;
+        std::vector<BonePose> OverlayPose;
+        std::vector<BonePose> ReferencePose;
+        std::vector<BonePose> ShotPose;
+        std::vector<BonePose> DirectedA;
+        std::vector<BonePose> DirectedB;
+        std::vector<BonePose> RootA;
+        std::vector<BonePose> RootB;
+        std::array<std::vector<BonePose>, 10> BlendTreeScratch;
+
+        // Contiguous Pose Graph evaluation state (indexed by compiled node index).
+        std::vector<std::vector<BonePose>> GraphPoses;
+        std::vector<uint32_t> GraphUses;
+        std::vector<uint8_t> GraphInvalid;
+        std::vector<FootContact> Contacts;
+        std::vector<PendingFootQuery> PendingFootQueries;
+        std::vector<glm::vec3> PreResolvedTargets;
+        std::vector<uint8_t> PreResolvedTargetValid;
+        int32_t PausedNodeIndex = -1;
+        glm::mat4 CachedWorld{ 1.0f };
+        glm::mat4 CachedInverseWorld{ 1.0f };
+        bool CachedWorldValid = false;
+
+        // Compile-time bound clip indices for the active (Graph, Rig, MeshHandle).
+        const CompiledAnimatorGraph* BoundGraph = nullptr;
+        const SkeletonArtifact* BoundRig = nullptr;
+        AssetHandle BoundMeshHandle{ 0 };
+        uint64_t BoundImportRevision = ~uint64_t(0);
+        std::vector<ResolvedClipEntry> PoseNodeClips;
+        std::vector<std::array<ResolvedClipEntry, 32>> BlendTreeChildClips;
+        std::vector<ResolvedClipEntry> StateClips;
+        std::vector<int32_t> BoneOverrideIndices;
+        uint64_t BoneOverrideRigGeneration = 0;
+
+        void InvalidateBindings()
+        {
+            BoundGraph = nullptr;
+            BoundRig = nullptr;
+            BoundImportRevision = ~uint64_t(0);
+            PoseNodeClips.clear();
+            BlendTreeChildClips.clear();
+            StateClips.clear();
+        }
+    };
+
     struct Animator3DComponent {
-        bool Enabled=true,Playing=true,Loop=true,AlwaysUpdate=false;
+        bool Enabled=true,Playing=true,Loop=true,AlwaysUpdate=false,EnableAnimationLOD=false;
         float Speed=1,BlendDuration=0;
         AssetHandle Clip{0};
         std::string ClipName;
@@ -113,6 +198,9 @@ namespace TomCat {
             uint64_t ControllerRevision=~uint64_t(0);
             OverlayLayer Overlay;
             std::vector<BoneOverride> BoneOverrides;
+            AnimationScratchBuffer Scratch;
+            AnimationLODTier CurrentLODTier = AnimationLODTier::Full;
+            float LODAccumulator = 0.0f;
         } Runtime;
     };
     struct BoneAttachmentComponent {
@@ -331,6 +419,7 @@ namespace TomCat {
 
 		// Skeletal-only authoring settings (retained on mode switch; ignored on Sprite).
 		bool AlwaysUpdate = false;
+		bool EnableAnimationLOD = false;
 		bool RootMotion = false;
 		int32_t RootBone = 0;
 		int32_t RootMotionTarget = 0; // 0 local transform, 1 character, 2 managed receiver
@@ -388,8 +477,12 @@ namespace TomCat {
 				int Root = -1, Middle = -1, Tip = -1;
 				std::vector<uint16_t> Mask;
 			};
-			std::unordered_map<uint64_t, LayerState> Layers;
+			// Contiguous per-node layer state indexed directly by CompiledAnimatorGraph::PoseProgram index.
+			std::vector<LayerState> Layers;
 			float IKResidual = 0;
+			AnimationScratchBuffer Scratch;
+			AnimationLODTier CurrentLODTier = AnimationLODTier::Full;
+			float LODAccumulator = 0.0f;
 
 
 			uint64_t PoseRevision = 1;

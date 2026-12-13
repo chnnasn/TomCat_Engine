@@ -1688,6 +1688,7 @@ static void BenchmarkCinematics()
 }
 
 #include "TomCat/Scene/PoseSolver.h"
+#include "TomCat/Renderer/Model.h"
 
 static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
 {
@@ -1759,6 +1760,91 @@ static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
 	pose[0]={};
 	Require(PoseSolver::Aim(rig,pose,0,{0,0,1},{1,0,0},.35f,.3f,1) &&
 		Near((pose[0].Rotation*glm::vec3(0,0,1)).x,std::sin(.35f)),"Aim limit");
+
+	// Verify CompiledAnimatorGraph contiguous Pose Graph compilation & direct TRS matrix equivalence.
+	{
+		AnimatorControllerAsset validCtrl = copy;
+		auto compiled = CreateRef<CompiledAnimatorGraph>();
+		Require(CompiledAnimatorGraph::Compile(validCtrl.BuildGraph(1), *compiled, error), "Compiled Pose Graph failed");
+		Require(compiled->CompiledPoseProgram.size() == compiled->PoseProgram.size() && compiled->CompiledPoseProgram.size() == 4,
+			"CompiledPoseProgram size mismatch");
+		Require(compiled->CompiledPoseProgram[2].InputA >= 0 && compiled->CompiledPoseProgram[2].InputB >= 0,
+			"CompiledPoseProgram missing contiguous input indices");
+		Require(compiled->CompiledBlendTrees.size() == compiled->BlendTreeList.size() && compiled->BlendTreeList.size() == 1,
+			"CompiledBlendTrees mismatch");
+
+		std::vector<glm::mat4> globals, skin;
+		pose[0].Translation = {1.5f, -0.5f, 2.0f};
+		pose[0].Rotation = glm::normalize(glm::angleAxis(0.7f, glm::vec3(0, 1, 0)));
+		pose[0].Scale = {1.2f, 0.8f, 1.5f};
+		rig.Matrices(pose, globals, skin);
+		const glm::mat4 refMat = glm::translate(glm::mat4(1), pose[0].Translation)
+			* glm::mat4_cast(pose[0].Rotation) * glm::scale(glm::mat4(1), pose[0].Scale);
+		for (int c = 0; c < 4; ++c)
+			for (int r = 0; r < 4; ++r)
+				Require(std::abs(globals[0][c][r] - refMat[c][r]) < 1e-5f, "Fast TRS matrix composition diverged");
+	}
+
+	// Verify 4-tier distance Animation LOD and AlwaysUpdate bypass + parallel multi-actor evaluation.
+	{
+		auto lodScene = CreateRef<Scene>();
+		Entity cam = lodScene->CreateEntity("Cam");
+		cam.AddComponent<C_Camera>().Primary = true;
+		lodScene->SetLocalTransform(cam, {0, 0, 0}, {0, 0, 0}, {1, 1, 1});
+
+		SkeletonArtifact animRig = rig;
+		AnimationClipArtifact3D clip;
+		clip.Name = "Idle"; clip.Duration = 1.0f; clip.FrameRate = 30.0f;
+		BoneTrack track; track.Bone = 1;
+		track.Rotation = {{0.0f, glm::quat(1,0,0,0)}, {1.0f, glm::angleAxis(1.0f, glm::vec3(0,1,0))}};
+		clip.Tracks.push_back(track);
+		animRig.Clips.push_back(clip);
+		auto model = Model::CreateSkeletonOnly(std::move(animRig));
+
+		const float distances[5] = { 5.0f, 15.0f, 35.0f, 65.0f, 65.0f };
+		std::vector<Entity> actors;
+		for (int i = 0; i < 8; ++i)
+		{
+			Entity e = lodScene->CreateEntity("Actor" + std::to_string(i));
+			const float z = distances[i < 5 ? i : 0];
+			lodScene->SetLocalTransform(e, {0, 0, z}, {0, 0, 0}, {1, 1, 1});
+			auto& sm = e.AddComponent<SkinnedMeshComponent>();
+			sm.Model = model;
+			sm.ResolvedHandle = sm.MeshHandle;
+			sm.ResolvedPrimitive = sm.PrimitiveType;
+			sm.ImportRevision = 0;
+			auto& an = e.AddComponent<AnimatorComponent>();
+			an.BindingKind = AnimatorTargetKind::Skeletal;
+			an.DefaultMotion = { AnimatorMotionKind::SkeletalClipName, AssetHandle(0), "Idle" };
+			an.EnableAnimationLOD = true;
+			an.AlwaysUpdate = (i >= 4); // Actor 4 at 65m has AlwaysUpdate=true and must stay at 60Hz!
+			actors.push_back(e);
+		}
+		Require(lodScene->OnRuntimeStart(), "LOD test scene failed to start");
+		for (int step = 0; step < 60; ++step)
+			lodScene->OnRuntimeStep(false);
+
+		const auto& nearAnim = actors[0].GetComponent<AnimatorComponent>().Runtime;
+		const auto& midAnim  = actors[1].GetComponent<AnimatorComponent>().Runtime;
+		const auto& farAnim  = actors[2].GetComponent<AnimatorComponent>().Runtime;
+		const auto& distAnim = actors[3].GetComponent<AnimatorComponent>().Runtime;
+		const auto& alwaysAnim = actors[4].GetComponent<AnimatorComponent>().Runtime;
+		Require(nearAnim.CurrentLODTier == AnimationLODTier::Full && nearAnim.PoseEvaluations >= 60, "LOD Full tier mismatch");
+		Require(midAnim.CurrentLODTier == AnimationLODTier::Reduced30Hz && midAnim.PoseEvaluations < nearAnim.PoseEvaluations && midAnim.PoseEvaluations >= 25, "LOD 30Hz tier mismatch");
+		Require(farAnim.CurrentLODTier == AnimationLODTier::Low15Hz && farAnim.PoseEvaluations < midAnim.PoseEvaluations && farAnim.PoseEvaluations >= 12, "LOD 15Hz tier mismatch");
+		Require(distAnim.CurrentLODTier == AnimationLODTier::Distant10Hz && distAnim.PoseEvaluations < farAnim.PoseEvaluations && distAnim.PoseEvaluations >= 5, "LOD Distant tier mismatch");
+		Require(alwaysAnim.CurrentLODTier == AnimationLODTier::Full && alwaysAnim.PoseEvaluations == nearAnim.PoseEvaluations, "AlwaysUpdate did not bypass Animation LOD");
+		Require(Near(distAnim.Time, 1.0f, 0.02f), "Distant Animation LOD stopped advancing clip clock");
+		// Verify parallel actors at same distance produced identical bone matrices.
+		const auto& bones0 = actors[0].GetComponent<SkinnedMeshComponent>().Bones;
+		const auto& bones5 = actors[5].GetComponent<SkinnedMeshComponent>().Bones;
+		Require(bones0.size() == bones5.size() && bones0.size() == 3, "Parallel actor bones size mismatch");
+		for (size_t b = 0; b < bones0.size(); ++b)
+			for (int c = 0; c < 4; ++c)
+				for (int r = 0; r < 4; ++r)
+					Require(std::abs(bones0[b][c][r] - bones5[b][c][r]) < 1e-5f, "Parallel animation evaluation diverged");
+		lodScene->OnRuntimeStop();
+	}
 }
 
 static void TestCinematics(const char* samplePath)

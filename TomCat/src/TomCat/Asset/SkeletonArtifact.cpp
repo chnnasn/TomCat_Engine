@@ -48,12 +48,14 @@ namespace TomCat {
             }
         };
         template<class T> T Interpolate(const std::vector<BoneKey<T>>& keys,float time,const T& rest) {
-            if(keys.empty())return rest;
-            auto it=std::upper_bound(keys.begin(),keys.end(),time,[](float t,const BoneKey<T>& k){return t<k.Time;});
-            if(it==keys.begin())return it->Value;
-            if(it==keys.end())return keys.back().Value;
+            const size_t n = keys.size();
+            if(n==0)return rest;
+            if(n==1 || time<=keys.front().Time)return keys.front().Value;
+            if(time>=keys.back().Time)return keys.back().Value;
+            auto it=std::upper_bound(keys.begin()+1,keys.end(),time,[](float t,const BoneKey<T>& k){return t<k.Time;});
             const auto& a=*(it-1);
-            const float blend=(time-a.Time)/(it->Time-a.Time);
+            const float span = it->Time - a.Time;
+            const float blend = span > 1e-8f ? (time - a.Time) / span : 0.0f;
             if constexpr(std::is_same_v<T,glm::quat>)return glm::normalize(glm::slerp(a.Value,it->Value,blend));
             else return glm::mix(a.Value,it->Value,blend);
         }
@@ -116,15 +118,23 @@ namespace TomCat {
         auto pose = rig.Bones[bone].Rest;
         const auto& clips = source ? source->Clips : rig.Clips;
         if (clip < 0 || size_t(clip) >= clips.size()) return pose;
+        const auto& tracks = clips[clip].Tracks;
+        if (!source) {
+            for (const auto& track : tracks) {
+                if (track.Bone != uint32_t(bone)) continue;
+                ApplyTrack(pose, track, time);
+                if (bone == 0 && &track == &tracks.front() && (tracks.size() < 2 || tracks[1].Bone != 0u))
+                    return pose;
+            }
+            return pose;
+        }
         const auto& name = rig.Bones[bone].Name;
         // SampleFrom maps to the first matching destination, even for legacy
         // assets with duplicate names. Preserve channel order for split tracks.
-        if (source && rig.FindBone(name) != bone) return pose;
-        for (const auto& track : clips[clip].Tracks) {
-            if (source) {
-                if (track.Bone >= source->Bones.size() || source->Bones[track.Bone].Name != name) continue;
-            } else if (track.Bone != uint32_t(bone)) continue;
-            ApplyTrack(pose,track,time);
+        if (rig.FindBone(name) != bone) return pose;
+        for (const auto& track : tracks) {
+            if (track.Bone >= source->Bones.size() || source->Bones[track.Bone].Name != name) continue;
+            ApplyTrack(pose, track, time);
         }
         return pose;
     }
@@ -144,10 +154,20 @@ namespace TomCat {
         }
     }
     void SkeletonArtifact::Matrices(std::span<const BonePose> pose,std::vector<glm::mat4>& globals,std::vector<glm::mat4>& skin) const {
-        globals.resize(Bones.size());skin.resize(Bones.size());
-        for(size_t i=0;i<Bones.size();++i){const auto& p=pose[i];
-            auto local=glm::translate(glm::mat4(1),p.Translation)*glm::mat4_cast(p.Rotation)*glm::scale(glm::mat4(1),p.Scale);
-            globals[i]=Bones[i].Parent<0?local:globals[Bones[i].Parent]*local;
-            skin[i]=globals[i]*Bones[i].InverseBind;}
+        const size_t count = Bones.size();
+        globals.resize(count);
+        skin.resize(count);
+        for(size_t i=0;i<count;++i){
+            const auto& p=pose[i];
+            const glm::mat3 r=glm::mat3_cast(p.Rotation);
+            glm::mat4 local;
+            local[0]=glm::vec4(r[0]*p.Scale.x,0.0f);
+            local[1]=glm::vec4(r[1]*p.Scale.y,0.0f);
+            local[2]=glm::vec4(r[2]*p.Scale.z,0.0f);
+            local[3]=glm::vec4(p.Translation,1.0f);
+            const int32_t parent=Bones[i].Parent;
+            globals[i]=parent<0?local:globals[parent]*local;
+            skin[i]=globals[i]*Bones[i].InverseBind;
+        }
     }
 }
