@@ -119,6 +119,7 @@ public:
     void Unbind() override;
     void BindDepthAttachment(uint32_t slot) const override;
         void BindColorAttachment(uint32_t slot) const override;
+        void BindColorAttachmentIndex(uint32_t slot, uint32_t attachmentIndex) const override;
         void SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) override;
     void ClearDepth() override;
     void ClearDepthRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;

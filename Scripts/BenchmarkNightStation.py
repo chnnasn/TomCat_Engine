@@ -158,6 +158,41 @@ def print_times(key, samples):
         print(key, "unavailable", end=" ")
 
 
+def trace_gpu_and_grid_stats(trace, frames, warmup):
+    passes = {}
+    grid = None
+    frame_passes = {}
+    for event in json.loads(trace.read_bytes())["traceEvents"]:
+        if event.get("cat") == "GPU":
+            duration = float(event["dur"]) / 1000
+            if math.isfinite(duration) and duration >= 0:
+                name = event["name"]
+                frame_passes[name] = frame_passes.get(name, 0.0) + duration
+        elif event.get("name") == "Frame" and "args" in event:
+            args = event["args"]
+            if warmup < args["frame"] <= frames - 4:
+                for name, dur in frame_passes.items():
+                    passes.setdefault(name, []).append(dur)
+                if "lightGrid" in args:
+                    lg = args["lightGrid"]
+                    if grid is None:
+                        grid = {"frames": 0, "overflowFrames": 0, "maxOverflowTiles": 0,
+                                "maxDenseTiles": 0, "maxLightsPerCluster": 0,
+                                "maxPoolUsed": 0, "poolCapacity": 0, "tiles": 0, "clusters": 0}
+                    grid["frames"] += 1
+                    if lg.get("overflowTiles", 0) > 0:
+                        grid["overflowFrames"] += 1
+                    grid["maxOverflowTiles"] = max(grid["maxOverflowTiles"], lg.get("overflowTiles", 0))
+                    grid["maxDenseTiles"] = max(grid["maxDenseTiles"], lg.get("denseTiles", 0))
+                    grid["maxLightsPerCluster"] = max(grid["maxLightsPerCluster"], lg.get("maxLightsPerCluster", 0))
+                    grid["maxPoolUsed"] = max(grid["maxPoolUsed"], lg.get("poolUsed", 0))
+                    grid["poolCapacity"] = max(grid["poolCapacity"], lg.get("poolCapacity", 0))
+                    grid["tiles"] = max(grid["tiles"], lg.get("tiles", 0))
+                    grid["clusters"] = max(grid["clusters"], lg.get("clusters", 0))
+            frame_passes.clear()
+    return passes, grid
+
+
 def summarize(path, frames=1504, warmup=300):
     with path.open(encoding="utf8") as stream:
         all_rows = list(csv.DictReader(stream))
@@ -174,6 +209,17 @@ def summarize(path, frames=1504, warmup=300):
     trace = path.with_suffix(".json")
     if trace.is_file():
         print_times("RootAndPoseMs", pose_samples(trace, frames, warmup))
+        gpu_passes, grid = trace_gpu_and_grid_stats(trace, frames, warmup)
+        if gpu_passes:
+            pass_summary = ", ".join(
+                f"{name}={sorted(vals)[math.ceil(.95 * len(vals)) - 1]:.2f}ms"
+                for name, vals in sorted(gpu_passes.items()) if vals)
+            print(f"GpuPassesP95=[{pass_summary}]", end=" ")
+        if grid and grid["frames"]:
+            print(f"LightGrid(tiles={grid['tiles']},clusters={grid['clusters']},"
+                  f"overflow={grid['maxOverflowTiles']},dense={grid['maxDenseTiles']},"
+                  f"maxPerCluster={grid['maxLightsPerCluster']},"
+                  f"pool={grid['maxPoolUsed']}/{grid['poolCapacity']})", end=" ")
     for key in ("TrackedBytes", "WorkingSetBytes", "PrivateBytes", "LocalGpuBytes"):
         values = [int(r[key]) for r in rows]
         if max(values) >= 0:

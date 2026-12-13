@@ -67,10 +67,26 @@ namespace TomCat {
 		ProfileResources Resources;
 	};
 
+	struct GpuPassSample
+	{
+		std::string Name;
+		double DurationMilliseconds = 0;
+	};
+
+	struct LightGridFrameStats
+	{
+		uint32_t SubmittedLights = 0, Tiles = 0, Clusters = 0;
+		uint32_t OverflowTiles = 0, DenseTiles = 0, MaxLightsPerCluster = 0;
+		uint32_t PoolUsed = 0, PoolCapacity = 0;
+	};
+
 	struct FrameProfile : FrameProfileSummary
 	{
 		double StartMicroseconds = 0;
 		std::vector<FrameProfileSample> Samples;
+		std::vector<GpuPassSample> GpuPasses;
+		LightGridFrameStats LightGrid;
+		bool HasLightGridStats = false;
 	};
 
 	// A bounded, opt-in capture. Scope events are assigned by frame ID, so late
@@ -142,6 +158,36 @@ namespace TomCat {
 			for (auto it = m_Frames.rbegin(); it != m_Frames.rend(); ++it)
 				if (it->ID == frame) { it->GpuMilliseconds = milliseconds; return; }
 		}
+		void RecordGpuPass(uint64_t frame, std::string_view name, double milliseconds)
+		{
+			if (!frame || name.empty() || !std::isfinite(milliseconds) || milliseconds < 0) return;
+			std::lock_guard lock(m_Mutex);
+			for (auto it = m_Frames.rbegin(); it != m_Frames.rend(); ++it)
+			{
+				if (it->ID != frame) continue;
+				const std::string bounded(name.substr(0, MaxNameBytes));
+				for (auto& existing : it->GpuPasses)
+				{
+					if (existing.Name == bounded) { existing.DurationMilliseconds += milliseconds; return; }
+				}
+				if (it->GpuPasses.size() < 64)
+					it->GpuPasses.push_back({ bounded, milliseconds });
+				return;
+			}
+		}
+		void SetLightGridStats(uint64_t frame, const LightGridFrameStats& stats)
+		{
+			if (!frame) return;
+			std::lock_guard lock(m_Mutex);
+			if (m_ActiveID.load() == frame && m_Current.ID == frame)
+			{
+				m_Current.LightGrid = stats;
+				m_Current.HasLightGridStats = true;
+				return;
+			}
+			for (auto it = m_Frames.rbegin(); it != m_Frames.rend(); ++it)
+				if (it->ID == frame) { it->LightGrid = stats; it->HasLightGridStats = true; return; }
+		}
 		std::vector<FrameProfileSummary> Summaries() const
 		{
 			std::lock_guard lock(m_Mutex);
@@ -185,12 +231,33 @@ namespace TomCat {
 						<< ",\"ts\":" << frame.StartMicroseconds + sample.StartMilliseconds * 1000.0
 						<< ",\"dur\":" << sample.DurationMilliseconds * 1000.0 << '}';
 				}
+				for (const auto& gpuPass : frame.GpuPasses)
+				{
+					if (!first) output << ',';
+					first = false;
+					output << "{\"name\":\"";
+					WriteEscaped(output, gpuPass.Name);
+					output << "\",\"cat\":\"GPU\",\"ph\":\"X\",\"pid\":3,\"tid\":0,\"ts\":"
+						<< frame.StartMicroseconds << ",\"dur\":" << gpuPass.DurationMilliseconds * 1000.0 << '}';
+				}
 				if (!first) output << ',';
 				first = false;
 				output << "{\"name\":\"Frame\",\"ph\":\"X\",\"pid\":2,\"tid\":0,\"ts\":"
 					<< frame.StartMicroseconds << ",\"dur\":" << frame.CpuMilliseconds * 1000.0
 					<< ",\"args\":{\"frame\":" << frame.ID << ",\"gpuMs\":" << frame.GpuMilliseconds
-					<< ",\"drawCalls\":" << frame.DrawCalls << ",\"droppedScopes\":" << frame.DroppedSamples << "}}";
+					<< ",\"drawCalls\":" << frame.DrawCalls << ",\"droppedScopes\":" << frame.DroppedSamples;
+				if (frame.HasLightGridStats)
+				{
+					output << ",\"lightGrid\":{\"lights\":" << frame.LightGrid.SubmittedLights
+						<< ",\"tiles\":" << frame.LightGrid.Tiles
+						<< ",\"clusters\":" << frame.LightGrid.Clusters
+						<< ",\"overflowTiles\":" << frame.LightGrid.OverflowTiles
+						<< ",\"denseTiles\":" << frame.LightGrid.DenseTiles
+						<< ",\"maxLightsPerCluster\":" << frame.LightGrid.MaxLightsPerCluster
+						<< ",\"poolUsed\":" << frame.LightGrid.PoolUsed
+						<< ",\"poolCapacity\":" << frame.LightGrid.PoolCapacity << '}';
+				}
+				output << "}}";
 			}
 			output << "]}";
 			output.flush();

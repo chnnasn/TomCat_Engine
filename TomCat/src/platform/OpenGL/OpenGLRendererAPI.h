@@ -27,6 +27,8 @@ namespace TomCat{
 		Scope<ColorTargetCopy> CreateColorTargetCopy(
 			TextureFilterMode filter = TextureFilterMode::Linear) override;
 		void DrawFullscreenColorPass() override;
+		void BeginGpuPass(const char* name) override;
+		void EndGpuPass() override;
 
 		virtual void DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t indexCount = 0) override;
 		void DrawIndexedInstanced(const Ref<VertexArray>& array, uint32_t indexCount, uint32_t instances, uint32_t first) override;

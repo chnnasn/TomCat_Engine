@@ -3,6 +3,8 @@
 #include "OpenGLRendererAPI.h"
 
 #include "OpenGLApi.h"
+#include "OpenGLFramebuffer.h"
+#include "OpenGLProfiler.h"
 #include "OpenGLVertexArray.h"
 
 #include <algorithm>
@@ -81,6 +83,98 @@ namespace TomCat {
                 for(size_t i=0;i<buffers.size();++i)
                     if ((i==0 && !color) || (i==1 && !picking) || i>1) buffers[i]=GL_NONE;
                 glDrawBuffers(static_cast<GLsizei>(buffers.size()),buffers.data());
+            }
+            void SetOutputMask(uint32_t mask) override {
+#ifndef TC_PLATFORM_WEB
+                GLint draw = 0;
+                glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+                if (!draw) return;
+                GLenum buffers[4] = {
+                    (mask & 1u) ? static_cast<GLenum>(GL_COLOR_ATTACHMENT0) : static_cast<GLenum>(GL_NONE),
+                    (mask & 2u) ? static_cast<GLenum>(GL_COLOR_ATTACHMENT1) : static_cast<GLenum>(GL_NONE),
+                    (mask & 4u) ? static_cast<GLenum>(GL_COLOR_ATTACHMENT2) : static_cast<GLenum>(GL_NONE),
+                    (mask & 8u) ? static_cast<GLenum>(GL_COLOR_ATTACHMENT3) : static_cast<GLenum>(GL_NONE)
+                };
+                glDrawBuffers(4, buffers);
+#else
+                (void)mask;
+#endif
+            }
+            bool CopyToTarget(const Ref<Framebuffer>& dst) const override {
+#ifdef TC_PLATFORM_WEB
+                (void)dst;
+                return false;
+#else
+                if (!m_Draw || !dst) return false;
+                auto* glDst = dynamic_cast<OpenGLFramebuffer*>(dst.get());
+                if (!glDst || !glDst->GetFramebufferRendererID()) return false;
+                const auto& spec = glDst->GetSpecification();
+                if (m_Viewport[0] || m_Viewport[1] || static_cast<uint32_t>(m_Viewport[2]) != spec.Width
+                    || static_cast<uint32_t>(m_Viewport[3]) != spec.Height) return false;
+                GLint prevDraw = 0, prevRead = 0, prevReadBuf = 0;
+                glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDraw);
+                glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+                glGetIntegerv(GL_READ_BUFFER, &prevReadBuf);
+                const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+                glDisable(GL_SCISSOR_TEST);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, m_Draw);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, glDst->GetFramebufferRendererID());
+                const GLsizei w = static_cast<GLsizei>(spec.Width), h = static_cast<GLsizei>(spec.Height);
+                glReadBuffer(GL_COLOR_ATTACHMENT0);
+                glDrawBuffer(GL_COLOR_ATTACHMENT0);
+                glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                GLint type1 = GL_NONE;
+                glGetNamedFramebufferAttachmentParameteriv(m_Draw, GL_COLOR_ATTACHMENT1, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type1);
+                if (type1 != GL_NONE && glDst->GetColorAttachmentCount() > 1) {
+                    glReadBuffer(GL_COLOR_ATTACHMENT1);
+                    glDrawBuffer(GL_COLOR_ATTACHMENT1);
+                    glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                }
+                glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+                GLenum dstBuffers[4] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3 };
+                glDrawBuffers(static_cast<GLsizei>(std::min<size_t>(4, glDst->GetColorAttachmentCount())), dstBuffers);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, prevRead);
+                glReadBuffer(prevReadBuf);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prevDraw);
+                if (scissor) glEnable(GL_SCISSOR_TEST);
+                return true;
+#endif
+            }
+            bool CopyDepthAndPickingFrom(const Ref<Framebuffer>& src) const override {
+#ifdef TC_PLATFORM_WEB
+                (void)src;
+                return false;
+#else
+                if (!m_Draw || !src) return false;
+                auto* glSrc = dynamic_cast<OpenGLFramebuffer*>(src.get());
+                if (!glSrc || !glSrc->GetFramebufferRendererID()) return false;
+                const auto& spec = glSrc->GetSpecification();
+                if (m_Viewport[0] || m_Viewport[1] || static_cast<uint32_t>(m_Viewport[2]) != spec.Width
+                    || static_cast<uint32_t>(m_Viewport[3]) != spec.Height) return false;
+                GLint prevDraw = 0, prevRead = 0, prevReadBuf = 0;
+                glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDraw);
+                glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+                glGetIntegerv(GL_READ_BUFFER, &prevReadBuf);
+                const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+                glDisable(GL_SCISSOR_TEST);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, glSrc->GetFramebufferRendererID());
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_Draw);
+                const GLsizei w = static_cast<GLsizei>(spec.Width), h = static_cast<GLsizei>(spec.Height);
+                GLint type1 = GL_NONE;
+                glGetNamedFramebufferAttachmentParameteriv(m_Draw, GL_COLOR_ATTACHMENT1, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type1);
+                if (type1 != GL_NONE && glSrc->GetColorAttachmentCount() > 1) {
+                    glReadBuffer(GL_COLOR_ATTACHMENT1);
+                    glDrawBuffer(GL_COLOR_ATTACHMENT1);
+                    glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                }
+                glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+                glDrawBuffers(static_cast<GLsizei>(m_DrawBuffers.size()), m_DrawBuffers.data());
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, prevRead);
+                glReadBuffer(prevReadBuf);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prevDraw);
+                if (scissor) glEnable(GL_SCISSOR_TEST);
+                return true;
+#endif
             }
             void RestoreTarget() override {
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_Draw);
@@ -275,6 +369,8 @@ namespace TomCat {
         glDrawArrays(GL_TRIANGLES, 0, 3);
         FrameProfiler::Get().RecordDraw(3);
     }
+    void OpenGLRendererAPI::BeginGpuPass(const char* name) { OpenGLProfiler::BeginPass(name); }
+    void OpenGLRendererAPI::EndGpuPass() { OpenGLProfiler::EndPass(); }
     void OpenGLRendererAPI::SetDepthWrite(bool enabled) { glDepthMask(enabled ? GL_TRUE : GL_FALSE); }
     void OpenGLRendererAPI::SetDepthLessEqual(bool enabled) { glDepthFunc(enabled ? GL_LEQUAL : GL_LESS); }
     void OpenGLRendererAPI::SetAdditive(bool enabled) {

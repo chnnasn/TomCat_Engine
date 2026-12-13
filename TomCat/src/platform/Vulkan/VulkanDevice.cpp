@@ -24,7 +24,7 @@ namespace TomCat {
 namespace {
 std::weak_ptr<VulkanDevice> s_Device;
 constexpr VkBufferUsageFlags UploadUsage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-    | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 constexpr VkDeviceSize UploadPageSize = 1024 * 1024;
 constexpr VkDeviceSize SubmissionUploadBudget = 8 * UploadPageSize;
 VKAPI_ATTR VkBool32 VKAPI_CALL ValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
@@ -208,7 +208,7 @@ void VulkanDevice::Initialize(GLFWwindow* window) {
         slot.DescriptorPools.push_back(CreateDescriptorPool());
         if (SupportsProfiling()) {
             VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-            query.queryType = VK_QUERY_TYPE_TIMESTAMP; query.queryCount = 2;
+            query.queryType = VK_QUERY_TYPE_TIMESTAMP; query.queryCount = SubmissionSlot::QueryPoolCapacity;
             VulkanCheck(vkCreateQueryPool(Device, &query, nullptr, &slot.QueryPool), "Create timestamps");
         }
     }
@@ -272,14 +272,25 @@ bool VulkanDevice::CompleteSlot(SubmissionSlot& slot, bool wait) {
         m_Stats.SlotWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count();
     } else VulkanCheck(status, "Query submission fence");
     if (slot.ProfileFrame) {
-        uint64_t timestamps[2]{};
+        const uint32_t queryCount = (std::min)(slot.NextPassQuery, SubmissionSlot::QueryPoolCapacity);
+        std::array<uint64_t, SubmissionSlot::QueryPoolCapacity> timestamps{};
         // Fence completion makes both timestamp results available; never wait on
         // query retrieval while the CPU could be preparing another submission.
-        VulkanCheck(vkGetQueryPoolResults(Device, slot.QueryPool, 0, 2, sizeof(timestamps), timestamps,
+        VulkanCheck(vkGetQueryPoolResults(Device, slot.QueryPool, 0, queryCount, queryCount * sizeof(uint64_t), timestamps.data(),
             sizeof(uint64_t), VK_QUERY_RESULT_64_BIT), "Read timestamps");
         const uint64_t mask = m_TimestampBits == 64 ? UINT64_MAX : ((uint64_t(1) << m_TimestampBits) - 1);
+        const double scale = double(Properties.limits.timestampPeriod) / 1000000.0;
         auto& result = m_ProfileResults.at(slot.ProfileFrame);
-        result.Milliseconds += double((timestamps[1] - timestamps[0]) & mask) * Properties.limits.timestampPeriod / 1000000.0;
+        result.Milliseconds += double((timestamps[1] - timestamps[0]) & mask) * scale;
+        for (const auto& span : slot.PassSpans) {
+            if (!span.Ended || !span.Name || span.EndQuery >= queryCount) continue;
+            const double ms = double((timestamps[span.EndQuery] - timestamps[span.StartQuery]) & mask) * scale;
+            bool merged = false;
+            for (auto& existing : result.Passes) {
+                if (existing.first == span.Name) { existing.second += ms; merged = true; break; }
+            }
+            if (!merged) result.Passes.emplace_back(span.Name, ms);
+        }
         --result.PendingSegments;
     }
     VulkanCheck(vkResetFences(Device, 1, &slot.Fence), "Reset submission fence");
@@ -294,6 +305,7 @@ bool VulkanDevice::CompleteSlot(SubmissionSlot& slot, bool wait) {
     slot.InFlight = false;
     m_CompletedSerial = (std::max)(m_CompletedSerial, slot.Serial);
     slot.ProfileFrame = 0; slot.ProfileEnded = false; slot.DescriptorSets = 0;
+    slot.NextPassQuery = 2; slot.PassSpans.clear();
     slot.UploadUsed = 0;
     // Keep a bounded warm cache. One-off texture uploads must not pin their
     // oversized staging buffers, while full Renderer2D batches reuse geometry
@@ -546,6 +558,8 @@ VulkanBufferSlice VulkanDevice::Upload(VkDeviceSize size, VkBufferUsageFlags usa
     alignment = (std::max)(alignment, VkDeviceSize(4));
     if (usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)
         alignment = (std::max)(alignment, Properties.limits.minUniformBufferOffsetAlignment);
+    if (usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
+        alignment = (std::max)(alignment, Properties.limits.minStorageBufferOffsetAlignment);
     Commands();
     auto& slot = m_Slots[m_CurrentSlot];
     if (size > (std::numeric_limits<VkDeviceSize>::max)() - slot.UploadUsed)
@@ -743,14 +757,46 @@ VkFormat VulkanDevice::DepthFormat() const {
 void VulkanDevice::StartProfileSegment(SubmissionSlot& slot) {
     if (!m_ProfileFrame || slot.ProfileFrame) return;
     slot.ProfileFrame = m_ProfileFrame;
+    slot.NextPassQuery = 2;
+    slot.PassSpans.clear();
     ++m_ProfileResults.at(m_ProfileFrame).PendingSegments;
-    vkCmdResetQueryPool(slot.CommandBuffer, slot.QueryPool, 0, 2);
+    vkCmdResetQueryPool(slot.CommandBuffer, slot.QueryPool, 0, SubmissionSlot::QueryPoolCapacity);
     vkCmdWriteTimestamp(slot.CommandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, slot.QueryPool, 0);
 }
 void VulkanDevice::EndProfileSegment(SubmissionSlot& slot) {
     if (!slot.ProfileFrame || slot.ProfileEnded) return;
+    for (auto it = slot.PassSpans.rbegin(); it != slot.PassSpans.rend(); ++it) {
+        if (!it->Ended) {
+            vkCmdWriteTimestamp(slot.CommandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.QueryPool, it->EndQuery);
+            it->Ended = true;
+        }
+    }
     vkCmdWriteTimestamp(slot.CommandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.QueryPool, 1);
     slot.ProfileEnded = true;
+}
+void VulkanDevice::BeginGpuPass(const char* name) {
+    if (!m_ProfileFrame || !SupportsProfiling() || !name) return;
+    auto cb = Commands();
+    auto& slot = m_Slots[m_CurrentSlot];
+    if (!slot.ProfileFrame || slot.ProfileEnded || slot.NextPassQuery + 2 > SubmissionSlot::QueryPoolCapacity) return;
+    EndGraphicsPass();
+    const uint32_t q0 = slot.NextPassQuery;
+    slot.NextPassQuery += 2;
+    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, slot.QueryPool, q0);
+    slot.PassSpans.push_back({name, q0, q0 + 1, false});
+}
+void VulkanDevice::EndGpuPass() {
+    if (!m_ProfileFrame || !SupportsProfiling()) return;
+    auto& slot = m_Slots[m_CurrentSlot];
+    if (!slot.Recording || !slot.ProfileFrame || slot.ProfileEnded) return;
+    for (auto it = slot.PassSpans.rbegin(); it != slot.PassSpans.rend(); ++it) {
+        if (!it->Ended) {
+            EndGraphicsPass();
+            vkCmdWriteTimestamp(slot.CommandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.QueryPool, it->EndQuery);
+            it->Ended = true;
+            return;
+        }
+    }
 }
 void VulkanDevice::PublishProfiles() {
     for (auto it = m_ProfileResults.begin(); it != m_ProfileResults.end();) {
@@ -758,6 +804,8 @@ void VulkanDevice::PublishProfiles() {
         // A readback may finish the GPU while that CPU frame is still active.
         if (it->second.Ended && !it->second.PendingSegments && FrameProfiler::Get().ActiveFrame() != it->first) {
             FrameProfiler::Get().SetGpuTime(it->first, it->second.Milliseconds);
+            for (const auto& [name, ms] : it->second.Passes)
+                FrameProfiler::Get().RecordGpuPass(it->first, name, ms);
             it = m_ProfileResults.erase(it);
         } else ++it;
     }

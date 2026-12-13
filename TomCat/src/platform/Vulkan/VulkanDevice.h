@@ -186,6 +186,8 @@ public:
     VkFormat DepthFormat() const;
     void BeginProfile(uint64_t frame);
     void EndProfile();
+    void BeginGpuPass(const char* name);
+    void EndGpuPass();
     bool SupportsProfiling() const { return m_TimestampBits != 0; }
     const VulkanSubmissionStats& SubmissionStats() const { return m_Stats; }
     std::atomic<uint32_t> ValidationErrors{0};
@@ -199,6 +201,14 @@ private:
         bool Cacheable = true;
     };
     struct SubmissionSlot {
+        static constexpr uint32_t MaxGpuPasses = 24;
+        static constexpr uint32_t QueryPoolCapacity = 2 + MaxGpuPasses * 2;
+        struct GpuPassSpan {
+            const char* Name = nullptr;
+            uint32_t StartQuery = 0;
+            uint32_t EndQuery = 0;
+            bool Ended = false;
+        };
         VkCommandPool CommandPool = VK_NULL_HANDLE;
         VkCommandBuffer CommandBuffer = VK_NULL_HANDLE;
         VkFence Fence = VK_NULL_HANDLE;
@@ -208,6 +218,8 @@ private:
         bool Recording = false, InFlight = false, ProfileEnded = false;
         uint64_t Serial = 0, ProfileFrame = 0;
         uint32_t DescriptorSets = 0;
+        uint32_t NextPassQuery = 2;
+        std::vector<GpuPassSpan> PassSpans;
         std::vector<std::shared_ptr<void>> Retained;
         std::unordered_set<const void*> RetainedSet;
         struct CachedUniformSlice {
@@ -222,6 +234,7 @@ private:
     };
     struct ProfileResult {
         double Milliseconds = 0;
+        std::vector<std::pair<std::string, double>> Passes;
         uint32_t PendingSegments = 0;
         bool Ended = false;
     };

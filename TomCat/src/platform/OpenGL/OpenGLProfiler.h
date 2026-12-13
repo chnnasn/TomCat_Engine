@@ -11,6 +11,8 @@ namespace TomCat {
 	public:
 		static void BeginFrame(uint64_t frame);
 		static void EndFrame();
+		static void BeginPass(const char* name);
+		static void EndPass();
 		static void Shutdown();
 		static bool IsSupported();
 	};

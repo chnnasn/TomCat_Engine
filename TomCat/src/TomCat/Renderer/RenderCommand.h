@@ -71,6 +71,21 @@ namespace TomCat {
 			s_RendererAPI->SetLineWidth(width);
 		}
 
+		struct ScopedGpuPass
+		{
+			explicit ScopedGpuPass(const char* name) : Active(s_RendererAPI != nullptr && name != nullptr)
+			{
+				if (Active) s_RendererAPI->BeginGpuPass(name);
+			}
+			~ScopedGpuPass()
+			{
+				if (Active && s_RendererAPI) s_RendererAPI->EndGpuPass();
+			}
+			ScopedGpuPass(const ScopedGpuPass&) = delete;
+			ScopedGpuPass& operator=(const ScopedGpuPass&) = delete;
+			bool Active = false;
+		};
+
 	private:
 
 		static Scope<RendererAPI> s_RendererAPI;

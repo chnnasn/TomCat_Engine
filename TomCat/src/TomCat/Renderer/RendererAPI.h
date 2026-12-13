@@ -7,6 +7,8 @@
 
 namespace TomCat {
 
+	class Framebuffer;
+
 	class RenderState
 	{
 	public:
@@ -14,6 +16,9 @@ namespace TomCat {
 		virtual void RestoreTarget() = 0;
         virtual bool BindHdrSource(uint32_t colorSlot, uint32_t depthSlot) const = 0;
         virtual void SelectOutputs(bool color, bool picking) = 0;
+        virtual bool CopyToTarget(const Ref<Framebuffer>& dst) const { (void)dst; return false; }
+        virtual bool CopyDepthAndPickingFrom(const Ref<Framebuffer>& src) const { (void)src; return false; }
+        virtual void SetOutputMask(uint32_t mask) { (void)mask; }
 	};
 
 	// Reusable backend-owned RGBA8 snapshot of the active draw target's
@@ -74,6 +79,8 @@ namespace TomCat {
         // A run of draws to one target. Immediate-mode backends need no pass object.
         virtual void BeginDrawGroup() {}
         virtual void EndDrawGroup() {}
+        virtual void BeginGpuPass(const char* name) { (void)name; }
+        virtual void EndGpuPass() {}
 
 		virtual void DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t indexCount = 0) = 0;
 		virtual void DrawIndexedInstanced(const Ref<VertexArray>& array, uint32_t indexCount,

@@ -21,6 +21,84 @@ public:
         return true;
     }
     void SelectOutputs(bool color,bool picking) override {m_Device->OutputMask=m_OutputMask & ((color?1u:0u)|(picking?2u:0u));}
+    void SetOutputMask(uint32_t mask) override { m_Device->OutputMask = mask; }
+    bool CopyToTarget(const Ref<Framebuffer>& dst) const override {
+        auto* srcTarget = m_Target ? m_Target : m_Device->DefaultTarget;
+        auto* dstTarget = dynamic_cast<VulkanFramebuffer*>(dst.get());
+        if (!srcTarget || !dstTarget || srcTarget->Multisampled() || dstTarget->Multisampled()) return false;
+        const auto& srcSpec = srcTarget->GetSpecification();
+        const auto& dstSpec = dstTarget->GetSpecification();
+        if (m_Viewport.x || m_Viewport.y || uint32_t(m_Viewport.width) != dstSpec.Width
+            || uint32_t(std::abs(m_Viewport.height)) != dstSpec.Height
+            || srcSpec.Width != dstSpec.Width || srcSpec.Height != dstSpec.Height) return false;
+        if (srcTarget->Colors().empty() || dstTarget->Colors().empty() || !srcTarget->Depth() || !dstTarget->Depth()) return false;
+        m_Device->ScopedBarrier(
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+        auto copyImage = [&](const std::shared_ptr<VulkanImageAllocation>& a, const std::shared_ptr<VulkanImageAllocation>& b) {
+            if (!a || !b || a->Format != b->Format || a->Aspect != b->Aspect) return;
+            VkImageCopy region{};
+            region.srcSubresource = region.dstSubresource = {a->Aspect, 0, 0, 1};
+            region.extent = {dstSpec.Width, dstSpec.Height, 1};
+            vkCmdCopyImage(m_Device->Commands(), a->Image, VK_IMAGE_LAYOUT_GENERAL, b->Image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+            m_Device->Keep(a);
+            m_Device->Keep(b);
+        };
+        copyImage(srcTarget->Colors()[0], dstTarget->Colors()[0]);
+        if (srcTarget->Colors().size() > 1 && dstTarget->Colors().size() > 1)
+            copyImage(srcTarget->Colors()[1], dstTarget->Colors()[1]);
+        copyImage(srcTarget->Depth(), dstTarget->Depth());
+        m_Device->ScopedBarrier(
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
+        return true;
+    }
+    bool CopyDepthAndPickingFrom(const Ref<Framebuffer>& src) const override {
+        auto* dstTarget = m_Target ? m_Target : m_Device->DefaultTarget;
+        auto* srcTarget = dynamic_cast<VulkanFramebuffer*>(src.get());
+        if (!srcTarget || !dstTarget || srcTarget->Multisampled() || dstTarget->Multisampled()) return false;
+        const auto& srcSpec = srcTarget->GetSpecification();
+        const auto& dstSpec = dstTarget->GetSpecification();
+        if (m_Viewport.x || m_Viewport.y || uint32_t(m_Viewport.width) != srcSpec.Width
+            || uint32_t(std::abs(m_Viewport.height)) != srcSpec.Height
+            || srcSpec.Width != dstSpec.Width || srcSpec.Height != dstSpec.Height) return false;
+        if (!srcTarget->Depth() || !dstTarget->Depth()) return false;
+        m_Device->ScopedBarrier(
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+        auto copyImage = [&](const std::shared_ptr<VulkanImageAllocation>& a, const std::shared_ptr<VulkanImageAllocation>& b) {
+            if (!a || !b || a->Format != b->Format || a->Aspect != b->Aspect) return;
+            VkImageCopy region{};
+            region.srcSubresource = region.dstSubresource = {a->Aspect, 0, 0, 1};
+            region.extent = {dstSpec.Width, dstSpec.Height, 1};
+            vkCmdCopyImage(m_Device->Commands(), a->Image, VK_IMAGE_LAYOUT_GENERAL, b->Image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+            m_Device->Keep(a);
+            m_Device->Keep(b);
+        };
+        if (srcTarget->Colors().size() > 1 && dstTarget->Colors().size() > 1)
+            copyImage(srcTarget->Colors()[1], dstTarget->Colors()[1]);
+        copyImage(srcTarget->Depth(), dstTarget->Depth());
+        m_Device->ScopedBarrier(
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
+        return true;
+    }
     void RestoreTarget() override {
         m_Device->OutputMask=m_OutputMask;
         m_Device->Target = m_Target;
@@ -128,6 +206,8 @@ public:
     }
     void BeginDrawGroup() override { m_Device->GroupDraws(true); }
     void EndDrawGroup() override { m_Device->GroupDraws(false); }
+    void BeginGpuPass(const char* name) override { m_Device->BeginGpuPass(name); }
+    void EndGpuPass() override { m_Device->EndGpuPass(); }
     void DrawFullscreenColorPass() override {
         if (!m_Device->Shader) throw std::logic_error("DrawFullscreenColorPass requires a bound shader");
         if (!m_FullscreenArray) {

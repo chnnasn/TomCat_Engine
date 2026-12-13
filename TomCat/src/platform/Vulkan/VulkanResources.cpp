@@ -347,7 +347,7 @@ void VulkanFramebuffer::Create() {
     // `m_MultisampleDepth` receives rasterized samples and resolves into
     // `m_Depth` via Vulkan 1.2 depth-stencil resolve at subpass end.
     const VkImageUsageFlags resolvedDepthUsage =
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     for (auto attachment : m_Spec.Attachments.Attachments) {
         if (attachment.TextureFormat == FramebufferTextureFormat::DEPTH32F) {
             if (m_Depth) throw std::invalid_argument("Duplicate depth attachment");
@@ -590,7 +590,10 @@ void VulkanFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t w, uint
 }
 void VulkanFramebuffer::Unbind() { m_Device->Target = m_Device->DefaultTarget; }
 void VulkanFramebuffer::BindColorAttachment(uint32_t slot) const {
-    m_Device->SampledAttachments.at(slot) = m_ColorMipChain ? m_ColorMipChain : m_Colors.at(0);
+    BindColorAttachmentIndex(slot, 0);
+}
+void VulkanFramebuffer::BindColorAttachmentIndex(uint32_t slot, uint32_t attachmentIndex) const {
+    m_Device->SampledAttachments.at(slot) = (attachmentIndex == 0 && m_ColorMipChain) ? m_ColorMipChain : m_Colors.at(attachmentIndex);
 }
 void VulkanFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) {
     m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass

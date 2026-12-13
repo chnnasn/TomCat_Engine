@@ -431,14 +431,17 @@ namespace TomCat {
 	}
 
     void OpenGLFramebuffer::BindColorAttachment(uint32_t slot) const {
+        BindColorAttachmentIndex(slot, 0);
+    }
+    void OpenGLFramebuffer::BindColorAttachmentIndex(uint32_t slot, uint32_t attachmentIndex) const {
         if (m_Specification.Samples > 1) {
             // A multisampled texture cannot be sampled, so shaders read the
             // resolved copy (or its mip chain when one was built).
             Resolve();
-            glBindTextureUnit(slot, m_ColorMipChain ? m_ColorMipChain : m_ResolveAttachments.at(0));
+            glBindTextureUnit(slot, (attachmentIndex == 0 && m_ColorMipChain) ? m_ColorMipChain : m_ResolveAttachments.at(attachmentIndex));
             return;
         }
-        glBindTextureUnit(slot, m_ColorAttachments.at(0));
+        glBindTextureUnit(slot, m_ColorAttachments.at(attachmentIndex));
     }
     void OpenGLFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>& lowerLevels) {
         Utils::ScopedFramebufferState state;

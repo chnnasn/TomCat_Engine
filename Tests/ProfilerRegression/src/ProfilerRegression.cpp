@@ -15,6 +15,7 @@ PFNGLENDQUERYPROC glad_glEndQuery = nullptr;
 PFNGLGETQUERYOBJECTIVPROC glad_glGetQueryObjectiv = nullptr;
 PFNGLGETQUERYOBJECTUI64VPROC glad_glGetQueryObjectui64v = nullptr;
 PFNGLDELETEQUERIESPROC glad_glDeleteQueries = nullptr;
+PFNGLQUERYCOUNTERPROC glad_glQueryCounter = nullptr;
 
 namespace {
 	void Require(bool condition, const char* message)
