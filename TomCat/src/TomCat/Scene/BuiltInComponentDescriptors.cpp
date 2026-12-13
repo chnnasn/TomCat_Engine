@@ -1455,6 +1455,7 @@ namespace TomCat {
                 FloatProperty<Environment3D>(1808, "Exposure", &Environment3D::Exposure, 0.0f, 1000.0f),
                 FloatProperty<Environment3D>(1809, "BloomStrength", &Environment3D::BloomStrength, 0.0f, 4.0f),
                 FloatProperty<Environment3D>(1810, "AOStrength", &Environment3D::AOStrength, 0.0f, 4.0f),
+                IntProperty<Environment3D>(1820, "RenderQuality", &Environment3D::RenderQuality),
                 BoolProperty<Environment3D>(1811, "FogEnabled", &Environment3D::FogEnabled),
                 ColorProperty<Environment3D>(1812, "FogColor", &Environment3D::FogColor),
                 FloatProperty<Environment3D>(1813, "FogStart", &Environment3D::FogStart, 0.0f, 100000.0f),

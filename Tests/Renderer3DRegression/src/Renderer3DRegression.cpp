@@ -1895,6 +1895,24 @@ static void TestLightingPixels(const Ref<Framebuffer>& buffer)
             "3D color attachment readback failed");
         return pixels;
     };
+    // Only the last light contributes. Exercise the legacy cutoff, tile list and overflow path.
+    Renderer3D::Light local;
+    local.Type=1; local.Position={0,0,3}; local.Intensity=20; local.CastShadows=false;
+    auto reference=render(false,{local});
+    auto unlit=render(false,{});
+    Check(reference!=unlit,"Point light fixture is dark");
+    for(int count : {1,16,17,64,65,256,1024}) {
+        std::vector<Renderer3D::Light> lamps(count,local);
+        for(int i=0;i<count-1;++i) lamps[i].Intensity=0;
+        environment.Quality=1;
+        auto pixels=render(false,lamps);
+        auto stats=Renderer3D::GetStats();
+        Check(stats.SubmittedLights==uint32_t(count) && stats.LightTiles==64
+            && (stats.OverflowTiles!=0)==(count>64),"Incorrect tiled light counts");
+        Check(pixels==reference && buffer->ReadPixel(1,64,64)==200,"Tiled lighting differs from reference");
+        environment.Quality=0;
+        if(count==17) Check(render(false,lamps)==unlit,"Legacy light cap changed");
+    }
     Check(render(true,{light},true)==render(false,{light}),"Alpha-cutout shadow or color discarded incorrectly");
     auto shadowed = render(true,{light}); light.CastShadows = false; auto unshadowed = render(true,{light});
     int shadowPixels = 0;

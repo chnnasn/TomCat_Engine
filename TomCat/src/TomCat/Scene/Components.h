@@ -149,6 +149,7 @@ namespace TomCat {
 		float Exposure = 1.0f;
 		float BloomStrength = 0.06f;
 		float AOStrength = 0.8f;
+		int32_t RenderQuality = 0;
 		bool FogEnabled = false;
 		glm::vec4 FogColor{ 0.55f, 0.62f, 0.72f, 1.0f };
 		float FogStart = 20.0f;

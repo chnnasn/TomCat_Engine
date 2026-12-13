@@ -32,6 +32,7 @@ namespace TomCat {
 		};
 		struct Environment
 		{
+			int Quality = 0, DebugView = 0;
 			bool ShowSky = false;
 			Ref<Texture2D> Panorama;
 			glm::vec3 SkyColor{0.3f, 0.5f, 0.8f}, GroundColor{0.08f, 0.07f, 0.06f};
@@ -87,6 +88,12 @@ namespace TomCat {
 
 		struct Statistics
 		{
+			uint32_t SubmittedLights = 0, DroppedLights = 0, LightTiles = 0, OverflowTiles = 0;
+			uint32_t LightGridBytes = 0;
+			float LightGridMs = 0;
+			int EffectiveQuality = 0;
+			const char* QualityReason = "Compatibility";
+
 			uint32_t DrawCalls = 0;
 			uint32_t MeshCount = 0;
             uint64_t MainTriangles = 0, ShadowTriangles = 0;

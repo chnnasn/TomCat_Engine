@@ -115,7 +115,7 @@ namespace TomCat {
                 });
             }
             std::vector<Renderer3D::Light> renderLights;
-            renderLights.reserve(std::min(orderedLights.size(), size_t(16)));
+            renderLights.reserve(orderedLights.size());
             for (const auto& [id, l] : orderedLights) renderLights.push_back(l);
             // Legacy scenes without light components retain a default directional light.
             // Once a component exists, disabling every light deliberately leaves only the environment.
@@ -133,6 +133,7 @@ namespace TomCat {
                 environment.Intensity = e.Intensity; environment.AmbientIntensity = e.AmbientIntensity;
                 environment.Rotation = e.Rotation; environment.Exposure = e.Exposure;
                 environment.BloomStrength = e.BloomStrength; environment.AOStrength = e.AOStrength;
+                environment.Quality = e.RenderQuality;
                 environment.FogEnabled = e.FogEnabled; environment.FogColor = glm::vec3(e.FogColor);
                 environment.FogStart = e.FogStart; environment.FogEnd = e.FogEnd;
                 environment.OutlineEnabled = e.OutlineEnabled; environment.OutlineColor = glm::vec3(e.OutlineColor);
