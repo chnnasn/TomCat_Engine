@@ -44,7 +44,7 @@ cl.exe /nologo /utf-8 /EHsc /std:c++20 /Fo:build/RenderSafety.obj /Fe:build/Rend
 
 ### 监控口径
 
-通过 `--expect-device` 指定显卡名称片段，可要求每轮日志包含目标显卡。Vulkan 同时按该名称选择设备。OpenGL 在运行后核对实际设备。日志中出现 Vulkan 校验错误或设备丢失时，脚本会中止后续轮次。每轮的 `.log`、`.csv`、`.json` 和截图使用相同的基本文件名。
+通过 `--expect-device` 指定显卡名称片段，大小写需与驱动报告的名称一致。Vulkan 通过 `TC_VULKAN_DEVICE` 筛选设备。OpenGL 通过 `TC_OPENGL_DEVICE` 在上下文初始化时核验设备，无法匹配则停止，系统显卡偏好仍然有效。脚本同时复核每轮日志。发现 Vulkan 校验错误或设备丢失时，脚本会中止后续轮次。每轮的 `.log`、`.csv`、`.json` 和截图使用相同的基本文件名。
 
 短测可通过 `--frames` 和 `--warmup` 指定总帧数和预热帧数。总帧数最多 1800，预热后至少保留 5 帧。脚本始终从统计中排除末尾四帧。短测用于检查能否启动、记录和正常退出，性能对照仍使用默认的 1504 帧。
 

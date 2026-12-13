@@ -191,8 +191,8 @@ def execute(args):
             for i in range(1, args.runs+1):
                 result = output / f"{case}-{backend}-{i}-{time.time_ns()}.csv"
                 env = dict(os.environ, TC_RENDERER=backend, TC_PLAYER_FRAME_CSV=str(result))
-                if backend == "vulkan" and args.expect_device:
-                    env["TC_VULKAN_DEVICE"] = args.expect_device
+                if args.expect_device:
+                    env[f"TC_{backend.upper()}_DEVICE"] = args.expect_device
                 log = result.with_suffix(".log")
                 print(f"Starting {result.stem}, {args.frames} frames at up to {args.fps} FPS", flush=True)
                 guarded_run([args.player.resolve(), "--package", package, "--headless",

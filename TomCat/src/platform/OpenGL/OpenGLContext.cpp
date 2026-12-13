@@ -5,7 +5,9 @@
 #include <GLFW/glfw3.h>
 
 #include <glad/glad.h>
+#include <cstdlib>
 #include <stdexcept>
+#include <string_view>
 
 namespace TomCat {
 	// Matches the renderer's compile-time ceiling until a context reports its own
@@ -42,7 +44,15 @@ namespace TomCat {
 
 		TC_Core_Info("OpenGL Info");
 		TC_Core_Info("Vendor: {0}", reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
-		TC_Core_Info("Renderer: {0}", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+		const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+		if (!renderer) throw std::runtime_error("OpenGL did not report a renderer");
+		TC_Core_Info("Renderer: {0}", renderer);
+		// On hybrid systems an OS preference can override the executable's
+		// high-performance GPU hint. Stop before submitting the first workload.
+		if (const char* requested = std::getenv("TC_OPENGL_DEVICE"); requested && *requested &&
+			std::string_view(renderer).find(requested) == std::string_view::npos)
+			throw std::runtime_error(std::string("Unexpected OpenGL device: ") + renderer +
+				" (expected " + requested + ")");
 		TC_Core_Info("Version: {0}", reinterpret_cast<const char*>(glGetString(GL_VERSION)));
 
 		// GL_MAX_TEXTURE_IMAGE_UNITS is the fragment-stage limit; the sprite

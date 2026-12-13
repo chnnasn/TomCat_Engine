@@ -1,6 +1,7 @@
 #include "../../../Editor/TomCatInut/src/panels/ContentBrowserPanel.h"
 #include "TomCat/Core/Application.h"
 #include "TomCat/Core/Log.h"
+#include <platform/Window/HighPerformanceGpu.h>
 #include "TomCat/ImGui/ImGuiLayer.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/Renderer3D.h"

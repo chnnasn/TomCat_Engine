@@ -1,4 +1,5 @@
 #include "TomCat/Core/Log.h"
+#include <platform/Window/HighPerformanceGpu.h>
 #include "TomCat/Core/Application.h"
 #include "TomCat/RHI/RenderDevice.h"
 #include "TomCat/Renderer/Renderer.h"
