@@ -4,7 +4,7 @@ namespace Game;
 
 [DefaultExecutionOrder(-100)]
 [DisallowMultipleComponent]
-public sealed class GoodBehaviour : MonoBehaviour
+public sealed class GoodBehaviour : MonoBehaviour, IRootMotionReceiver
 {
 	// The host supports non-public parameterless constructors and compiles the
 	// access once while loading the collectible project assembly.
@@ -73,6 +73,13 @@ public sealed class GoodBehaviour : MonoBehaviour
 	public int ObservedStaticCreateSequence;
 
     public int Starts;
+    public void OnRootMotion(in RootMotionDelta motion)
+    {
+        if (!Time.InFixedUpdate || !motion.Valid || motion.FixedDeltaTime != Time.FixedDeltaTime)
+            throw new InvalidOperationException("Root motion outside the fixed step");
+        HiddenValue = checked((long)motion.StepId);
+        Direction = motion.DeltaPosition;
+    }
     private void Start()
     {
         if (Creates != 1 || Enables < 1 || Updates != 0 || FixedUpdates != 0)

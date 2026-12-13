@@ -1262,6 +1262,15 @@ internal static unsafe partial class Program
 		Equal(fixedFrameBefore + 1, Time.FixedFrameCount, "fixed clock advances once per step");
 		Equal(1.0f / 50.0f, Time.FixedDeltaTime, "fixed delta clock");
 		Equal(false, Time.InFixedUpdate, "fixed-update clock scope is restored");
+        var motionDelta = new RootMotionDelta(37, new Vector3(1, 0, -2), new Quaternion(0, 0, 0, 1), Time.FixedDeltaTime);
+        var elapsed = Time.FixedElapsedTime;
+        Check(scene.RootMotion(first.Id, motionDelta) && scene.RootMotion(second.Id, motionDelta),
+            "active root motion receivers were not called");
+        Equal(37L, scene.ReadFieldValue(100, "HiddenValue"), "root motion step identifier");
+        Equal(motionDelta.DeltaPosition, scene.ReadFieldValue(200, "Direction"), "root motion world displacement");
+        Equal(fixedFrameBefore + 1, Time.FixedFrameCount, "receivers advanced the fixed frame");
+        Equal(elapsed, Time.FixedElapsedTime, "receivers advanced the fixed time");
+        Equal(false, Time.InFixedUpdate, "root motion restores fixed context");
         scene.DispatchPhysicsEvents([
             new ScriptPhysicsEvent(NativePhysicsEventKindV1.CollisionEnter, first, other),
             new ScriptPhysicsEvent(NativePhysicsEventKindV1.TriggerExit, second, other)
@@ -1277,6 +1286,7 @@ internal static unsafe partial class Program
         int disablesBeforeDisable = Convert.ToInt32(
             scene.ReadFieldValue(100, "Disables"));
         scene.SetEnabled(100, false);
+        Check(!scene.RootMotion(first.Id, motionDelta), "disabled receiver consumed motion");
         Equal(disablesBeforeDisable + 1, scene.ReadFieldValue(100, "Disables"),
             "disable callback");
         scene.UpdateAll(0.01f);
@@ -1289,6 +1299,7 @@ internal static unsafe partial class Program
 			"re-enable callback");
 
 		scene.DestroyAttachments([200]);
+        Check(!scene.RootMotion(second.Id, motionDelta), "destroyed receiver consumed motion");
 		AssertSuffix(scene.CallbackTrace, "200:OnDisable", "200:OnDestroy");
 		Throws<KeyNotFoundException>(() => scene.GetInstanceState(200),
 			"selectively destroyed attachment remained addressable");

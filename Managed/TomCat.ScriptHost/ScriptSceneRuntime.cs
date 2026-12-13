@@ -495,13 +495,14 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         var target = _instances.Find(i => i.Attachment.Entity.Id == entityId &&
             i.Behaviour is IRootMotionReceiver && i.Started && CanDispatch(i));
         if (target == null) return false;
-        TimeRuntime.BeginFixedStep(delta.FixedDeltaTime);
+        // FixedUpdateAll already advanced this step, even with multiple actors.
+        bool previousFixedScope = TimeRuntime.BeginFixedCallbackBatch();
         try
         {
             Invoke(target, "OnRootMotion", b => b.__RootMotion(delta));
             FlushDeferredChanges();
         }
-        finally { TimeRuntime.EndFixedStep(); }
+        finally { TimeRuntime.EndFixedCallbackBatch(previousFixedScope); }
         return true;
     }
 
