@@ -12,6 +12,7 @@
 #include "TomCat/Renderer/Frustum.h"
 #include "TomCat/Renderer/GpuScene.h"
 #include "TomCat/Renderer/LightGrid.h"
+#include "TomCat/Debug/FrameProfiler.h"
 #include "TomCat/RHI/RenderDevice.h"
 #include <algorithm>
 #include <chrono>
@@ -66,15 +67,16 @@ namespace TomCat
 #include "ScreenLighting.inl"
         struct Data
         {
-            Ref<Shader> Lit, LitColorOnly, Depth, Sky;
+            Ref<Shader> Lit, LitColorOnly, LitMRT, Depth, Sky, SkyMRT;
             Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO;
             Ref<Texture2D> BoneTexture;
             Ref<Texture2D> LightGrid;
             ScreenLighting Effects[2];
-            uint32_t GridSlot = 0, GridRows = 0;
+            uint32_t GridSlot = 0, GridRows = 0, GridUploadRows = 0;
             std::vector<glm::vec4> GridData;
             std::vector<glm::ivec4> GridBounds;
             std::vector<int> GridCoverage;
+            std::vector<uint32_t> GridClusterCounts, GridClusterOffsets;
             Ref<LightGridCompute> GridCompute;
             bool GridChecked = false;
 
@@ -83,7 +85,7 @@ namespace TomCat
             std::vector<glm::mat4> BoneUploadBuffer;
             std::vector<glm::mat4> LastUploadedBoneData;
             bool BoneTextureValid = false;
-            Ref<Shader> SkinnedLit, SkinnedLitColorOnly, SkinnedDepth;
+            Ref<Shader> SkinnedLit, SkinnedLitColorOnly, SkinnedLitMRT, SkinnedDepth;
             bool HasMaterial=false, HasTransparent=false;
             Ref<VertexBuffer> InstanceBuffer;
             size_t InstanceCapacity = 0;
@@ -296,75 +298,195 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
         bool BuildLightGrid(glm::uvec2 extent, int count) {
             if (!s.GridSlot || !extent.x || !extent.y || extent.x > 8192 || extent.y > 8192) return false;
             auto start = Clock::now();
-            const glm::ivec2 tiles((extent + 15u) / 16u);
-            const int base = 1 + 4 * count;
-            const int rows = (base + tiles.x * tiles.y * TileStride + GridWidth - 1) / GridWidth;
-            if (!LightGridLayout::Fits(tiles.x,tiles.y,count,base,count+1,base,GridWidth,rows)) return false;
-            if (!s.LightGrid || s.GridRows != uint32_t(rows)) {
-                auto table = CreateFloatTable(rows, GridWidth, "TomCat.ForwardPlus");
+            const int tileSide = LightGridLayout::ChooseTileSide(extent.x, extent.y);
+            const glm::ivec2 tiles((extent + uint32_t(tileSide - 1)) / uint32_t(tileSide));
+            const int slicesZ = LightGridLayout::ChooseSlicesZ(tiles.x, tiles.y);
+            const int numClusters = tiles.x * tiles.y * slicesZ;
+            const int headerBase = LightGridLayout::HeaderPrefixVec4 + 4 * count;
+            const int headerVec4s = (numClusters + 1) / 2;
+            const int poolBase = headerBase + headerVec4s;
+            const int maxTotalVec4s = LightGridLayout::Width * LightGridLayout::MaxRows;
+            if (poolBase >= maxTotalVec4s) return false;
+
+            // Extract camera forward depth plane and near/far bounds from InverseVP for logarithmic Z slicing.
+            glm::vec4 viewDepthPlane(0.0f, 0.0f, -1.0f, 0.0f);
+            float nearZ = 0.05f, farZ = 100.0f;
+            {
+                const glm::vec4 a = s.Camera.InverseVP * glm::vec4(0.0f, 0.0f, -1.0f, 1.0f);
+                const glm::vec4 b = s.Camera.InverseVP * glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+                if (std::abs(a.w) > 1e-10f && std::abs(b.w) > 1e-10f) {
+                    const glm::vec3 nearCenter = glm::vec3(a) / a.w;
+                    const glm::vec3 farCenter = glm::vec3(b) / b.w;
+                    const glm::vec3 delta = farCenter - nearCenter;
+                    const float len = glm::length(delta);
+                    if (len > 1e-5f) {
+                        const glm::vec3 forward = delta / len;
+                        const glm::vec3 camPos(s.Camera.Position);
+                        viewDepthPlane = glm::vec4(forward, -glm::dot(forward, camPos));
+                        const float nZ = glm::dot(forward, nearCenter) + viewDepthPlane.w;
+                        const float fZ = glm::dot(forward, farCenter) + viewDepthPlane.w;
+                        nearZ = std::max(0.05f, nZ);
+                        farZ = std::max(nearZ + 1.0f, fZ);
+                    }
+                }
+            }
+            const float logScale = float(slicesZ) / std::log(farZ / nearZ);
+            const float logBias = -logScale * std::log(nearZ);
+
+            auto& data = s.GridData;
+            data.resize(headerBase);
+            s.GridBounds.assign(size_t(2 + 2 * count), glm::ivec4(0, 0, -1, -1));
+            auto& coverage = s.GridCoverage;
+            const int pitch = tiles.x + 1;
+            coverage.assign(size_t(pitch) * size_t(tiles.y + 1), 0);
+            const Frustum frustum(s.Camera.VP);
+            const glm::vec3 camPos(s.Camera.Position);
+
+            static constexpr int kBoxEdges[12][2] = {
+                {0,1},{2,3},{4,5},{6,7},
+                {0,2},{1,3},{4,6},{5,7},
+                {0,4},{1,5},{2,6},{3,7}
+            };
+
+            uint64_t totalClusterIndices = 0;
+            for (int i = 0; i < count; ++i) {
+                const auto& l = s.Lights[i];
+                glm::ivec2 lo(0), hi = tiles - 1;
+                int sliceLo = 0, sliceHi = slicesZ - 1;
+                if (l.Type != 0) {
+                    const float range = std::max(0.01f, l.Range);
+                    glm::vec3 boxCenter = l.Position;
+                    glm::vec3 boxExtent(range);
+                    // Tighten spotlight bounding box to the cone frustum intersection with its sphere.
+                    if (l.Type == 2) {
+                        const glm::vec3 dir = glm::length(l.Direction) > 1e-6f ? glm::normalize(l.Direction) : glm::vec3(0, -1, 0);
+                        const float outerRad = glm::radians(glm::clamp(l.OuterAngle, 0.1f, 89.0f));
+                        const float sinA = std::sin(outerRad);
+                        const float cosA = std::cos(outerRad);
+                        const glm::vec3 baseCenter = l.Position + dir * (range * cosA);
+                        const float baseR = range * sinA;
+                        const glm::vec3 perpExtent = baseR * glm::sqrt(glm::max(glm::vec3(0.0f), glm::vec3(1.0f) - dir * dir));
+                        const glm::vec3 tip = l.Position;
+                        const glm::vec3 capTip = l.Position + dir * range;
+                        const glm::vec3 loW = glm::max(l.Position - glm::vec3(range),
+                            glm::min(glm::min(tip, capTip), baseCenter - perpExtent));
+                        const glm::vec3 hiW = glm::min(l.Position + glm::vec3(range),
+                            glm::max(glm::max(tip, capTip), baseCenter + perpExtent));
+                        boxCenter = 0.5f * (loW + hiW);
+                        boxExtent = 0.5f * (hiW - loW);
+                    }
+                    if (!frustum.Intersects({boxCenter, boxExtent, true})) continue;
+
+                    // Depth slice bounds along camera forward axis.
+                    const float centerZ = glm::dot(glm::vec4(boxCenter, 1.0f), viewDepthPlane);
+                    const float projR = glm::dot(glm::abs(glm::vec3(viewDepthPlane)), boxExtent);
+                    const float zMin = centerZ - projR;
+                    const float zMax = centerZ + projR;
+                    if (zMax < nearZ || zMin > farZ) continue;
+                    sliceLo = glm::clamp(int(std::floor(std::log(std::max(zMin, nearZ)) * logScale + logBias)), 0, slicesZ - 1);
+                    sliceHi = glm::clamp(int(std::floor(std::log(std::min(std::max(zMax, nearZ), farZ)) * logScale + logBias)), 0, slicesZ - 1);
+                    if (sliceLo > sliceHi) continue;
+
+                    // Tight screen-space AABB with near-plane edge clipping when straddling the camera plane.
+                    const bool cameraInside = glm::all(glm::lessThanEqual(glm::abs(camPos - boxCenter), boxExtent + glm::vec3(0.02f)));
+                    if (!cameraInside) {
+                        glm::vec4 clips[8];
+                        bool anyBehind = false, anyFront = false;
+                        constexpr float wEps = 1e-4f;
+                        for (int k = 0; k < 8; ++k) {
+                            const glm::vec3 corner = boxCenter + glm::vec3(k & 1 ? 1.f : -1.f, k & 2 ? 1.f : -1.f, k & 4 ? 1.f : -1.f) * boxExtent;
+                            clips[k] = s.Camera.VP * glm::vec4(corner, 1.0f);
+                            if (clips[k].w <= wEps) anyBehind = true;
+                            else anyFront = true;
+                        }
+                        if (!anyFront) continue;
+                        glm::vec2 mn(1e30f), mx(-1e30f);
+                        for (int k = 0; k < 8; ++k) {
+                            if (clips[k].w > wEps) {
+                                const glm::vec2 ndc = glm::vec2(clips[k]) / clips[k].w;
+                                mn = glm::min(mn, ndc);
+                                mx = glm::max(mx, ndc);
+                            }
+                        }
+                        if (anyBehind) {
+                            for (const auto& edge : kBoxEdges) {
+                                const glm::vec4& a = clips[edge[0]];
+                                const glm::vec4& b = clips[edge[1]];
+                                if ((a.w > wEps) != (b.w > wEps)) {
+                                    const float t = (wEps - a.w) / (b.w - a.w);
+                                    const glm::vec4 c = glm::mix(a, b, t);
+                                    const glm::vec2 ndc = glm::vec2(c) / std::max(c.w, wEps);
+                                    mn = glm::min(mn, ndc);
+                                    mx = glm::max(mx, ndc);
+                                }
+                            }
+                        }
+                        if (mn.x > 1.0f || mn.y > 1.0f || mx.x < -1.0f || mx.y < -1.0f) continue;
+                        auto toTile = [&](glm::vec2 p) {
+                            return glm::clamp(glm::ivec2((glm::clamp(p, -1.f, 1.f) * 0.5f + 0.5f) * glm::vec2(extent) / float(tileSide)), glm::ivec2(0), tiles - 1);
+                        };
+                        lo = toTile(mn - 1e-5f);
+                        hi = toTile(mx + 1e-5f);
+                    }
+                }
+                s.GridBounds[2 + 2 * i] = glm::ivec4(lo, hi);
+                s.GridBounds[3 + 2 * i] = glm::ivec4(sliceLo, sliceHi, 0, 0);
+                totalClusterIndices += uint64_t(hi.x - lo.x + 1) * uint64_t(hi.y - lo.y + 1) * uint64_t(sliceHi - sliceLo + 1);
+                ++coverage[lo.x + pitch * lo.y];
+                --coverage[hi.x + 1 + pitch * lo.y];
+                --coverage[lo.x + pitch * (hi.y + 1)];
+                ++coverage[hi.x + 1 + pitch * (hi.y + 1)];
+            }
+
+            // Compute 2D tile density telemetry (tiles with >64 overlapping lights).
+            uint32_t denseTiles = 0, maxTile2D = 0;
+            for (int y = 0; y < tiles.y; ++y) {
+                int row = 0;
+                for (int x = 0; x < tiles.x; ++x) {
+                    int pos = y * pitch + x;
+                    row += coverage[pos];
+                    coverage[pos] = row + (y ? coverage[pos - pitch] : 0);
+                    if (coverage[pos] > TileEntries) ++denseTiles;
+                    if (uint32_t(coverage[pos]) > maxTile2D) maxTile2D = uint32_t(coverage[pos]);
+                }
+            }
+
+            // Size the compact index pool cleanly to fit exact totalClusterIndices (capped at MaxRows).
+            const int maxPoolVec4s = maxTotalVec4s - poolBase;
+            const int maxPoolIndices = std::min(maxPoolVec4s * 4, (1 << 24) - 4);
+            const uint64_t alignedNeeded = (totalClusterIndices + 3ULL) & ~3ULL;
+            const int poolCapacity = int(std::min<uint64_t>(std::max<uint64_t>(4ULL, alignedNeeded), uint64_t(maxPoolIndices)));
+            const int poolVec4s = poolCapacity / 4;
+            const uint32_t uploadRows = uint32_t((poolBase + poolVec4s + GridWidth - 1) / GridWidth);
+            if (!LightGridLayout::FitsClustered(tiles.x, tiles.y, slicesZ, count, headerBase, poolBase,
+                                                poolCapacity, s.GridBounds.size(), data.size(), GridWidth, uploadRows))
+                return false;
+
+            const uint32_t allocRows = std::min<uint32_t>(LightGridLayout::MaxRows, ((uploadRows + 63u) / 64u) * 64u);
+            if (!s.LightGrid || s.GridRows < uploadRows || s.GridRows > allocRows * 3u + 128u) {
+                auto table = CreateFloatTable(allocRows, GridWidth, "TomCat.ForwardPlus");
                 if (!table) return false;
                 s.LightGrid = std::move(table);
-                s.GridRows = rows;
+                s.GridRows = allocRows;
             }
-            auto& data = s.GridData;
-            data.resize(base);
-            s.GridBounds.assign(1+count,glm::ivec4(0,0,-1,-1));
-            s.GridBounds[0] = {tiles.x,tiles.y,count,base};
-            // Four corner updates per light give exact overflow diagnostics
-            // without waiting on a GPU readback or walking the light lists.
-            auto& coverage = s.GridCoverage;
-            int pitch = tiles.x+1;
-            coverage.assign(pitch * (tiles.y+1),0);
-            const Frustum frustum(s.Camera.VP);
-            data[0] = {float(extent.x), float(extent.y), float(base), float(s.Environment.DebugView)};
-            s.Stats.LightTiles = tiles.x * tiles.y;
-            s.Stats.OverflowTiles = 0;
-            for (int i = 0; i < count; ++i) {
-                auto& l = s.Lights[i];
-                glm::ivec2 lo(0), hi = tiles - 1;
-                if (l.Type != 0) {
-                    // Reject fully invisible lights first. A box entirely behind
-                    // the eye would otherwise take the near-plane fallback.
-                    const float range = std::max(.01f,l.Range);
-                    if (!frustum.Intersects({l.Position,glm::vec3(range),true})) continue;
-                    // The projected AABB encloses the sphere. A box crossing the eye
-                    // plane uses every tile, including for transparent fragments.
-                    glm::vec3 mn(1e30f), mx(-1e30f);
-                    bool crosses = false;
-                    for (int k = 0; k < 8; ++k) {
-                        auto corner = l.Position + glm::vec3(k&1?1:-1,k&2?1:-1,k&4?1:-1) * std::max(.01f,l.Range);
-                        auto clip = s.Camera.VP * glm::vec4(corner,1);
-                        if (clip.w <= 1e-5f) { crosses = true; break; }
-                        auto ndc = glm::vec3(clip) / clip.w;
-                        mn = glm::min(mn, ndc);
-                        mx = glm::max(mx, ndc);
-                    }
-                    if (!crosses) {
-                        if (glm::any(glm::greaterThan(mn,glm::vec3(1))) || glm::any(glm::lessThan(mx,glm::vec3(-1)))) continue;
-                        auto tile = [&](glm::vec2 p) {
-                            return glm::clamp(glm::ivec2((glm::clamp(p,-1.f,1.f)*.5f+.5f)*glm::vec2(extent)/float(TileSize)),glm::ivec2(0),tiles-1);
-                        };
-                        lo = tile(glm::vec2(mn)-1e-5f);
-                        hi = tile(glm::vec2(mx)+1e-5f);
-                    }
-                }
-                s.GridBounds[i+1] = glm::ivec4(lo,hi);
-                ++coverage[lo.x+pitch*lo.y];
-                --coverage[hi.x+1+pitch*lo.y];
-                --coverage[lo.x+pitch*(hi.y+1)];
-                ++coverage[hi.x+1+pitch*(hi.y+1)];
-            }
-            for (int y=0; y<tiles.y; ++y) {
-                int row=0;
-                for (int x=0; x<tiles.x; ++x) {
-                    int pos = y*pitch+x;
-                    row += coverage[pos];
-                    coverage[pos] = row + (y ? coverage[pos-pitch] : 0);
-                    if (coverage[pos]>TileEntries) ++s.Stats.OverflowTiles;
-                }
-            }
-            s.Stats.LightGridBytes = uint32_t(GridWidth*rows*sizeof(glm::vec4));
-            s.Stats.LightGridMs = std::chrono::duration<float,std::milli>(Clock::now()-start).count();
+            s.GridUploadRows = uploadRows;
+
+            s.GridBounds[0] = {tiles.x, tiles.y, slicesZ, count};
+            s.GridBounds[1] = {headerBase, poolBase, poolCapacity, numClusters};
+            data[0] = {float(extent.x), float(extent.y), float(headerBase), float(s.Environment.DebugView)};
+            data[1] = {float(tiles.x), float(tiles.y), float(slicesZ), float(poolBase)};
+            data[2] = viewDepthPlane;
+            data[3] = {nearZ, logScale, logBias, float(tileSide)};
+
+            s.Stats.LightTiles = uint32_t(tiles.x * tiles.y);
+            s.Stats.LightClusters = uint32_t(numClusters);
+            s.Stats.DenseTiles = denseTiles;
+            s.Stats.OverflowTiles = totalClusterIndices > uint64_t(poolCapacity) ? 1u : 0u;
+            s.Stats.MaxLightsPerCluster = maxTile2D;
+            s.Stats.LightPoolUsed = uint32_t(std::min<uint64_t>(totalClusterIndices, uint64_t(UINT32_MAX)));
+            s.Stats.LightPoolCapacity = uint32_t(poolCapacity);
+            s.Stats.LightGridBytes = uint32_t(GridWidth * uploadRows * sizeof(glm::vec4));
+            s.Stats.LightGridMs = std::chrono::duration<float, std::milli>(Clock::now() - start).count();
             s.Lighting.Counts.z = tiles.x;
             s.Lighting.Counts.w = count;
             return true;
@@ -372,6 +494,7 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
 
         void UploadLightGrid() {
             auto start = Clock::now();
+            RenderCommand::ScopedGpuPass gpuPass("GPU LightGrid");
             bool computed = false;
 #ifndef TC_PLATFORM_WEB
             try {
@@ -384,33 +507,76 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
                             s.GridCompute = CreateVulkanLightGrid();
                     }
                 }
-                if (s.GridCompute) computed = s.GridCompute->Dispatch(*s.LightGrid,s.GridBounds,s.GridData);
+                if (s.GridCompute) computed = s.GridCompute->Dispatch(*s.LightGrid, s.GridBounds, s.GridData, s.GridUploadRows);
             } catch (const GpuExecutionError&) { throw; }
             catch (const std::exception& error) {
-                TC_Core_Warn("Forward+ compute unavailable: {0}",error.what());
+                TC_Core_Warn("Forward+ compute unavailable: {0}", error.what());
                 s.GridCompute.reset();
             }
 #endif
             if (computed) {
-                s.Stats.QualityReason = "Forward+ (GPU tiles)";
+                s.Stats.QualityReason = "Clustered Forward+ (GPU compact pool)";
             } else {
+                const auto b0 = s.GridBounds[0];
+                const auto b1 = s.GridBounds[1];
+                const int tilesX = b0.x, tilesY = b0.y, slicesZ = b0.z, lightCount = b0.w;
+                const int headerBase = b1.x, poolBase = b1.y, poolCap = b1.z, numClusters = b1.w;
                 auto& data = s.GridData;
-                data.resize(GridWidth * s.GridRows,glm::vec4(0));
-                const auto info = s.GridBounds.front();
-                for (int i=0; i<info.z; ++i) {
-                    auto rect = s.GridBounds[1+i];
-                    for (int y=rect.y; y<=rect.w; ++y)
-                        for (int x=rect.x; x<=rect.z; ++x) {
-                            int pos = info.w + TileStride*(x+info.x*y);
-                            int n = int(data[pos].x);
-                            if (n > TileEntries) continue;
-                            if (n < TileEntries) data[pos+1+n/4][n%4] = float(i);
-                            data[pos].x += 1;
+                data.resize(size_t(GridWidth) * s.GridRows, glm::vec4(0));
+                s.GridClusterCounts.assign(size_t(numClusters), 0u);
+                s.GridClusterOffsets.resize(size_t(numClusters));
+                // Stage 1 (CPU): Count
+                for (int i = 0; i < lightCount; ++i) {
+                    const auto xy = s.GridBounds[2 + 2 * i];
+                    const auto z = s.GridBounds[3 + 2 * i];
+                    if (xy.x > xy.z || xy.y > xy.w || z.x > z.y) continue;
+                    for (int tz = z.x; tz <= z.y; ++tz)
+                        for (int ty = xy.y; ty <= xy.w; ++ty) {
+                            const int rowBase = (tz * tilesY + ty) * tilesX;
+                            for (int tx = xy.x; tx <= xy.z; ++tx)
+                                ++s.GridClusterCounts[size_t(rowBase + tx)];
                         }
                 }
-                s.LightGrid->SetData(data.data(),s.Stats.LightGridBytes);
+                // Stage 2 (CPU): Prefix Sum
+                uint32_t running = 0, overflowClusters = 0, maxPerCluster = 0;
+                for (int c = 0; c < numClusters; ++c) {
+                    const uint32_t cnt = s.GridClusterCounts[size_t(c)];
+                    maxPerCluster = std::max(maxPerCluster, cnt);
+                    s.GridClusterOffsets[size_t(c)] = running;
+                    auto& hdrVec = data[size_t(headerBase + (c >> 1))];
+                    const bool overflow = (running + cnt > uint32_t(poolCap));
+                    if (overflow) ++overflowClusters;
+                    const float offF = overflow ? -1.0f : float(running);
+                    const float cntF = overflow ? float(lightCount) : float(cnt);
+                    if ((c & 1) == 0) { hdrVec.x = offF; hdrVec.y = cntF; }
+                    else { hdrVec.z = offF; hdrVec.w = cntF; }
+                    running += cnt;
+                }
+                s.Stats.OverflowTiles = overflowClusters;
+                s.Stats.MaxLightsPerCluster = maxPerCluster;
+                // Stage 3 (CPU): Fill
+                std::fill(s.GridClusterCounts.begin(), s.GridClusterCounts.end(), 0u);
+                for (int i = 0; i < lightCount; ++i) {
+                    const auto xy = s.GridBounds[2 + 2 * i];
+                    const auto z = s.GridBounds[3 + 2 * i];
+                    if (xy.x > xy.z || xy.y > xy.w || z.x > z.y) continue;
+                    for (int tz = z.x; tz <= z.y; ++tz)
+                        for (int ty = xy.y; ty <= xy.w; ++ty) {
+                            const int rowBase = (tz * tilesY + ty) * tilesX;
+                            for (int tx = xy.x; tx <= xy.z; ++tx) {
+                                const size_t c = size_t(rowBase + tx);
+                                const uint32_t off = s.GridClusterOffsets[c];
+                                const uint32_t k = s.GridClusterCounts[c]++;
+                                if (off + k < uint32_t(poolCap)) {
+                                    const uint32_t idx = off + k;
+                                    data[size_t(poolBase + (idx >> 2))][idx & 3u] = float(i);
+                                }
+                            }
+                        }
+                }
+                s.LightGrid->SetData(data.data(), uint32_t(size_t(GridWidth) * s.GridRows * sizeof(glm::vec4)));
             }
-            s.Stats.LightGridMs += std::chrono::duration<float,std::milli>(Clock::now()-start).count();
+            s.Stats.LightGridMs += std::chrono::duration<float, std::milli>(Clock::now() - start).count();
         }
         const std::string MeshVertex = R"GLSL(
 layout(location=0) in vec3 a_Position;
@@ -461,45 +627,88 @@ layout(location=0) out vec4 color;
 #ifndef TC_COLOR_ONLY
 layout(location=1) out int entity;
 #endif
+#ifdef TC_MRT_OUTPUT
+layout(location=2) out vec4 outIndirectDiff;
+layout(location=3) out vec4 outSpecRough;
+#endif
 layout(location=3) flat in vec4 u_Color;
 layout(location=4) flat in vec4 u_Params;
 layout(location=5) flat in vec4 u_Emission;
 layout(location=6) flat in ivec4 u_Entity;
 layout(binding=0) uniform sampler2D u_ShadowMap;
+void writeAuxZero() {
+#ifdef TC_MRT_OUTPUT
+ outIndirectDiff=vec4(0);
+ outSpecRough=vec4(0);
+#endif
+}
 #ifdef TC_LIGHT_GRID
 vec4 gridFetch(int offset) {
  ivec2 size=textureSize(u_LightGrid,0);
- if(offset<0 || size.x!=1024 || offset/1024>=size.y) return vec4(0);
- return texelFetch(u_LightGrid,ivec2(offset%1024,offset/1024),0);
+ if(offset<0 || size.x!=1024 || (offset>>10)>=size.y) return vec4(0);
+ return texelFetch(u_LightGrid,ivec2(offset&1023,offset>>10),0);
 }
 #endif
-ivec2 lightRange() {
+ivec3 lightClusterSpan() {
 #ifdef TC_LIGHT_GRID
  if(u_Counts.z>0) {
-  vec4 info=gridFetch(0);
+  vec4 info0=gridFetch(0);
+  vec4 info1=gridFetch(1);
+  vec4 depthPlane=gridFetch(2);
+  vec4 sliceInfo=gridFetch(3);
   vec4 p=u_VP*vec4(v_Position,1);
-  if(abs(p.w)<1e-7 || info.x<1. || info.y<1.) return ivec2(0,u_Counts.w);
-  ivec2 tile=ivec2(clamp((p.xy/p.w*.5+.5)*info.xy,vec2(0),info.xy-1.)/16.);
-  int head=int(info.z)+17*(tile.y*u_Counts.z+tile.x);
-  int n=int(gridFetch(head).x);
-  return n>64 ? ivec2(0,u_Counts.w) : ivec2(head+1,n);
+  int poolBase=int(info1.w);
+  if(abs(p.w)<1e-7 || info0.x<1. || info0.y<1.) return ivec3(-1,u_Counts.w,poolBase);
+  ivec2 tiles=ivec2(info1.xy);
+  int slicesZ=max(1,int(info1.z));
+  ivec2 tile=ivec2(clamp((p.xy/p.w*.5+.5)*info0.xy,vec2(0),info0.xy-1.)/sliceInfo.w);
+  float linearZ=max(dot(vec4(v_Position,1.0),depthPlane),sliceInfo.x);
+  int slice=clamp(int(log(linearZ)*sliceInfo.y+sliceInfo.z),0,slicesZ-1);
+  int cluster=(slice*tiles.y+tile.y)*tiles.x+tile.x;
+  vec4 hdrPair=gridFetch(int(info0.z)+(cluster>>1));
+  vec2 hdr=(cluster&1)==0 ? hdrPair.xy : hdrPair.zw;
+  int offset=int(hdr.x);
+  int n=int(hdr.y);
+  if(offset<0) return ivec3(-1,u_Counts.w,poolBase);
+  return ivec3(offset,n,poolBase);
  }
 #endif
- return ivec2(0,u_Counts.x);
+ return ivec3(-1,u_Counts.x,0);
 }
-int lightIndex(int start,int j) {
+int lightIndex(int start,int j,int poolBase) {
 #ifdef TC_LIGHT_GRID
- if(start!=0) return clamp(int(gridFetch(start+j/4)[j%4]),0,max(0,u_Counts.w-1));
+ if(start>=0) {
+  int idx=start+j;
+  return clamp(int(gridFetch(poolBase+(idx>>2))[idx&3]),0,max(0,u_Counts.w-1));
+ }
 #endif
  return j;
 }
-Light sceneLight(int i) {
+vec4 lightPosType(int i) {
 #ifdef TC_LIGHT_GRID
- if(u_Counts.z>0) return Light(gridFetch(1+i*4),gridFetch(2+i*4),gridFetch(3+i*4),gridFetch(4+i*4));
+ if(u_Counts.z>0) return gridFetch(4+i*4);
 #endif
- return u_Lights[i];
+ return u_Lights[i].positionType;
 }
-vec3 fresnel(float h,vec3 f0) { return f0+(1.0-f0)*pow(1.0-clamp(h,0.0,1.0),5.0); }
+vec4 lightDirRange(int i) {
+#ifdef TC_LIGHT_GRID
+ if(u_Counts.z>0) return gridFetch(5+i*4);
+#endif
+ return u_Lights[i].directionRange;
+}
+vec4 lightColorIntensity(int i) {
+#ifdef TC_LIGHT_GRID
+ if(u_Counts.z>0) return gridFetch(6+i*4);
+#endif
+ return u_Lights[i].colorIntensity;
+}
+vec4 lightCone(int i) {
+#ifdef TC_LIGHT_GRID
+ if(u_Counts.z>0) return gridFetch(7+i*4);
+#endif
+ return u_Lights[i].cone;
+}
+vec3 fresnel(float h,vec3 f0) { float m=1.0-clamp(h,0.0,1.0); float m2=m*m; return f0+(1.0-f0)*(m2*m2*m); }
 float shadowTile(sampler2D atlas,mat4 vp,vec2 offset,vec2 scale,float bias) {
  vec4 clip=vp*vec4(v_Position,1);
  if(clip.w<=0.0) return 1.0;
@@ -531,7 +740,7 @@ float visibility(int index,vec3 n,vec3 l) {
  }
 #ifdef TC_SPOT_SHADOWS
  for(int k=0;k<2;k++) if(index==u_SpotIndices[k])
-  return shadowTile(u_SpotMap,u_Spots[k],vec2(float(k)*0.5,0),vec2(0.5,1),sceneLight(index).cone.z*slope);
+  return shadowTile(u_SpotMap,u_Spots[k],vec2(float(k)*0.5,0),vec2(0.5,1),lightCone(index).z*slope);
 #endif
  return 1.0;
 }
@@ -544,6 +753,7 @@ void main() {
 #ifndef TC_COLOR_ONLY
   entity=-1;
 #endif
+  writeAuxZero();
   return;
  }
  int matIdx=clamp(u_Entity.y>>8,0,63);
@@ -560,7 +770,9 @@ void main() {
 #ifndef TC_COLOR_ONLY
   entity=u_Entity.x;
 #endif
-  color=vec4(0); return;
+  color=vec4(0);
+  writeAuxZero();
+  return;
  }
  // Double-sided instances share a draw even when their model transforms have opposite parity.
  float faceSign=u_Emission.w!=0.0 && (gl_FrontFacing!=(u_Emission.w>0.0)) ? -1.0 : 1.0;
@@ -585,32 +797,52 @@ void main() {
 #ifndef TC_COLOR_ONLY
   entity=u_Entity.x;
 #endif
+  writeAuxZero();
   return;
  }
- ivec2 span=lightRange();
+ ivec3 span=lightClusterSpan();
 #ifdef TC_LIGHT_GRID
  if(u_Counts.z>0 && gridFetch(0).w==1.0) {
-  color=vec4(span.y>64 ? vec3(1,0,0) : vec3(float(span.y)/64.,.4,1.-float(span.y)/64.),1);
+  color=vec4(span.x<0 ? vec3(1,0,0) : vec3(min(float(span.y)/64.,1.),.4,max(0.,1.-float(span.y)/64.)),1);
 #ifndef TC_COLOR_ONLY
   entity=u_Entity.x;
 #endif
+  writeAuxZero();
   return;
  }
 #endif
  if(shadingModel==1) {
   for(int j=0;j<span.y;++j) {
-   int i=lightIndex(span.x,j);
-   Light light=sceneLight(i); vec3 l=-light.directionRange.xyz; float atten=1.0;
-   if(light.positionType.w>0.5) {
-    vec3 delta=light.positionType.xyz-v_Position; float dist=length(delta);
-    l=delta/max(dist,0.0001);
-    float cutoff=pow(clamp(1.0-pow(dist/light.directionRange.w,4.0),0.0,1.0),2.0);
-    atten=cutoff/max(dist*dist,0.01);
-    if(light.positionType.w>1.5)
-     atten*=smoothstep(light.cone.y,light.cone.x,dot(-l,light.directionRange.xyz));
+   int i=lightIndex(span.x,j,span.z);
+   vec4 posType=lightPosType(i);
+   vec3 l; float atten=1.0; float nl;
+   if(posType.w>0.5) {
+    vec3 delta=posType.xyz-v_Position;
+    float d2=dot(delta,delta);
+    vec4 dirRange=lightDirRange(i);
+    float r2=dirRange.w*dirRange.w;
+    if(d2>=r2) continue;
+    float invDist=inversesqrt(max(d2,1e-8));
+    l=delta*invDist;
+    nl=dot(n,l);
+    if(nl<=0.0) continue;
+    vec4 cone=lightCone(i);
+    float x=d2*cone.w;
+    float fade=1.0-x*x;
+    atten=(fade*fade)/max(d2,0.01);
+    if(posType.w>1.5) {
+     float sc=dot(-l,dirRange.xyz);
+     if(sc<=cone.y) continue;
+     atten*=smoothstep(cone.y,cone.x,sc);
+    }
+   } else {
+    vec4 dirRange=lightDirRange(i);
+    l=-dirRange.xyz;
+    nl=dot(n,l);
+    if(nl<=0.0) continue;
    }
-   float nl=max(dot(n,l),0.0);
-   if(nl==0.0 || atten==0.0) continue;
+   vec4 colInt=lightColorIntensity(i);
+   if(colInt.a<=0.0) continue;
    float band=clamp(nl*toonSteps,0.0,toonSteps);
    float stepped=(floor(band)+smoothstep(0.45,0.55,fract(band)))/toonSteps;
    vec3 h=normalize(v+l);
@@ -618,72 +850,78 @@ void main() {
    float specCut=0.92-(1.0-rough)*0.20;
    float specBand=smoothstep(specCut,specCut+0.04,nh)*(1.0-rough)*0.65;
    float shadow=visibility(i,n,l);
-   result+=(base.rgb*stepped+vec3(specBand))*light.colorIntensity.rgb*light.colorIntensity.a*atten*shadow;
+   result+=(base.rgb*stepped+vec3(specBand))*colInt.rgb*(colInt.a*atten*shadow);
   }
   result+=base.rgb*environment(n)*u_Ground.a*ao+rimGlow+emissive;
   color=vec4(displayColor(result),base.a);
 #ifndef TC_COLOR_ONLY
   entity=u_Entity.x;
 #endif
+  writeAuxZero();
   return;
  }
  float a=rough*rough, a2=a*a;
+ float k=(rough+1.0)*(rough+1.0)*0.125;
+ float gv=nv/(nv*(1.0-k)+k);
  vec3 f0=mix(vec3(0.04),base.rgb,metal);
+ vec3 diffBase=(1.0-metal)*base.rgb*(1.0/PI);
  for(int j=0;j<span.y;++j) {
-  int i=lightIndex(span.x,j);
-  Light light=sceneLight(i); vec3 l=-light.directionRange.xyz; float atten=1.0;
-  if(light.positionType.w>0.5) {
-   vec3 delta=light.positionType.xyz-v_Position; float dist=length(delta);
-   l=delta/max(dist,0.0001);
-   float cutoff=pow(clamp(1.0-pow(dist/light.directionRange.w,4.0),0.0,1.0),2.0);
-   atten=cutoff/max(dist*dist,0.01);
-   if(light.positionType.w>1.5)
-    atten*=smoothstep(light.cone.y,light.cone.x,dot(-l,light.directionRange.xyz));
+  int i=lightIndex(span.x,j,span.z);
+  vec4 posType=lightPosType(i);
+  vec3 l; float atten=1.0; float nl;
+  if(posType.w>0.5) {
+   vec3 delta=posType.xyz-v_Position;
+   float d2=dot(delta,delta);
+   vec4 dirRange=lightDirRange(i);
+   float r2=dirRange.w*dirRange.w;
+   if(d2>=r2) continue;
+   float invDist=inversesqrt(max(d2,1e-8));
+   l=delta*invDist;
+   nl=dot(n,l);
+   if(nl<=0.0) continue;
+   vec4 cone=lightCone(i);
+   float x=d2*cone.w;
+   float fade=1.0-x*x;
+   atten=(fade*fade)/max(d2,0.01);
+   if(posType.w>1.5) {
+    float sc=dot(-l,dirRange.xyz);
+    if(sc<=cone.y) continue;
+    atten*=smoothstep(cone.y,cone.x,sc);
+   }
+  } else {
+   vec4 dirRange=lightDirRange(i);
+   l=-dirRange.xyz;
+   nl=dot(n,l);
+   if(nl<=0.0) continue;
   }
-  float nl=max(dot(n,l),0.0);
-  if(nl==0.0 || atten==0.0) continue;
+  vec4 colInt=lightColorIntensity(i);
+  if(colInt.a<=0.0) continue;
   vec3 h=normalize(v+l);
   float nh=max(dot(n,h),0.0), hv=max(dot(h,v),0.0);
   float denom=nh*nh*(a2-1.0)+1.0;
   float d=a2/max(PI*denom*denom,0.000001);
-  float k=(rough+1.0)*(rough+1.0)/8.0;
-  float g=(nv/(nv*(1.0-k)+k))*(nl/(nl*(1.0-k)+k));
+  float g=gv*(nl/(nl*(1.0-k)+k));
   vec3 f=fresnel(hv,f0);
-  vec3 brdf=(1.0-f)*(1.0-metal)*base.rgb/PI + d*g*f/max(4.0*nv*nl,0.0001);
+  vec3 brdf=(1.0-f)*diffBase + d*g*f/max(4.0*nv*nl,0.0001);
   float shadow=visibility(i,n,l);
-  result+=brdf*light.colorIntensity.rgb*light.colorIntensity.a*nl*atten*shadow;
+  result+=brdf*colInt.rgb*(colInt.a*nl*atten*shadow);
  }
  vec3 f=fresnel(nv,f0);
- float occlusion=1.;
- vec4 reflection=vec4(0);
-#ifdef TC_LIGHT_GRID
- if(u_Environment.w>0.) {
-  vec4 clip=u_VP*vec4(v_Position,1.);
-  vec2 uv=clip.xy/clip.w*.5+.5;
-  vec4 value=texture(u_AO,uv);
-  occlusion=clamp(1.-(1.-value.r)*max(0.,u_Environment.w-.001),0.,1.);
-  reflection=texture(u_Reflection,uv);
-  float debugMode=gridFetch(0).w;
-  if(debugMode>=2.) {
-   vec3 visual=debugMode==2.?value.xyz*.5+.5:debugMode==3.?vec3(min(value.x/30.,1.)):
-      debugMode==6.?vec3(reflection.w):vec3(value.r);
-   color=vec4(visual,1);
-#ifndef TC_COLOR_ONLY
-   entity=u_Entity.x;
-#endif
-   return;
-  }
-  reflection.w*=1.-smoothstep(.15,.75,rough);
- }
-#endif
 #ifdef TC_BAKED_IBL
  vec3 diffuse=texture(u_Irradiance,envUV(n)).rgb;
  vec3 specular=textureLod(u_Prefilter,envUV(reflect(-v,n)),rough*4.0).rgb;
  vec2 brdf=texture(u_Brdf,vec2(nv,rough)).rg;
- vec3 indirect=(1.0-f)*(1.0-metal)*base.rgb*diffuse*occlusion;
- result+=(indirect*u_Ground.a+mix(specular*u_Ground.a,reflection.rgb,reflection.w)*(f0*brdf.x+brdf.y))*ao;
+ vec3 indirectDiff=(1.0-f)*(1.0-metal)*base.rgb*diffuse*u_Ground.a*ao;
+ vec3 specFactor=(f0*brdf.x+brdf.y)*ao;
+ vec3 indirectSpec=specular*u_Ground.a*specFactor;
+ result+=indirectDiff+indirectSpec;
+#ifdef TC_MRT_OUTPUT
+ outIndirectDiff=vec4(indirectDiff,1.0);
+ outSpecRough=vec4(clamp(specFactor,0.0,1.0),rough);
+#endif
 #else
  result+=((1.0-f)*(1.0-metal)*base.rgb*environment(n)+f*environment(reflect(-v,n)))*u_Ground.a*ao;
+ writeAuxZero();
 #endif
  result+=rimGlow+emissive;
  color=vec4(displayColor(result),base.a);
@@ -1325,9 +1563,10 @@ void main() {
             s.BoneTexture->Bind(s.BoneTexSlot);
         }
 
-        void DrawPass(const glm::mat4 &vp, bool shadow, bool transparent=false, bool picking=false) {
+        void DrawPass(const glm::mat4 &vp, bool shadow, bool transparent=false, bool picking=false,
+                      bool mrt=false, RenderState* activeState=nullptr) {
             if (s.GpuReady && !transparent) {
-                (shadow?s.Depth:s.Lit)->Bind();
+                (shadow ? s.Depth : (mrt && s.LitMRT ? s.LitMRT : s.Lit))->Bind();
                 DrawGpuScene(vp, shadow);
             }
             const size_t queueStart = (s.GpuReady && !s.PersistentGpuSubmitted) ? s.GpuCount : 0;
@@ -1384,11 +1623,12 @@ void main() {
                 const bool useCustomShader = !shadow && first->Material && first->Material->CustomShader;
                 const bool colorOnlyPass = !shadow && transparent && !picking;
                 const Ref<Shader>& fallbackShader = first->Skin
-                    ? (shadow ? s.SkinnedDepth : (colorOnlyPass ? s.SkinnedLitColorOnly : s.SkinnedLit))
-                    : (shadow ? s.Depth : (colorOnlyPass ? s.LitColorOnly : s.Lit));
+                    ? (shadow ? s.SkinnedDepth : (colorOnlyPass ? s.SkinnedLitColorOnly : (mrt && s.SkinnedLitMRT ? s.SkinnedLitMRT : s.SkinnedLit)))
+                    : (shadow ? s.Depth : (colorOnlyPass ? s.LitColorOnly : (mrt && s.LitMRT ? s.LitMRT : s.Lit)));
                 if (first->Skin && s.BoneTexture)
                     s.BoneTexture->Bind(s.BoneTexSlot);
                 if (useCustomShader) {
+                    if (mrt && activeState) activeState->SetOutputMask(0x3u);
                     const Ref<Shader>& cs = first->Material->CustomShader;
                     cs->Bind();
                     BindEnvironment(cs);
@@ -1461,15 +1701,20 @@ void main() {
                     try {
                         RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod, skinned),
                                                             indices, static_cast<uint32_t>(end - begin));
-                    } catch (const GpuExecutionError&) { throw; }
+                    } catch (const GpuExecutionError&) {
+                        if (mrt && activeState) activeState->SetOutputMask(0xFu);
+                        throw;
+                    }
                     catch (const std::exception& ex) {
                         static std::unordered_set<const Shader*> s_WarnedCustomShaders;
                         if (s_WarnedCustomShaders.insert(first->Material->CustomShader.get()).second)
                             TC_Core_Warn("Custom 3D shader draw failed ('{}'); falling back to built-in 3D shader", ex.what());
+                        if (mrt && activeState) activeState->SetOutputMask(0xFu);
                         fallbackShader->Bind();
                         RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod, skinned),
                                                             indices, static_cast<uint32_t>(end - begin));
                     }
+                    if (mrt && activeState) activeState->SetOutputMask(0xFu);
                 } else {
                     RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod, skinned),
                                                         indices, static_cast<uint32_t>(end - begin));
@@ -1527,18 +1772,21 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         if (grid) {
             s.GridSlot = s.BoneTexSlot + 1;
             iblBindings += "#define TC_LIGHT_GRID\nlayout(binding=" + std::to_string(s.GridSlot) + ") uniform sampler2D u_LightGrid;\n";
-            iblBindings += "layout(binding=" + std::to_string(s.GridSlot+1) + ") uniform sampler2D u_AO;\n";
-            iblBindings += "layout(binding=" + std::to_string(s.GridSlot+2) + ") uniform sampler2D u_Reflection;\n";
         }
         const std::string skinFunctions = SkinFunctions(s.BoneTexSlot);
         const std::string meshFragment=header+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
         const std::string meshFragmentColorOnly=header+"#define TC_COLOR_ONLY\n"+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const std::string meshFragmentMRT=header+"#define TC_MRT_OUTPUT\n"+Blocks+MaterialBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
         const auto meshVertex=Blocks+MaterialBlock+skinFunctions+MeshVertex;
         const auto skinned=header+"#define TC_SKINNED\n";
         s.Lit=Shader::Create("TomCat.Renderer3D.PBR",header+meshVertex,meshFragment);
         s.LitColorOnly=Shader::Create("TomCat.Renderer3D.PBRColorOnly",header+meshVertex,meshFragmentColorOnly);
         s.SkinnedLit=Shader::Create("TomCat.Renderer3D.SkinnedLit",skinned+meshVertex,meshFragment);
         s.SkinnedLitColorOnly=Shader::Create("TomCat.Renderer3D.SkinnedLitColorOnly",skinned+meshVertex,meshFragmentColorOnly);
+        if (grid) {
+            s.LitMRT=Shader::Create("TomCat.Renderer3D.PBRMRT",header+meshVertex,meshFragmentMRT);
+            s.SkinnedLitMRT=Shader::Create("TomCat.Renderer3D.SkinnedLitMRT",skinned+meshVertex,meshFragmentMRT);
+        }
         const auto depthVertex=Blocks+MaterialBlock+skinFunctions+R"GLSL(
  layout(location=0) in vec3 a_Position;
  layout(location=4) in mat4 a_Model;
@@ -1574,17 +1822,29 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Depth=Shader::Create("TomCat.Renderer3D.Shadow",header+depthVertex,depthFragment);
         s.SkinnedDepth=Shader::Create("TomCat.Renderer3D.SkinnedDepth",skinned+depthVertex,depthFragment);
 
-        s.Sky = Shader::Create("TomCat.Renderer3D.Sky", header + R"GLSL(
+        const std::string skyVertex = header + R"GLSL(
  layout(location=0) out vec2 v_NDC;
  void main(){ vec2 p=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2));
  v_NDC=p*2.0-1.0;gl_Position=vec4(v_NDC,1,1); }
- )GLSL",
+ )GLSL";
+        s.Sky = Shader::Create("TomCat.Renderer3D.Sky", skyVertex,
                                header + Blocks + EnvironmentFunctions + R"GLSL(
  layout(location=0) in vec2 v_NDC;
  layout(location=0) out vec4 color; layout(location=1) out int entity;
  void main(){vec4 a=u_InverseVP*vec4(v_NDC,-1,1), b=u_InverseVP*vec4(v_NDC,1,1);
  vec3 d=normalize(b.xyz/b.w-a.xyz/a.w);color=vec4(displayColor(environment(d)),1);entity=-1;}
  )GLSL");
+        if (grid) {
+            s.SkyMRT = Shader::Create("TomCat.Renderer3D.SkyMRT", skyVertex,
+                                      header + Blocks + EnvironmentFunctions + R"GLSL(
+ layout(location=0) in vec2 v_NDC;
+ layout(location=0) out vec4 color; layout(location=1) out int entity;
+ layout(location=2) out vec4 outIndirectDiff; layout(location=3) out vec4 outSpecRough;
+ void main(){vec4 a=u_InverseVP*vec4(v_NDC,-1,1), b=u_InverseVP*vec4(v_NDC,1,1);
+ vec3 d=normalize(b.xyz/b.w-a.xyz/a.w);color=vec4(displayColor(environment(d)),1);entity=-1;
+ outIndirectDiff=vec4(0);outSpecRough=vec4(0);}
+ )GLSL");
+        }
         s.BoneTexture = CreateBonePaletteTexture(1);
         s.BoneTexRows = 1;
         s.BoneTexture->Bind(s.BoneTexSlot);
@@ -1592,18 +1852,21 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.SkinnedLit->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
         s.SkinnedLitColorOnly->Bind();
         s.SkinnedLitColorOnly->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
+        if (s.SkinnedLitMRT) {
+            s.SkinnedLitMRT->Bind();
+            s.SkinnedLitMRT->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
+        }
         s.SkinnedDepth->Bind();
         s.SkinnedDepth->SetInt("u_BoneTex", static_cast<int>(s.BoneTexSlot));
         std::array<int, 16> initSlots{};
         std::iota(initSlots.begin(), initSlots.end(), 2);
-        for (const Ref<Shader>& litShader : { s.Lit, s.LitColorOnly, s.SkinnedLit, s.SkinnedLitColorOnly }) {
+        for (const Ref<Shader>& litShader : { s.Lit, s.LitColorOnly, s.LitMRT, s.SkinnedLit, s.SkinnedLitColorOnly, s.SkinnedLitMRT }) {
+            if (!litShader) continue;
             litShader->Bind();
             litShader->SetInt("u_Panorama", 1);
             litShader->SetInt("u_ShadowMap", 0);
             if (grid) {
-                litShader->SetInt("u_LightGrid",s.GridSlot);
-                litShader->SetInt("u_AO",s.GridSlot+1);
-                litShader->SetInt("u_Reflection",s.GridSlot+2);
+                litShader->SetInt("u_LightGrid", s.GridSlot);
             }
             litShader->SetIntArray("u_Albedos", initSlots.data(), s.AlbedoSlots);
             if (bakedIBL) {
@@ -1638,10 +1901,13 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             s.LightGrid.reset();
             s.GridCompute.reset();
             s.GridRows=0;
+            s.GridUploadRows=0;
             s.GridChecked=false;
             // Discard the large CPU fallback table when switching to compatibility.
             if (!s.GridData.empty()) std::vector<glm::vec4>().swap(s.GridData);
             if (!s.GridCoverage.empty()) std::vector<int>().swap(s.GridCoverage);
+            if (!s.GridClusterCounts.empty()) std::vector<uint32_t>().swap(s.GridClusterCounts);
+            if (!s.GridClusterOffsets.empty()) std::vector<uint32_t>().swap(s.GridClusterOffsets);
         }
     }
     void Renderer3D::Shutdown()
@@ -1799,6 +2065,8 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         b.Counts.x = static_cast<int>(std::min(s.Lights.size(), size_t(MaxLights)));
         const int requested = int(std::min(s.Lights.size(), LightLimit()));
         s.Stats.LightTiles = s.Stats.OverflowTiles = s.Stats.LightGridBytes = 0;
+        s.Stats.LightClusters = s.Stats.DenseTiles = s.Stats.MaxLightsPerCluster = 0;
+        s.Stats.LightPoolUsed = s.Stats.LightPoolCapacity = 0;
         s.Stats.LightGridMs = 0;
         bool tiled = false;
         if (hasGeometry && env.Quality > 0) {
@@ -1811,21 +2079,22 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Stats.SubmittedLights = submitted;
         s.Stats.DroppedLights = uint32_t(s.Lights.size() - submitted);
         s.Stats.EffectiveQuality = tiled ? 1 : 0;
-        s.Stats.QualityReason = tiled ? "Forward+ (CPU tiles)" : env.Quality > 0 ? "Light table unavailable" : "Compatibility";
+        s.Stats.QualityReason = tiled ? "Clustered Forward+ (CPU compact pool)" : env.Quality > 0 ? "Light table unavailable" : "Compatibility";
         int shadow = -1, spotCount=0;
         for (int i = 0; i < submitted; i++)
         {
             const auto &l = s.Lights[i];
             GPULight g{};
             glm::vec3 direction = glm::length(l.Direction) > 1e-6f ? glm::normalize(l.Direction) : glm::vec3(0, -1, 0);
+            const float range = std::max(l.Range, 0.01f);
             g.PositionType = glm::vec4(l.Position, float(l.Type));
-            g.DirectionRange = glm::vec4(direction, std::max(l.Range, 0.01f));
+            g.DirectionRange = glm::vec4(direction, range);
             g.ColorIntensity = glm::vec4(l.Color, std::max(l.Intensity, 0.0f));
             float outer = glm::clamp(l.OuterAngle, 0.1f, 89.0f), inner = glm::clamp(l.InnerAngle, 0.0f, outer - 0.01f);
-            g.Cone = {cos(glm::radians(inner)), cos(glm::radians(outer)), std::max(0.f,l.ShadowBias), 0};
+            g.Cone = {cos(glm::radians(inner)), cos(glm::radians(outer)), std::max(0.f, l.ShadowBias), 1.0f / (range * range)};
             if (i < MaxLights) b.Lights[i] = g;
             if (tiled) {
-                auto* dst = &s.GridData[1+4*i];
+                auto* dst = &s.GridData[LightGridLayout::HeaderPrefixVec4 + 4 * i];
                 dst[0]=g.PositionType; dst[1]=g.DirectionRange; dst[2]=g.ColorIntensity; dst[3]=g.Cone;
             }
             if (shadow < 0 && l.Type == 0 && l.CastShadows && l.Intensity > 0)
@@ -1843,6 +2112,15 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         }
         s.CameraUBO->SetData(&s.Camera, sizeof(s.Camera));
         if (tiled) UploadLightGrid();
+        if (FrameProfiler::Get().IsRecording() && tiled) {
+            if (const uint64_t activeFrame = FrameProfiler::Get().ActiveFrame()) {
+                FrameProfiler::Get().SetLightGridStats(activeFrame, {
+                    s.Stats.SubmittedLights, s.Stats.LightTiles, s.Stats.LightClusters,
+                    s.Stats.OverflowTiles, s.Stats.DenseTiles, s.Stats.MaxLightsPerCluster,
+                    s.Stats.LightPoolUsed, s.Stats.LightPoolCapacity
+                });
+            }
+        }
         if (hasGeometry) UpdateIBL();
         s.LightingUBO->SetData(&b, sizeof(b));
         MaterialTable defaults{};
@@ -1864,6 +2142,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             PrepareBonePaletteForFlush();
         if ((shadow >= 0 || spotCount) && hasGeometry)
         {
+            RenderCommand::ScopedGpuPass gpuPass("GPU ShadowMap");
             auto drawAtlas=[&](const Ref<Framebuffer>& target, const glm::mat4* matrices, int count,
                                ShadowTileCacheEntry* cacheEntries, uint64_t& atlasOwner, const uint64_t* lightIDs) {
                 const bool useCache = s.ShadowScopeActive && s.GpuCache != nullptr && cacheEntries != nullptr;
@@ -1936,93 +2215,135 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         }
         state->RestoreTarget();
         {
-            auto bindMain = [&]() {
-            s.Lit->Bind();
-            BindEnvironment(s.Lit);
-            if (s.IBL.Source) {
-                const auto slot = s.AlbedoSlots + 2;
-                s.IBL.Irradiance->BindColorAttachment(slot);
-                s.IBL.Prefilter->BindColorAttachment(slot+1);
-                s.IBL.Brdf->BindColorAttachment(slot+2);
-                s.Lit->SetInt("u_Irradiance",slot);
-                s.Lit->SetInt("u_Prefilter",slot+1);
-                s.Lit->SetInt("u_Brdf",slot+2);
-            }
-            std::array<int, 16> slots{};
-            std::iota(slots.begin(), slots.end(), 2);
-            s.Lit->SetIntArray("u_Albedos", slots.data(), s.AlbedoSlots);
-            s.Lit->SetInt("u_ShadowMap", 0);
-            s.ShadowTarget->BindDepthAttachment(0);
-            if(s.SpotTarget) {
-                s.SpotTarget->BindDepthAttachment(s.AlbedoSlots+5);
-                s.Lit->SetInt("u_SpotMap",s.AlbedoSlots+5);
-            }
-            if (s.GridSlot) {
-                (tiled ? s.LightGrid : s.WhiteTexture)->Bind(s.GridSlot);
-                s.WhiteTexture->Bind(s.GridSlot+1);
-                s.WhiteTexture->Bind(s.GridSlot+2);
-            }
+            auto bindMain = [&](bool mrt) {
+                const Ref<Shader>& primary = (mrt && s.LitMRT) ? s.LitMRT : s.Lit;
+                primary->Bind();
+                BindEnvironment(primary);
+                if (s.IBL.Source) {
+                    const auto slot = s.AlbedoSlots + 2;
+                    s.IBL.Irradiance->BindColorAttachment(slot);
+                    s.IBL.Prefilter->BindColorAttachment(slot+1);
+                    s.IBL.Brdf->BindColorAttachment(slot+2);
+                    primary->SetInt("u_Irradiance",slot);
+                    primary->SetInt("u_Prefilter",slot+1);
+                    primary->SetInt("u_Brdf",slot+2);
+                }
+                std::array<int, 16> slots{};
+                std::iota(slots.begin(), slots.end(), 2);
+                primary->SetIntArray("u_Albedos", slots.data(), s.AlbedoSlots);
+                primary->SetInt("u_ShadowMap", 0);
+                s.ShadowTarget->BindDepthAttachment(0);
+                if(s.SpotTarget) {
+                    s.SpotTarget->BindDepthAttachment(s.AlbedoSlots+5);
+                    primary->SetInt("u_SpotMap",s.AlbedoSlots+5);
+                }
+                if (s.GridSlot) {
+                    (tiled ? s.LightGrid : s.WhiteTexture)->Bind(s.GridSlot);
+                }
             };
-            bindMain();
-            { DrawGroup mainPass; DrawPass(s.Camera.VP, false); }
-            if (env.ShowSky)
-            {
-                RenderCommand::SetDepthLessEqual(true);
-                RenderCommand::SetDepthWrite(false);
-                s.Sky->Bind();
-                BindEnvironment(s.Sky);
-                RenderCommand::DrawIndexed(s.SkyArray, 3);
-                s.Stats.DrawCalls++;
-                RenderCommand::SetDepthLessEqual(false);
-                RenderCommand::SetDepthWrite(true);
-            }
-            // Freeze opaque color and depth before transparent draws. Reuse the PBR
-            // material shader for composition so only indirect lighting is replaced.
+            // Single-pass MRT opaque lighting + fullscreen GTAO/SSR composite:
+            // eliminates the second opaque draw and all redundant light/shadow/skinning work.
             const bool ultra = env.Quality >= 3;
             auto& effects = s.Effects[ultra];
             s.Effects[!ultra].Release();
-            const auto size=RenderCommand::GetRendererAPI().GetViewportSize();
-            const bool wantsScreen=tiled && b.Counts.y && env.Quality>=2 && hasGeometry;
-            if (wantsScreen && effects.CanRun(size,ultra,env.AOStrength>0)) {
-                bool complete = false;
+            const auto size = RenderCommand::GetRendererAPI().GetViewportSize();
+            const bool wantsScreen = tiled && b.Counts.y && env.Quality >= 2 && hasGeometry;
+            bool useMRT = false;
+            if (wantsScreen && effects.CanRun(size, ultra, env.AOStrength > 0) && s.LitMRT && s.SkinnedLitMRT && s.SkyMRT) {
                 try {
-                    effects.Evaluate(*state,ultra,env.AOStrength>0);
-                    effects.FailedSize={};
-                    complete = true;
+                    if (effects.EnsureOpaqueMRT(size) && state->CopyToTarget(effects.OpaqueMRT))
+                        useMRT = true;
                 } catch (const GpuExecutionError&) { throw; }
                 catch (const std::exception& ex) {
-                    effects.FailedSize=size;
-                    effects.FailedAO=env.AOStrength>0;
-                    TC_Core_Warn("Screen lighting unavailable: {0}",ex.what());
+                    effects.FailedSize = size;
+                    effects.FailedAO = env.AOStrength > 0;
+                    TC_Core_Warn("Screen MRT target unavailable: {0}", ex.what());
                     effects.Release();
                     s.Stats.QualityReason = "Screen pass unavailable";
                 }
-                state->RestoreTarget();
-                bindMain();
+            }
+            if (useMRT) {
+                effects.OpaqueMRT->Bind();
+                effects.OpaqueMRT->ClearAttachment(2, 0);
+                effects.OpaqueMRT->ClearAttachment(3, 0);
+                state->SetOutputMask(0xFu);
+                bindMain(true);
+                {
+                    RenderCommand::ScopedGpuPass gpuPass("GPU Opaque");
+                    DrawGroup mainPass;
+                    DrawPass(s.Camera.VP, false, false, false, true, state.get());
+                    if (env.ShowSky) {
+                        RenderCommand::SetDepthLessEqual(true);
+                        RenderCommand::SetDepthWrite(false);
+                        s.SkyMRT->Bind();
+                        BindEnvironment(s.SkyMRT);
+                        RenderCommand::DrawIndexed(s.SkyArray, 3);
+                        s.Stats.DrawCalls++;
+                        RenderCommand::SetDepthLessEqual(false);
+                        RenderCommand::SetDepthWrite(true);
+                    }
+                }
+                bool complete = false;
+                try {
+                    effects.Evaluate(effects.OpaqueMRT, ultra, env.AOStrength > 0);
+                    effects.FailedSize = {};
+                    complete = true;
+                } catch (const GpuExecutionError&) { throw; }
+                catch (const std::exception& ex) {
+                    effects.FailedSize = size;
+                    effects.FailedAO = env.AOStrength > 0;
+                    TC_Core_Warn("Screen lighting unavailable: {0}", ex.what());
+                    s.Stats.QualityReason = "Screen pass unavailable";
+                }
+                state->CopyDepthAndPickingFrom(effects.OpaqueMRT);
                 if (complete) {
                     s.Stats.EffectiveQuality = ultra ? 3 : 2;
-                    s.Stats.QualityReason = ultra ? "Forward+ / full resolution" : "Forward+ / half resolution";
-                    auto ao = env.DebugView==2 ? effects.Normals : env.DebugView==3 ? effects.Depth[2] :
-                        env.DebugView==4 ? effects.Raw : effects.Filtered;
-                    if (ao) ao->BindColorAttachment(s.GridSlot+1);
-                    effects.Reflection->BindColorAttachment(s.GridSlot+2);
-                    b.Environment.w = .001f + std::max(0.f,env.AOStrength);
-                    s.LightingUBO->SetData(&b,sizeof(b));
-                    RenderCommand::SetDepthTest(true);
-                    RenderCommand::SetDepthLessEqual(true);
-                    RenderCommand::SetDepthWrite(false);
-                    { DrawGroup composition; DrawPass(s.Camera.VP,false); }
-                    RenderCommand::SetDepthLessEqual(false);
-                    RenderCommand::SetDepthWrite(true);
-                    b.Environment.w = 0;
-                    s.LightingUBO->SetData(&b,sizeof(b));
+                    s.Stats.QualityReason = ultra ? "Clustered Forward+ / MRT full resolution" : "Clustered Forward+ / MRT half resolution";
+                    auto savedComp = RenderCommand::CaptureState();
+                    effects.Composite(effects.OpaqueMRT, *state, ultra, env.DebugView,
+                                      env.AOStrength, env.AmbientIntensity,
+                                      s.IBL.Prefilter, s.WhiteTexture);
+                } else {
+                    state->RestoreTarget();
+                    bindMain(false);
+                    { DrawGroup fallbackPass; DrawPass(s.Camera.VP, false); }
+                    if (env.ShowSky) {
+                        RenderCommand::SetDepthLessEqual(true);
+                        RenderCommand::SetDepthWrite(false);
+                        s.Sky->Bind();
+                        BindEnvironment(s.Sky);
+                        RenderCommand::DrawIndexed(s.SkyArray, 3);
+                        s.Stats.DrawCalls++;
+                        RenderCommand::SetDepthLessEqual(false);
+                        RenderCommand::SetDepthWrite(true);
+                    }
+                    effects.Release();
                 }
+                state->RestoreTarget();
+                bindMain(false);
             } else {
                 effects.Release();
-                if (wantsScreen) s.Stats.QualityReason="Screen target budget or previous allocation failure";
-                if (env.Quality>=2 && tiled && !b.Counts.y) s.Stats.QualityReason="HDR depth unavailable";
+                if (wantsScreen) s.Stats.QualityReason = "Screen target budget or previous allocation failure";
+                if (env.Quality >= 2 && tiled && !b.Counts.y) s.Stats.QualityReason = "HDR depth unavailable";
+                bindMain(false);
+                {
+                    RenderCommand::ScopedGpuPass gpuPass("GPU Opaque");
+                    DrawGroup mainPass;
+                    DrawPass(s.Camera.VP, false);
+                    if (env.ShowSky) {
+                        RenderCommand::SetDepthLessEqual(true);
+                        RenderCommand::SetDepthWrite(false);
+                        s.Sky->Bind();
+                        BindEnvironment(s.Sky);
+                        RenderCommand::DrawIndexed(s.SkyArray, 3);
+                        s.Stats.DrawCalls++;
+                        RenderCommand::SetDepthLessEqual(false);
+                        RenderCommand::SetDepthWrite(true);
+                    }
+                }
             }
             if(s.HasTransparent) {
+                RenderCommand::ScopedGpuPass gpuPass("GPU Transparent");
                 RenderCommand::SetDepthWrite(false);RenderCommand::SetBlending(true);
                 state->SelectOutputs(true,false);
                 DrawPass(s.Camera.VP,false,true);
@@ -2032,6 +2353,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             }
         }
         if(b.Counts.y) {
+            RenderCommand::ScopedGpuPass gpuPass("GPU PostProcess");
             state->RestoreTarget();
             PostProcessPipeline::Stylized3DSettings stylized{};
             stylized.CameraPosition = glm::vec3(s.Camera.Position);

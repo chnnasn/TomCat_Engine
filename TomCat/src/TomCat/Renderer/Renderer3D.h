@@ -89,6 +89,8 @@ namespace TomCat {
 		struct Statistics
 		{
 			uint32_t SubmittedLights = 0, DroppedLights = 0, LightTiles = 0, OverflowTiles = 0;
+			uint32_t LightClusters = 0, DenseTiles = 0, MaxLightsPerCluster = 0;
+			uint32_t LightPoolUsed = 0, LightPoolCapacity = 0;
 			uint32_t LightGridBytes = 0;
 			float LightGridMs = 0;
 			int EffectiveQuality = 0;

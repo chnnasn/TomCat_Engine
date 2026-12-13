@@ -76,45 +76,85 @@ struct Program {
     }
 };
 class GLGrid final : public LightGridCompute {
-    Program Kernel{LightGridKernel};
-    Buffer Output;
+    Program CountProg{LightGridCountKernel};
+    Program ScanBlockProg{LightGridScanBlockKernel};
+    Program ScanTopProg{LightGridScanTopKernel};
+    Program FillProg{LightGridFillKernel};
+    Buffer BoundsBuf, OutBuf, ScratchBuf;
+    size_t BoundsCap = 0, OutCap = 0, ScratchCap = 0;
   public:
     bool Dispatch(Texture2D& texture, std::span<const glm::ivec4> bounds,
-                  std::span<const glm::vec4> lights) override {
-        if (!Valid(texture,bounds,lights)) return false;
-        auto bytes = bounds.size_bytes() + size_t(texture.GetWidth()) * texture.GetHeight() * 16;
-        GLint64 limit;
-        glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&limit);
-        if (bytes > size_t(limit)) return false;
+                  std::span<const glm::vec4> lights, uint32_t uploadRows = 0) override {
+        if (!Valid(texture, bounds, lights, uploadRows)) return false;
+        const uint32_t rows = uploadRows ? uploadRows : texture.GetHeight();
+        const uint32_t numClusters = static_cast<uint32_t>(bounds[1].w);
+        const uint32_t numBlocks = (numClusters + 511u) / 512u;
+        const size_t boundsBytes = bounds.size_bytes();
+        const size_t outBytes = size_t(texture.GetWidth()) * rows * 16;
+        const size_t scratchBytes = size_t(numClusters * 2 + numBlocks) * sizeof(uint32_t);
+        GLint64 limit = 0;
+        glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &limit);
+        if (boundsBytes > size_t(limit) || outBytes > size_t(limit) || scratchBytes > size_t(limit)) return false;
+
         BufferBinding storage(GL_SHADER_STORAGE_BUFFER, GL_SHADER_STORAGE_BUFFER_BINDING);
-        IndexedBinding slot(GL_SHADER_STORAGE_BUFFER, 0, GL_SHADER_STORAGE_BUFFER_BINDING,
-                            GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        IndexedBinding s0(GL_SHADER_STORAGE_BUFFER, 0, GL_SHADER_STORAGE_BUFFER_BINDING,
+                          GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        IndexedBinding s1(GL_SHADER_STORAGE_BUFFER, 1, GL_SHADER_STORAGE_BUFFER_BINDING,
+                          GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        IndexedBinding s2(GL_SHADER_STORAGE_BUFFER, 2, GL_SHADER_STORAGE_BUFFER_BINDING,
+                          GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
         BufferBinding unpack(GL_PIXEL_UNPACK_BUFFER, GL_PIXEL_UNPACK_BUFFER_BINDING);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER,Output.Id);
-        glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,nullptr,GL_STREAM_COPY);
-        GLint64 allocated = 0;
-        glGetBufferParameteri64v(GL_SHADER_STORAGE_BUFFER,GL_BUFFER_SIZE,&allocated);
-        if (allocated != GLint64(bytes)) return false;
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER,0,bounds.size_bytes(),bounds.data());
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER,bounds.size_bytes(),lights.size_bytes(),lights.data());
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,Output.Id);
-        GLint previous;
-        glGetIntegerv(GL_CURRENT_PROGRAM,&previous);
-        glUseProgram(Kernel.Id);
-        glDispatchCompute(bounds[0].x,bounds[0].y,1);
+
+        auto ensureBuf = [](Buffer& buf, size_t& cap, size_t needed, GLenum usage) -> bool {
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, buf.Id);
+            if (needed > cap || cap > needed * 4 + 65536) {
+                glBufferData(GL_SHADER_STORAGE_BUFFER, needed, nullptr, usage);
+                GLint64 allocated = 0;
+                glGetBufferParameteri64v(GL_SHADER_STORAGE_BUFFER, GL_BUFFER_SIZE, &allocated);
+                if (allocated != GLint64(needed)) { cap = 0; return false; }
+                cap = needed;
+            }
+            return true;
+        };
+        if (!ensureBuf(BoundsBuf, BoundsCap, boundsBytes, GL_STREAM_DRAW)) return false;
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, boundsBytes, bounds.data());
+        if (!ensureBuf(OutBuf, OutCap, outBytes, GL_STREAM_COPY)) return false;
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, lights.size_bytes(), lights.data());
+        if (!ensureBuf(ScratchBuf, ScratchCap, scratchBytes, GL_DYNAMIC_COPY)) return false;
+
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, BoundsBuf.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, OutBuf.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, ScratchBuf.Id);
+
+        GLint previous = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+        const uint32_t clusterGroups = (numClusters + 63u) / 64u;
+        glUseProgram(CountProg.Id);
+        glDispatchCompute(clusterGroups, 1, 1);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+        glUseProgram(ScanBlockProg.Id);
+        glDispatchCompute(numBlocks, 1, 1);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+        glUseProgram(ScanTopProg.Id);
+        glDispatchCompute(1, 1, 1);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+        glUseProgram(FillProg.Id);
+        glDispatchCompute(clusterGroups, 1, 1);
         glUseProgram(previous);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER,Output.Id);
-        // Ambient upload state can otherwise advance past the end of the PBO.
-        constexpr GLenum fields[] = {GL_UNPACK_ROW_LENGTH,GL_UNPACK_SKIP_PIXELS,GL_UNPACK_SKIP_ROWS,GL_UNPACK_SWAP_BYTES};
+
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, OutBuf.Id);
+        constexpr GLenum fields[] = {GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SWAP_BYTES};
         GLint saved[4];
-        for (int i=0; i<4; ++i) {
-            glGetIntegerv(fields[i],&saved[i]);
-            glPixelStorei(fields[i],0);
+        for (int i = 0; i < 4; ++i) {
+            glGetIntegerv(fields[i], &saved[i]);
+            glPixelStorei(fields[i], 0);
         }
-        glTextureSubImage2D(texture.GetRendererID(),0,0,0,texture.GetWidth(),texture.GetHeight(),
-                            GL_RGBA,GL_FLOAT,reinterpret_cast<const void*>(bounds.size_bytes()));
-        for (int i=0; i<4; ++i) glPixelStorei(fields[i],saved[i]);
+        glTextureSubImage2D(texture.GetRendererID(), 0, 0, 0, texture.GetWidth(), rows, GL_RGBA, GL_FLOAT, nullptr);
+        for (int i = 0; i < 4; ++i) glPixelStorei(fields[i], saved[i]);
         return true;
     }
 };

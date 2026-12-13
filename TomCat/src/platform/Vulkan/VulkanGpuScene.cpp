@@ -11,9 +11,12 @@ struct Kernels {
     VkDevice Device;
     VkDescriptorSetLayout Descriptors{};
     VkPipelineLayout Layout{};
-    VkPipeline Pyramid{}, Cull{};
+    VkPipeline Pyramid{}, Cull{}, ScanBlock{}, ScanTop{}, Fill{};
     explicit Kernels(VkDevice device) : Device(device) {}
     ~Kernels() {
+        vkDestroyPipeline(Device, Fill, nullptr);
+        vkDestroyPipeline(Device, ScanTop, nullptr);
+        vkDestroyPipeline(Device, ScanBlock, nullptr);
         vkDestroyPipeline(Device, Cull, nullptr);
         vkDestroyPipeline(Device, Pyramid, nullptr);
         vkDestroyPipelineLayout(Device, Layout, nullptr);
@@ -45,10 +48,10 @@ struct Kernels {
     void Init(bool grid = false) {
         VkDescriptorSetLayoutBinding bindings[5]{};
         for (uint32_t i = 0; i < 5; ++i)
-            bindings[i] = {i, i == 3 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+            bindings[i] = {i, (!grid && i == 3) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
                            VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        set.bindingCount = grid ? 1 : 5;
+        set.bindingCount = grid ? 3 : 5;
         set.pBindings = bindings;
         VulkanCheck(vkCreateDescriptorSetLayout(Device, &set, nullptr, &Descriptors),
                     "Create scene compute descriptors");
@@ -57,7 +60,10 @@ struct Kernels {
         layout.pSetLayouts = &Descriptors;
         VulkanCheck(vkCreatePipelineLayout(Device, &layout, nullptr, &Layout), "Create scene compute layout");
         if (grid) {
-            Cull = Compile(LightGridKernel);
+            Cull = Compile(LightGridCountKernel);
+            ScanBlock = Compile(LightGridScanBlockKernel);
+            ScanTop = Compile(LightGridScanTopKernel);
+            Fill = Compile(LightGridFillKernel);
             return;
         }
         Pyramid = Compile(GpuPyramidKernel());
@@ -68,65 +74,100 @@ using Allocation = std::shared_ptr<VulkanBufferAllocation>;
 class VKGrid final : public LightGridCompute {
     std::shared_ptr<VulkanDevice> Device;
     std::shared_ptr<Kernels> Programs;
-    std::array<Allocation,VulkanDevice::FramesInFlight> Outputs;
+    std::array<Allocation, VulkanDevice::FramesInFlight> Outputs;
+    std::array<Allocation, VulkanDevice::FramesInFlight> Scratches;
   public:
     explicit VKGrid(std::shared_ptr<VulkanDevice> device)
         : Device(std::move(device)), Programs(std::make_shared<Kernels>(Device->Device)) {
         Programs->Init(true);
     }
     bool Dispatch(Texture2D& texture, std::span<const glm::ivec4> bounds,
-                  std::span<const glm::vec4> lights) override {
-        if (!Valid(texture,bounds,lights)) return false;
-        auto bytes = bounds.size_bytes() + size_t(texture.GetWidth()) * texture.GetHeight() * 16;
+                  std::span<const glm::vec4> lights, uint32_t uploadRows = 0) override {
+        if (!Valid(texture, bounds, lights, uploadRows)) return false;
+        const uint32_t rows = uploadRows ? uploadRows : texture.GetHeight();
+        const uint32_t numClusters = static_cast<uint32_t>(bounds[1].w);
+        const uint32_t numBlocks = (numClusters + 511u) / 512u;
+        const uint32_t clusterGroups = (numClusters + 63u) / 64u;
+        const size_t outBytes = size_t(texture.GetWidth()) * rows * 16;
+        const size_t scratchBytes = size_t(numClusters * 2 + numBlocks) * sizeof(uint32_t);
         const auto& limits = Device->Properties.limits;
-        if (bytes > limits.maxStorageBufferRange || limits.maxComputeWorkGroupInvocations < 64 ||
-            limits.maxComputeWorkGroupSize[0] < 64 || uint32_t(bounds[0].x) > limits.maxComputeWorkGroupCount[0] ||
-            uint32_t(bounds[0].y) > limits.maxComputeWorkGroupCount[1]) return false;
+        if (bounds.size_bytes() > limits.maxStorageBufferRange || outBytes > limits.maxStorageBufferRange ||
+            scratchBytes > limits.maxStorageBufferRange || limits.maxComputeWorkGroupInvocations < 256 ||
+            limits.maxComputeWorkGroupSize[0] < 256 || clusterGroups > limits.maxComputeWorkGroupCount[0])
+            return false;
         auto image = static_cast<VulkanTexture2D&>(texture).NativeImage();
         if (!image || image->Format != VK_FORMAT_R32G32B32A32_SFLOAT ||
             image->Width != texture.GetWidth() || image->Height != texture.GetHeight()) return false;
-        auto& Output = Outputs.at(Device->AcquireScratchSlot());
-        if (!Output || Output->Size < bytes || Output->Size > 2*bytes)
-            Output = Device->Buffer(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        const auto rect = Device->Upload(bounds.size_bytes(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,bounds.data(),16);
-        const auto prefix = Device->Upload(lights.size_bytes(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,lights.data(),16);
+        const uint32_t slotIdx = Device->AcquireScratchSlot();
+        auto& Output = Outputs.at(slotIdx);
+        auto& Scratch = Scratches.at(slotIdx);
+        if (!Output || Output->Size < outBytes || Output->Size > 4 * outBytes + 65536)
+            Output = Device->DeviceBuffer(outBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, nullptr);
+        if (!Scratch || Scratch->Size < scratchBytes || Scratch->Size > 4 * scratchBytes + 65536)
+            Scratch = Device->DeviceBuffer(scratchBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, nullptr);
+        const auto boundsSlice = Device->Upload(bounds.size_bytes(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bounds.data(), 16);
+        const auto prefixSlice = Device->Upload(lights.size_bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, lights.data(), 16);
         auto set = Device->AllocateDescriptor(Programs->Descriptors);
-        VkDescriptorBufferInfo info{Output->Buffer,0,bytes};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet = set;
-        write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        write.pBufferInfo = &info;
-        vkUpdateDescriptorSets(Device->Device,1,&write,0,nullptr);
+        VkDescriptorBufferInfo infos[3] = {
+            {boundsSlice.Buffer, boundsSlice.Offset, boundsSlice.Size},
+            {Output->Buffer, 0, outBytes},
+            {Scratch->Buffer, 0, scratchBytes}
+        };
+        VkWriteDescriptorSet writes[3]{};
+        for (uint32_t i = 0; i < 3; ++i) {
+            writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].dstSet = set;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo = &infos[i];
+        }
+        vkUpdateDescriptorSets(Device->Device, 3, writes, 0, nullptr);
         Device->Keep(Programs);
         Device->Keep(Output);
+        Device->Keep(Scratch);
         Device->Keep(image);
         auto cb = Device->Commands();
-        // A previous view may still be reading this buffer or sampling the image.
         Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-            VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        VkBufferCopy a{rect.Offset,0,rect.Size}, b{prefix.Offset,rect.Size,prefix.Size};
-        vkCmdCopyBuffer(cb,rect.Buffer,Output->Buffer,1,&a);
-        vkCmdCopyBuffer(cb,prefix.Buffer,Output->Buffer,1,&b);
-        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,Programs->Layout,0,1,&set,0,nullptr);
-        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_COMPUTE,Programs->Cull);
-        vkCmdDispatch(cb,bounds[0].x,bounds[0].y,1);
+            VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        VkBufferCopy prefixCopy{prefixSlice.Offset, 0, prefixSlice.Size};
+        vkCmdCopyBuffer(cb, prefixSlice.Buffer, Output->Buffer, 1, &prefixCopy);
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Layout, 0, 1, &set, 0, nullptr);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Cull);
+        vkCmdDispatch(cb, clusterGroups, 1, 1);
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->ScanBlock);
+        vkCmdDispatch(cb, numBlocks, 1, 1);
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->ScanTop);
+        vkCmdDispatch(cb, 1, 1, 1);
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Programs->Fill);
+        vkCmdDispatch(cb, clusterGroups, 1, 1);
         Device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_TRANSFER_READ_BIT);
+
         VkBufferImageCopy copy{};
-        copy.bufferOffset = rect.Size;
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-        copy.imageExtent = {texture.GetWidth(),texture.GetHeight(),1};
-        vkCmdCopyBufferToImage(cb,Output->Buffer,image->Image,VK_IMAGE_LAYOUT_GENERAL,1,&copy);
-        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-            VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
+        copy.bufferOffset = 0;
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {texture.GetWidth(), rows, 1};
+        vkCmdCopyBufferToImage(cb, Output->Buffer, image->Image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
         return true;
     }
 };
