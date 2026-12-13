@@ -227,6 +227,8 @@ class GLStream final : public GpuDrawStream {
         }
         glEnableVertexAttribArray(3);
         glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,Tangent)));
+        glEnableVertexAttribArray(14);
+        glVertexAttribPointer(14,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,TexCoord2)));
         glBindBuffer(GL_ARRAY_BUFFER, Objects.Id);
         for (unsigned i = 4; i <= 11; ++i) {
             glEnableVertexAttribArray(i);

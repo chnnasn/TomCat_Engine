@@ -23,6 +23,7 @@ namespace TomCat {
 
 	Mesh::Mesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices)
 	{
+        m_Vertices = CreateRef<std::vector<Vertex>>(vertices);
         m_Positions = CreateRef<std::vector<glm::vec3>>();
         m_Positions->reserve(vertices.size());
         for (const auto& vertex : vertices) m_Positions->push_back(vertex.Position);
@@ -47,7 +48,8 @@ namespace TomCat {
 			{ ShaderDataType::Float3, "a_Position" },
 			{ ShaderDataType::Float3, "a_Normal"   },
 			{ ShaderDataType::Float2, "a_TexCoord" },
-            { ShaderDataType::Float4, "a_Tangent" }
+            { ShaderDataType::Float4, "a_Tangent" },
+			{ ShaderDataType::Float2, "a_TexCoord2", false, false, 14 }
 			});
 		m_VertexArray->AddVertexBuffer(vertexBuffer);
 
@@ -137,7 +139,8 @@ namespace TomCat {
 			vertices[index] = {{vertex.Position[0], vertex.Position[1], vertex.Position[2]},
 				{vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]},
 				{vertex.TexCoord[0], vertex.TexCoord[1]},
-                {vertex.Tangent[0], vertex.Tangent[1], vertex.Tangent[2], vertex.Tangent[3]}};
+                {vertex.Tangent[0], vertex.Tangent[1], vertex.Tangent[2], vertex.Tangent[3]},
+				{vertex.TexCoord2[0], vertex.TexCoord2[1]}};
 		}
 		for (uint32_t index = 0; index < artifact.GetIndexCount(); ++index)
 			if (!artifact.DecodeIndex(index, indices[index])) return nullptr;
@@ -199,6 +202,18 @@ namespace TomCat {
         for (uint32_t face = 0; face < 6; face++)
         {
             uint32_t base = face * 4;
+            const float col = float(face % 3);
+            const float row = float(face / 3);
+            const float tileW = 1.0f / 3.0f;
+            const float tileH = 0.5f;
+            const float pad = 0.02f;
+            for (uint32_t corner = 0; corner < 4; ++corner) {
+                const auto& uv = vertices[base + corner].TexCoord;
+                vertices[base + corner].TexCoord2 = {
+                    col * tileW + pad + uv.x * (tileW - 2.0f * pad),
+                    row * tileH + pad + uv.y * (tileH - 2.0f * pad)
+                };
+            }
             uint32_t quad[6] = {base, base + 1, base + 2, base, base + 2, base + 3};
             for (uint32_t i = 0; i < 6; i++)
                 indices.push_back(quad[i]);
@@ -269,7 +284,9 @@ namespace TomCat {
                     float angle = glm::two_pi<float>() * float(j % Segments) / Segments;
                     glm::vec3 normal(std::cos(angle), 0, std::sin(angle));
                     vertices.emplace_back(glm::vec3(normal.x * .5f, float(y), normal.z * .5f), normal,
-                                          glm::vec2(float(j) / Segments, float(y + 1) * .5f));
+                                          glm::vec2(float(j) / Segments, float(y + 1) * .5f),
+                                          glm::vec4(1, 0, 0, 1),
+                                          glm::vec2(0.02f + 0.96f * float(j) / Segments, 0.02f + 0.44f * float(y + 1) * 0.5f));
                 }
             for (uint32_t j = 0; j < Segments; ++j)
             {
@@ -279,13 +296,18 @@ namespace TomCat {
             // Separate cap vertices retain hard rim normals and planar UVs.
             for (int y = -1; y <= 1; y += 2)
             {
+                const float capU0 = y < 0 ? 0.02f : 0.52f;
+                const float capV0 = 0.52f;
                 uint32_t center = static_cast<uint32_t>(vertices.size());
-                vertices.emplace_back(glm::vec3(0, y, 0), glm::vec3(0, y, 0), glm::vec2(.5f));
+                vertices.emplace_back(glm::vec3(0, y, 0), glm::vec3(0, y, 0), glm::vec2(.5f),
+                                      glm::vec4(1, 0, 0, 1), glm::vec2(capU0 + 0.23f, capV0 + 0.23f));
                 for (uint32_t j = 0; j <= Segments; ++j)
                 {
                     float angle = glm::two_pi<float>() * float(j % Segments) / Segments;
                     float x = std::cos(angle) * .5f, z = std::sin(angle) * .5f;
-                    vertices.emplace_back(glm::vec3(x, y, z), glm::vec3(0, y, 0), glm::vec2(x + .5f, z + .5f));
+                    vertices.emplace_back(glm::vec3(x, y, z), glm::vec3(0, y, 0), glm::vec2(x + .5f, z + .5f),
+                                          glm::vec4(1, 0, 0, 1),
+                                          glm::vec2(capU0 + (x + .5f) * 0.46f, capV0 + (z + .5f) * 0.46f));
                 }
                 for (uint32_t j = 0; j < Segments; ++j)
                 {

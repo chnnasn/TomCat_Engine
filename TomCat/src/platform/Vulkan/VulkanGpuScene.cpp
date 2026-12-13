@@ -188,7 +188,8 @@ class VKStream final : public GpuDrawStream {
         Format = CreateRef<VulkanVertexArray>();
         auto mesh = CreateRef<VulkanVertexBuffer>(1);
         mesh->SetLayout(
-            {{ShaderDataType::Float3, "position"}, {ShaderDataType::Float3, "normal"}, {ShaderDataType::Float2, "uv"}, {ShaderDataType::Float4, "tangent"}});
+            {{ShaderDataType::Float3, "position"}, {ShaderDataType::Float3, "normal"}, {ShaderDataType::Float2, "uv"},
+             {ShaderDataType::Float4, "tangent"}, {ShaderDataType::Float2, "uv2", false, false, 14}});
         Format->AddVertexBuffer(mesh);
         auto objects = CreateRef<VulkanVertexBuffer>(1);
         objects->SetLayout({{ShaderDataType::Mat4, "model", false, true},
@@ -196,11 +197,11 @@ class VKStream final : public GpuDrawStream {
                             {ShaderDataType::Float4, "params", false, true},
                             {ShaderDataType::Float4, "emission", false, true},
                             {ShaderDataType::Int4, "entity", false, true},
-                            {ShaderDataType::Float4, "center", false, true},
-                            {ShaderDataType::Float4, "extent", false, true},
-                            {ShaderDataType::Int4, "first", false, true},
-                            {ShaderDataType::Int4, "count", false, true},
-                            {ShaderDataType::Int4, "draw", false, true}});
+                            {ShaderDataType::Float4, "center", false, true, -2},
+                            {ShaderDataType::Float4, "extent", false, true, -2},
+                            {ShaderDataType::Int4, "first", false, true, -2},
+                            {ShaderDataType::Int4, "count", false, true, -2},
+                            {ShaderDataType::Int4, "draw", false, true, -2}});
         Format->AddVertexBuffer(objects);
     }
     bool Supports(size_t n, size_t v, size_t i) const override {

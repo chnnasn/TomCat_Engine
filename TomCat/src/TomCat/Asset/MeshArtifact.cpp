@@ -337,11 +337,15 @@ namespace TomCat {
 		MeshArtifactVertex& vertex) const noexcept
 	{
 		vertex = {};
-		if ((VertexStride != LegacyMeshArtifactVertexStride && VertexStride != MeshArtifactVertexStride) || index >= VertexCount || PackedVertices.size() <
+		if ((VertexStride != LegacyMeshArtifactVertexStride
+			&& VertexStride != MeshArtifactVertexStride
+			&& VertexStride != MeshArtifactUV2VertexStride)
+			|| index >= VertexCount || PackedVertices.size() <
 			(static_cast<size_t>(index) + 1) * VertexStride)
 			return false;
 		const size_t offset = static_cast<size_t>(index) * VertexStride;
-		for (size_t component = 0; component < VertexStride / 4; ++component)
+		const size_t count = VertexStride / 4;
+		for (size_t component = 0; component < count; ++component)
 		{
 			float value = 0.0f;
 			if (!ReadFloat(PackedVertices, offset + component * 4, value))
@@ -349,8 +353,11 @@ namespace TomCat {
 			if (component < 3) vertex.Position[component] = value;
 			else if (component < 6) vertex.Normal[component - 3] = value;
 			else if (component < 8) vertex.TexCoord[component - 6] = value;
-			else vertex.Tangent[component - 8] = value;
+			else if (component < 12) vertex.Tangent[component - 8] = value;
+			else vertex.TexCoord2[component - 12] = value;
 		}
+		if (count < 14)
+			vertex.TexCoord2 = vertex.TexCoord;
 		return true;
 	}
 
@@ -416,8 +423,9 @@ namespace TomCat {
 		uint32_t version = 0, stride = 0, vertexCount = 0, indexCount = 0;
 		uint32_t vertexOffset = 0, indexOffset = 0, totalSize = 0;
 		if (bytes.size() < kHeaderSize || !IsMeshArtifact(bytes)
-			|| !ReadU32(bytes, 4, version) || (version != kVersion && version != 2 && version != 3 && version != 4 && version != 5)
-			|| !ReadU32(bytes, 8, stride) || stride != (version >= 4 ? MeshArtifactVertexStride : LegacyMeshArtifactVertexStride)
+			|| !ReadU32(bytes, 4, version) || (version < kVersion || version > 7u)
+			|| !ReadU32(bytes, 8, stride)
+			|| stride != (version >= 6 ? MeshArtifactUV2VertexStride : version >= 4 ? MeshArtifactVertexStride : LegacyMeshArtifactVertexStride)
 			|| !ReadU32(bytes, 12, vertexCount) || vertexCount == 0 || vertexCount > kMaximumVertices
 			|| !ReadU32(bytes, 16, indexCount) || indexCount == 0
 			|| indexCount > kMaximumIndices || indexCount % 3 != 0
@@ -457,7 +465,7 @@ namespace TomCat {
 				covered += size;
 			}
 			if (!count && !ReadLods(bytes, cursor, indexCount, vertexCount)) { error = "invalid mesh LOD indices"; return false; }
-			if(version==5){
+			if (version == 5 || version == 7) {
                 SkeletonArtifact rig;
                 if(!ReadSkeleton(bytes.subspan(cursor),vertexCount,rig)){error="invalid skeletal animation data";return false;}
                 cursor=bytes.size();
@@ -467,6 +475,7 @@ namespace TomCat {
 		artifact.VertexStride = stride;
 		artifact.VertexCount = vertexCount;
 		artifact.IndexCount = indexCount;
+		artifact.HasUV2 = version >= 6;
 		artifact.PackedVertices = bytes.subspan(vertexOffset,
 			static_cast<size_t>(vertexCount) * stride);
 		artifact.PackedIndices = bytes.subspan(indexOffset,
@@ -529,6 +538,7 @@ namespace TomCat {
 		}
 		decoded.m_VertexCount = view.VertexCount;
 		decoded.m_IndexCount = view.IndexCount;
+		decoded.m_HasUV2 = view.HasUV2;
 		decoded.m_VertexOffset = static_cast<uint32_t>(
 			view.PackedVertices.data() - bytes.data());
 		decoded.m_IndexOffset = static_cast<uint32_t>(
@@ -554,7 +564,7 @@ namespace TomCat {
 				decoded.m_Parts.push_back(std::move(part));
 			}
 			if (!count) ReadLods(bytes, cursor, view.IndexCount, view.VertexCount, &decoded.m_Lods.emplace_back());
-            if(version==5 && !ReadSkeleton(std::span<const uint8_t>(bytes).subspan(cursor),view.VertexCount,decoded.m_Skeleton))return false;
+            if((version==5 || version==7) && !ReadSkeleton(std::span<const uint8_t>(bytes).subspan(cursor),view.VertexCount,decoded.m_Skeleton))return false;
 		}
 		decoded.m_Bytes = std::move(bytes);
 		artifact = std::move(decoded);
@@ -638,7 +648,8 @@ namespace TomCat {
 		const std::filesystem::path& sourcePath,
 		const AssetImportSettings& importSettings,
 		std::vector<uint8_t>& artifact, std::string& error, std::vector<MeshArtifactMaterial>* materials=nullptr,
-        SkeletonArtifact* skeleton=nullptr,std::vector<uint32_t>* vertexRemap=nullptr)
+        SkeletonArtifact* skeleton=nullptr,std::vector<uint32_t>* vertexRemap=nullptr,
+        std::vector<std::array<float,2>>* authoredUV2=nullptr)
 	{
 		artifact.clear();
 		error.clear();
@@ -713,6 +724,8 @@ namespace TomCat {
 			obj.precision(9);
 			uint64_t offset = 1;
 			std::vector<MeshArtifactPart> parts;
+			std::vector<std::array<float, 2>> rawUV2;
+			bool hasAnyUV2 = false;
 			uint32_t firstIndex = 0;
 			for (uint32_t m = 0; m < scene->mNumMeshes; ++m)
 			{
@@ -776,6 +789,13 @@ namespace TomCat {
                     p *= modelScale;
                     meshPositions[v] = { p.x, p.y, p.z };
                     const auto uv = mesh->HasTextureCoords(0) ? mesh->mTextureCoords[0][v] : aiVector3D();
+                    if (mesh->HasTextureCoords(1)) {
+                        hasAnyUV2 = true;
+                        const auto uv2 = mesh->mTextureCoords[1][v];
+                        rawUV2.push_back({ uv2.x, uv2.y });
+                    } else {
+                        rawUV2.push_back({ uv.x, uv.y });
+                    }
 					obj << "v " << p.x << ' ' << p.y << ' ' << p.z << '\n';
 					obj << "vn " << n.x << ' ' << n.y << ' ' << n.z << '\n';
 					obj << "vt " << uv.x << ' ' << uv.y << '\n';
@@ -806,10 +826,15 @@ namespace TomCat {
 			}
 			const std::string text = obj.str();
 			std::vector<uint32_t> remap;
-            if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", { { "flipUVs", "false" } }, artifact, error,nullptr,nullptr,rigged?&remap:nullptr)) return false;
+            if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", { { "flipUVs", "false" } }, artifact, error,nullptr,nullptr,(rigged || hasAnyUV2)?&remap:nullptr)) return false;
             if(rigged){
                 auto original=std::move(skeleton->Skin);skeleton->Skin.clear();
                 for(auto index:remap)skeleton->Skin.push_back(original.at(index));
+            }
+            if(hasAnyUV2 && authoredUV2) {
+                authoredUV2->clear();
+                authoredUV2->reserve(remap.size());
+                for(auto index:remap) authoredUV2->push_back(index < rawUV2.size() ? rawUV2[index] : std::array<float,2>{0.0f, 0.0f});
             }
 			AppendU32(artifact, static_cast<uint32_t>(parts.size()));
 			for (auto& part : parts) {
@@ -1072,6 +1097,239 @@ namespace TomCat {
         return levels;
     }
 
+    LightmapUVValidation ValidateLightmapUV2(
+        std::span<const MeshArtifactVertex> vertices,
+        std::span<const uint32_t> indices,
+        uint32_t gridResolution)
+    {
+        LightmapUVValidation result;
+        if (vertices.empty() || indices.size() < 3 || (indices.size() % 3) != 0)
+            return result;
+        const uint32_t res = std::clamp(gridResolution, 16u, 256u);
+        std::vector<int32_t> owner(size_t(res) * res, -1);
+        float minU = 1.0f, maxU = 0.0f, minV = 1.0f, maxV = 0.0f;
+        uint32_t overlapCells = 0;
+        uint32_t filledCells = 0;
+        const uint32_t triCount = static_cast<uint32_t>(indices.size() / 3);
+        for (uint32_t t = 0; t < triCount; ++t) {
+            const uint32_t i0 = indices[t * 3 + 0];
+            const uint32_t i1 = indices[t * 3 + 1];
+            const uint32_t i2 = indices[t * 3 + 2];
+            if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size()) {
+                result.HasDegenerateTriangles = true;
+                return result;
+            }
+            const auto& u0 = vertices[i0].TexCoord2;
+            const auto& u1 = vertices[i1].TexCoord2;
+            const auto& u2 = vertices[i2].TexCoord2;
+            for (const auto& uv : { u0, u1, u2 }) {
+                if (!std::isfinite(uv[0]) || !std::isfinite(uv[1]) || uv[0] < -1e-4f || uv[0] > 1.0001f || uv[1] < -1e-4f || uv[1] > 1.0001f)
+                    result.HasOutOfBounds = true;
+                minU = std::min(minU, uv[0]); maxU = std::max(maxU, uv[0]);
+                minV = std::min(minV, uv[1]); maxV = std::max(maxV, uv[1]);
+            }
+            const float area2 = (u1[0] - u0[0]) * (u2[1] - u0[1]) - (u2[0] - u0[0]) * (u1[1] - u0[1]);
+            if (!std::isfinite(area2) || std::abs(area2) <= 1e-9f) {
+                result.HasDegenerateTriangles = true;
+                continue;
+            }
+            const float triMinU = std::clamp(std::min({ u0[0], u1[0], u2[0] }), 0.0f, 1.0f);
+            const float triMaxU = std::clamp(std::max({ u0[0], u1[0], u2[0] }), 0.0f, 1.0f);
+            const float triMinV = std::clamp(std::min({ u0[1], u1[1], u2[1] }), 0.0f, 1.0f);
+            const float triMaxV = std::clamp(std::max({ u0[1], u1[1], u2[1] }), 0.0f, 1.0f);
+            const int x0 = std::clamp(int(std::floor(triMinU * float(res))), 0, int(res) - 1);
+            const int x1 = std::clamp(int(std::ceil(triMaxU * float(res))) - 1, 0, int(res) - 1);
+            const int y0 = std::clamp(int(std::floor(triMinV * float(res))), 0, int(res) - 1);
+            const int y1 = std::clamp(int(std::ceil(triMaxV * float(res))) - 1, 0, int(res) - 1);
+            const float invArea2 = 1.0f / area2;
+            for (int y = y0; y <= y1; ++y) {
+                const float pv = (float(y) + 0.5f) / float(res);
+                for (int x = x0; x <= x1; ++x) {
+                    const float pu = (float(x) + 0.5f) / float(res);
+                    const float w0 = ((u1[0] - pu) * (u2[1] - pv) - (u2[0] - pu) * (u1[1] - pv)) * invArea2;
+                    const float w1 = ((u2[0] - pu) * (u0[1] - pv) - (u0[0] - pu) * (u2[1] - pv)) * invArea2;
+                    const float w2 = 1.0f - w0 - w1;
+                    // Strictly interior samples avoid flagging shared triangle edges as overlap.
+                    if (w0 > 1e-3f && w1 > 1e-3f && w2 > 1e-3f) {
+                        auto& slot = owner[size_t(y) * res + size_t(x)];
+                        if (slot >= 0 && slot != int32_t(t))
+                            ++overlapCells;
+                        else if (slot < 0) {
+                            slot = int32_t(t);
+                            ++filledCells;
+                        }
+                    }
+                }
+            }
+        }
+        result.HasOverlap = overlapCells > 0 && (overlapCells * 20u > std::max(1u, filledCells));
+        result.MinMargin = std::max(0.0f, std::min({ minU, minV, 1.0f - maxU, 1.0f - maxV }));
+        result.Valid = !result.HasOutOfBounds && !result.HasDegenerateTriangles && !result.HasOverlap;
+        return result;
+    }
+
+    void GenerateLightmapUV2(
+        std::vector<MeshArtifactVertex>& vertices,
+        std::vector<uint32_t>& indices,
+        float margin,
+        bool allowVertexSplit)
+    {
+        if (vertices.empty() || indices.size() < 3 || (indices.size() % 3) != 0)
+            return;
+        margin = std::clamp(margin, 0.002f, 0.1f);
+        const uint32_t triCount = static_cast<uint32_t>(indices.size() / 3);
+        struct Chart {
+            int Axis = 0; // 0:+X 1:-X 2:+Y 3:-Y 4:+Z 5:-Z
+            std::vector<uint32_t> Triangles;
+            std::vector<std::array<float, 2>> RawUV; // per triangle*3
+            float MinU = 0.0f, MinV = 0.0f, Width = 0.0f, Height = 0.0f;
+            float PackU = 0.0f, PackV = 0.0f;
+        };
+        auto projectPoint = [](const std::array<float, 3>& p, int axis) -> std::array<float, 2> {
+            switch (axis) {
+                case 0: return { p[2], p[1] };
+                case 1: return { -p[2], p[1] };
+                case 2: return { p[0], p[2] };
+                case 3: return { p[0], -p[2] };
+                case 4: return { p[0], p[1] };
+                default: return { -p[0], p[1] };
+            }
+        };
+        std::array<std::vector<uint32_t>, 6> buckets;
+        for (uint32_t t = 0; t < triCount; ++t) {
+            const auto& a = vertices[indices[t * 3 + 0]].Position;
+            const auto& b = vertices[indices[t * 3 + 1]].Position;
+            const auto& c = vertices[indices[t * 3 + 2]].Position;
+            const Vec3 ab{ b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+            const Vec3 ac{ c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+            Vec3 n = Cross(ab, ac);
+            if (!Normalize(n)) {
+                const auto& vn = vertices[indices[t * 3 + 0]].Normal;
+                n = { vn[0], vn[1], vn[2] };
+            }
+            const float ax = std::abs(n.X), ay = std::abs(n.Y), az = std::abs(n.Z);
+            int axis = 2;
+            if (ax >= ay && ax >= az) axis = n.X >= 0.0f ? 0 : 1;
+            else if (ay >= ax && ay >= az) axis = n.Y >= 0.0f ? 2 : 3;
+            else axis = n.Z >= 0.0f ? 4 : 5;
+            buckets[axis].push_back(t);
+        }
+
+        // Split each normal bucket into connected triangle components by shared vertex index
+        // so non-coplanar islands do not overlap on the same projection plane.
+        std::vector<Chart> charts;
+        for (int axis = 0; axis < 6; ++axis) {
+            const auto& bucket = buckets[axis];
+            if (bucket.empty()) continue;
+            std::unordered_map<uint32_t, std::vector<uint32_t>> vertToTris;
+            for (uint32_t localIdx = 0; localIdx < bucket.size(); ++localIdx) {
+                const uint32_t t = bucket[localIdx];
+                for (int k = 0; k < 3; ++k)
+                    vertToTris[indices[t * 3 + k]].push_back(localIdx);
+            }
+            std::vector<uint8_t> visited(bucket.size(), 0);
+            std::vector<uint32_t> queue;
+            for (uint32_t start = 0; start < bucket.size(); ++start) {
+                if (visited[start]) continue;
+                visited[start] = 1;
+                queue.clear();
+                queue.push_back(start);
+                Chart chart;
+                chart.Axis = axis;
+                for (size_t q = 0; q < queue.size(); ++q) {
+                    const uint32_t cur = queue[q];
+                    const uint32_t t = bucket[cur];
+                    chart.Triangles.push_back(t);
+                    for (int k = 0; k < 3; ++k) {
+                        for (uint32_t nb : vertToTris[indices[t * 3 + k]]) {
+                            if (!visited[nb]) {
+                                visited[nb] = 1;
+                                queue.push_back(nb);
+                            }
+                        }
+                    }
+                }
+                chart.MinU = 1e30f; chart.MinV = 1e30f;
+                float maxU = -1e30f, maxV = -1e30f;
+                chart.RawUV.reserve(chart.Triangles.size() * 3);
+                for (uint32_t t : chart.Triangles) {
+                    for (int k = 0; k < 3; ++k) {
+                        auto uv = projectPoint(vertices[indices[t * 3 + k]].Position, axis);
+                        chart.MinU = std::min(chart.MinU, uv[0]);
+                        chart.MinV = std::min(chart.MinV, uv[1]);
+                        maxU = std::max(maxU, uv[0]);
+                        maxV = std::max(maxV, uv[1]);
+                        chart.RawUV.push_back(uv);
+                    }
+                }
+                chart.Width = std::max(1e-4f, maxU - chart.MinU);
+                chart.Height = std::max(1e-4f, maxV - chart.MinV);
+                charts.push_back(std::move(chart));
+            }
+        }
+        if (charts.empty()) return;
+
+        // Deterministic shelf packing into a square, normalized into [margin, 1-margin].
+        std::sort(charts.begin(), charts.end(), [](const Chart& a, const Chart& b) {
+            if (std::abs(a.Height - b.Height) > 1e-5f) return a.Height > b.Height;
+            return a.Width > b.Width;
+        });
+        float totalArea = 0.0f;
+        float maxW = 0.0f, maxH = 0.0f;
+        for (const auto& c : charts) {
+            totalArea += c.Width * c.Height;
+            maxW = std::max(maxW, c.Width);
+            maxH = std::max(maxH, c.Height);
+        }
+        const float chartPad = std::max(std::sqrt(std::max(totalArea, 1e-6f)) * margin, 1e-4f);
+        const float targetWidth = std::max(maxW + chartPad * 2.0f, std::sqrt(totalArea * 1.35f) + chartPad * 4.0f);
+        float curX = chartPad, curY = chartPad, rowH = 0.0f;
+        float usedW = 0.0f, usedH = 0.0f;
+        for (auto& c : charts) {
+            if (curX > chartPad && curX + c.Width + chartPad > targetWidth) {
+                curX = chartPad;
+                curY += rowH + chartPad;
+                rowH = 0.0f;
+            }
+            c.PackU = curX;
+            c.PackV = curY;
+            curX += c.Width + chartPad;
+            rowH = std::max(rowH, c.Height);
+            usedW = std::max(usedW, curX);
+            usedH = std::max(usedH, curY + rowH + chartPad);
+        }
+        const float side = std::max({ usedW, usedH, 1e-4f });
+        const float usable = 1.0f - 2.0f * margin;
+
+        std::vector<int32_t> vertexChart(vertices.size(), -1);
+        for (size_t ci = 0; ci < charts.size(); ++ci) {
+            const auto& c = charts[ci];
+            std::unordered_map<uint32_t, uint32_t> splitMap;
+            for (size_t ti = 0; ti < c.Triangles.size(); ++ti) {
+                const uint32_t t = c.Triangles[ti];
+                for (int k = 0; k < 3; ++k) {
+                    const uint32_t oldIdx = indices[t * 3 + k];
+                    const auto& raw = c.RawUV[ti * 3 + k];
+                    const float u = margin + ((c.PackU + (raw[0] - c.MinU)) / side) * usable;
+                    const float v = margin + ((c.PackV + (raw[1] - c.MinV)) / side) * usable;
+                    uint32_t targetIdx = oldIdx;
+                    if (vertexChart[oldIdx] == -1 || vertexChart[oldIdx] == int32_t(ci)) {
+                        vertexChart[oldIdx] = int32_t(ci);
+                    } else if (allowVertexSplit) {
+                        auto [it, inserted] = splitMap.emplace(oldIdx, uint32_t(vertices.size()));
+                        if (inserted) {
+                            vertices.push_back(vertices[oldIdx]);
+                            vertexChart.push_back(int32_t(ci));
+                        }
+                        targetIdx = it->second;
+                        indices[t * 3 + k] = targetIdx;
+                    }
+                    vertices[targetIdx].TexCoord2 = { std::clamp(u, 0.0f, 1.0f), std::clamp(v, 0.0f, 1.0f) };
+                }
+            }
+        }
+    }
+
     bool BuildMeshArtifact(std::span<const uint8_t> source, const std::filesystem::path& path,
 		std::vector<uint8_t>& artifact, std::string& error)
 	{
@@ -1083,17 +1341,59 @@ namespace TomCat {
 	{
 		std::vector<MeshArtifactMaterial> materials;
 		SkeletonArtifact rig;
-        if (!BuildBaseMeshArtifact(source, path, settings, artifact, error,&materials,&rig)) return false;
+		std::vector<std::array<float, 2>> authoredUV2;
+        if (!BuildBaseMeshArtifact(source, path, settings, artifact, error, &materials, &rig, nullptr, &authoredUV2)) return false;
 		MeshArtifactView view;
 		if (!ParseMeshArtifact(artifact, view, error)) return false;
+		bool wantUV2 = !authoredUV2.empty();
+		if (auto it = settings.find("generateLightmapUV2"); it != settings.end() && (it->second == "true" || it->second == "1"))
+			wantUV2 = true;
+		auto vertices = VerticesWithTangents(view);
+		std::vector<uint32_t> decodedIndices(view.IndexCount);
+		for (uint32_t i = 0; i < view.IndexCount; ++i) (void)view.DecodeIndex(i, decodedIndices[i]);
+		bool hasValidUV2 = false;
+		if (wantUV2) {
+			if (authoredUV2.size() == vertices.size()) {
+				for (size_t i = 0; i < vertices.size(); ++i)
+					vertices[i].TexCoord2 = authoredUV2[i];
+				const auto validation = ValidateLightmapUV2(vertices, decodedIndices);
+				hasValidUV2 = validation.Valid;
+			}
+			if (!hasValidUV2) {
+				// Auto-unwrap non-overlapping UV2 when authored UV2 is missing or invalid.
+				// Avoid splitting vertices when rigged or multi-part so part ranges and skin weights stay intact.
+				GenerateLightmapUV2(vertices, decodedIndices, 0.02f, rig.Bones.empty() && artifact[4] != 2);
+				hasValidUV2 = true;
+			}
+		}
 		const size_t offset = view.PackedIndices.data() - artifact.data() + view.PackedIndices.size();
 		size_t cursor = offset;
 		uint32_t parts = 0;
 		if (artifact[4] == 2) { ReadU32(artifact, cursor, parts); cursor += 4; }
 		std::vector<uint8_t> tail;
 		AppendU32(tail, parts);
+		// Build a view over updated vertices/indices for LOD simplification when UV2 split vertices.
+		std::vector<uint8_t> tempPackedVerts;
+		std::vector<uint8_t> tempPackedIndices;
+		MeshArtifactView lodView = view;
+		if (vertices.size() != view.VertexCount) {
+			tempPackedVerts.reserve(vertices.size() * MeshArtifactVertexStride);
+			for (const auto& v : vertices) {
+				for (float f : v.Position) AppendFloat(tempPackedVerts, f);
+				for (float f : v.Normal) AppendFloat(tempPackedVerts, f);
+				for (float f : v.TexCoord) AppendFloat(tempPackedVerts, f);
+				for (float f : v.Tangent) AppendFloat(tempPackedVerts, f);
+			}
+			tempPackedIndices.reserve(decodedIndices.size() * 4);
+			for (uint32_t idx : decodedIndices) AppendU32(tempPackedIndices, idx);
+			lodView.VertexStride = MeshArtifactVertexStride;
+			lodView.VertexCount = static_cast<uint32_t>(vertices.size());
+			lodView.IndexCount = static_cast<uint32_t>(decodedIndices.size());
+			lodView.PackedVertices = tempPackedVerts;
+			lodView.PackedIndices = tempPackedIndices;
+		}
 		for (uint32_t i = 0; i < std::max(1u, parts); ++i) {
-			uint32_t first = 0, count = view.IndexCount, texture = 0;
+			uint32_t first = 0, count = lodView.IndexCount, texture = 0;
 			if (parts) {
 				ReadU32(artifact, cursor, first);
 				ReadU32(artifact, cursor + 4, count);
@@ -1101,7 +1401,7 @@ namespace TomCat {
 				tail.insert(tail.end(), artifact.begin() + cursor, artifact.begin() + cursor + 28 + texture);
 				cursor += 28 + texture;
 			}
-			const auto levels = SimplifyPart(view, first, count);
+			const auto levels = SimplifyPart(lodView, first, count);
 			AppendU32(tail, static_cast<uint32_t>(levels.size()));
 			for (const auto& indices : levels) {
 				AppendU32(tail, static_cast<uint32_t>(indices.size()));
@@ -1110,21 +1410,27 @@ namespace TomCat {
 			if(parts)AppendPBR(tail,materials.at(i));
 		}
 		if(!rig.Bones.empty())WriteSkeleton(rig,tail);
-        const uint64_t indexOffset=kHeaderSize+uint64_t(view.VertexCount)*MeshArtifactVertexStride;
-		const uint64_t size=indexOffset+view.PackedIndices.size()+tail.size();
-		if (size > UINT32_MAX) { error="Mesh v4 artifact too large"; artifact.clear(); return false; }
+		const uint32_t outStride = wantUV2 ? MeshArtifactUV2VertexStride : MeshArtifactVertexStride;
+		const uint32_t outVersion = wantUV2 ? (rig.Bones.empty() ? 6u : 7u) : (rig.Bones.empty() ? 4u : 5u);
+		const uint32_t outVertCount = static_cast<uint32_t>(vertices.size());
+		const uint32_t outIdxCount = static_cast<uint32_t>(decodedIndices.size());
+        const uint64_t indexOffset = kHeaderSize + uint64_t(outVertCount) * outStride;
+		const uint64_t size = indexOffset + uint64_t(outIdxCount) * sizeof(uint32_t) + tail.size();
+		if (size > UINT32_MAX) { error="Mesh artifact too large"; artifact.clear(); return false; }
 		std::vector<uint8_t> packed;
 		packed.reserve(static_cast<size_t>(size));
 		packed.insert(packed.end(),kMagic.begin(),kMagic.end());
-		for (uint32_t field : {rig.Bones.empty()?4u:5u,MeshArtifactVertexStride,view.VertexCount,view.IndexCount,kHeaderSize,
-			static_cast<uint32_t>(indexOffset),static_cast<uint32_t>(size)}) AppendU32(packed,field);
-		for (const auto& vertex : VerticesWithTangents(view)) {
+		for (uint32_t field : {outVersion, outStride, outVertCount, outIdxCount, kHeaderSize,
+			static_cast<uint32_t>(indexOffset), static_cast<uint32_t>(size)}) AppendU32(packed,field);
+		for (const auto& vertex : vertices) {
 			for(float v : vertex.Position) AppendFloat(packed,v);
 			for(float v : vertex.Normal) AppendFloat(packed,v);
 			for(float v : vertex.TexCoord) AppendFloat(packed,v);
 			for(float v : vertex.Tangent) AppendFloat(packed,v);
+			if (wantUV2)
+				for (float v : vertex.TexCoord2) AppendFloat(packed, v);
 		}
-		packed.insert(packed.end(),view.PackedIndices.begin(),view.PackedIndices.end());
+		for (uint32_t idx : decodedIndices) AppendU32(packed, idx);
 		packed.insert(packed.end(),tail.begin(),tail.end());
 		artifact=std::move(packed);
 		return true;

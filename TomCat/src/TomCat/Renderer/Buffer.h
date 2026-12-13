@@ -54,11 +54,12 @@ namespace TomCat {
 		uint32_t Offset;
 		bool Normalized;
 		bool Instanced = false;
+		int Location = -1; // -1: sequential auto, >=0: explicit location, -2: padding/non-shader
 
 		BufferElement() = default;
 
-		BufferElement(ShaderDataType type, const std::string& name, bool normalized = false, bool instanced = false)
-			:Name(name), Type(type), Size(ShaderDataTypeSize(type)), Offset(0), Normalized(normalized), Instanced(instanced)
+		BufferElement(ShaderDataType type, const std::string& name, bool normalized = false, bool instanced = false, int location = -1)
+			:Name(name), Type(type), Size(ShaderDataTypeSize(type)), Offset(0), Normalized(normalized), Instanced(instanced), Location(location)
 		{
 		}
 
@@ -108,7 +109,7 @@ namespace TomCat {
 			{
 				const auto& a = m_Elements[i];
 				const auto& b = other.m_Elements[i];
-				if (a.Type != b.Type || a.Offset != b.Offset || a.Instanced != b.Instanced)
+				if (a.Type != b.Type || a.Offset != b.Offset || a.Instanced != b.Instanced || a.Location != b.Location)
 					return false;
 			}
 			return true;
@@ -139,6 +140,7 @@ namespace TomCat {
 				mix(static_cast<uint64_t>(element.Type));
 				mix(static_cast<uint64_t>(element.Offset));
 				mix(element.Instanced ? 1ULL : 0ULL);
+				mix(static_cast<uint64_t>(static_cast<int64_t>(element.Location) + 16));
 			}
 			mix(static_cast<uint64_t>(m_Stride));
 			m_LayoutHash = h;

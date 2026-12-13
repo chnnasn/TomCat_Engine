@@ -197,14 +197,20 @@ VkPipeline VulkanShader::Pipeline(const VertexArray& array, VulkanFramebuffer& t
         bindings.push_back({i, layout.GetStride(), instanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
         for (auto& element : layout) {
             if (element.Instanced != instanced) throw std::invalid_argument("A Vulkan binding must have one input rate");
+            if (element.Location == -2) continue;
+            const bool explicitLocation = element.Location >= 0;
+            const uint32_t baseLoc = explicitLocation ? static_cast<uint32_t>(element.Location) : location;
             const bool matrix = element.Type == ShaderDataType::Mat3 || element.Type == ShaderDataType::Mat4;
             const uint32_t columns = matrix ? element.GetComponentCount() : 1;
             const auto format = matrix ? (columns == 4 ? VK_FORMAT_R32G32B32A32_SFLOAT : VK_FORMAT_R32G32B32_SFLOAT)
                 : VertexFormat(element.Type);
-            for (uint32_t col = 0; col < columns; ++col, ++location) {
-                if (std::find(m_VertexLocations.begin(), m_VertexLocations.end(), location) != m_VertexLocations.end())
-                    attributes.push_back({location, i, format, element.Offset + col * columns * 4u});
+            for (uint32_t col = 0; col < columns; ++col) {
+                const uint32_t attrLoc = baseLoc + col;
+                if (std::find(m_VertexLocations.begin(), m_VertexLocations.end(), attrLoc) != m_VertexLocations.end())
+                    attributes.push_back({attrLoc, i, format, element.Offset + col * columns * 4u});
             }
+            if (!explicitLocation)
+                location += columns;
         }
     }
     VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};

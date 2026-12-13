@@ -66,6 +66,10 @@ namespace TomCat {
 		const auto& layout = vertexBuffer->GetLayout();
 		for (const auto& element : layout)
 		{
+			if (element.Location == -2)
+				continue;
+			const bool explicitLocation = element.Location >= 0;
+			const uint32_t baseLocation = explicitLocation ? static_cast<uint32_t>(element.Location) : m_VertexBufferIndex;
 			switch (element.Type)
 			{
 			case ShaderDataType::Float:
@@ -73,15 +77,16 @@ namespace TomCat {
 			case ShaderDataType::Float3:
 			case ShaderDataType::Float4:
 			{
-				glEnableVertexAttribArray(m_VertexBufferIndex);
-				glVertexAttribPointer(m_VertexBufferIndex,
+				glEnableVertexAttribArray(baseLocation);
+				glVertexAttribPointer(baseLocation,
 					element.GetComponentCount(),
 					ShaderDataTypeToOpenGLBaseType(element.Type),
 					element.Normalized ? GL_TRUE : GL_FALSE,
 					layout.GetStride(),
 					reinterpret_cast<const void*>(static_cast<uintptr_t>(element.Offset)));
-				glVertexAttribDivisor(m_VertexBufferIndex, element.Instanced ? 1 : 0);
-				m_VertexBufferIndex++;
+				glVertexAttribDivisor(baseLocation, element.Instanced ? 1 : 0);
+				if (!explicitLocation)
+					m_VertexBufferIndex++;
 				break;
 			}
 			case ShaderDataType::Int:
@@ -90,14 +95,15 @@ namespace TomCat {
 			case ShaderDataType::Int4:
 			case ShaderDataType::Bool:
 			{
-				glEnableVertexAttribArray(m_VertexBufferIndex);
-				glVertexAttribIPointer(m_VertexBufferIndex,
+				glEnableVertexAttribArray(baseLocation);
+				glVertexAttribIPointer(baseLocation,
 					element.GetComponentCount(),
 					ShaderDataTypeToOpenGLBaseType(element.Type),
 					layout.GetStride(),
 					reinterpret_cast<const void*>(static_cast<uintptr_t>(element.Offset)));
-				glVertexAttribDivisor(m_VertexBufferIndex, element.Instanced ? 1 : 0);
-				m_VertexBufferIndex++;
+				glVertexAttribDivisor(baseLocation, element.Instanced ? 1 : 0);
+				if (!explicitLocation)
+					m_VertexBufferIndex++;
 				break;
 			}
 			case ShaderDataType::Mat3:
@@ -106,15 +112,17 @@ namespace TomCat {
 				uint8_t count = element.GetComponentCount();
 				for (uint8_t i = 0; i < count; i++)
 				{
-					glEnableVertexAttribArray(m_VertexBufferIndex);
-					glVertexAttribPointer(m_VertexBufferIndex,
+					const uint32_t loc = baseLocation + i;
+					glEnableVertexAttribArray(loc);
+					glVertexAttribPointer(loc,
 						count,
 						ShaderDataTypeToOpenGLBaseType(element.Type),
 						element.Normalized ? GL_TRUE : GL_FALSE,
 						layout.GetStride(),
 						(const void*)(element.Offset + sizeof(float) * count * i));
-					glVertexAttribDivisor(m_VertexBufferIndex, element.Instanced ? 1 : 0);
-					m_VertexBufferIndex++;
+					glVertexAttribDivisor(loc, element.Instanced ? 1 : 0);
+					if (!explicitLocation)
+						m_VertexBufferIndex++;
 				}
 				break;
 			}

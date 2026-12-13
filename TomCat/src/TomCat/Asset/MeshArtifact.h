@@ -12,6 +12,7 @@
 
 namespace TomCat {
 
+	inline constexpr uint32_t MeshArtifactUV2VertexStride = sizeof(float) * 14;
 	inline constexpr uint32_t MeshArtifactVertexStride = sizeof(float) * 12;
 	inline constexpr uint32_t LegacyMeshArtifactVertexStride = sizeof(float) * 8;
 
@@ -21,6 +22,16 @@ namespace TomCat {
 		std::array<float, 3> Normal{};
 		std::array<float, 2> TexCoord{};
 		std::array<float, 4> Tangent{1,0,0,1};
+		std::array<float, 2> TexCoord2{};
+	};
+
+	struct LightmapUVValidation
+	{
+		bool Valid = false;
+		bool HasOutOfBounds = false;
+		bool HasDegenerateTriangles = false;
+		bool HasOverlap = false;
+		float MinMargin = 0.0f;
 	};
 
 	struct MeshArtifactView
@@ -28,6 +39,7 @@ namespace TomCat {
 		uint32_t VertexStride = LegacyMeshArtifactVertexStride;
 		uint32_t VertexCount = 0;
 		uint32_t IndexCount = 0;
+		bool HasUV2 = false;
 		std::span<const uint8_t> PackedVertices;
 		std::span<const uint8_t> PackedIndices;
 
@@ -69,6 +81,7 @@ namespace TomCat {
 		const std::vector<MeshArtifactPart>& GetParts() const { return m_Parts; }
 		[[nodiscard]] uint32_t GetVertexCount() const noexcept { return m_VertexCount; }
 		[[nodiscard]] uint32_t GetIndexCount() const noexcept { return m_IndexCount; }
+		[[nodiscard]] bool HasUV2() const noexcept { return m_HasUV2; }
 		[[nodiscard]] std::span<const uint8_t> GetPackedVertices() const noexcept;
 		[[nodiscard]] std::span<const uint8_t> GetPackedIndices() const noexcept;
 		[[nodiscard]] bool DecodeVertex(uint32_t index,
@@ -89,7 +102,18 @@ namespace TomCat {
 		uint32_t m_IndexCount = 0;
 		uint32_t m_VertexOffset = 0;
 		uint32_t m_IndexOffset = 0;
+		bool m_HasUV2 = false;
 	};
+
+	[[nodiscard]] LightmapUVValidation ValidateLightmapUV2(
+		std::span<const MeshArtifactVertex> vertices,
+		std::span<const uint32_t> indices,
+		uint32_t gridResolution = 64);
+	void GenerateLightmapUV2(
+		std::vector<MeshArtifactVertex>& vertices,
+		std::vector<uint32_t>& indices,
+		float margin = 0.02f,
+		bool allowVertexSplit = true);
 
 	[[nodiscard]] bool IsMeshArtifact(std::span<const uint8_t> bytes);
 	[[nodiscard]] bool ParseMeshArtifact(std::span<const uint8_t> bytes,

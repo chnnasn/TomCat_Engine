@@ -111,7 +111,8 @@ namespace TomCat {
             MeshArtifactVertex v;
             if(!artifact.DecodeVertex(i,v)) return false;
             vertices[i]={{v.Position[0],v.Position[1],v.Position[2]},{v.Normal[0],v.Normal[1],v.Normal[2]},
-                {v.TexCoord[0],v.TexCoord[1]},{v.Tangent[0],v.Tangent[1],v.Tangent[2],v.Tangent[3]}};
+                {v.TexCoord[0],v.TexCoord[1]},{v.Tangent[0],v.Tangent[1],v.Tangent[2],v.Tangent[3]},
+                {v.TexCoord2[0],v.TexCoord2[1]}};
         }
         return true;
     }
@@ -138,6 +139,7 @@ namespace TomCat {
         std::vector<Vertex> vertices;
         if(!DecodeVertices(artifact,vertices)) return {};
 		auto model = CreateRef<Model>();
+        auto sharedVerticesCpu = CreateRef<std::vector<Vertex>>(vertices);
         auto sharedPositions = CreateRef<std::vector<glm::vec3>>();
         sharedPositions->reserve(vertices.size());
         for (const auto& v : vertices) sharedPositions->push_back(v.Position);
@@ -147,7 +149,8 @@ namespace TomCat {
             { ShaderDataType::Float3, "a_Position" },
             { ShaderDataType::Float3, "a_Normal"   },
             { ShaderDataType::Float2, "a_TexCoord" },
-            { ShaderDataType::Float4, "a_Tangent"  }
+            { ShaderDataType::Float4, "a_Tangent"  },
+            { ShaderDataType::Float2, "a_TexCoord2", false, false, 14 }
         });
         Ref<VertexBuffer> weights;
         if(!artifact.GetSkeleton().Bones.empty()) {
@@ -165,6 +168,7 @@ namespace TomCat {
 				if (!artifact.DecodeIndex(part.FirstIndex + i, indices[i])) return nullptr;
 			ModelSubmesh sub;
 			sub.Mesh = Mesh::Create(sharedVertices, sharedPositions, indices);
+            sub.Mesh->SetCpuVertices(sharedVerticesCpu);
             sub.Mesh->SetSkin(weights);
 			sub.Mesh->SetLods(artifact.GetLods(model->m_Submeshes.size()));
 			sub.DiffuseColor = {part.Color[0],part.Color[1],part.Color[2],part.Color[3]};

@@ -109,7 +109,8 @@ namespace TomCat {
                 float dx=(Height(x-1,z)-Height(x+1,z))/(Spacing*(x==0 || x==Cells?1:2));
                 float dz=(Height(x,z-1)-Height(x,z+1))/(Spacing*(z==0 || z==Cells?1:2));
                 vertices.emplace_back(Position(x,z),glm::normalize(glm::vec3(dx,1,dz)),
-                    glm::vec2(float(x)/Cells,1.f-float(z)/Cells));
+                    glm::vec2(float(x)/Cells,1.f-float(z)/Cells),glm::vec4(1,0,0,1),
+                    glm::vec2(float(x)/Cells,float(z)/Cells));
                 if(x==Cells || z==Cells) continue;
                 uint32_t a=z*Side+x,b=a+Side;
                 indices.insert(indices.end(),{a,b,a+1,a+1,b,b+1});
