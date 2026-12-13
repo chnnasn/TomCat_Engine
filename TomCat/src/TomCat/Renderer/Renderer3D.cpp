@@ -1,4 +1,6 @@
 #include "tcpch.h"
+#include "TomCat/Renderer/GpuExecutionError.h"
+#include "TomCat/Renderer/ScreenLightingBudget.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/Renderer/RenderCommand.h"
 #include "TomCat/Renderer/Shader.h"
@@ -284,7 +286,8 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
         }
         // A read-only float texture keeps the same layout on GL and Vulkan. Integers
         // below 2^24 are exact. Row zero begins with the viewport and record count.
-        constexpr int GridWidth = 1024, GridCapacity = 1024, TileSize = 16, TileEntries = 64;
+        constexpr int GridWidth = LightGridLayout::Width, GridCapacity = LightGridLayout::MaxLights;
+        constexpr int TileSize = LightGridLayout::TileSide, TileEntries = LightGridLayout::Entries;
         constexpr int TileStride = 1 + TileEntries / 4;
         size_t LightLimit() {
             return s.Environment.Quality > 0 && s.GridSlot ? GridCapacity : MaxLights;
@@ -296,7 +299,7 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
             const glm::ivec2 tiles((extent + 15u) / 16u);
             const int base = 1 + 4 * count;
             const int rows = (base + tiles.x * tiles.y * TileStride + GridWidth - 1) / GridWidth;
-            if (rows > 4096) return false;
+            if (!LightGridLayout::Fits(tiles.x,tiles.y,count,base,count+1,base,GridWidth,rows)) return false;
             if (!s.LightGrid || s.GridRows != uint32_t(rows)) {
                 auto table = CreateFloatTable(rows, GridWidth, "TomCat.ForwardPlus");
                 if (!table) return false;
@@ -382,7 +385,8 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
                     }
                 }
                 if (s.GridCompute) computed = s.GridCompute->Dispatch(*s.LightGrid,s.GridBounds,s.GridData);
-            } catch (const std::exception& error) {
+            } catch (const GpuExecutionError&) { throw; }
+            catch (const std::exception& error) {
                 TC_Core_Warn("Forward+ compute unavailable: {0}",error.what());
                 s.GridCompute.reset();
             }
@@ -463,13 +467,18 @@ layout(location=5) flat in vec4 u_Emission;
 layout(location=6) flat in ivec4 u_Entity;
 layout(binding=0) uniform sampler2D u_ShadowMap;
 #ifdef TC_LIGHT_GRID
-vec4 gridFetch(int offset) { return texelFetch(u_LightGrid,ivec2(offset%1024,offset/1024),0); }
+vec4 gridFetch(int offset) {
+ ivec2 size=textureSize(u_LightGrid,0);
+ if(offset<0 || size.x!=1024 || offset/1024>=size.y) return vec4(0);
+ return texelFetch(u_LightGrid,ivec2(offset%1024,offset/1024),0);
+}
 #endif
 ivec2 lightRange() {
 #ifdef TC_LIGHT_GRID
  if(u_Counts.z>0) {
   vec4 info=gridFetch(0);
   vec4 p=u_VP*vec4(v_Position,1);
+  if(abs(p.w)<1e-7 || info.x<1. || info.y<1.) return ivec2(0,u_Counts.w);
   ivec2 tile=ivec2(clamp((p.xy/p.w*.5+.5)*info.xy,vec2(0),info.xy-1.)/16.);
   int head=int(info.z)+17*(tile.y*u_Counts.z+tile.x);
   int n=int(gridFetch(head).x);
@@ -480,7 +489,7 @@ ivec2 lightRange() {
 }
 int lightIndex(int start,int j) {
 #ifdef TC_LIGHT_GRID
- if(start!=0) return int(gridFetch(start+j/4)[j%4]);
+ if(start!=0) return clamp(int(gridFetch(start+j/4)[j%4]),0,max(0,u_Counts.w-1));
 #endif
  return j;
 }
@@ -1452,7 +1461,8 @@ void main() {
                     try {
                         RenderCommand::DrawIndexedInstanced(first->Geometry->GetInstancedArray(s.InstanceBuffer, first->Lod, skinned),
                                                             indices, static_cast<uint32_t>(end - begin));
-                    } catch (const std::exception& ex) {
+                    } catch (const GpuExecutionError&) { throw; }
+                    catch (const std::exception& ex) {
                         static std::unordered_set<const Shader*> s_WarnedCustomShaders;
                         if (s_WarnedCustomShaders.insert(first->Material->CustomShader.get()).second)
                             TC_Core_Warn("Custom 3D shader draw failed ('{}'); falling back to built-in 3D shader", ex.what());
@@ -1623,6 +1633,17 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             s.SpotTarget=Framebuffer::Create(shadow);
         }
     }
+    namespace {
+        void ReleaseGrid() {
+            s.LightGrid.reset();
+            s.GridCompute.reset();
+            s.GridRows=0;
+            s.GridChecked=false;
+            // Discard the large CPU fallback table when switching to compatibility.
+            if (!s.GridData.empty()) std::vector<glm::vec4>().swap(s.GridData);
+            if (!s.GridCoverage.empty()) std::vector<int>().swap(s.GridCoverage);
+        }
+    }
     void Renderer3D::Shutdown()
     {
         Mesh::ClearSharedPrimitives();
@@ -1746,11 +1767,21 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Stats.CpuSubmitMs += std::chrono::duration<float, std::milli>(flushStarted - s.SubmitStarted).count();
         s.SubmitStarted = flushStarted;
         const bool hasGeometry = !s.Queue.empty() || s.PersistentGpuSubmitted;
+        if (!hasGeometry || s.Environment.Quality<2) {
+            for (auto& effect : s.Effects) {
+                effect.Release();
+                effect.FailedSize={};
+            }
+        }
+        if (!hasGeometry || s.Environment.Quality<=0) ReleaseGrid();
         if (!hasGeometry && !s.Environment.ShowSky) {
             if (s.ShadowScopeActive && s.GpuCache && (s.ShadowGlobalDirty || !s.ShadowDirtyBounds.empty()))
                 s.GpuCache->ShadowCache = ShadowCacheState{};
             return;
         }
+        // RenderState can save non-owning bindings. Keep the old grid alive
+        // through state restoration, including allocation failures on resize.
+        const auto previousGrid = s.LightGrid;
         auto state = RenderCommand::CaptureState();
         Init();
         RenderCommand::SetDepthTest(true);
@@ -1770,10 +1801,12 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Stats.LightTiles = s.Stats.OverflowTiles = s.Stats.LightGridBytes = 0;
         s.Stats.LightGridMs = 0;
         bool tiled = false;
-        if (env.Quality > 0) {
+        if (hasGeometry && env.Quality > 0) {
             try { tiled = BuildLightGrid(RenderCommand::GetRendererAPI().GetViewportSize(), requested); }
+            catch (const GpuExecutionError&) { throw; }
             catch (const std::exception& ex) { TC_Core_Warn("Light grid unavailable: {0}",ex.what()); }
         }
+        if (!tiled && s.LightGrid) ReleaseGrid();
         const int submitted = tiled ? requested : b.Counts.x;
         s.Stats.SubmittedLights = submitted;
         s.Stats.DroppedLights = uint32_t(s.Lights.size() - submitted);
@@ -1948,12 +1981,18 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             const bool ultra = env.Quality >= 3;
             auto& effects = s.Effects[ultra];
             s.Effects[!ultra].Release();
-            if (tiled && b.Counts.y && env.Quality >= 2 && hasGeometry) {
+            const auto size=RenderCommand::GetRendererAPI().GetViewportSize();
+            const bool wantsScreen=tiled && b.Counts.y && env.Quality>=2 && hasGeometry;
+            if (wantsScreen && effects.CanRun(size,ultra,env.AOStrength>0)) {
                 bool complete = false;
                 try {
                     effects.Evaluate(*state,ultra,env.AOStrength>0);
+                    effects.FailedSize={};
                     complete = true;
-                } catch (const std::exception& ex) {
+                } catch (const GpuExecutionError&) { throw; }
+                catch (const std::exception& ex) {
+                    effects.FailedSize=size;
+                    effects.FailedAO=env.AOStrength>0;
                     TC_Core_Warn("Screen lighting unavailable: {0}",ex.what());
                     effects.Release();
                     s.Stats.QualityReason = "Screen pass unavailable";
@@ -1980,6 +2019,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 }
             } else {
                 effects.Release();
+                if (wantsScreen) s.Stats.QualityReason="Screen target budget or previous allocation failure";
                 if (env.Quality>=2 && tiled && !b.Counts.y) s.Stats.QualityReason="HDR depth unavailable";
             }
             if(s.HasTransparent) {

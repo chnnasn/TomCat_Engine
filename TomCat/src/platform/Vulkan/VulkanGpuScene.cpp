@@ -68,7 +68,7 @@ using Allocation = std::shared_ptr<VulkanBufferAllocation>;
 class VKGrid final : public LightGridCompute {
     std::shared_ptr<VulkanDevice> Device;
     std::shared_ptr<Kernels> Programs;
-    Allocation Output;
+    std::array<Allocation,VulkanDevice::FramesInFlight> Outputs;
   public:
     explicit VKGrid(std::shared_ptr<VulkanDevice> device)
         : Device(std::move(device)), Programs(std::make_shared<Kernels>(Device->Device)) {
@@ -76,10 +76,17 @@ class VKGrid final : public LightGridCompute {
     }
     bool Dispatch(Texture2D& texture, std::span<const glm::ivec4> bounds,
                   std::span<const glm::vec4> lights) override {
+        if (!Valid(texture,bounds,lights)) return false;
         auto bytes = bounds.size_bytes() + size_t(texture.GetWidth()) * texture.GetHeight() * 16;
-        if (bytes > Device->Properties.limits.maxStorageBufferRange) return false;
+        const auto& limits = Device->Properties.limits;
+        if (bytes > limits.maxStorageBufferRange || limits.maxComputeWorkGroupInvocations < 64 ||
+            limits.maxComputeWorkGroupSize[0] < 64 || uint32_t(bounds[0].x) > limits.maxComputeWorkGroupCount[0] ||
+            uint32_t(bounds[0].y) > limits.maxComputeWorkGroupCount[1]) return false;
         auto image = static_cast<VulkanTexture2D&>(texture).NativeImage();
-        if (!Output || Output->Size < bytes)
+        if (!image || image->Format != VK_FORMAT_R32G32B32A32_SFLOAT ||
+            image->Width != texture.GetWidth() || image->Height != texture.GetHeight()) return false;
+        auto& Output = Outputs.at(Device->AcquireScratchSlot());
+        if (!Output || Output->Size < bytes || Output->Size > 2*bytes)
             Output = Device->Buffer(bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
         const auto rect = Device->Upload(bounds.size_bytes(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,bounds.data(),16);
@@ -97,9 +104,10 @@ class VKGrid final : public LightGridCompute {
         Device->Keep(image);
         auto cb = Device->Commands();
         // A previous view may still be reading this buffer or sampling the image.
-        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         VkBufferCopy a{rect.Offset,0,rect.Size}, b{prefix.Offset,rect.Size,prefix.Size};
         vkCmdCopyBuffer(cb,rect.Buffer,Output->Buffer,1,&a);

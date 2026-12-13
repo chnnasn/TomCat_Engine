@@ -4,6 +4,15 @@ struct ScreenLighting
 {
     Ref<Framebuffer> Normals, Depth[3], Raw, Filtered, Reflection;
     std::array<Ref<Shader>,5> Programs;
+    glm::uvec2 FailedSize{};
+    bool FailedAO = false;
+
+    bool CanRun(glm::uvec2 size, bool ultra, bool ao) const {
+        if (!size.x || !size.y || size.x>Framebuffer::MaxFramebufferSize || size.y>Framebuffer::MaxFramebufferSize)
+            return false;
+        if (size==FailedSize && ao==FailedAO) return false;
+        return FitsScreenLightingBudget(size.x,size.y,ultra,ao);
+    }
 
     void Release()
     {
@@ -17,6 +26,7 @@ struct ScreenLighting
         auto& api = RenderCommand::GetRendererAPI();
         auto size = api.GetViewportSize();
         auto work = ultra ? size : (size+1u)/2u;
+        if (!ao) { Raw.reset(); Filtered.reset(); }
         auto saved = RenderCommand::CaptureState();
         static constexpr auto vertex = R"(#version 450 core
 layout(location=0) out vec2 uv;
@@ -173,7 +183,11 @@ void main(){
                 spec.Width=extent.x; spec.Height=extent.y; spec.Attachments={format};
                 dst=Framebuffer::Create(spec);
             } else if (dst->GetSpecification().Width!=extent.x || dst->GetSpecification().Height!=extent.y)
-                dst->Resize(extent.x,extent.y);
+            {
+                if (!dst->Resize(extent.x,extent.y)) throw std::runtime_error("Screen target resize failed");
+            }
+            if (!dst || dst->GetSpecification().Width!=extent.x || dst->GetSpecification().Height!=extent.y)
+                throw std::runtime_error("Invalid screen lighting target");
             dst->Bind();
             if (!Programs[i]) {
                 std::string defines=ultra?"\n#define SLICES 4\n#define STEPS 6\n#define RAYS 64\n":
@@ -181,6 +195,7 @@ void main(){
                 Programs[i]=Shader::Create("TomCat.ScreenLighting."+std::to_string(i)+(ultra?".Ultra":".High"),
                     vertex,std::string(common)+defines+body[i]);
             }
+            if (!Programs[i]) throw std::runtime_error("Screen lighting shader unavailable");
             Programs[i]->Bind();
             api.DrawFullscreenColorPass();
         };
@@ -198,7 +213,7 @@ void main(){
             pass(2,Raw,work,Format::RG16F);
             Raw->BindColorAttachment(0);
             pass(3,Filtered,size,Format::RG16F);
-        } else { Raw.reset(); Filtered.reset(); }
+        }
         target.BindHdrSource(0,1);
         for (int i=0;i<3;++i) Depth[i]->BindColorAttachment(3+i);
         pass(4,Reflection,work,Format::RGBA16F);

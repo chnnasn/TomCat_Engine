@@ -81,6 +81,7 @@ class GLGrid final : public LightGridCompute {
   public:
     bool Dispatch(Texture2D& texture, std::span<const glm::ivec4> bounds,
                   std::span<const glm::vec4> lights) override {
+        if (!Valid(texture,bounds,lights)) return false;
         auto bytes = bounds.size_bytes() + size_t(texture.GetWidth()) * texture.GetHeight() * 16;
         GLint64 limit;
         glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&limit);
@@ -91,6 +92,9 @@ class GLGrid final : public LightGridCompute {
         BufferBinding unpack(GL_PIXEL_UNPACK_BUFFER, GL_PIXEL_UNPACK_BUFFER_BINDING);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER,Output.Id);
         glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,nullptr,GL_STREAM_COPY);
+        GLint64 allocated = 0;
+        glGetBufferParameteri64v(GL_SHADER_STORAGE_BUFFER,GL_BUFFER_SIZE,&allocated);
+        if (allocated != GLint64(bytes)) return false;
         glBufferSubData(GL_SHADER_STORAGE_BUFFER,0,bounds.size_bytes(),bounds.data());
         glBufferSubData(GL_SHADER_STORAGE_BUFFER,bounds.size_bytes(),lights.size_bytes(),lights.data());
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,Output.Id);
@@ -101,8 +105,16 @@ class GLGrid final : public LightGridCompute {
         glUseProgram(previous);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT);
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER,Output.Id);
+        // Ambient upload state can otherwise advance past the end of the PBO.
+        constexpr GLenum fields[] = {GL_UNPACK_ROW_LENGTH,GL_UNPACK_SKIP_PIXELS,GL_UNPACK_SKIP_ROWS,GL_UNPACK_SWAP_BYTES};
+        GLint saved[4];
+        for (int i=0; i<4; ++i) {
+            glGetIntegerv(fields[i],&saved[i]);
+            glPixelStorei(fields[i],0);
+        }
         glTextureSubImage2D(texture.GetRendererID(),0,0,0,texture.GetWidth(),texture.GetHeight(),
                             GL_RGBA,GL_FLOAT,reinterpret_cast<const void*>(bounds.size_bytes()));
+        for (int i=0; i<4; ++i) glPixelStorei(fields[i],saved[i]);
         return true;
     }
 };
