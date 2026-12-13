@@ -4,6 +4,7 @@
 #include <TomCat/Scene/SceneManager.h>
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace TomCat {
@@ -56,6 +57,9 @@ namespace TomCat {
 		void Fail(const std::string& message, int exitCode = 5);
 		void WriteRenderDiagnostics();
 		void WriteAudioDiagnostics();
+		void WriteFrameMetrics(bool final);
+		std::ofstream m_FrameMetrics;
+		uint64_t m_LastMetric = 0;
 		bool WriteScreenshot(std::string& error);
 
 	private:

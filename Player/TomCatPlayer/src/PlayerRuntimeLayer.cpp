@@ -196,8 +196,18 @@ namespace TomCat {
 		if (m_FrameTracePath.empty())
             if (const char* path = std::getenv("TC_PLAYER_FRAME_TRACE"); path && *path)
                 m_FrameTracePath = UTF8ToPath(path);
-        if (!m_FrameTracePath.empty())
-            FrameProfiler::Get().SetRecording(true);
+		if (const char* csv = std::getenv("TC_PLAYER_FRAME_CSV"); csv && *csv)
+		{
+			m_FrameMetrics.open(UTF8ToPath(csv));
+			if (!m_FrameMetrics) TC_Core_Warn("Cannot open frame metrics file {0}",csv);
+			else
+			{
+				m_FrameMetrics.imbue(std::locale::classic());
+				m_FrameMetrics << "Frame,CpuMs,GpuMs,DrawCalls,TrackedBytes\n";
+			}
+		}
+		if (!m_FrameTracePath.empty() || m_FrameMetrics.is_open())
+			FrameProfiler::Get().SetRecording(true);
 		AssetManager& assets = AssetManager::Get();
 		if (assets.GetCookedPackagePath() != m_PackagePath && !assets.MountCookedPackage(m_PackagePath))
 		{
@@ -332,9 +342,32 @@ namespace TomCat {
 		return true;
 	}
 
+	void PlayerRuntimeLayer::WriteFrameMetrics(bool final)
+	{
+		// Leave the latest frames in the ring for asynchronous GPU timestamps.
+		// Stream older summaries so long benchmarks do not retain full traces.
+		auto history = FrameProfiler::Get().Summaries();
+		const size_t pending = final ? 0 : 32;
+		for (size_t i=0; i+pending<history.size(); ++i)
+		{
+			const auto& f = history[i];
+			if (f.ID <= m_LastMetric) continue;
+			const auto& r = f.Resources;
+			m_FrameMetrics << f.ID << ',' << f.CpuMilliseconds << ',' << f.GpuMilliseconds
+				<< ',' << f.DrawCalls << ',' << r.TextureBytes+r.BufferBytes+r.FramebufferBytes << '\n';
+			m_LastMetric = f.ID;
+		}
+	}
+
 	void PlayerRuntimeLayer::OnDetach()
 	{
 		if (!m_AudioDiagnosticsPath.empty()) WriteAudioDiagnostics();
+		if (m_FrameMetrics.is_open())
+		{
+			WriteFrameMetrics(true);
+			m_FrameMetrics.close();
+			FrameProfiler::Get().SetRecording(false);
+		}
 		if (!m_FrameTracePath.empty())
 		{
 			FrameProfiler::Get().SetRecording(false);
@@ -395,6 +428,7 @@ namespace TomCat {
 		if (!m_RenderDiagnosticsPath.empty() && (m_Frame % 60) == 0)
 			WriteRenderDiagnostics();
 		if (!m_AudioDiagnosticsPath.empty() && (m_Frame % 60) == 0) WriteAudioDiagnostics();
+		if (m_FrameMetrics.is_open() && m_Frame % 120 == 0) WriteFrameMetrics(false);
 		++m_Frame;
 		if (m_ExitAfterFrames != 0 && m_Frame >= m_ExitAfterFrames
 			&& m_SceneManager)
