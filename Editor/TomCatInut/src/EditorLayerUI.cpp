@@ -495,6 +495,11 @@ namespace TomCat {
                 else
                 {
                     const char* states[]={"Idle","Reading","Ready","Completed","Failed","Cancelled"};
+                    const auto& stream=AssetManager::Get().GetStreamStats();
+                    ImGui::TextWrapped("Render stream: %llu queued / %llu running / %llu failed",
+                        (unsigned long long)stream.Queued,(unsigned long long)stream.Running,(unsigned long long)stream.Failed);
+                    ImGui::TextWrapped("Estimated %.2f MiB | Peak %.2f ms | %llu evictions",
+                        double(stream.Bytes)/1048576,stream.PeakPublishMs,(unsigned long long)stream.Evicted);
                     const auto state=m_RuntimeSceneManager.GetLoadState();
                     ImGui::Text("Load state: %s",states[static_cast<unsigned>(state)]);
                     ImGui::ProgressBar(m_RuntimeSceneManager.GetLoadProgress(),ImVec2(-1,0));

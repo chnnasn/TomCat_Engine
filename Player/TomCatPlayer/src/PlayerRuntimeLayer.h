@@ -61,7 +61,7 @@ namespace TomCat {
 		void WriteRenderDiagnostics();
 		void WriteAudioDiagnostics();
 		void WriteFrameMetrics(bool final);
-		std::ofstream m_FrameMetrics;
+		std::ofstream m_FrameMetrics, m_WorldMetrics;
 		uint64_t m_LastMetric = 0;
 		PlayerMemory m_Memory;
 		uint32_t m_BenchmarkFps = 0;

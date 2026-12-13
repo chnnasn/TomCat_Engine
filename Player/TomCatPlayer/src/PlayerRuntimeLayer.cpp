@@ -198,7 +198,13 @@ namespace TomCat {
 		if (m_FrameTracePath.empty())
             if (const char* path = std::getenv("TC_PLAYER_FRAME_TRACE"); path && *path)
                 m_FrameTracePath = UTF8ToPath(path);
-		if (const char* csv = std::getenv("TC_PLAYER_FRAME_CSV"); csv && *csv)
+		if (const char* csv = std::getenv("TC_WORLD_CSV"); csv && *csv) {
+            m_WorldMetrics.open(UTF8ToPath(csv));
+            if (!m_WorldMetrics) { Fail("Cannot open TC_WORLD_CSV",6); return; }
+            m_WorldMetrics.imbue(std::locale::classic());
+            m_WorldMetrics<<"Frame,UpdateMs,CommitMs,Scenes,Pending,ActivationMs,Queued,Running,Published,Discarded,Failed,Evicted,CacheBytes,PeakPublishMs,Overruns,PrivateBytes,Graphics\n";
+        }
+        if (const char* csv = std::getenv("TC_PLAYER_FRAME_CSV"); csv && *csv)
 		{
 			m_FrameMetrics.open(UTF8ToPath(csv));
 			if (!m_FrameMetrics) TC_Core_Warn("Cannot open frame metrics file {0}",csv);
@@ -416,7 +422,9 @@ namespace TomCat {
 			m_NextFrame = std::chrono::steady_clock::now() + std::chrono::nanoseconds(
 				(1000000000LL+m_BenchmarkFps-1)/m_BenchmarkFps);
 		}
-		if (m_FrameMetrics.is_open() && m_Frame % (m_BenchmarkFps ? m_BenchmarkFps : 60) == 0)
+		const auto updateStart=std::chrono::steady_clock::now();
+        if(m_WorldMetrics.is_open() && m_Frame%60==0 && !m_FrameMetrics.is_open()) m_Memory.Sample(false);
+        if (m_FrameMetrics.is_open() && m_Frame % (m_BenchmarkFps ? m_BenchmarkFps : 60) == 0)
 		{
 			m_Memory.Sample();
 			WriteFrameMetrics(false);
@@ -487,16 +495,32 @@ namespace TomCat {
 			m_ExitAfterFrames = 0;
 			Application::Get().Close(exitCode);
 		}
-		if (!m_SceneManager->CommitPendingTransition()
-			&& !m_SceneManager->GetActiveScene())
-			Fail("Scene transition failed without a recoverable active Scene: "
-				+ m_SceneManager->GetLastError());
+		const auto commitStart=std::chrono::steady_clock::now();
+        if (!m_SceneManager->CommitPendingTransition()
+            && !m_SceneManager->GetActiveScene()) {
+            Fail("Scene transition failed without a recoverable active Scene: "+m_SceneManager->GetLastError());
+            return;
+        }
+        if(m_WorldMetrics.is_open()) {
+            const auto end=std::chrono::steady_clock::now();
+            const auto& s=AssetManager::Get().GetStreamStats();
+            const auto activation=m_SceneManager->GetActivationStatistics();
+            m_WorldMetrics<<m_Frame<<','<<std::chrono::duration<double,std::milli>(end-updateStart).count()
+                <<','<<std::chrono::duration<double,std::milli>(end-commitStart).count()
+                <<','<<m_SceneManager->GetLoadedSceneHandles().size()<<','<<m_SceneManager->HasPendingTransition()
+                <<','<<activation.LastMilliseconds<<','<<s.Queued<<','<<s.Running<<','<<s.Published
+                <<','<<s.Discarded<<','<<s.Failed<<','<<s.Evicted<<','<<s.Bytes<<','<<s.PeakPublishMs
+                <<','<<s.Overruns<<','<<m_Memory.Private<<','<<hasWindow<<'\n';
+            if(m_Frame%60==0) m_WorldMetrics.flush();
+        }
 #ifdef TC_PLATFORM_WINDOWS
 		if (m_StartupOpacity > 0.0f)
 		{
 			const auto stream = AssetManager::Get().GetTextureStreamingStats();
 			m_StartupFrameReady = renderedScene && renderedScene == m_SceneManager->GetActiveScene()
-				&& !m_SceneManager->HasPendingTransition() && !stream.BacklogCount && !stream.PendingCount && !stream.PreparedCount && !stream.JobsInFlight;
+				&& !m_SceneManager->HasPendingTransition()
+                && !AssetManager::Get().GetStreamStats().Queued && !AssetManager::Get().GetStreamStats().Running
+                && !stream.BacklogCount && !stream.PendingCount && !stream.PreparedCount && !stream.JobsInFlight;
 		}
 #endif
 	}

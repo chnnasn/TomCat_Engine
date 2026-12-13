@@ -35,7 +35,7 @@ struct PlayerMemory {
         return nullptr;
     }
 
-    void Sample() {
+    void Sample([[maybe_unused]] bool includeGraphics = true) {
         Working = Private = Free = Local = Budget = -1;
 #ifdef TC_PLATFORM_WINDOWS
         PROCESS_MEMORY_COUNTERS_EX process{};
@@ -46,6 +46,7 @@ struct PlayerMemory {
         MEMORYSTATUSEX status{};
         status.dwLength = sizeof(status);
         if (GlobalMemoryStatusEx(&status)) Free = status.ullAvailPhys;
+        if (!includeGraphics) return;
         using Microsoft::WRL::ComPtr;
         if (Factory && !Factory->IsCurrent()) {
             Factory.Reset();
