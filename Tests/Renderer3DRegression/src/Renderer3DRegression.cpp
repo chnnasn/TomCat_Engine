@@ -1907,11 +1907,24 @@ static void TestLightingPixels(const Ref<Framebuffer>& buffer)
         environment.Quality=1;
         auto pixels=render(false,lamps);
         auto stats=Renderer3D::GetStats();
+        if (count==1) std::cout << "Light list backend: " << stats.QualityReason << std::endl;
         Check(stats.SubmittedLights==uint32_t(count) && stats.LightTiles==64
             && (stats.OverflowTiles!=0)==(count>64),"Incorrect tiled light counts");
         Check(pixels==reference && buffer->ReadPixel(1,64,64)==200,"Tiled lighting differs from reference");
         environment.Quality=0;
         if(count==17) Check(render(false,lamps)==unlit,"Legacy light cap changed");
+    }
+    // Lights behind the eye should neither overflow the grid nor disturb
+    // compaction of the visible light in the second group of 64.
+    {
+        auto behind=local;
+        behind.Position.z=-2.f*behind.Range-1.f;
+        std::vector<Renderer3D::Light> lamps(80,behind);
+        lamps.push_back(local);
+        environment.Quality=1;
+        Check(render(false,lamps)==reference && Renderer3D::GetStats().OverflowTiles==0,
+            "Behind-camera lights filled the grid or lost the visible light");
+        environment.Quality=0;
     }
     if (buffer->GetSpecification().Attachments.Attachments[0].TextureFormat==FramebufferTextureFormat::RGBA16F) {
         for (int quality : {2,3,2}) {

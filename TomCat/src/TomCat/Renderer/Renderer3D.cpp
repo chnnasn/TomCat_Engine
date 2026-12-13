@@ -312,6 +312,7 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
             auto& coverage = s.GridCoverage;
             int pitch = tiles.x+1;
             coverage.assign(pitch * (tiles.y+1),0);
+            const Frustum frustum(s.Camera.VP);
             data[0] = {float(extent.x), float(extent.y), float(base), float(s.Environment.DebugView)};
             s.Stats.LightTiles = tiles.x * tiles.y;
             s.Stats.OverflowTiles = 0;
@@ -319,6 +320,10 @@ layout(std140,binding=3) uniform Material3D { MaterialEntry u_Materials[64]; };
                 auto& l = s.Lights[i];
                 glm::ivec2 lo(0), hi = tiles - 1;
                 if (l.Type != 0) {
+                    // Reject fully invisible lights first. A box entirely behind
+                    // the eye would otherwise take the near-plane fallback.
+                    const float range = std::max(.01f,l.Range);
+                    if (!frustum.Intersects({l.Position,glm::vec3(range),true})) continue;
                     // The projected AABB encloses the sphere. A box crossing the eye
                     // plane uses every tile, including for transparent fragments.
                     glm::vec3 mn(1e30f), mx(-1e30f);
