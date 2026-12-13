@@ -1,9 +1,114 @@
 #include "tcpch.h"
+#include "TomCat/Asset/AssetJobSystem.h"
 #include "TomCat/Physics3D/Physics3DWorldInternal.h"
 
 namespace TomCat {
 
-	void Physics3DWorld::Impl::RegisterNonStaticBody(uint64_t uuid, BodyRecord& rec)
+	namespace {
+        JPH::RefConst<JPH::Shape> CookStaticMesh(const MeshArtifact& mesh)
+        {
+            TC_PROFILE_SCOPE("Prepare static triangle collision");
+            JPH::VertexList vertices;
+            vertices.reserve(mesh.GetVertexCount());
+            for(uint32_t i=0;i<mesh.GetVertexCount();++i) {
+                MeshArtifactVertex v;
+                if(!mesh.DecodeVertex(i,v)) return {};
+                vertices.push_back(JPH::Float3(v.Position[0],v.Position[1],v.Position[2]));
+            }
+            JPH::IndexedTriangleList triangles;
+            triangles.reserve(mesh.GetIndexCount()/3);
+            for(uint32_t i=0;i+2<mesh.GetIndexCount();i+=3) {
+                uint32_t a,b,c;
+                if(!mesh.DecodeIndex(i,a) || !mesh.DecodeIndex(i+1,b) || !mesh.DecodeIndex(i+2,c)
+                    || a>=vertices.size() || b>=vertices.size() || c>=vertices.size()) return {};
+                triangles.push_back(JPH::IndexedTriangle(a,b,c));
+            }
+            if(triangles.empty()) return {};
+            JPH::MeshShapeSettings settings(vertices,triangles);
+            auto result=settings.Create();
+            if(!result.IsValid()) return {};
+            return result.Get();
+        }
+    }
+
+    void Physics3DWorld::CancelPreparation() { m_Impl->Preparing.reset(); }
+
+    Physics3DWorld::Preparation Physics3DWorld::PrepareStaticMeshes(Scene& staged)
+    {
+        using namespace std::chrono_literals;
+        auto& pending=m_Impl->Preparing;
+        auto& cache=m_Impl->BaseMeshShapeCache;
+        auto& assets=AssetManager::Get();
+        try {
+            if(pending) {
+                auto& p=*pending;
+                if(assets.GetAssetImportRevision(AssetHandle(p.Key.Handle))!=p.Key.Revision) {
+                    pending.reset();
+                    return Preparation::Waiting;
+                }
+                if(p.Decoding.valid()) {
+                    if(p.Decoding.wait_for(0s)!=std::future_status::ready) return Preparation::Waiting;
+                    auto result=p.Decoding.get();
+                    if(!result.Succeeded()) {
+                        TC_Core_Warn("Cannot prepare collider {}: {}",p.Key.Handle,result.Error);
+                        pending.reset();
+                        return Preparation::Failed;
+                    }
+                    p.Mesh=std::make_shared<MeshArtifact>(std::move(result.Asset));
+                }
+                if(p.Mesh) {
+                    auto task=std::make_shared<std::packaged_task<JPH::RefConst<JPH::Shape>()>>(
+                        [mesh=p.Mesh] {return CookStaticMesh(*mesh);});
+                    const auto bytes=uint64_t(p.Mesh->GetVertexCount())*sizeof(Vertex)+uint64_t(p.Mesh->GetIndexCount())*4;
+                    if(!AssetJobSystem::Get().TrySchedule(bytes,[task]{(*task)();})) return Preparation::Waiting;
+                    p.Cooking=task->get_future();
+                    p.Mesh.reset();
+                }
+                if(p.Cooking.wait_for(0s)!=std::future_status::ready) return Preparation::Waiting;
+                auto shape=p.Cooking.get();
+                if(!shape) { pending.reset(); return Preparation::Failed; }
+                cache.emplace(p.Key,shape);
+                pending.reset();
+            }
+            auto& reg=staged.m_Registry;
+            std::unordered_set<uint64_t> incoming;
+            for(auto entity:reg.view<MeshCollider3D>()) {
+                const auto& collider=reg.get<MeshCollider3D>(entity);
+                if(!collider.Enabled || collider.Convex || reg.any_of<Rigidbody3D>(entity)) continue;
+                auto source=ReadMeshColliderSource(collider,reg.try_get<MeshComponent>(entity));
+                if(!source.Handle) continue;
+                incoming.insert(source.Handle);
+            }
+            for(auto id:incoming) {
+                const AssetHandle handle(id);
+                BaseMeshShapeKey key{id,0,assets.GetAssetImportRevision(handle),false,0};
+                if(cache.contains(key)) continue;
+                auto decoding=assets.TryQueueMesh(handle);
+                if(decoding.valid()) {
+                    pending.emplace();
+                    pending->Key=key;
+                    pending->Decoding=std::move(decoding);
+                }
+                return Preparation::Waiting;
+            }
+            // Drop old terrain cache entries between regions. Active bodies keep their own
+            // shape refs. Preserve all bases needed by the scene about to be inserted.
+            if(cache.size()>128) {
+                auto cold=[&](const auto& entry) {
+                    return entry.first.Handle && !entry.first.Convex && !incoming.contains(entry.first.Handle);
+                };
+                std::erase_if(m_Impl->ScaledMeshShapeCache,cold);
+                std::erase_if(cache,cold);
+            }
+            return Preparation::Ready;
+        } catch(const std::exception& ex) {
+            TC_Core_Error("Static mesh preparation failed: {}",ex.what());
+            pending.reset();
+            return Preparation::Failed;
+        }
+    }
+
+    void Physics3DWorld::Impl::RegisterNonStaticBody(uint64_t uuid, BodyRecord& rec)
 	{
 		if (rec.MotionType == Rigidbody3D::BodyType::Static)
 		{

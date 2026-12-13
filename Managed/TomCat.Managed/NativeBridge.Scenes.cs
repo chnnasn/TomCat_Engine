@@ -87,6 +87,23 @@ internal static unsafe partial class NativeBridge
         return ReadBoolean(s_sceneApi.CancelLoad(), "SceneManager.CancelPendingLoad");
     }
 
+    internal static int ReadLoadedHandles(ref ulong[] handles)
+    {
+        RequireSceneApi();
+        uint count = (uint)handles.Length;
+        int status;
+        fixed (ulong* pointer = handles)
+            status = s_sceneApi.GetLoadedScenes(pointer, count, &count);
+        if (status == NativeBufferTooSmall)
+        {
+            handles = new ulong[checked((int)count)];
+            fixed (ulong* pointer = handles)
+                status = s_sceneApi.GetLoadedScenes(pointer, count, &count);
+        }
+        Check(status, "SceneManager.LoadedScenes");
+        return checked((int)count);
+    }
+
     internal static SceneAsset[] GetLoadedScenes()
     {
         RequireSceneApi();

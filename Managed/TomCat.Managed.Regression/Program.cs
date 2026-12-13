@@ -155,6 +155,18 @@ internal static unsafe partial class Program
 			VerifyConstructorGuard();
 			VerifySaveDocumentCodec();
 			VerifyVectorMath();
+            var partition = new TomCat.WorldPartition("GridTest",
+                [new TomCat.WorldTile(new TomCat.WorldCell(0, 0), new TomCat.SceneAsset(10))]);
+            Check(partition.CellAt(new TomCat.Vector3(-0.1f, 0, 256)) == new TomCat.WorldCell(-1, 1),
+                "negative partition coordinates use floor");
+            bool rejectedDuplicate = false;
+            try
+            {
+                _ = new TomCat.WorldPartition("GridTest",
+                    [new TomCat.WorldTile(new(0, 0), new(10)), new TomCat.WorldTile(new(1, 0), new(10))]);
+            }
+            catch (ArgumentException) { rejectedDuplicate = true; }
+            Check(rejectedDuplicate, "duplicate scene accepted by grid");
 
 			string fixtureDirectory = Path.Combine(AppContext.BaseDirectory, "Fixture");
 			string fixtureAssemblyPath = Path.Combine(fixtureDirectory, "Assembly-CSharp.dll");

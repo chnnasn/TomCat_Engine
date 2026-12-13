@@ -396,7 +396,9 @@ namespace TomCat {
 	}
 
 	void SceneManager::ClearPendingTransition()
-	{
+    {
+        if (m_ActiveScene && m_ActiveScene->GetPhysics3DWorld())
+            m_ActiveScene->GetPhysics3DWorld()->CancelPreparation();
 		if (m_AsyncState) m_AsyncState->Cancelled = true;
 		m_AsyncRead = {};
 		m_AsyncState.reset();
@@ -486,8 +488,19 @@ namespace TomCat {
 		if (!m_PendingScene)
 			return true;
 		if (!m_AllowSceneActivation) return true;
+        if (m_AsyncState && m_PendingLoadMode==SceneLoadMode::Additive && m_ActiveScene) {
+            if(auto* physics=m_ActiveScene->GetPhysics3DWorld()) {
+                const auto state=physics->PrepareStaticMeshes(*m_PendingScene);
+                if(state==Physics3DWorld::Preparation::Waiting) return true;
+                if(state==Physics3DWorld::Preparation::Failed) {
+                    ClearPendingTransition();
+                    m_LoadState=SceneLoadState::Failed;
+                    return Fail("could not prepare additive scene mesh collision");
+                }
+            }
+        }
 
-		Ref<Scene> nextScene = std::move(m_PendingScene);
+        Ref<Scene> nextScene = std::move(m_PendingScene);
 		const AssetHandle nextHandle = m_PendingSceneHandle;
 		const int32_t nextBuildIndex = m_PendingBuildIndex;
 		const SceneLoadMode mode = m_PendingLoadMode;
@@ -498,6 +511,7 @@ namespace TomCat {
 		ReconcileEntityOwnership();
 		if (m_ActiveScene && (mode == SceneLoadMode::Additive || !m_PersistentRoots.empty()))
 		{
+            m_AsyncState.reset();
 			m_Committing = true;
 			const bool result = CommitComposedScene(nextScene, nextHandle,
 				static_cast<uint32_t>(nextBuildIndex), mode);

@@ -122,6 +122,10 @@ namespace TomCat {
 
 		// Process-wide Jolt initialization (idempotent, thread-safe).
 		static void EnsureGlobalInitialized();
+        // Poll on the owner thread before exposing an additive scene to gameplay.
+        enum class Preparation { Waiting, Ready, Failed };
+        Preparation PrepareStaticMeshes(Scene& staged);
+        void CancelPreparation();
 
 	private:
 		struct Impl;

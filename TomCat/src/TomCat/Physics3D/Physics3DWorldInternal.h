@@ -928,7 +928,14 @@ namespace TomCat {
 
 		std::unordered_map<BaseMeshShapeKey, JPH::RefConst<JPH::Shape>, BaseMeshShapeKeyHash> BaseMeshShapeCache;
 		std::unordered_map<MeshShapeCacheKey, JPH::RefConst<JPH::Shape>, MeshShapeCacheKeyHash> ScaledMeshShapeCache;
-		uint64_t LastImportRevision = ~uint64_t(0);
+		struct PreparationJob {
+            BaseMeshShapeKey Key{};
+            std::future<DecodedMeshLoadResult> Decoding;
+            std::shared_ptr<MeshArtifact> Mesh;
+            std::future<JPH::RefConst<JPH::Shape>> Cooking;
+        };
+        std::optional<PreparationJob> Preparing;
+        uint64_t LastImportRevision = ~uint64_t(0);
 		float DefaultFixedTimestep = 1.0f / 60.0f;
 		bool HasCompletedInitialSync = false;
 		mutable Physics3DStats Stats;
