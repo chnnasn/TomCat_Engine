@@ -2301,7 +2301,7 @@ namespace {
 		const std::filesystem::path cachePath =
 			project.Library / "AssetDependencies.yaml";
 		Require(ReadText(cachePath).find("SchemaVersion: 3") != std::string::npos
-			&& ReadText(cachePath).find("ParserVersion: 1") != std::string::npos
+			&& ReadText(cachePath).find("ParserVersion: 2") != std::string::npos
 			&& ReadText(cachePath).find("ArtifactDependencies") != std::string::npos,
 			"dependency cache did not persist artifact-owner handles and metadata in schema v3");
 
