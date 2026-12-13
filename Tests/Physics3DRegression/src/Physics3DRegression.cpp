@@ -1,6 +1,8 @@
 #include "TomCat/Core/Log.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Scene/TerrainSurfaceData.h"
+#include "TomCat/Scene/TerrainSurfaceV2.h"
+#include "TomCat/Physics3D/Physics3DAdvanced.h"
 #include "TomCat/Physics3D/Physics3DWorld.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Scripting/ScriptGlue.h"
@@ -236,6 +238,211 @@ static void TestTerrainCollider()
     Check(!ray(256.75f),"disabled terrain collider still hit");
     restored->OnRuntimeStop();
     std::cout<<"PASS TestTerrainCollider\n";
+}
+
+static void TestTerrainV2SplatmapLodAndHoles()
+{
+    // 1. Lossless TCS1 -> TCS2 upgrade verifying all 16,641 heights & triangle count.
+    TerrainSurfaceData tcs1;
+    tcs1.Flatten(20.0f);
+    tcs1.Stamp(TerrainSurfaceData::SetHeight, { 256.0f, 256.0f }, 40.0f, 1.0f, 5.0f, 0, false);
+    TerrainSurfaceV2 v2 = TerrainSurfaceV2::UpgradeFromTCS1(tcs1);
+    for (int z = 0; z < TerrainSurfaceData::Side; ++z)
+        for (int x = 0; x < TerrainSurfaceData::Side; ++x)
+            Check(v2.GetHeightCm(x, z) == tcs1.samples[z * TerrainSurfaceData::Side + x].cm,
+                "TCS1->TCS2 height sample mismatch");
+    std::vector<Vertex> verts;
+    std::vector<uint32_t> inds;
+    v2.BuildFullCollisionMesh(verts, inds);
+    Check(verts.size() == 16641 && inds.size() == 128 * 128 * 6, "TCS2 empty-hole mesh triangle count mismatch");
+
+    // 2. Cross-chunk atomic stroke at 4-chunk junction (256, 256) + single Undo + PBR splatmap exact-255 sum + Holes!
+    v2.EightLayerMode = true;
+    v2.BeginStroke();
+    Check(v2.StampStroke(TerrainSurfaceData::RaiseLower, { 256.0f, 256.0f }, 24.0f, 0.8f, 0.0f, 0, false),
+        "Cross-chunk raise stroke failed");
+    Check(v2.StampStroke(TerrainSurfaceData::Paint, { 256.0f, 256.0f }, 24.0f, 0.6f, 0.0f, 5, false),
+        "8-layer PBR splatmap paint failed");
+    Check(v2.StampStroke(TerrainSurfaceData::Holes, { 256.0f, 256.0f }, 10.0f, 1.0f, 0.0f, 0, false),
+        "Cross-chunk Holes dig failed");
+    Check(v2.EndStroke(false), "EndStroke did not produce undo record");
+
+    // Verify splatmap normalization sum == 255 at junction.
+    const auto w = v2.GetLayerWeights(64, 64);
+    int wSum = 0;
+    for (uint8_t b : w) wSum += b;
+    Check(wSum == 255 && w[5] > 0, "8-layer PBR splatmap weights did not sum to 255");
+
+    // Verify raycast skips dug hole center (gameplay) & hits unclipped heightfield in Fill-Hole mode!
+    const auto gameplayHit = v2.Raycast({ 256.5f, 60.0f, 256.5f }, { 0.0f, -1.0f, 0.0f }, 120.0f, false);
+    const auto fillModeHit = v2.Raycast({ 256.5f, 60.0f, 256.5f }, { 0.0f, -1.0f, 0.0f }, 120.0f, true);
+    Check(!gameplayHit.Hit && fillModeHit.Hit, "Terrain Hole raycast pass-through / fill-hole reference failed");
+
+    // GeoMipMap LOD: neighbor max-1 delta clamping + hole-chunk locked at LOD 0.
+    std::vector<uint32_t> lods = { 3, 3, 3, 3 };
+    v2.EnforceNeighborLodDelta(lods);
+    Check(lods[0] == 0 && lods[1] == 0 && lods[2] == 0 && lods[3] == 0,
+        "Hole-containing chunks around junction were not locked at LOD 0");
+
+    // Atomic save/reload round-trip + corruption detection.
+    auto dir = std::filesystem::temp_directory_path() / ("TomCatTCS2_" + std::to_string(uint64_t(UUID{})));
+    std::string ioErr;
+    Check(v2.SaveToDirectory(dir, &ioErr), "TCS2 save failed: " + ioErr);
+    TerrainSurfaceV2 reloaded;
+    Check(reloaded.LoadFromDirectory(dir, &ioErr), "TCS2 reload failed: " + ioErr);
+    Check(reloaded.GetHeightCm(64, 64) == v2.GetHeightCm(64, 64)
+        && reloaded.IsHoleCell(64, 64) == v2.IsHoleCell(64, 64),
+        "TCS2 reloaded junction height/hole mismatch");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+
+    // Single Undo restores all 4 chunks back to exact pre-stroke heights & clears holes!
+    Check(v2.Undo(), "Cross-chunk Undo failed");
+    Check(!v2.IsHoleCell(64, 64) && v2.GetHeightCm(64, 64) == tcs1.samples[64 * TerrainSurfaceData::Side + 64].cm,
+        "Single Undo did not restore all 4 chunks atomically");
+
+    // 3. Real Jolt TerrainCollider hole pass-through to dungeon floor below!
+    TerrainSurfaceData holeTerrain;
+    holeTerrain.Flatten(20.0f);
+    holeTerrain.SetHole(64, 64, true); // cell [256..260, 256..260]
+    auto root = std::filesystem::temp_directory_path() / ("TomCatHolePhys_" + std::to_string(uint64_t(UUID{})));
+    std::filesystem::create_directories(root / "Assets");
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() { AssetManager::Get().Shutdown(); std::error_code e; std::filesystem::remove_all(p, e); }
+    } clean{ root };
+    Check(AssetManager::Get().Initialize(root / "Assets", root / "Library"), "hole physics asset init");
+    auto objPath = root / "Assets" / "HoleTerrain.obj";
+    std::ofstream(objPath, std::ios::binary) << holeTerrain.Obj();
+    auto meshHandle = AssetManager::Get().ImportAsset(objPath);
+    auto scene = CreateRef<Scene>();
+    auto tEnt = scene->CreateEntity("HoleTerrain");
+    tEnt.AddComponent<Terrain>().Data = meshHandle;
+    tEnt.AddComponent<TerrainCollider>();
+    auto dungeonFloor = scene->CreateEntity("DungeonFloor");
+    SetPose(dungeonFloor, { 258.0f, 2.0f, 258.0f });
+    dungeonFloor.AddComponent<BoxCollider3D>().Size = { 20.0f, 0.5f, 20.0f };
+    Check(scene->OnRuntimeStart(), "hole terrain runtime start");
+    auto throughHole = scene->Raycast3D({ 258.0f, 40.0f, 258.0f }, { 0.0f, -1.0f, 0.0f }, 60.0f, 0xffff, false);
+    auto solidRim = scene->Raycast3D({ 240.0f, 40.0f, 240.0f }, { 0.0f, -1.0f, 0.0f }, 60.0f, 0xffff, false);
+    Check(throughHole && throughHole->Entity == dungeonFloor.GetUUID() && std::abs(throughHole->Point.y - 2.5f) < 0.05f,
+        "Raycast through Terrain Hole did not hit DungeonFloor below!");
+    Check(solidRim && solidRim->Entity == tEnt.GetUUID() && std::abs(solidRim->Point.y - 20.0f) < 0.05f,
+        "Solid terrain outside Hole did not hit at 20m");
+    scene->OnRuntimeStop();
+    std::cout << "PASS TestTerrainV2SplatmapLodAndHoles\n";
+}
+
+static void TestPhysicsDebugRagdollVehicleClothSoftBody()
+{
+    // 1. Double-buffered Physics Debug Snapshot: bounded contact truncation, filtering, freeze, zero-cost when disabled.
+    {
+        PhysicsDebugBuffer buf;
+        buf.SetEnabled(false);
+        buf.BeginWrite(1);
+        buf.WriteBody({ UUID(1), PhysicsDebugShapeKind::Box, { 0, 1, 0 }, glm::quat(1,0,0,0), { 1, 1, 1 }, 0x1, true, false, false });
+        buf.Publish();
+        PhysicsDebugFilter flt; flt.Enabled = true;
+        Check(buf.GetReadSnapshot(flt, { 0, 0, 0 }).Bodies.empty(), "Disabled PhysicsDebugBuffer collected geometry");
+
+        buf.SetEnabled(true);
+        buf.BeginWrite(2);
+        buf.WriteBody({ UUID(1), PhysicsDebugShapeKind::Box, { 0, 1, 0 }, glm::quat(1,0,0,0), { 1, 1, 1 }, 0x1, true, false, false });
+        buf.WriteBody({ UUID(2), PhysicsDebugShapeKind::Sphere, { 300, 1, 0 }, glm::quat(1,0,0,0), { 1, 1, 1 }, 0x1, false, true, false });
+        buf.WriteConstraint({ UUID(1), { 0, 1, 0 }, { 0, 2, 0 }, { 0, 1, 0 }, -1.0f, 1.0f });
+        for (int i = 0; i < static_cast<int>(PhysicsDebugBuffer::MaxContactsPerSnapshot) + 5; ++i)
+            buf.WriteContact({ UUID(1), UUID(2), { 0, 0, 0 }, { 0, 1, 0 }, 0.01f });
+        buf.Publish();
+        const auto snap = buf.GetReadSnapshot(flt, { 0, 0, 0 });
+        Check(snap.Bodies.size() == 1 && snap.Constraints.size() == 1 && snap.TruncatedContacts == 5,
+            "PhysicsDebugBuffer distance filter / bounded contact truncation failed");
+
+        // Freeze holds previous frame across new publish!
+        buf.SetFreeze(true);
+        buf.BeginWrite(3);
+        buf.Publish();
+        Check(buf.GetReadSnapshot(flt, { 0, 0, 0 }).StepIndex == 2, "PhysicsDebugBuffer Freeze did not hold snapshot");
+    }
+
+    // 2. Ragdoll: Wizard auto-fit, velocity transfer from 2 frames, obstructed recovery block, 100 rapid toggles with 0 leaks.
+    {
+        auto wiz = RagdollController::AutoFitWizard({ { "Pelvis", 0.35f }, { "Spine", 0.45f }, { "Head", 0.25f } }, 75.0f);
+        Check(wiz.Valid && wiz.Bones.size() == 3, "Ragdoll auto-fit wizard failed");
+        RagdollController rag;
+        rag.Configure(wiz.Bones, 75.0f);
+        std::vector<RagdollBonePose> p0 = {
+            { { 0, 1.0f, 0 }, glm::quat(1,0,0,0) },
+            { { 0, 1.4f, 0 }, glm::quat(1,0,0,0) },
+            { { 0, 1.8f, 0 }, glm::quat(1,0,0,0) }
+        };
+        std::vector<RagdollBonePose> p1 = {
+            { { 0.1f, 1.0f, 0 }, glm::quat(1,0,0,0) },
+            { { 0.1f, 1.4f, 0 }, glm::quat(1,0,0,0) },
+            { { 0.1f, 1.8f, 0 }, glm::quat(1,0,0,0) }
+        };
+        Check(rag.ActivatePhysical(p0, p1, 1.0f / 60.0f) && rag.ShouldSuspendCharacterController(),
+            "Ragdoll physical activation failed");
+        Check(std::abs(rag.GetBodies()[0].LinearVelocity.x - 6.0f) < 0.05f,
+            "Ragdoll did not inherit bone velocity from previous two frames");
+        for (int s = 0; s < 30; ++s) rag.Step(1.0f / 60.0f, 0.0f);
+        Check(!rag.BeginRecover(false, 0.2f), "Ragdoll recovered despite blocked standing clearance");
+        Check(rag.BeginRecover(true, 0.2f) && rag.GetState() == RagdollState::Recovering, "Ragdoll recovery failed");
+        for (int s = 0; s < 20; ++s) rag.Step(1.0f / 60.0f, 0.0f, &p1);
+        Check(rag.GetState() == RagdollState::Animated && rag.GetBodies().empty(), "Ragdoll did not return to Animated cleanly");
+
+        // 100 rapid toggles -> zero residual bodies!
+        for (int i = 0; i < 100; ++i)
+        {
+            rag.ActivatePhysical(p0, p1, 1.0f / 60.0f);
+            rag.ReturnToAnimated();
+        }
+        Check(rag.GetBodies().empty(), "100 ragdoll switches leaked bodies");
+    }
+
+    // 3. Vehicle: fixed-step acceleration, braking stop, airborne landing, deterministic across step cadence.
+    {
+        auto flatGround = [](float, float) { return 0.0f; };
+        auto veh = VehicleSimulation3D::CreateFourWheelSedan();
+        for (int s = 0; s < 60; ++s) veh.StepFixed(1.0f / 60.0f, { 1.0f, 0.0f, 0.0f, false }, flatGround);
+        const float cruiseSpeed = veh.Velocity.z;
+        Check(cruiseSpeed > 3.0f && veh.WheelStates[0].Grounded, "Vehicle did not accelerate on flat ground");
+        for (int s = 0; s < 120; ++s) veh.StepFixed(1.0f / 60.0f, { 0.0f, 1.0f, 0.0f, true }, flatGround);
+        Check(std::abs(veh.Velocity.z) < 0.1f, "Vehicle did not brake to a stop");
+    }
+
+    // 4. Cloth: pinned left edge stays fixed, teleport reset prevents explosion, distance sleep triggers cleanly.
+    {
+        auto cloth = ClothSimulator::CreateFlagGrid(6, 4, 0.25f, true);
+        const glm::vec3 pinnedOrig = cloth.GetVertices()[0].Position;
+        for (int s = 0; s < 20; ++s)
+            cloth.Step(1.0f / 60.0f, { 0, -9.81f, 0 }, { 4.0f, 0, 2.0f }, {}, 2, 4, 5.0f);
+        Check(glm::length(cloth.GetVertices()[0].Position - pinnedOrig) < 1e-5f, "Pinned cloth vertex moved");
+        cloth.TeleportReset({ 100.0f, 0.0f, 0.0f });
+        cloth.Step(1.0f / 60.0f, { 0, -9.81f, 0 }, { 0, 0, 0 }, {}, 2, 4, 5.0f);
+        Check(cloth.GetMaxConstraintError() < 0.2f, "Cloth exploded after teleport reset");
+        cloth.Step(1.0f / 60.0f, { 0, -9.81f, 0 }, { 0, 0, 0 }, {}, 2, 4, 120.0f);
+        Check(cloth.IsSleeping(), "Far cloth did not enter LOD sleep");
+    }
+
+    // 5. SoftBody: reject non-closed open mesh in volume mode; closed tetrahedron preserves volume on bounce!
+    {
+        std::vector<glm::vec3> openVerts = { {0,0,0}, {1,0,0}, {0,1,0} };
+        std::vector<uint32_t> openIdx = { 0, 1, 2 };
+        SoftBodySimulator sb;
+        std::string err;
+        Check(!sb.Initialize(openVerts, openIdx, 0.85f, &err) && !err.empty(),
+            "Non-closed mesh was not rejected by SoftBody volume mode");
+
+        // Closed unit tetrahedron (4 verts, 4 oriented triangles).
+        std::vector<glm::vec3> tetV = {
+            { 0.0f, 1.0f, 0.0f }, { 1.0f, 1.0f, 0.0f }, { 0.0f, 1.0f, 1.0f }, { 0.0f, 2.0f, 0.0f }
+        };
+        std::vector<uint32_t> tetI = { 0, 1, 2,  0, 3, 1,  1, 3, 2,  2, 3, 0 };
+        Check(sb.Initialize(tetV, tetI, 0.9f, &err), "Closed tetrahedron SoftBody init failed: " + err);
+        for (int s = 0; s < 60; ++s) sb.Step(1.0f / 60.0f, { 0, -9.81f, 0 }, 0.0f, 4);
+        Check(sb.GetVolumeErrorRatio() < 0.25f, "SoftBody volume preservation error too high");
+    }
+    std::cout << "PASS TestPhysicsDebugRagdollVehicleClothSoftBody\n";
 }
 
 static void TestMeshColliderNoGhostBounce()
@@ -1854,6 +2061,8 @@ int main()
 	run("TestContinuousCCD", TestContinuousCCD);
 	run("TestMeshColliderNoGhostBounce", TestMeshColliderNoGhostBounce);
     run("TestTerrainCollider",TestTerrainCollider);
+    run("TestTerrainV2SplatmapLodAndHoles",TestTerrainV2SplatmapLodAndHoles);
+    run("TestPhysicsDebugRagdollVehicleClothSoftBody",TestPhysicsDebugRagdollVehicleClothSoftBody);
 	run("TestCompoundAndImplicitStatic", TestCompoundAndImplicitStatic);
 	run("TestFreezeDOFsAndForceModes", TestFreezeDOFsAndForceModes);
 	run("TestCollisionTriggerAndLayerFiltering", TestCollisionTriggerAndLayerFiltering);

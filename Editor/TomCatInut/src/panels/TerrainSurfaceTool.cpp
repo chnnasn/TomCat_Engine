@@ -67,7 +67,7 @@ namespace TomCat {
             return false;
         }
 
-        constexpr const char* names[]={"Raise / Lower","Set Height","Smooth","Paint","Settings"};
+        constexpr const char* names[]={"Raise / Lower","Set Height","Smooth","Paint","Holes","Settings"};
         bool ToolButton(int id,bool active,float width) {
             ImGui::PushID(id);
             if(active) ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
@@ -90,6 +90,9 @@ namespace TomCat {
             } else if(id==3) {
                 line(-3,2,6,-8);line(0,4,9,-6);line(6,-8,9,-6);
                 draw->AddCircleFilled(p(-4,5),3.4f*s,ink);
+            } else if(id==4) {
+                draw->AddCircle(p(0,0),6.5f*s,ink,16,1.8f*s);
+                line(-4,-4,4,4);
             } else {
                 for(int i=0;i<3;++i) {
                     int y=i*6-6;
@@ -256,9 +259,9 @@ namespace TomCat {
             return false;
         }
         float available=ImGui::GetContentRegionAvail().x;
-        float width=std::min(ImGui::GetFrameHeight()*1.55f,std::max(1.f,(available-4)/5));
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,(available-5*width-4)/2));
-        for(int i=0;i<5;++i) {
+        float width=std::min(ImGui::GetFrameHeight()*1.55f,std::max(1.f,(available-5)/6));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,(available-6*width-5)/2));
+        for(int i=0;i<6;++i) {
             if(i) ImGui::SameLine(0,1);
             if(ToolButton(i,i==tool,width)) { End(); tool=tool==i?-1:i; }
         }
@@ -288,6 +291,7 @@ namespace TomCat {
                 ImGui::TextDisabled("0 - %.2f m",data->MaxHeight());
             }
             if(tool==Data::RaiseLower) ImGui::TextWrapped("Drag to raise. Shift + drag to lower toward 0 m.");
+            if(tool==Data::Holes) ImGui::TextWrapped("Drag to dig holes. Shift + drag to fill holes.");
             if(tool==Data::Paint) {
                 constexpr const char* layers[]={"Checker","Grass","Earth","Rock","Snow"};
                 EditorUI::Combo("Layer",&layer,layers,5);

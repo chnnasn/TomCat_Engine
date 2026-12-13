@@ -14,7 +14,7 @@ namespace TomCat {
         static constexpr int Cells=128, Side=Cells+1, Count=Side*Side;
         static constexpr float Spacing=4.f, Width=Cells*Spacing;
         static constexpr size_t Bytes=6+3*Count;
-        enum Brush { RaiseLower, SetHeight, Smooth, Paint, Settings };
+        enum Brush { RaiseLower, SetHeight, Smooth, Paint, Holes, Settings };
         struct Point {
             uint16_t cm=0;
             uint8_t color=0;
@@ -22,6 +22,23 @@ namespace TomCat {
         };
         uint16_t limit=60000;
         std::vector<Point> samples=std::vector<Point>(Count);
+        std::vector<uint8_t> holes=std::vector<uint8_t>((Cells*Cells+7)/8,0);
+        bool IsHole(int cx,int cz) const {
+            if(cx<0||cz<0||cx>=Cells||cz>=Cells) return false;
+            size_t bit=size_t(cz)*Cells+size_t(cx);
+            return bit/8<holes.size() && ((holes[bit/8]>>(bit&7))&1u)!=0;
+        }
+        void SetHole(int cx,int cz,bool hole) {
+            if(cx<0||cz<0||cx>=Cells||cz>=Cells) return;
+            size_t bit=size_t(cz)*Cells+size_t(cx);
+            if(holes.size()<(Cells*Cells+7)/8) holes.resize((Cells*Cells+7)/8,0);
+            if(hole) holes[bit/8]|=uint8_t(1u<<(bit&7));
+            else holes[bit/8]&=uint8_t(~(1u<<(bit&7)));
+        }
+        bool HasAnyHole() const {
+            for(uint8_t b:holes) if(b!=0) return true;
+            return false;
+        }
         float Height(int x,int z) const {
             return samples[std::clamp(z,0,Cells)*Side+std::clamp(x,0,Cells)].cm*.01f;
         }
@@ -45,6 +62,18 @@ namespace TomCat {
             if(!(radius>=Spacing && radius<=Width && strength>0 && strength<=1) ||
                 !(center.x>=0 && center.y>=0 && center.x<=Width && center.y<=Width) ||
                 !std::isfinite(height) || layer<0 || layer>4 || brush==Settings) return false;
+            if(brush==Holes) {
+                auto loC=glm::max(glm::ivec2(0),glm::ivec2(glm::floor((center-radius)/Spacing)));
+                auto hiC=glm::min(glm::ivec2(Cells-1),glm::ivec2(glm::ceil((center+radius)/Spacing)));
+                bool changed=false;
+                for(int cz=loC.y;cz<=hiC.y;++cz) for(int cx=loC.x;cx<=hiC.x;++cx) {
+                    glm::vec2 cellCenter{(cx+0.5f)*Spacing,(cz+0.5f)*Spacing};
+                    if(glm::length(cellCenter-center)>=radius) continue;
+                    bool wantHole=!lower; // drag digs hole; Shift+drag fills hole
+                    if(IsHole(cx,cz)!=wantHole) { SetHole(cx,cz,wantHole); changed=true; }
+                }
+                return changed;
+            }
             std::vector<Point> before;
             if(brush==Smooth) before=samples;
             auto lo=glm::max(glm::ivec2(0),glm::ivec2(glm::floor((center-radius)/Spacing)));
@@ -112,6 +141,7 @@ namespace TomCat {
                     glm::vec2(float(x)/Cells,1.f-float(z)/Cells),glm::vec4(1,0,0,1),
                     glm::vec2(float(x)/Cells,float(z)/Cells));
                 if(x==Cells || z==Cells) continue;
+                if(IsHole(x,z)) continue;
                 uint32_t a=z*Side+x,b=a+Side;
                 indices.insert(indices.end(),{a,b,a+1,a+1,b,b+1});
             }
