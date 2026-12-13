@@ -265,6 +265,52 @@ namespace TomCat {
 						glm::vec3(light.Radius * 2.0f, light.Radius * 2.0f, 1.0f)));
 			}
 
+			if (entity.HasComponent<BoxCollider3D>())
+			{
+				const auto& c = entity.GetComponent<BoxCollider3D>();
+				if (c.Enabled)
+				{
+					const glm::vec3 h = glm::abs(c.Size);
+					bounds.AddBox(c.Offset - h, c.Offset + h, world);
+				}
+			}
+
+			if (entity.HasComponent<SphereCollider3D>())
+			{
+				const auto& c = entity.GetComponent<SphereCollider3D>();
+				if (c.Enabled)
+				{
+					const glm::vec3 r(std::max(0.01f, std::abs(c.Radius)));
+					bounds.AddBox(c.Offset - r, c.Offset + r, world);
+				}
+			}
+
+			if (entity.HasComponent<CapsuleCollider3D>())
+			{
+				const auto& c = entity.GetComponent<CapsuleCollider3D>();
+				if (c.Enabled)
+				{
+					const float r = std::max(0.01f, std::abs(c.Radius));
+					const float hh = std::max(r, std::abs(c.Height) * 0.5f);
+					const int dir = std::clamp(c.Direction, 0, 2);
+					const glm::vec3 ext(dir == 0 ? hh : r, dir == 1 ? hh : r, dir == 2 ? hh : r);
+					bounds.AddBox(c.Offset - ext, c.Offset + ext, world);
+				}
+			}
+
+			if (entity.HasComponent<CharacterController3D>())
+			{
+				const auto& cc = entity.GetComponent<CharacterController3D>();
+				if (cc.Enabled)
+				{
+					const float r = std::max(0.05f, std::abs(cc.Radius));
+					const float hh = std::max(r, std::abs(cc.Height) * 0.5f);
+					const glm::vec3 center = glm::vec3(world[3]) + cc.Offset;
+					bounds.Add(center - glm::vec3(r, hh, r));
+					bounds.Add(center + glm::vec3(r, hh, r));
+				}
+			}
+
 			if (includeChildren) for (UUID childID : m_Context.Scene->GetChildrenUUIDs(entity))
 			{
 				Entity child = m_Context.Scene->FindEntityByUUID(childID);
@@ -431,10 +477,30 @@ namespace TomCat {
 			if (glm::determinant(rotBasis) < 0.0f) rotBasis[0] = -rotBasis[0];
 			const glm::quat worldRot = glm::normalize(glm::quat_cast(rotBasis));
 
+			const SceneHierarchyPanel::ColliderEditMode editMode3D =
+				m_Context.IsEditing()
+				? m_Context.Hierarchy.GetColliderEditMode()
+				: SceneHierarchyPanel::ColliderEditMode::None;
+			const bool editingAny3DCollider =
+				editMode3D == SceneHierarchyPanel::ColliderEditMode::Box3D
+				|| editMode3D == SceneHierarchyPanel::ColliderEditMode::Sphere3D
+				|| editMode3D == SceneHierarchyPanel::ColliderEditMode::Capsule3D
+				|| editMode3D == SceneHierarchyPanel::ColliderEditMode::Character3D;
+
 			auto state = RenderCommand::CaptureState();
 			state->SelectOutputs(true, false);
 			RenderCommand::SetDepthWrite(false);
+			if (editingAny3DCollider)
+				RenderCommand::SetDepthTest(false);
 			Renderer2D::BeginScene(Camera(m_Context.Camera.GetInfiniteFarViewProjection()), glm::mat4(1));
+
+			auto colliderColor3D = [](bool enabled, bool isTrigger, bool edited, const glm::vec4& defaultSolid) -> glm::vec4 {
+				if (!enabled)
+					return { 0.55f, 0.58f, 0.55f, 0.9f };
+				if (isTrigger)
+					return edited ? glm::vec4(0.35f, 1.0f, 1.0f, 1.0f) : glm::vec4(0.2f, 0.9f, 1.0f, 1.0f);
+				return edited ? glm::vec4(0.45f, 1.0f, 0.35f, 1.0f) : defaultSolid;
+			};
 
 			auto drawRing = [&](const glm::vec3& center, const glm::vec3& u, const glm::vec3& v, const glm::vec4& color) {
 				glm::vec3 prev = center + u;
@@ -478,54 +544,70 @@ namespace TomCat {
 				drawArc(bot, v * r, -axis * r, 0.0f, glm::pi<float>(), color);
 			};
 
-			if (selected.HasComponent<BoxCollider3D>() && selected.GetComponent<BoxCollider3D>().Enabled)
+			if (selected.HasComponent<BoxCollider3D>())
 			{
 				const auto& c = selected.GetComponent<BoxCollider3D>();
-				const glm::vec4 color = c.IsTrigger ? glm::vec4(0.2f, 0.9f, 1.0f, 1.0f) : glm::vec4(0.35f, 0.95f, 0.35f, 1.0f);
-				const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
-				const glm::vec3 h = glm::abs(c.Size) * worldScale;
-				glm::vec3 corners[8];
-				for (int i = 0; i < 8; ++i)
+				const bool edited = editMode3D == SceneHierarchyPanel::ColliderEditMode::Box3D;
+				if (c.Enabled || edited)
 				{
-					const glm::vec3 local{ (i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z };
-					corners[i] = center + worldRot * local;
+					const glm::vec4 color = colliderColor3D(c.Enabled, c.IsTrigger, edited, { 0.35f, 0.95f, 0.35f, 1.0f });
+					const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
+					const glm::vec3 h = glm::abs(c.Size) * worldScale;
+					glm::vec3 corners[8];
+					for (int i = 0; i < 8; ++i)
+					{
+						const glm::vec3 local{ (i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z };
+						corners[i] = center + worldRot * local;
+					}
+					constexpr int edges[12][2] = { {0,1},{1,3},{3,2},{2,0}, {4,5},{5,7},{7,6},{6,4}, {0,4},{1,5},{2,6},{3,7} };
+					for (const auto& e : edges)
+						Renderer2D::DrawLine(corners[e[0]], corners[e[1]], color);
 				}
-				constexpr int edges[12][2] = { {0,1},{1,3},{3,2},{2,0}, {4,5},{5,7},{7,6},{6,4}, {0,4},{1,5},{2,6},{3,7} };
-				for (const auto& e : edges)
-					Renderer2D::DrawLine(corners[e[0]], corners[e[1]], color);
 			}
 
-			if (selected.HasComponent<SphereCollider3D>() && selected.GetComponent<SphereCollider3D>().Enabled)
+			if (selected.HasComponent<SphereCollider3D>())
 			{
 				const auto& c = selected.GetComponent<SphereCollider3D>();
-				const glm::vec4 color = c.IsTrigger ? glm::vec4(0.2f, 0.9f, 1.0f, 1.0f) : glm::vec4(0.35f, 0.95f, 0.35f, 1.0f);
-				const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
-				const float r = std::max(0.01f, std::abs(c.Radius) * std::max({ worldScale.x, worldScale.y, worldScale.z }));
-				const glm::vec3 rx = worldRot * glm::vec3(r, 0, 0);
-				const glm::vec3 ry = worldRot * glm::vec3(0, r, 0);
-				const glm::vec3 rz = worldRot * glm::vec3(0, 0, r);
-				drawRing(center, rx, ry, color);
-				drawRing(center, rx, rz, color);
-				drawRing(center, ry, rz, color);
+				const bool edited = editMode3D == SceneHierarchyPanel::ColliderEditMode::Sphere3D;
+				if (c.Enabled || edited)
+				{
+					const glm::vec4 color = colliderColor3D(c.Enabled, c.IsTrigger, edited, { 0.35f, 0.95f, 0.35f, 1.0f });
+					const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
+					const float r = std::max(0.01f, std::abs(c.Radius) * std::max({ worldScale.x, worldScale.y, worldScale.z }));
+					const glm::vec3 rx = worldRot * glm::vec3(r, 0, 0);
+					const glm::vec3 ry = worldRot * glm::vec3(0, r, 0);
+					const glm::vec3 rz = worldRot * glm::vec3(0, 0, r);
+					drawRing(center, rx, ry, color);
+					drawRing(center, rx, rz, color);
+					drawRing(center, ry, rz, color);
+				}
 			}
 
-			if (selected.HasComponent<CapsuleCollider3D>() && selected.GetComponent<CapsuleCollider3D>().Enabled)
+			if (selected.HasComponent<CapsuleCollider3D>())
 			{
 				const auto& c = selected.GetComponent<CapsuleCollider3D>();
-				const glm::vec4 color = c.IsTrigger ? glm::vec4(0.2f, 0.9f, 1.0f, 1.0f) : glm::vec4(0.35f, 0.95f, 0.35f, 1.0f);
-				const int dir = std::clamp(c.Direction, 0, 2);
-				const float hScale = dir == 0 ? worldScale.x : (dir == 2 ? worldScale.z : worldScale.y);
-				const float rScale = dir == 0 ? std::max(worldScale.y, worldScale.z)
-					: (dir == 2 ? std::max(worldScale.x, worldScale.y) : std::max(worldScale.x, worldScale.z));
-				const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
-				drawCapsule(center, worldRot, std::abs(c.Radius) * rScale, std::abs(c.Height) * hScale, dir, color);
+				const bool edited = editMode3D == SceneHierarchyPanel::ColliderEditMode::Capsule3D;
+				if (c.Enabled || edited)
+				{
+					const glm::vec4 color = colliderColor3D(c.Enabled, c.IsTrigger, edited, { 0.35f, 0.95f, 0.35f, 1.0f });
+					const int dir = std::clamp(c.Direction, 0, 2);
+					const float hScale = dir == 0 ? worldScale.x : (dir == 2 ? worldScale.z : worldScale.y);
+					const float rScale = dir == 0 ? std::max(worldScale.y, worldScale.z)
+						: (dir == 2 ? std::max(worldScale.x, worldScale.y) : std::max(worldScale.x, worldScale.z));
+					const glm::vec3 center = worldPos + worldRot * (c.Offset * worldScale);
+					drawCapsule(center, worldRot, std::abs(c.Radius) * rScale, std::abs(c.Height) * hScale, dir, color);
+				}
 			}
 
-			if (selected.HasComponent<CharacterController3D>() && selected.GetComponent<CharacterController3D>().Enabled)
+			if (selected.HasComponent<CharacterController3D>())
 			{
 				const auto& cc = selected.GetComponent<CharacterController3D>();
-				const glm::vec4 color(0.35f, 0.95f, 0.65f, 1.0f);
-				drawCapsule(worldPos + cc.Offset, worldRot, cc.Radius, cc.Height, 1, color);
+				const bool edited = editMode3D == SceneHierarchyPanel::ColliderEditMode::Character3D;
+				if (cc.Enabled || edited)
+				{
+					const glm::vec4 color = colliderColor3D(cc.Enabled, false, edited, { 0.35f, 0.95f, 0.65f, 1.0f });
+					drawCapsule(worldPos + cc.Offset, worldRot, cc.Radius, cc.Height, 1, color);
+				}
 			}
 
 			if (selected.HasComponent<ParticleSystem3D>() && selected.GetComponent<ParticleSystem3D>().Enabled)
@@ -1003,6 +1085,32 @@ namespace TomCat {
 		return true;
 	}
 
+	bool EditorViewportHandles::ScreenToWorldRay(const glm::vec2& screenPosition,
+		glm::vec3& rayOrigin, glm::vec3& rayDirection) const
+	{
+		const glm::vec2 viewportSize = m_Context.Bounds[1] - m_Context.Bounds[0];
+		if (viewportSize.x <= 0.0f || viewportSize.y <= 0.0f)
+			return false;
+
+		const float ndcX = ((screenPosition.x - m_Context.Bounds[0].x) / viewportSize.x) * 2.0f - 1.0f;
+		const float ndcY = 1.0f - ((screenPosition.y - m_Context.Bounds[0].y) / viewportSize.y) * 2.0f;
+		const glm::mat4 inverseViewProjection = glm::inverse(m_Context.Camera.GetViewProjection());
+		glm::vec4 nearPoint = inverseViewProjection * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
+		glm::vec4 farPoint = inverseViewProjection * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+		if (std::abs(nearPoint.w) <= 0.000001f || std::abs(farPoint.w) <= 0.000001f)
+			return false;
+		nearPoint /= nearPoint.w;
+		farPoint /= farPoint.w;
+
+		const glm::vec3 delta = glm::vec3(farPoint - nearPoint);
+		const float len = glm::length(delta);
+		if (!std::isfinite(len) || len <= 0.000001f)
+			return false;
+		rayOrigin = glm::vec3(nearPoint);
+		rayDirection = delta / len;
+		return std::isfinite(rayOrigin.x) && std::isfinite(rayOrigin.y) && std::isfinite(rayOrigin.z);
+	}
+
 	void EditorViewportHandles::ResetRectTransformEditState()
 	{
 		if (m_ViewportState.UIRectTransactionActive)
@@ -1320,6 +1428,14 @@ namespace TomCat {
 		m_ViewportState.ColliderDragStartHalfSize = { 0.0f, 0.0f };
 		m_ViewportState.ColliderDragStartRadius = 0.0f;
 		m_ViewportState.ColliderDragPlaneZ = 0.0f;
+		m_ViewportState.ColliderDragStartOffset3D = { 0.0f, 0.0f, 0.0f };
+		m_ViewportState.ColliderDragStartSize3D = { 0.5f, 0.5f, 0.5f };
+		m_ViewportState.ColliderDragStartHeight3D = 2.0f;
+		m_ViewportState.ColliderDragStartCenter3D = { 0.0f, 0.0f, 0.0f };
+		m_ViewportState.ColliderDragStartAxisDir3D = { 1.0f, 0.0f, 0.0f };
+		m_ViewportState.ColliderDragStartAxisT = 0.0f;
+		m_ViewportState.ColliderDragStartPlaneHit3D = { 0.0f, 0.0f, 0.0f };
+		m_ViewportState.ColliderDragPlaneNormal3D = { 0.0f, 0.0f, 1.0f };
 		m_ViewportState.ColliderHandleHovered = false;
 	}
 
@@ -1343,6 +1459,455 @@ namespace TomCat {
 		if (m_ViewportState.ActiveColliderHandle != ColliderEditHandle::None &&
 			m_ViewportState.ColliderEditEntity != selectedUUID)
 			ResetColliderEditState();
+
+		const bool is3DMode =
+			editMode == SceneHierarchyPanel::ColliderEditMode::Box3D
+			|| editMode == SceneHierarchyPanel::ColliderEditMode::Sphere3D
+			|| editMode == SceneHierarchyPanel::ColliderEditMode::Capsule3D
+			|| editMode == SceneHierarchyPanel::ColliderEditMode::Character3D;
+
+		if (is3DMode)
+		{
+			const glm::mat4 world = m_Context.Scene->GetRuntimeRenderTransform(selectedUUID);
+			const glm::vec3 worldPos(world[3]);
+			glm::vec3 worldScale(
+				std::max(1.0e-4f, glm::length(glm::vec3(world[0]))),
+				std::max(1.0e-4f, glm::length(glm::vec3(world[1]))),
+				std::max(1.0e-4f, glm::length(glm::vec3(world[2]))));
+			glm::mat3 rotBasis(
+				glm::vec3(world[0]) / worldScale.x,
+				glm::vec3(world[1]) / worldScale.y,
+				glm::vec3(world[2]) / worldScale.z);
+			if (glm::determinant(rotBasis) < 0.0f) rotBasis[0] = -rotBasis[0];
+			const glm::quat worldRot = glm::normalize(glm::quat_cast(rotBasis));
+			const glm::quat invWorldRot = glm::conjugate(worldRot);
+
+			const glm::vec3 camPos = m_Context.Camera.GetPosition();
+			const glm::vec3 camForward = m_Context.Camera.GetForwardDirection();
+			const float handleRadius = 6.0f;
+			const bool orientationBlocksActivation =
+				m_Context.PointerBlocked()
+				&& m_ViewportState.ActiveColliderHandle == ColliderEditHandle::None;
+
+			auto projectRayToAxis = [](const glm::vec3& rayOrigin, const glm::vec3& rayDir,
+				const glm::vec3& axisOrigin, const glm::vec3& axisDir, float& outT) -> bool
+			{
+				const glm::vec3 w0 = rayOrigin - axisOrigin;
+				const float b = glm::dot(rayDir, axisDir);
+				const float d = glm::dot(rayDir, w0);
+				const float e = glm::dot(axisDir, w0);
+				const float denom = 1.0f - b * b;
+				if (!std::isfinite(denom) || denom <= 1.0e-4f)
+					return false;
+				outT = (e - b * d) / denom;
+				return std::isfinite(outT);
+			};
+
+			auto intersectRayPlane = [](const glm::vec3& rayOrigin, const glm::vec3& rayDir,
+				const glm::vec3& planePoint, const glm::vec3& planeNormal, glm::vec3& outHit) -> bool
+			{
+				const float denom = glm::dot(rayDir, planeNormal);
+				if (!std::isfinite(denom) || std::abs(denom) <= 1.0e-5f)
+					return false;
+				const float t = glm::dot(planePoint - rayOrigin, planeNormal) / denom;
+				outHit = rayOrigin + rayDir * t;
+				return std::isfinite(outHit.x) && std::isfinite(outHit.y) && std::isfinite(outHit.z);
+			};
+
+			struct Handle3DItem
+			{
+				ColliderEditHandle Handle = ColliderEditHandle::None;
+				const char* ID = "";
+				glm::vec3 WorldPos{ 0.0f };
+				glm::vec3 AxisDir{ 1.0f, 0.0f, 0.0f };
+				bool IsOffset = false;
+				float ViewDepth = 0.0f;
+			};
+
+			glm::vec3 colliderCenterWorld = worldPos;
+			glm::vec3 currentOffset(0.0f);
+			glm::vec3 currentSize(0.5f);
+			float currentRadius = 0.5f;
+			float currentHeight = 2.0f;
+			int capsuleDir = 1;
+			std::vector<Handle3DItem> handles;
+			handles.reserve(7);
+
+			const glm::vec3 axisX = worldRot * glm::vec3(1.0f, 0.0f, 0.0f);
+			const glm::vec3 axisY = worldRot * glm::vec3(0.0f, 1.0f, 0.0f);
+			const glm::vec3 axisZ = worldRot * glm::vec3(0.0f, 0.0f, 1.0f);
+
+			auto pushHandle = [&](ColliderEditHandle h, const char* id, const glm::vec3& pos,
+				const glm::vec3& axis, bool isOffset)
+			{
+				handles.push_back({ h, id, pos, axis, isOffset, glm::dot(pos - camPos, camForward) });
+			};
+
+			if (editMode == SceneHierarchyPanel::ColliderEditMode::Box3D && selectedEntity.HasComponent<BoxCollider3D>())
+			{
+				const auto& c = selectedEntity.GetComponent<BoxCollider3D>();
+				currentOffset = c.Offset;
+				currentSize = glm::abs(c.Size);
+				colliderCenterWorld = worldPos + worldRot * (c.Offset * worldScale);
+				const glm::vec3 h = currentSize * worldScale;
+				pushHandle(ColliderEditHandle::Box3DNegX, "Box3DNegX", colliderCenterWorld - axisX * h.x, -axisX, false);
+				pushHandle(ColliderEditHandle::Box3DPosX, "Box3DPosX", colliderCenterWorld + axisX * h.x, axisX, false);
+				pushHandle(ColliderEditHandle::Box3DNegY, "Box3DNegY", colliderCenterWorld - axisY * h.y, -axisY, false);
+				pushHandle(ColliderEditHandle::Box3DPosY, "Box3DPosY", colliderCenterWorld + axisY * h.y, axisY, false);
+				pushHandle(ColliderEditHandle::Box3DNegZ, "Box3DNegZ", colliderCenterWorld - axisZ * h.z, -axisZ, false);
+				pushHandle(ColliderEditHandle::Box3DPosZ, "Box3DPosZ", colliderCenterWorld + axisZ * h.z, axisZ, false);
+			}
+			else if (editMode == SceneHierarchyPanel::ColliderEditMode::Sphere3D && selectedEntity.HasComponent<SphereCollider3D>())
+			{
+				const auto& c = selectedEntity.GetComponent<SphereCollider3D>();
+				currentOffset = c.Offset;
+				currentRadius = std::abs(c.Radius);
+				colliderCenterWorld = worldPos + worldRot * (c.Offset * worldScale);
+				const float r = std::max(0.01f, currentRadius * std::max({ worldScale.x, worldScale.y, worldScale.z }));
+				pushHandle(ColliderEditHandle::Sphere3DNegX, "Sphere3DNegX", colliderCenterWorld - axisX * r, -axisX, false);
+				pushHandle(ColliderEditHandle::Sphere3DPosX, "Sphere3DPosX", colliderCenterWorld + axisX * r, axisX, false);
+				pushHandle(ColliderEditHandle::Sphere3DNegY, "Sphere3DNegY", colliderCenterWorld - axisY * r, -axisY, false);
+				pushHandle(ColliderEditHandle::Sphere3DPosY, "Sphere3DPosY", colliderCenterWorld + axisY * r, axisY, false);
+				pushHandle(ColliderEditHandle::Sphere3DNegZ, "Sphere3DNegZ", colliderCenterWorld - axisZ * r, -axisZ, false);
+				pushHandle(ColliderEditHandle::Sphere3DPosZ, "Sphere3DPosZ", colliderCenterWorld + axisZ * r, axisZ, false);
+			}
+			else if (editMode == SceneHierarchyPanel::ColliderEditMode::Capsule3D && selectedEntity.HasComponent<CapsuleCollider3D>())
+			{
+				const auto& c = selectedEntity.GetComponent<CapsuleCollider3D>();
+				currentOffset = c.Offset;
+				currentRadius = std::abs(c.Radius);
+				currentHeight = std::abs(c.Height);
+				capsuleDir = std::clamp(c.Direction, 0, 2);
+				const float hScale = capsuleDir == 0 ? worldScale.x : (capsuleDir == 2 ? worldScale.z : worldScale.y);
+				const float rScale = capsuleDir == 0 ? std::max(worldScale.y, worldScale.z)
+					: (capsuleDir == 2 ? std::max(worldScale.x, worldScale.y) : std::max(worldScale.x, worldScale.z));
+				const glm::vec3 capAxis = capsuleDir == 0 ? axisX : (capsuleDir == 2 ? axisZ : axisY);
+				const glm::vec3 capU = capsuleDir == 0 ? axisY : axisX;
+				const glm::vec3 capV = glm::cross(capAxis, capU);
+				colliderCenterWorld = worldPos + worldRot * (c.Offset * worldScale);
+				const float r = std::max(0.01f, currentRadius * rScale);
+				const float halfH = std::max(r, currentHeight * hScale * 0.5f);
+				pushHandle(ColliderEditHandle::Capsule3DNegAxis, "Cap3DNegAxis", colliderCenterWorld - capAxis * halfH, -capAxis, false);
+				pushHandle(ColliderEditHandle::Capsule3DPosAxis, "Cap3DPosAxis", colliderCenterWorld + capAxis * halfH, capAxis, false);
+				pushHandle(ColliderEditHandle::Capsule3DNegU, "Cap3DNegU", colliderCenterWorld - capU * r, -capU, false);
+				pushHandle(ColliderEditHandle::Capsule3DPosU, "Cap3DPosU", colliderCenterWorld + capU * r, capU, false);
+				pushHandle(ColliderEditHandle::Capsule3DNegV, "Cap3DNegV", colliderCenterWorld - capV * r, -capV, false);
+				pushHandle(ColliderEditHandle::Capsule3DPosV, "Cap3DPosV", colliderCenterWorld + capV * r, capV, false);
+			}
+			else if (editMode == SceneHierarchyPanel::ColliderEditMode::Character3D && selectedEntity.HasComponent<CharacterController3D>())
+			{
+				const auto& cc = selectedEntity.GetComponent<CharacterController3D>();
+				currentOffset = cc.Offset;
+				currentRadius = std::max(0.05f, std::abs(cc.Radius));
+				currentHeight = std::max(2.0f * currentRadius, std::abs(cc.Height));
+				colliderCenterWorld = worldPos + cc.Offset;
+				const float halfH = std::max(currentRadius, currentHeight * 0.5f);
+				pushHandle(ColliderEditHandle::Capsule3DNegAxis, "CC3DNegAxis", colliderCenterWorld - axisY * halfH, -axisY, false);
+				pushHandle(ColliderEditHandle::Capsule3DPosAxis, "CC3DPosAxis", colliderCenterWorld + axisY * halfH, axisY, false);
+				pushHandle(ColliderEditHandle::Capsule3DNegU, "CC3DNegU", colliderCenterWorld - axisX * currentRadius, -axisX, false);
+				pushHandle(ColliderEditHandle::Capsule3DPosU, "CC3DPosU", colliderCenterWorld + axisX * currentRadius, axisX, false);
+				pushHandle(ColliderEditHandle::Capsule3DNegV, "CC3DNegV", colliderCenterWorld - axisZ * currentRadius, -axisZ, false);
+				pushHandle(ColliderEditHandle::Capsule3DPosV, "CC3DPosV", colliderCenterWorld + axisZ * currentRadius, axisZ, false);
+			}
+			else
+			{
+				ResetColliderEditState();
+				return;
+			}
+
+			// Draw back-to-front so closer 3D handles render on top and win clicks.
+			std::sort(handles.begin(), handles.end(), [](const Handle3DItem& a, const Handle3DItem& b) {
+				return a.ViewDepth > b.ViewDepth;
+			});
+			// Submit the center offset diamond last so it remains reachable on tiny colliders.
+			pushHandle(ColliderEditHandle::Offset3D, "Offset3D", colliderCenterWorld, camForward, true);
+
+			const ImVec2 savedCursor = ImGui::GetCursorScreenPos();
+			ImDrawList* draw = ImGui::GetWindowDrawList();
+			ImGui::PushClipRect(ImVec2(m_Context.Bounds[0].x, m_Context.Bounds[0].y),
+				ImVec2(m_Context.Bounds[1].x, m_Context.Bounds[1].y), true);
+			ImGui::PushID("ColliderEditHandles3D");
+			ImGui::PushID(static_cast<int>(selectedEntity));
+
+			for (const Handle3DItem& item : handles)
+			{
+				glm::vec2 screenPosition;
+				if (!WorldToScreen(item.WorldPos, screenPosition))
+					continue;
+				if (screenPosition.x < m_Context.Bounds[0].x - handleRadius ||
+					screenPosition.x > m_Context.Bounds[1].x + handleRadius ||
+					screenPosition.y < m_Context.Bounds[0].y - handleRadius ||
+					screenPosition.y > m_Context.Bounds[1].y + handleRadius)
+					continue;
+
+				const ImVec2 minimum(screenPosition.x - handleRadius, screenPosition.y - handleRadius);
+				const ImVec2 maximum(screenPosition.x + handleRadius, screenPosition.y + handleRadius);
+				ImGui::PushID(item.ID);
+				bool hovered = false;
+				bool active = false;
+				if (!orientationBlocksActivation)
+				{
+					ImGui::SetCursorScreenPos(minimum);
+					ImGui::InvisibleButton("##handle3d", ImVec2(handleRadius * 2.0f, handleRadius * 2.0f));
+					hovered = ImGui::IsItemHovered();
+					active = m_ViewportState.ActiveColliderHandle == item.Handle && ImGui::IsItemActive();
+				}
+				m_ViewportState.ColliderHandleHovered = m_ViewportState.ColliderHandleHovered || hovered || active;
+				if (hovered || active)
+					ImGui::SetMouseCursor(item.IsOffset ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
+
+				if (!orientationBlocksActivation && ImGui::IsItemActivated())
+				{
+					const ImVec2 mouse = ImGui::GetMousePos();
+					glm::vec3 rayOrigin, rayDir;
+					if (ScreenToWorldRay({ mouse.x, mouse.y }, rayOrigin, rayDir))
+					{
+						bool ready = false;
+						float startT = 0.0f;
+						glm::vec3 startHit(0.0f);
+						if (item.IsOffset)
+							ready = intersectRayPlane(rayOrigin, rayDir, colliderCenterWorld, camForward, startHit);
+						else
+							ready = projectRayToAxis(rayOrigin, rayDir, colliderCenterWorld, item.AxisDir, startT);
+
+						if (ready)
+						{
+							m_Context.BeginTransaction("Collider Drag");
+							m_ViewportState.ColliderTransactionActive = m_Context.HasTransaction();
+							m_ViewportState.ActiveColliderHandle = item.Handle;
+							m_ViewportState.ColliderEditEntity = selectedUUID;
+							m_ViewportState.ColliderDragStartOffset3D = currentOffset;
+							m_ViewportState.ColliderDragStartSize3D = currentSize;
+							m_ViewportState.ColliderDragStartRadius = currentRadius;
+							m_ViewportState.ColliderDragStartHeight3D = currentHeight;
+							m_ViewportState.ColliderDragStartCenter3D = colliderCenterWorld;
+							m_ViewportState.ColliderDragStartAxisDir3D = item.AxisDir;
+							m_ViewportState.ColliderDragStartAxisT = startT;
+							m_ViewportState.ColliderDragStartPlaneHit3D = startHit;
+							m_ViewportState.ColliderDragPlaneNormal3D = camForward;
+						}
+					}
+				}
+
+				const ImU32 handleColor = active
+					? IM_COL32(255, 176, 65, 255)
+					: hovered ? IM_COL32(220, 255, 185, 255) : IM_COL32(115, 235, 110, 255);
+				if (item.IsOffset)
+				{
+					const ImVec2 top(screenPosition.x, screenPosition.y - handleRadius);
+					const ImVec2 rightPoint(screenPosition.x + handleRadius, screenPosition.y);
+					const ImVec2 bottom(screenPosition.x, screenPosition.y + handleRadius);
+					const ImVec2 leftPoint(screenPosition.x - handleRadius, screenPosition.y);
+					draw->AddQuadFilled(top, rightPoint, bottom, leftPoint, IM_COL32(25, 25, 25, 255));
+					draw->AddQuadFilled(ImVec2(top.x, top.y + 1.5f),
+						ImVec2(rightPoint.x - 1.5f, rightPoint.y),
+						ImVec2(bottom.x, bottom.y - 1.5f),
+						ImVec2(leftPoint.x + 1.5f, leftPoint.y), handleColor);
+				}
+				else
+				{
+					draw->AddRectFilled(minimum, maximum, IM_COL32(25, 25, 25, 255), 1.0f);
+					draw->AddRectFilled(ImVec2(minimum.x + 1.5f, minimum.y + 1.5f),
+						ImVec2(maximum.x - 1.5f, maximum.y - 1.5f), handleColor, 1.0f);
+				}
+				ImGui::PopID();
+			}
+
+			ImGui::PopID();
+			ImGui::PopID();
+			ImGui::PopClipRect();
+			ImGui::SetCursorScreenPos(savedCursor);
+
+			if (m_ViewportState.ActiveColliderHandle == ColliderEditHandle::None)
+				return;
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			{
+				if (m_ViewportState.ColliderTransactionActive)
+				{
+					m_ViewportState.ColliderTransactionActive = false;
+					m_Context.CommitTransaction();
+				}
+				m_ViewportState.ActiveColliderHandle = ColliderEditHandle::None;
+				return;
+			}
+
+			const ImVec2 mouse = ImGui::GetMousePos();
+			glm::vec3 rayOrigin, rayDir;
+			if (!ScreenToWorldRay({ mouse.x, mouse.y }, rayOrigin, rayDir))
+				return;
+
+			const bool symmetric = ImGui::GetIO().KeyAlt;
+			constexpr float minExtent = 0.005f;
+
+			if (m_ViewportState.ActiveColliderHandle == ColliderEditHandle::Offset3D)
+			{
+				glm::vec3 hit(0.0f);
+				if (!intersectRayPlane(rayOrigin, rayDir, m_ViewportState.ColliderDragStartCenter3D,
+					m_ViewportState.ColliderDragPlaneNormal3D, hit))
+					return;
+				const glm::vec3 worldDelta = hit - m_ViewportState.ColliderDragStartPlaneHit3D;
+				if (editMode == SceneHierarchyPanel::ColliderEditMode::Character3D && selectedEntity.HasComponent<CharacterController3D>())
+				{
+					auto& cc = selectedEntity.GetComponent<CharacterController3D>();
+					const glm::vec3 newOffset = m_ViewportState.ColliderDragStartOffset3D + worldDelta;
+					if (glm::length(cc.Offset - newOffset) > 1.0e-5f)
+					{
+						cc.Offset = newOffset;
+						m_Context.UpdateTransaction();
+					}
+				}
+				else
+				{
+					const glm::vec3 localDelta = (invWorldRot * worldDelta) / worldScale;
+					const glm::vec3 newOffset = m_ViewportState.ColliderDragStartOffset3D + localDelta;
+					if (editMode == SceneHierarchyPanel::ColliderEditMode::Box3D && selectedEntity.HasComponent<BoxCollider3D>())
+					{
+						auto& c = selectedEntity.GetComponent<BoxCollider3D>();
+						if (glm::length(c.Offset - newOffset) > 1.0e-5f) { c.Offset = newOffset; m_Context.UpdateTransaction(); }
+					}
+					else if (editMode == SceneHierarchyPanel::ColliderEditMode::Sphere3D && selectedEntity.HasComponent<SphereCollider3D>())
+					{
+						auto& c = selectedEntity.GetComponent<SphereCollider3D>();
+						if (glm::length(c.Offset - newOffset) > 1.0e-5f) { c.Offset = newOffset; m_Context.UpdateTransaction(); }
+					}
+					else if (editMode == SceneHierarchyPanel::ColliderEditMode::Capsule3D && selectedEntity.HasComponent<CapsuleCollider3D>())
+					{
+						auto& c = selectedEntity.GetComponent<CapsuleCollider3D>();
+						if (glm::length(c.Offset - newOffset) > 1.0e-5f) { c.Offset = newOffset; m_Context.UpdateTransaction(); }
+					}
+				}
+				return;
+			}
+
+			float currentT = 0.0f;
+			if (!projectRayToAxis(rayOrigin, rayDir, m_ViewportState.ColliderDragStartCenter3D,
+				m_ViewportState.ColliderDragStartAxisDir3D, currentT))
+				return;
+			const float deltaWorld = currentT - m_ViewportState.ColliderDragStartAxisT;
+
+			if (editMode == SceneHierarchyPanel::ColliderEditMode::Box3D && selectedEntity.HasComponent<BoxCollider3D>())
+			{
+				int axisIdx = 0;
+				float sign = 1.0f;
+				switch (m_ViewportState.ActiveColliderHandle)
+				{
+				case ColliderEditHandle::Box3DNegX: axisIdx = 0; sign = -1.0f; break;
+				case ColliderEditHandle::Box3DPosX: axisIdx = 0; sign = 1.0f; break;
+				case ColliderEditHandle::Box3DNegY: axisIdx = 1; sign = -1.0f; break;
+				case ColliderEditHandle::Box3DPosY: axisIdx = 1; sign = 1.0f; break;
+				case ColliderEditHandle::Box3DNegZ: axisIdx = 2; sign = -1.0f; break;
+				case ColliderEditHandle::Box3DPosZ: axisIdx = 2; sign = 1.0f; break;
+				default: return;
+				}
+				const float scaleAxis = worldScale[axisIdx];
+				const float startWorldHalf = m_ViewportState.ColliderDragStartSize3D[axisIdx] * scaleAxis;
+				const float requestedWorldHalf = startWorldHalf + (symmetric ? deltaWorld : deltaWorld * 0.5f);
+				const float newWorldHalf = std::max(scaleAxis * minExtent, requestedWorldHalf);
+				glm::vec3 newSize = m_ViewportState.ColliderDragStartSize3D;
+				glm::vec3 newOffset = m_ViewportState.ColliderDragStartOffset3D;
+				newSize[axisIdx] = newWorldHalf / scaleAxis;
+				if (!symmetric)
+					newOffset[axisIdx] += sign * (newWorldHalf - startWorldHalf) / scaleAxis;
+				auto& c = selectedEntity.GetComponent<BoxCollider3D>();
+				if (glm::length(c.Size - newSize) > 1.0e-5f || glm::length(c.Offset - newOffset) > 1.0e-5f)
+				{
+					c.Size = newSize;
+					c.Offset = newOffset;
+					m_Context.UpdateTransaction();
+				}
+			}
+			else if (editMode == SceneHierarchyPanel::ColliderEditMode::Sphere3D && selectedEntity.HasComponent<SphereCollider3D>())
+			{
+				const float maxScale = std::max({ worldScale.x, worldScale.y, worldScale.z });
+				const float startWorldR = m_ViewportState.ColliderDragStartRadius * maxScale;
+				const float newWorldR = std::max(maxScale * minExtent, startWorldR + deltaWorld);
+				const float newRadius = newWorldR / maxScale;
+				auto& c = selectedEntity.GetComponent<SphereCollider3D>();
+				if (std::abs(c.Radius - newRadius) > 1.0e-5f)
+				{
+					c.Radius = newRadius;
+					m_Context.UpdateTransaction();
+				}
+			}
+			else if (editMode == SceneHierarchyPanel::ColliderEditMode::Capsule3D && selectedEntity.HasComponent<CapsuleCollider3D>())
+			{
+				auto& c = selectedEntity.GetComponent<CapsuleCollider3D>();
+				const int dir = std::clamp(c.Direction, 0, 2);
+				const float hScale = dir == 0 ? worldScale.x : (dir == 2 ? worldScale.z : worldScale.y);
+				const float rScale = dir == 0 ? std::max(worldScale.y, worldScale.z)
+					: (dir == 2 ? std::max(worldScale.x, worldScale.y) : std::max(worldScale.x, worldScale.z));
+				const bool isPole = m_ViewportState.ActiveColliderHandle == ColliderEditHandle::Capsule3DNegAxis
+					|| m_ViewportState.ActiveColliderHandle == ColliderEditHandle::Capsule3DPosAxis;
+				if (isPole)
+				{
+					const float sign = m_ViewportState.ActiveColliderHandle == ColliderEditHandle::Capsule3DPosAxis ? 1.0f : -1.0f;
+					const float worldR = std::max(0.01f, m_ViewportState.ColliderDragStartRadius * rScale);
+					const float startWorldHalfH = std::max(worldR, m_ViewportState.ColliderDragStartHeight3D * hScale * 0.5f);
+					const float requestedWorldHalfH = startWorldHalfH + (symmetric ? deltaWorld : deltaWorld * 0.5f);
+					const float newWorldHalfH = std::max(worldR, requestedWorldHalfH);
+					const float newHeight = (newWorldHalfH * 2.0f) / hScale;
+					glm::vec3 newOffset = m_ViewportState.ColliderDragStartOffset3D;
+					if (!symmetric)
+						newOffset[dir] += sign * (newWorldHalfH - startWorldHalfH) / hScale;
+					if (std::abs(c.Height - newHeight) > 1.0e-5f || glm::length(c.Offset - newOffset) > 1.0e-5f)
+					{
+						c.Height = newHeight;
+						c.Offset = newOffset;
+						m_Context.UpdateTransaction();
+					}
+				}
+				else
+				{
+					const float startWorldR = m_ViewportState.ColliderDragStartRadius * rScale;
+					const float newWorldR = std::max(rScale * minExtent, startWorldR + deltaWorld);
+					const float newRadius = newWorldR / rScale;
+					const float minHeightForRadius = (newWorldR * 2.0f) / hScale;
+					const float newHeight = std::max(m_ViewportState.ColliderDragStartHeight3D, minHeightForRadius);
+					if (std::abs(c.Radius - newRadius) > 1.0e-5f || std::abs(c.Height - newHeight) > 1.0e-5f)
+					{
+						c.Radius = newRadius;
+						c.Height = newHeight;
+						m_Context.UpdateTransaction();
+					}
+				}
+			}
+			else if (editMode == SceneHierarchyPanel::ColliderEditMode::Character3D && selectedEntity.HasComponent<CharacterController3D>())
+			{
+				auto& cc = selectedEntity.GetComponent<CharacterController3D>();
+				const bool isPole = m_ViewportState.ActiveColliderHandle == ColliderEditHandle::Capsule3DNegAxis
+					|| m_ViewportState.ActiveColliderHandle == ColliderEditHandle::Capsule3DPosAxis;
+				if (isPole)
+				{
+					const float sign = m_ViewportState.ActiveColliderHandle == ColliderEditHandle::Capsule3DPosAxis ? 1.0f : -1.0f;
+					const float r = std::max(0.05f, m_ViewportState.ColliderDragStartRadius);
+					const float startHalfH = std::max(r, m_ViewportState.ColliderDragStartHeight3D * 0.5f);
+					const float requestedHalfH = startHalfH + (symmetric ? deltaWorld : deltaWorld * 0.5f);
+					const float newHalfH = std::max(r, requestedHalfH);
+					const float newHeight = newHalfH * 2.0f;
+					glm::vec3 newOffset = m_ViewportState.ColliderDragStartOffset3D;
+					if (!symmetric)
+						newOffset += axisY * (sign * (newHalfH - startHalfH));
+					if (std::abs(cc.Height - newHeight) > 1.0e-5f || glm::length(cc.Offset - newOffset) > 1.0e-5f)
+					{
+						cc.Height = newHeight;
+						cc.Offset = newOffset;
+						m_Context.UpdateTransaction();
+					}
+				}
+				else
+				{
+					const float newRadius = std::max(0.05f, m_ViewportState.ColliderDragStartRadius + deltaWorld);
+					const float newHeight = std::max(m_ViewportState.ColliderDragStartHeight3D, newRadius * 2.0f);
+					if (std::abs(cc.Radius - newRadius) > 1.0e-5f || std::abs(cc.Height - newHeight) > 1.0e-5f)
+					{
+						cc.Radius = newRadius;
+						cc.Height = newHeight;
+						m_Context.UpdateTransaction();
+					}
+				}
+			}
+			return;
+		}
 
 		const ColliderDebugShapeType expectedType =
 			editMode == SceneHierarchyPanel::ColliderEditMode::Box

@@ -47,7 +47,11 @@ namespace TomCat {
 	{
 		None = 0,
 		Box,
-		Circle
+		Circle,
+		Box3D,
+		Sphere3D,
+		Capsule3D,
+		Character3D
 	};
 
 	struct HierarchyPanelShared

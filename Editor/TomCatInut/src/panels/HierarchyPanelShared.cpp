@@ -67,6 +67,18 @@ namespace TomCat {
 		if (ColliderEdit == ColliderEditMode::Circle
 			&& !SelectionContext.HasComponent<CircleCollider2D>())
 			return ColliderEditMode::None;
+		if (ColliderEdit == ColliderEditMode::Box3D
+			&& !SelectionContext.HasComponent<BoxCollider3D>())
+			return ColliderEditMode::None;
+		if (ColliderEdit == ColliderEditMode::Sphere3D
+			&& !SelectionContext.HasComponent<SphereCollider3D>())
+			return ColliderEditMode::None;
+		if (ColliderEdit == ColliderEditMode::Capsule3D
+			&& !SelectionContext.HasComponent<CapsuleCollider3D>())
+			return ColliderEditMode::None;
+		if (ColliderEdit == ColliderEditMode::Character3D
+			&& !SelectionContext.HasComponent<CharacterController3D>())
+			return ColliderEditMode::None;
 		return ColliderEdit;
 	}
 

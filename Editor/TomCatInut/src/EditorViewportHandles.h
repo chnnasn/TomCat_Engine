@@ -50,7 +50,26 @@ namespace TomCat {
 			CircleLeft,
 			CircleRight,
 			CircleBottom,
-			CircleTop
+			CircleTop,
+			Offset3D,
+			Box3DNegX,
+			Box3DPosX,
+			Box3DNegY,
+			Box3DPosY,
+			Box3DNegZ,
+			Box3DPosZ,
+			Sphere3DNegX,
+			Sphere3DPosX,
+			Sphere3DNegY,
+			Sphere3DPosY,
+			Sphere3DNegZ,
+			Sphere3DPosZ,
+			Capsule3DNegAxis,
+			Capsule3DPosAxis,
+			Capsule3DNegU,
+			Capsule3DPosU,
+			Capsule3DNegV,
+			Capsule3DPosV
 		};
 
 		ColliderEditHandle ActiveColliderHandle = ColliderEditHandle::None;
@@ -60,6 +79,14 @@ namespace TomCat {
 		glm::vec2 ColliderDragStartHalfSize{ 0.0f };
 		float ColliderDragStartRadius = 0.0f;
 		float ColliderDragPlaneZ = 0.0f;
+		glm::vec3 ColliderDragStartOffset3D{ 0.0f };
+		glm::vec3 ColliderDragStartSize3D{ 0.5f };
+		float ColliderDragStartHeight3D = 2.0f;
+		glm::vec3 ColliderDragStartCenter3D{ 0.0f };
+		glm::vec3 ColliderDragStartAxisDir3D{ 1.0f, 0.0f, 0.0f };
+		float ColliderDragStartAxisT = 0.0f;
+		glm::vec3 ColliderDragStartPlaneHit3D{ 0.0f };
+		glm::vec3 ColliderDragPlaneNormal3D{ 0.0f, 0.0f, 1.0f };
 		bool ColliderHandleHovered = false;
 		bool ColliderTransactionActive = false;
 
@@ -90,6 +117,8 @@ namespace TomCat {
 		bool WorldToScreen(const glm::vec3& worldPosition, glm::vec2& screenPosition) const;
 		bool ScreenToWorldOnPlane(const glm::vec2& screenPosition, float worldZ,
 			glm::vec2& worldPosition) const;
+		bool ScreenToWorldRay(const glm::vec2& screenPosition,
+			glm::vec3& rayOrigin, glm::vec3& rayDirection) const;
 		void ResetRectTransformEditState();
 		// Screen-space UI uses RectTransform pixel coordinates, so it needs a
 		// dedicated orthographic ImGuizmo projection. Translation is mapped back to

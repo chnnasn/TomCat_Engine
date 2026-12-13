@@ -2116,6 +2116,33 @@ inline void DrawComponent(const std::string& name, Entity entity,
             else if (componentType == ComponentIds::Environment3D)
                 ImGui::TextDisabled("Panorama: equirectangular image / HDR. Rotation: degrees.");
             ImGui::PopTextWrapPos();
+            {
+                ColliderEditMode editMode3D = ColliderEditMode::None;
+                if (componentType == ComponentIds::BoxCollider3D) editMode3D = ColliderEditMode::Box3D;
+                else if (componentType == ComponentIds::SphereCollider3D) editMode3D = ColliderEditMode::Sphere3D;
+                else if (componentType == ComponentIds::CapsuleCollider3D) editMode3D = ColliderEditMode::Capsule3D;
+                else if (componentType == ComponentIds::CharacterController3D) editMode3D = ColliderEditMode::Character3D;
+                if (editMode3D != ColliderEditMode::None && !targets && shared)
+                {
+                    const bool editingCollider = shared->GetColliderEdit() == editMode3D;
+                    ImGui::BeginDisabled(!shared->ColliderEditingAllowed || !shared->ColliderGizmosEnabled);
+                    if (editingCollider)
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+                    if (ImGui::Button("Edit Collider", ImVec2(-1.0f, 0.0f)))
+                    {
+                        if (editingCollider)
+                            shared->ClearColliderEdit();
+                        else
+                        {
+                            shared->ColliderEdit = editMode3D;
+                            shared->ColliderEditEntity = entity.GetUUID();
+                        }
+                    }
+                    if (editingCollider)
+                        ImGui::PopStyleColor();
+                    ImGui::EndDisabled();
+                }
+            }
             if(descriptor.AssetList && !targets) {
                 const auto& list=*descriptor.AssetList;
                 auto slots=list.Get(entity);
@@ -2193,6 +2220,53 @@ inline void DrawComponent(const std::string& name, Entity entity,
                     || componentType==ComponentIds::CapsuleCollider3D || componentType==ComponentIds::MeshCollider3D) {
                     if(property.StableName=="Offset") section="Shape";
                     else if(property.StableName=="Density") section="Surface";
+                }
+                if(componentType==ComponentIds::BoxCollider3D || componentType==ComponentIds::SphereCollider3D
+                    || componentType==ComponentIds::CapsuleCollider3D || componentType==ComponentIds::MeshCollider3D
+                    || componentType==ComponentIds::CharacterController3D) {
+                    if (property.StableName == "CollisionMask")
+                        continue;
+                    if (property.StableName == "CollisionLayer")
+                    {
+                        const uint32_t layerBits = std::get<uint32_t>(property.Get(entity));
+                        uint32_t maskBits = 0xFFFFu;
+                        const PropertyDescriptor* maskProp = FindRegisteredProperty(componentType, "CollisionMask");
+                        if (maskProp)
+                            maskBits = std::get<uint32_t>(maskProp->Get(entity));
+                        if (ImGui::TreeNodeEx("Advanced Filter", ImGuiTreeNodeFlags_SpanAvailWidth))
+                        {
+                            if (entity.HasComponent<EntityMetadata>())
+                            {
+                                const uint8_t entLayer = entity.ReadComponent<EntityMetadata>().Layer;
+                                const char* layerName = nullptr;
+                                if (shared && shared->Project && entLayer < Physics2DLayerCount)
+                                {
+                                    const std::string& n = shared->Project->GetSettings().TagsAndLayers.LayerNames[entLayer];
+                                    if (!n.empty())
+                                        layerName = n.c_str();
+                                }
+                                ImGui::TextDisabled("Object Layer: %u (%s)",
+                                    static_cast<unsigned int>(entLayer), layerName ? layerName : "Unnamed");
+                            }
+                            ImGui::TextDisabled("Category Bits: 0x%04X", static_cast<unsigned int>(layerBits & 0xFFFFu));
+                            ImGui::TextDisabled("Mask Bits: 0x%04X", static_cast<unsigned int>(maskBits & 0xFFFFu));
+                            if ((layerBits != 0x0001u || maskBits != 0xFFFFu) && maskProp)
+                            {
+                                if (ImGui::SmallButton("Reset Legacy Bits"))
+                                {
+                                    const std::vector<Entity> single{ entity };
+                                    const auto& applyTargets = targets ? *targets : single;
+                                    std::string err;
+                                    bool ok = EditorProperties::SetAll(property, applyTargets, PropertyValue(uint32_t(0x0001u)), err);
+                                    ok &= EditorProperties::SetAll(*maskProp, applyTargets, PropertyValue(uint32_t(0xFFFFu)), err);
+                                    if (ok) onModified();
+                                }
+                            }
+                            ImGui::TextWrapped("Read-only shape filter data. Collision uses the Object's Layer and Project Settings > Physics 3D Layer Collision Matrix (and must also satisfy legacy Category/Mask bits).");
+                            ImGui::TreePop();
+                        }
+                        continue;
+                    }
                 }
                 if(componentType==ComponentIds::Light3D && property.StableName=="CastShadows") section="Shadows";
                 if(section) sectionOpen=ImGui::CollapsingHeader(section,ImGuiTreeNodeFlags_DefaultOpen);
