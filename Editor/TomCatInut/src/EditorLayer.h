@@ -397,6 +397,7 @@ namespace TomCat {
         uint32_t m_TabContextDockID = 0;
         bool m_ShowAssetInspector = false;
         bool m_ShowRuntimeScenes = false;
+        std::unordered_set<std::string> m_OpenModulePanels;
         bool m_ShowEditorPreferences = false;
         float m_EditorUIScale = 1.0f;
         int m_LayoutRequest = 0;

@@ -58,7 +58,16 @@ namespace TomCatModule {
 
 	// The stable host surface. Every call returns a TomCatScriptStatus-style
 	// code: 0 = success, negative = failure (see the status constants below).
-	struct ModuleHostApiV1
+	struct EditorPanelFrame {
+        uint32_t Size = sizeof(EditorPanelFrame);
+        uint64_t Selection=0, LoadedScenes=0, Queued=0, Running=0;
+        uint64_t Published=0, Failed=0, Evicted=0, EstimatedBytes=0;
+        double PeakPublishMs=0;
+        void (TC_MODULE_CALL* Text)(const char*)=nullptr;
+        bool (TC_MODULE_CALL* Button)(const char*)=nullptr;
+    };
+    using PanelCallback = void (TC_MODULE_CALL*)(const EditorPanelFrame*);
+    struct ModuleHostApiV1
 	{
 		uint32_t Version = ModuleAbiCurrent;
 		uint32_t Size = sizeof(ModuleHostApiV1);
@@ -82,6 +91,8 @@ namespace TomCatModule {
 
 		void (TC_MODULE_CALL* LogInfo)(const char* message) = nullptr;
 		void (TC_MODULE_CALL* LogError)(const char* message) = nullptr;
+        // Optional tail. Check Size before use. Frame and UI functions are borrowed for one call.
+        int32_t (TC_MODULE_CALL* RegisterPanel)(const char* id, const char* title, PanelCallback draw)=nullptr;
 	};
 
 	inline constexpr int32_t ModuleStatusSuccess = 0;

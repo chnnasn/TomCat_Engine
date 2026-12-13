@@ -270,7 +270,14 @@ namespace TomCat {
 					ImGui::MenuItem("No modules loaded", nullptr, false, false);
 				for (const auto& module : loadedModules)
 					ImGui::MenuItem(module.DisplayName.c_str(), nullptr, false, false);
-				const auto commands = ModuleSystem::Get().GetEditorCommands();
+				for (const auto& panel:ModuleSystem::Get().GetPanels()) {
+                    bool open=m_OpenModulePanels.contains(panel.Id);
+                    if(ImGui::MenuItem((panel.Title+"##"+panel.Id).c_str(),nullptr,&open)) {
+                        if(open) m_OpenModulePanels.insert(panel.Id);
+                        else m_OpenModulePanels.erase(panel.Id);
+                    }
+                }
+                const auto commands = ModuleSystem::Get().GetEditorCommands();
 				if (!commands.empty())
 					ImGui::Separator();
 				for (const auto& command : commands)
@@ -414,7 +421,28 @@ namespace TomCat {
 
 		ImGui::EndChild();
 
-		// Process asset selection and retire preview textures before the Inspector draws.
+        if(!m_OpenModulePanels.empty()) for(const auto& panel:ModuleSystem::Get().GetPanels()) {
+            if(!m_OpenModulePanels.contains(panel.Id)) continue;
+            bool open=true;
+            if(ImGui::Begin((panel.Title+"###Module."+panel.Id).c_str(),&open)) {
+                TomCatModule::EditorPanelFrame frame;
+                auto selected=m_SceneHierarchyPanel.GetSelectedEntity();
+                if(selected) frame.Selection=uint64_t(selected.GetUUID());
+                frame.LoadedScenes=m_RuntimeSceneManager.GetLoadedSceneHandles().size();
+                const auto& stats=AssetManager::Get().GetStreamStats();
+                frame.Queued=stats.Queued; frame.Running=stats.Running;
+                frame.Published=stats.Published; frame.Failed=stats.Failed;
+                frame.EstimatedBytes=stats.Bytes; frame.Evicted=stats.Evicted; frame.PeakPublishMs=stats.PeakPublishMs;
+                frame.Text=[](const char* text){if(text) ImGui::TextWrapped("%s",text);};
+                frame.Button=[](const char* label){return label && ImGui::Button(label);};
+                try { panel.Draw(&frame); }
+                catch (...) { open=false; TC_Core_Error("Module panel {} failed",panel.Id); }
+            }
+            ImGui::End();
+            if(!open) m_OpenModulePanels.erase(panel.Id);
+        }
+
+        // Process asset selection and retire preview textures before the Inspector draws.
 		if (ShouldRenderDockPanel("Project"))
 		{
 			m_ContentBrowserPanel.OnImGuiRender(&m_ShowProjectPanel);

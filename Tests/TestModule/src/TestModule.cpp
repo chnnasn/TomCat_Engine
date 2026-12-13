@@ -195,7 +195,23 @@ TC_MODULE_EXPORT uint32_t TC_MODULE_CALL TomCatModuleMain(
 			++g_PingCount;
 		}) != TomCatModule::ModuleStatusSuccess)
 		return 4;
-	host->LogInfo("TestModule loaded");
+	if(context->Host==TomCatModule::HostKind::Editor && host->Size>=sizeof(*host) && host->RegisterPanel) {
+        TomCatModule::PanelCallback draw=[](const TomCatModule::EditorPanelFrame* frame) {
+            auto row=[&](std::string label,auto value){frame->Text((label+std::to_string(value)).c_str());};
+            row("Loaded scenes: ",frame->LoadedScenes);
+            row("Selected UUID: ",frame->Selection);
+            row("Waiting: ",frame->Queued);
+            row("In flight: ",frame->Running);
+            row("Published: ",frame->Published);
+            row("Failed: ",frame->Failed);
+            row("Estimated cache bytes: ",frame->EstimatedBytes);
+            row("Evictions: ",frame->Evicted);
+            row("Peak publish ms: ",frame->PeakPublishMs);
+        };
+        if(host->RegisterPanel("World","World Monitor",draw)!=TomCatModule::ModuleStatusSuccess ||
+           host->RegisterPanel("World","Duplicate",draw)!=TomCatModule::ModuleStatusRejected) return 5;
+    }
+    host->LogInfo("TestModule loaded");
 	return TomCatModule::ModuleStatusSuccess;
 }
 

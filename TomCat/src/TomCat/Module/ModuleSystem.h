@@ -35,7 +35,12 @@ namespace TomCat {
 		void (*Callback)() = nullptr;
 	};
 
-	struct LoadedModuleInfo
+	struct ModulePanel {
+        std::string Owner, Id, Title;
+        TomCatModule::PanelCallback Draw=nullptr;
+    };
+
+    struct LoadedModuleInfo
 	{
 		std::string Name;
 		std::string DisplayName;
@@ -96,7 +101,9 @@ namespace TomCat {
 			void (*callback)());
 		// Attributes an importer registration to the module being loaded so
 		// unload can remove it before the library is released.
-		void RecordModuleImporter(AssetType type);
+		int32_t RegisterPanel(const char*,const char*,TomCatModule::PanelCallback);
+        std::vector<ModulePanel> GetPanels() const;
+        void RecordModuleImporter(AssetType type);
 
 	private:
 		ModuleSystem() = default;
@@ -117,6 +124,7 @@ namespace TomCat {
 
 		std::vector<LoadedModule> m_Loaded;
 		std::vector<ModuleEditorCommand> m_Commands;
+        std::vector<ModulePanel> m_Panels;
 		LoadedModule* m_PendingModule = nullptr;
 		mutable std::mutex m_Mutex;
 		TomCatModule::HostKind m_HostKind = TomCatModule::HostKind::Editor;

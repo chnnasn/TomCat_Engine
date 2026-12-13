@@ -116,6 +116,9 @@ namespace TomCat {
 			host.RegisterEditorCommand = &ModuleRegisterEditorCommand;
 			host.LogInfo = &ModuleLogInfo;
 			host.LogError = &ModuleLogError;
+            host.RegisterPanel=[](const char* id,const char* label,TomCatModule::PanelCallback draw){
+                return ModuleSystem::Get().RegisterPanel(id,label,draw);
+            };
 			return host;
 		}
 
@@ -499,7 +502,8 @@ namespace TomCat {
 		for (const AssetType type : loaded.RegisteredImporters)
 			(void)importers.Unregister(type);
 		loaded.RegisteredImporters.clear();
-		m_Commands.erase(std::remove_if(m_Commands.begin(), m_Commands.end(),
+		std::erase_if(m_Panels,[&](const ModulePanel& panel){return panel.Owner==loaded.Manifest.Name;});
+        m_Commands.erase(std::remove_if(m_Commands.begin(), m_Commands.end(),
 			[&loaded](const ModuleEditorCommand& command)
 			{
 				return command.ModuleName == loaded.Manifest.Name;
@@ -554,7 +558,29 @@ namespace TomCat {
 			m_PendingModule->RegisteredImporters.push_back(type);
 	}
 
-	void ModuleSystem::PublishEditorCommand(const std::string& label,
+	int32_t ModuleSystem::RegisterPanel(const char* id,const char* title,TomCatModule::PanelCallback draw)
+    {
+        using namespace TomCatModule;
+        std::lock_guard lock(m_Mutex);
+        if (m_HostKind!=HostKind::Editor || !m_PendingModule) return ModuleStatusUnavailable;
+        if (!id || !*id || !title || !*title || !draw || std::string_view(title).find('#')!=std::string_view::npos)
+            return ModuleStatusInvalidArgument;
+        for (unsigned char c:std::string_view(id))
+            if (!std::isalnum(c) && c!='_' && c!='-') return ModuleStatusInvalidArgument;
+        const auto& owner=m_PendingModule->Manifest.Name;
+        const auto key=owner+"."+id;
+        for (auto& panel:m_Panels) if (panel.Id==key) return ModuleStatusRejected;
+        m_Panels.push_back({owner,key,title,draw});
+        return ModuleStatusSuccess;
+    }
+
+    std::vector<ModulePanel> ModuleSystem::GetPanels() const
+    {
+        std::lock_guard lock(m_Mutex);
+        return m_Panels;
+    }
+
+    void ModuleSystem::PublishEditorCommand(const std::string& label,
 		void (*callback)())
 	{
 		std::lock_guard lock(m_Mutex);

@@ -303,7 +303,12 @@ namespace {
 	void TestEditorCommandRoundTrip(TestProject& project)
 	{
 		const auto commands = TomCat::ModuleSystem::Get().GetEditorCommands();
-		Require(commands.size() == 1, "expected exactly one editor command");
+		const auto panels = TomCat::ModuleSystem::Get().GetPanels();
+        Require(panels.size()==1 && panels.front().Id=="TestWeather.World","panel registration");
+        TomCatModule::EditorPanelFrame frame;
+        frame.Text=[](const char*){};
+        panels.front().Draw(&frame);
+        Require(commands.size() == 1, "expected exactly one editor command");
 		Require(commands[0].Label == "TestModule: Ping",
 			"unexpected editor command label");
 		Require(commands[0].ModuleName == "TestWeather",
@@ -323,7 +328,8 @@ namespace {
 		std::string error;
 		const bool okFinalUnload = TomCat::ModuleSystem::Get().UnloadAllModules(
 			error);
-		Require(okFinalUnload, "final unload failed: " + error);
+		Require(TomCat::ModuleSystem::Get().GetPanels().empty(),"stale panel after unload");
+        Require(okFinalUnload, "final unload failed: " + error);
 	}
 
 	void TestManifestValidation()
@@ -380,6 +386,7 @@ namespace {
         std::filesystem::rename(project.ModuleDirectory, hidden);
         Require(host.LoadCookedModules(payload, error), "isolated module load: " + error);
         Require(host.GetHostKind() == TomCatModule::HostKind::Player, "wrong host kind");
+        Require(host.GetPanels().empty(),"Player registered editor panels");
         Require(host.GetEditorCommands().empty(), "Player registered editor commands");
         {
             auto scene = TomCat::CreateRef<TomCat::Scene>();
