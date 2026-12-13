@@ -1,6 +1,8 @@
 #include "tcpch.h"
 #include "Scene.h"
 #include "Entity.h"
+#include "TomCat/Scripting/ScriptEngine.h"
+#include "TomCat/Asset/TimelineAsset.h"
 #include "TomCat/Asset/Advanced2DAuthoringAssets.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/Model.h"
@@ -630,7 +632,7 @@ namespace TomCat {
 		bool SampleMotion(const SkeletonArtifact& rig, AssetHandle mesh, const AnimatorMotionRef& motion,
 			const BlendTree1D* tree, float x, double time, bool loop, std::vector<BonePose>& out,
 			const AnimatorGraphInstance* graph=nullptr,const AnimatorControllerAsset* controller=nullptr,
-			int extract=-1,double step=0)
+			int extract=-1,double step=0,bool rigid=false)
 		{
 			TC_PROFILE_SCOPE("Skeletal motion sampling");
 			auto sample = [&](const AnimatorMotionRef& ref,double phase,std::vector<BonePose>& result) {
@@ -655,6 +657,33 @@ namespace TomCat {
 				at(loop ? begin-std::floor(begin) : begin,previous);
 				auto& root=result[extract];
 				const auto& start=previous[extract];
+				if (rigid)
+				{
+					// Concatenate inverse(start) * cycle^n * end in local space.
+					glm::quat q = glm::inverse(start.Rotation);
+					glm::vec3 d = q * -start.Translation;
+					double n = loop ? std::floor(end)-std::floor(begin) : 0;
+					if (n >= 1)
+					{
+						std::vector<BonePose> first, last;
+						at(0, first); at(1, last);
+						auto turn = last[extract].Rotation * glm::inverse(first[extract].Rotation);
+						auto stride = last[extract].Translation - turn * first[extract].Translation;
+						for (; n >= 1; n = std::floor(n / 2))
+						{
+							if (std::fmod(n, 2.) >= 1)
+							{
+								d += q * stride;
+								q = glm::normalize(q * turn);
+							}
+							stride += turn * stride;
+							turn = glm::normalize(turn * turn);
+						}
+					}
+					root.Translation = d + q * root.Translation;
+					root.Rotation = glm::normalize(q * root.Rotation);
+					return true;
+				}
 				glm::vec3 delta=root.Translation-start.Translation;
 				auto rotation=root.Rotation*glm::inverse(start.Rotation);
 				if (loop && std::floor(end)>std::floor(begin))
@@ -750,7 +779,7 @@ namespace TomCat {
 					x=g.Parameters[g.Graph->FindParameterById(tree->ParameterXId)].FloatValue;
 				}
 				return SampleMotion(rig,mesh.MeshHandle,m,tree,x,time,loop,dst,&g,nullptr,a.RootBone,
-					delta*std::clamp(a.Speed,0.f,100.f)*speed);
+					delta*std::clamp(a.Speed,0.f,100.f)*speed,a.RootMotionTarget!=0);
 			};
 			if (graph)
 			{
@@ -773,6 +802,15 @@ namespace TomCat {
 			}
 			const auto& root=roots[a.RootBone];
 			auto& tr=entity.ReadComponent<Transform>();
+			if (a.RootMotionTarget != 0)
+			{
+				auto& snapshot = state.Motion;
+				glm::quat world(tr._Rotation);
+				snapshot.Requested = world * (root.Translation * tr._Scale);
+				snapshot.Rotation = glm::normalize(world * root.Rotation * glm::inverse(world));
+				snapshot.Status.clear();
+				return;
+			}
 			glm::quat q(tr._LocalRotation);
 			scene.SetLocalTransform(entity,tr._LocalTranslation+q*(root.Translation*tr._LocalScale),
 				glm::eulerAngles(glm::normalize(q*root.Rotation)),tr._LocalScale);
@@ -874,8 +912,21 @@ namespace TomCat {
 				if (state.ExtractBone>=0 && size_t(state.ExtractBone)<pose.size())
 				{
 					auto i=state.ExtractBone;
-					pose[i].Translation=rig.Bones[i].Rest.Translation;
-					pose[i].Rotation=rig.Bones[i].Rest.Rotation;
+					const auto& rest = rig.Bones[i].Rest;
+					if (a.RootMotionTarget == 1)
+					{
+						pose[i].Translation.x = rest.Translation.x;
+						pose[i].Translation.z = rest.Translation.z;
+						auto delta = pose[i].Rotation * glm::inverse(rest.Rotation);
+						glm::quat yaw(delta.w, 0, delta.y, 0);
+						if (glm::dot(yaw, yaw) > 1e-8f)
+							pose[i].Rotation = glm::inverse(glm::normalize(yaw)) * pose[i].Rotation;
+					}
+					else
+					{
+						pose[i].Translation = rest.Translation;
+						pose[i].Rotation = rest.Rotation;
+					}
 				}
 
 				// Overlay layer
@@ -933,6 +984,108 @@ namespace TomCat {
 			rig.Matrices(pose, mesh.Bones, *mesh.Palette);
 		}
 
+	}
+
+	void Scene::PrepareRootMotion(float dt)
+	{
+		const float delta = dt * GetRuntimeTimeScale();
+		++m_MotionStep;
+		if (!(delta > 0) || !std::isfinite(delta)) return;
+		std::vector<entt::entity> actors;
+		for (auto raw : m_Registry.view<AnimatorComponent, Transform>())
+		{
+			auto& a = m_Registry.get<AnimatorComponent>(raw);
+			if (a.Enabled && a.RootMotion && a.RootMotionTarget != 0 &&
+				a.BindingKind == AnimatorTargetKind::Skeletal) actors.push_back(raw);
+		}
+		if (actors.empty()) return;
+
+		// Advance private clocks only. The live director still owns event and audio delivery.
+		std::unordered_set<uint64_t> directed;
+		for (auto raw : m_Registry.view<TimelineDirector>())
+		{
+			const auto& d = m_Registry.get<TimelineDirector>(raw);
+			if (!d.Enabled || !d.Runtime.Asset || !IsActiveInHierarchy(Entity(raw, this))) continue;
+			auto clock = d.Runtime;
+			clock.Loop = d.Loop;
+			clock.Advance(delta);
+			if (!clock.Playing) continue;
+			bool solo = clock.Asset->HasSolo();
+			for (const auto& track : clock.Asset->Tracks)
+			{
+				if ((solo && !track.Solo) || (track.Type != TimelineAsset::Kind::Animator &&
+					track.Type != TimelineAsset::Kind::Transform)) continue;
+				auto it = d.Bindings.find(track.SlotId);
+				if (it != d.Bindings.end() && track.At(std::min(clock.Tick, clock.Asset->DurationTicks-1)).A)
+					directed.insert(it->second);
+			}
+		}
+		for (auto raw : actors)
+		{
+			if (!m_RuntimeRunning || !m_Registry.valid(raw)) continue;
+			Entity entity(raw, this);
+			auto* animator = m_Registry.try_get<AnimatorComponent>(raw);
+			auto* mesh = m_Registry.try_get<SkinnedMeshComponent>(raw);
+			if (!animator || !mesh || !mesh->Enabled || !IsActiveInHierarchy(entity)) continue;
+			auto& a = *animator;
+			if (!a.Enabled || !a.RootMotion || !a.RootMotionTarget || a.BindingKind != AnimatorTargetKind::Skeletal) continue;
+			m_RenderCache.ResolveGeometry(*mesh);
+			if (!ResolveSkinnedMeshSkeleton(*mesh)) continue;
+			auto& state = a.Runtime;
+			const auto id = entity.GetUUID();
+			const auto previous = state.Graph.Clock.CumulativeSeconds;
+			SynchronizeUnifiedSkeletalAnimator(a, mesh, delta, true);
+			auto& motion = state.Motion;
+			motion = {};
+			motion.StepId = m_MotionStep;
+			motion.Prepared = true;
+			if (state.ExtractBone >= 0) ++state.PoseRevision;
+			state.ExtractBone = -1;
+			if (directed.contains(id) || entity.HasComponent<BoneAttachmentComponent>() ||
+				entity.HasComponent<Rigidbody3D>() || entity.HasComponent<Rigidbody2D>())
+			{
+				motion.Status = "Timeline, attachment or rigid body owns motion";
+				continue;
+			}
+			if (a.RootMotionTarget != 1 && a.RootMotionTarget != 2) { motion.Status = "Invalid target"; continue; }
+			if (a.RootMotionTarget == 1 && !entity.HasComponent<CharacterController3D>())
+			{ motion.Status = "Missing controller"; continue; }
+			bool uniform = true;
+			for (Entity node = entity; node; node = GetParent(node))
+			{
+				auto scale = node.ReadComponent<Transform>()._LocalScale;
+				if (!(scale.x > 0 && std::abs(scale.x-scale.y) < 1e-5f && std::abs(scale.x-scale.z) < 1e-5f))
+				{ uniform = false; break; }
+			}
+			if (!uniform) { motion.Status = "Requires positive uniform scale"; continue; }
+			motion.Status = "No motion sampled";
+			ApplyRootMotion(*this, entity, *mesh, a, previous != state.Graph.Clock.CumulativeSeconds ? delta : 0);
+			if (!motion.Status.empty()) continue;
+			const auto tr = entity.ReadComponent<Transform>();
+			if (a.RootMotionTarget == 1)
+			{
+				EnsurePhysics3DSynced();
+				motion.Requested.y = 0;
+				glm::quat yaw(motion.Rotation.w, 0, motion.Rotation.y, 0);
+				motion.Rotation = glm::dot(yaw, yaw) > 1e-8f ? glm::normalize(yaw) : glm::quat(1,0,0,0);
+				auto rotation = glm::normalize(motion.Rotation * glm::quat(tr._Rotation));
+				bool ok = m_Physics3DWorld && m_Physics3DWorld->MoveCharacter(*this, id, motion.Requested, dt, &rotation);
+				motion.Status = ok ? "Character Controller" : "Explicit Move or unavailable controller";
+				motion.Actual = entity.ReadComponent<Transform>()._Translation - tr._Translation;
+			}
+			else
+			{
+				auto d = motion.Requested;
+				auto q = motion.Rotation;
+				float data[] = {d.x,d.y,d.z,q.x,q.y,q.z,q.w,dt};
+				bool handled = Scripting::ScriptEngine::Get().DispatchRootMotion(m_ScriptSceneSessionID, id, m_MotionStep, data);
+				if (!m_Registry.valid(raw) || !entity.HasComponent<AnimatorComponent>() || !entity.HasComponent<Transform>()) continue;
+				auto& result = entity.GetComponent<AnimatorComponent>().Runtime.Motion;
+				if (result.StepId != m_MotionStep) continue;
+				result.Status = handled ? "Script" : "No active IRootMotionReceiver";
+				result.Actual = entity.ReadComponent<Transform>()._Translation - tr._Translation;
+			}
+		}
 	}
 
 	void Scene::AdvanceAnimations3D(float delta, bool editor)
@@ -1002,11 +1155,14 @@ namespace TomCat {
 			}
 			auto before=a.Runtime.Graph.Clock.CumulativeSeconds;
 			auto oldRevision=a.Runtime.PoseRevision;
-			SynchronizeUnifiedSkeletalAnimator(a, hasValidMesh ? mesh : nullptr,
-				validDelta ? delta : 0.0f, validDelta);
+			const bool prepared = !editor && a.Runtime.Motion.Prepared && a.Runtime.Motion.StepId == m_MotionStep;
+			a.Runtime.Motion.Prepared = false;
+			if (!prepared)
+				SynchronizeUnifiedSkeletalAnimator(a, hasValidMesh ? mesh : nullptr,
+					validDelta ? delta : 0.0f, validDelta);
 			int oldBone=a.Runtime.ExtractBone;
-			a.Runtime.ExtractBone=-1;
-			if (!editor && hasValidMesh && a.RootMotion && !a.Runtime.Directed.Owner &&
+			if (!prepared || a.Runtime.Directed.Owner) a.Runtime.ExtractBone=-1;
+			if (!editor && !prepared && hasValidMesh && a.RootMotion && a.RootMotionTarget == 0 && !a.Runtime.Directed.Owner &&
 				!m_TimelineOutputs.Transforms.contains(entity.GetUUID()) && !entity.HasComponent<Rigidbody2D>() &&
 				!entity.HasComponent<Rigidbody3D>() && !entity.HasComponent<CharacterController3D>() &&
 				!entity.HasComponent<BoneAttachmentComponent>())

@@ -394,7 +394,19 @@ namespace TomCat {
 					animator.RootBone=std::max(0,animator.RootBone);
 					changed=true;
 				}
-				ImGui::TextWrapped("Extract local translation and rotation. Physics and Timeline take priority.");
+				const char* targets[] = { "Legacy Transform", "Character Controller", "Script" };
+				changed |= InspectorUI::Combo("Apply To", &animator.RootMotionTarget, targets, 3);
+				if (animator.RootMotionTarget == 1 && !entity.HasComponent<CharacterController3D>())
+					ImGui::TextWrapped("Requires Character Controller 3D.");
+				if (animator.RootMotionTarget == 2)
+					ImGui::TextWrapped("Attach a script implementing IRootMotionReceiver.");
+				const auto& motion = animator.Runtime.Motion;
+				if (motion.StepId && ImGui::TreeNode("Root Motion Status"))
+				{
+					ImGui::TextWrapped("%s", motion.Status.c_str());
+					ImGui::Text("Requested %.4f   Actual %.4f", glm::length(motion.Requested), glm::length(motion.Actual));
+					ImGui::TreePop();
+				}
 			}
 			float blendDuration = animator.BlendDuration;
 			if (InspectorUI::DragFloat("Blend Duration", &blendDuration, 0.01f, 0.0f, 10.0f,

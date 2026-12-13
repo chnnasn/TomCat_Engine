@@ -40,6 +40,7 @@ namespace TomCat::Scripting {
 		ScriptStatus SetEnabled(uint64_t attachmentId, bool enabled) override;
 		ScriptStatus UpdateAll(float deltaTime) override;
 		ScriptStatus FixedUpdateAll(float fixedDeltaTime) override;
+		ScriptStatus RootMotion(uint64_t, uint64_t, float*, int32_t&) override;
 		ScriptStatus DispatchPhysicsEvents(
 			std::span<const NativePhysicsEventV1> events) override;
 		ScriptStatus DestroyAll() override;

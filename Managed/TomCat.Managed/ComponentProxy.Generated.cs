@@ -2885,6 +2885,13 @@ public sealed partial class Animator : IEntityComponent
             0x0000000000000fadUL, value);
     }
 
+    public RootMotionTarget RootMotionTarget
+    {
+        get => (RootMotionTarget)RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x0000000000000faeUL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x0000000000000faeUL, (int)value);
+    }
+
     public float BlendDuration
     {
         get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000fa7UL);

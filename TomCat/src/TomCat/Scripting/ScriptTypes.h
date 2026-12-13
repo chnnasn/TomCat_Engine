@@ -1125,6 +1125,7 @@ namespace TomCat::Scripting {
 		// Added in ManagedApi version 3 for persistent UI/event callbacks.
 		int32_t(TC_SCRIPT_CALL* InvokeMethod)(uint64_t sceneRuntimeId,
 			uint64_t attachmentId, const NativeUtf8View* methodName) = nullptr;
+		int32_t(TC_SCRIPT_CALL* RootMotion)(uint64_t, uint64_t, uint64_t, float*, int32_t*) = nullptr;
 	};
 
 	using GetManagedApiFn = int32_t(TC_SCRIPT_CALL*)(

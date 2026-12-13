@@ -29,6 +29,7 @@ namespace TomCat::Scripting {
 		virtual ScriptStatus SetEnabled(uint64_t attachmentId, bool enabled) = 0;
 		virtual ScriptStatus UpdateAll(float deltaTime) = 0;
 		virtual ScriptStatus FixedUpdateAll(float fixedDeltaTime) = 0;
+		virtual ScriptStatus RootMotion(uint64_t, uint64_t, float*, int32_t&) { return ScriptStatus::Success; }
 		virtual ScriptStatus DispatchPhysicsEvents(
 			std::span<const NativePhysicsEventV1> events) = 0;
 		virtual ScriptStatus DestroyAll() = 0;

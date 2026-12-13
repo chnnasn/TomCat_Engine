@@ -50,7 +50,8 @@ public static unsafe class EntryPoint
 				DestroyAttachments = &Exports.DestroyAttachments,
 				InstantiateAttachments = &Exports.InstantiateAttachments,
 				ResolveDeferredCommandBatch = &Exports.ResolveDeferredCommandBatch,
-				InvokeMethod = &Exports.InvokeMethod
+				InvokeMethod = &Exports.InvokeMethod,
+                RootMotion = &Exports.RootMotion
             };
             return HostStatus.Success;
         }
@@ -229,6 +230,15 @@ internal static unsafe class Exports
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     internal static int UpdateAll(ulong sceneRuntimeId, float deltaTime) =>
         HostErrors.Guard(nameof(UpdateAll), () => HostRegistry.GetScene(sceneRuntimeId).UpdateAll(deltaTime));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    internal static int RootMotion(ulong sceneRuntimeId, ulong entityId, ulong step, float* data, int* handled) =>
+        HostErrors.Guard(nameof(RootMotion), () =>
+        {
+            var delta = new RootMotionDelta(step, new(data[0], data[1], data[2]),
+                new(data[3], data[4], data[5], data[6]), data[7]);
+            *handled = HostRegistry.GetScene(sceneRuntimeId).RootMotion(entityId, delta) ? 1 : 0;
+        });
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     internal static int FixedUpdateAll(ulong sceneRuntimeId, float fixedDeltaTime) =>

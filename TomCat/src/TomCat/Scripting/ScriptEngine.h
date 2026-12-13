@@ -56,6 +56,7 @@ namespace TomCat {
 			// and its resulting script callbacks have both completed.
 			bool BeginFixedStep(uint64_t sceneSessionId);
 			void EndFixedStep(uint64_t sceneSessionId);
+			bool DispatchRootMotion(uint64_t session, uint64_t id, uint64_t step, float* data);
 			void FixedUpdateAll(uint64_t sceneSessionId, float fixedDeltaTime);
 			void DispatchPhysicsEvents(uint64_t sceneSessionId,
 				std::span<const NativePhysicsEventV1> events);

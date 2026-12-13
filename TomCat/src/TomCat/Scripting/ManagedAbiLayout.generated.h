@@ -5,7 +5,7 @@
 // </auto-generated>
 
 TC_ABI_CONSTANT(NativeApiVersion, 1u)
-TC_ABI_CONSTANT(ManagedApiVersion, 6u)
+TC_ABI_CONSTANT(ManagedApiVersion, 7u)
 TC_ABI_CONSTANT(ScriptManifestVersion, 1u)
 
 TC_ABI_STRUCT(CinematicsApi, 16)
@@ -18,7 +18,7 @@ TC_ABI_FIELD(EntityHandleV1, SceneSessionId, 0, uint64_t)
 TC_ABI_FIELD(EntityHandleV1, EntityId, 8, uint64_t)
 TC_ABI_FIELD(EntityHandleV1, RuntimeGeneration, 16, uint64_t)
 
-TC_ABI_STRUCT(ManagedApiV1, 152)
+TC_ABI_STRUCT(ManagedApiV1, 160)
 TC_ABI_FIELD(ManagedApiV1, Version, 0, uint32_t)
 TC_ABI_FIELD(ManagedApiV1, Size, 4, uint32_t)
 TC_ABI_FIELD(ManagedApiV1, CreateDomain, 8, int32_t(*)(int32_t, uint64_t*))
@@ -39,6 +39,7 @@ TC_ABI_FIELD(ManagedApiV1, DestroyAttachments, 120, int32_t(*)(uint64_t, uint64_
 TC_ABI_FIELD(ManagedApiV1, InstantiateAttachments, 128, int32_t(*)(uint64_t, NativeScriptAttachmentV1*, uint32_t, NativeByteView*))
 TC_ABI_FIELD(ManagedApiV1, ResolveDeferredCommandBatch, 136, int32_t(*)(uint64_t, int32_t))
 TC_ABI_FIELD(ManagedApiV1, InvokeMethod, 144, int32_t(*)(uint64_t, uint64_t, NativeByteView*))
+TC_ABI_FIELD(ManagedApiV1, RootMotion, 152, int32_t(*)(uint64_t, uint64_t, uint64_t, float*, int32_t*))
 
 TC_ABI_STRUCT(NativeApiV1, 360)
 TC_ABI_FIELD(NativeApiV1, Version, 0, uint32_t)

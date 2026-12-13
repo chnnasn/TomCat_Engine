@@ -490,6 +490,21 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         FlushDeferredChanges();
     }
 
+    public bool RootMotion(ulong entityId, RootMotionDelta delta)
+    {
+        var target = _instances.Find(i => i.Attachment.Entity.Id == entityId &&
+            i.Behaviour is IRootMotionReceiver && i.Started && CanDispatch(i));
+        if (target == null) return false;
+        TimeRuntime.BeginFixedStep(delta.FixedDeltaTime);
+        try
+        {
+            Invoke(target, "OnRootMotion", b => b.__RootMotion(delta));
+            FlushDeferredChanges();
+        }
+        finally { TimeRuntime.EndFixedStep(); }
+        return true;
+    }
+
     public void FixedUpdateAll(float fixedDeltaTime)
     {
         ValidateDispatch(fixedDeltaTime, nameof(fixedDeltaTime));

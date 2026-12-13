@@ -513,6 +513,8 @@ namespace TomCat {
 		};
 	private:
         void AdvanceAnimations3D(float delta, bool editor);
+		void PrepareRootMotion(float dt);
+		uint64_t m_MotionStep = 0;
         void SubmitSkinnedMeshes(bool editor);
         void UpdateParticles3D(float delta,bool editor);
         void SubmitParticles3D(bool editor);

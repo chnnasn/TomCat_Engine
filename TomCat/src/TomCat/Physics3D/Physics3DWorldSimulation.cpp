@@ -737,18 +737,34 @@ namespace TomCat {
 		return !m_Impl->PhysicsSystem->GetBodyInterface().IsActive(it->second.BodyID);
 	}
 
-	bool Physics3DWorld::MoveCharacter(Scene& scene, UUID entityID, const glm::vec3& displacement, float dt)
+	bool Physics3DWorld::MoveCharacter(Scene& scene, UUID entityID, const glm::vec3& displacement, float dt, const glm::quat* rootRotation)
 	{
 		if (!IsFinite(displacement)) return false;
 		auto it = m_Impl->Characters.find(uint64_t(entityID));
 		if (it == m_Impl->Characters.end() || !it->second.Character) return false;
 		const float stepDt = (std::isfinite(dt) && dt > 1.0e-5f) ? dt : std::max(1.0e-4f, m_Impl->DefaultFixedTimestep);
-		it->second.PrevPos = it->second.CurrPos;
-		it->second.PrevRot = it->second.CurrRot;
-		it->second.PendingDisplacement = displacement;
+		auto& rec = it->second;
+		if (rootRotation && rec.MovedThisStep) return false;
+		rec.PrevPos = rec.CurrPos;
+		rec.PrevRot = rec.CurrRot;
+		rec.PendingDisplacement = displacement;
+		if (rootRotation)
+		{
+			auto& ch = *rec.Character;
+			ch.SetRotation(ToJoltQuat(*rootRotation));
+			const float vy = ch.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
+				? 0.f : ch.GetLinearVelocity().GetY();
+			rec.PendingDisplacement.y = (vy + m_Impl->Settings.Gravity.y * stepDt) * stepDt;
+		}
 		it->second.HasPendingDisplacement = true;
 		it->second.MovedThisStep = true;
 		m_Impl->UpdateCharacterState(scene, uint64_t(entityID), it->second, stepDt);
+		if (rootRotation)
+		{
+			// Do not coast horizontally when a clip stops or Timeline takes over.
+			auto& ch = *rec.Character;
+			ch.SetLinearVelocity(JPH::Vec3(0, ch.GetLinearVelocity().GetY(), 0));
+		}
 		m_Impl->ApplyImmediatePose(scene, entityID, it->second.CurrPos, it->second.CurrRot, it->second.PoseHash);
 		return true;
 	}

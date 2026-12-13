@@ -1,5 +1,18 @@
 namespace TomCat;
 
+public enum RootMotionTarget { LegacyTransform, CharacterController, Script }
+
+public readonly record struct RootMotionDelta(ulong StepId, Vector3 DeltaPosition,
+    Quaternion DeltaRotation, float FixedDeltaTime)
+{
+    public bool Valid => FixedDeltaTime > 0;
+}
+
+public interface IRootMotionReceiver
+{
+    void OnRootMotion(in RootMotionDelta motion);
+}
+
 internal readonly record struct ScriptInstanceHandle(ulong Value);
 
 public abstract class MonoBehaviour : IEntityComponent
@@ -152,6 +165,11 @@ public abstract class MonoBehaviour : IEntityComponent
 	internal void __Update(float dt) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("Update"); }
 	internal void __LateUpdate(float dt) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("LateUpdate"); }
 	internal void __DrawGizmos() { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnDrawGizmos"); }
+	internal void __RootMotion(RootMotionDelta delta)
+	{
+		using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation);
+		((IRootMotionReceiver)this).OnRootMotion(in delta);
+	}
 	internal void __FixedUpdate(float dt) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("FixedUpdate"); }
 	internal void __CollisionEnter(Collision2D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnCollisionEnter2D", value); }
 	internal void __CollisionExit(Collision2D value) { using var scope = ScriptExecutionContext.Enter(_entity, _domainCancellation); Message("OnCollisionExit2D", value); }

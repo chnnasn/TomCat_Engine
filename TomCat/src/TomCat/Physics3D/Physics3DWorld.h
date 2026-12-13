@@ -87,7 +87,8 @@ namespace TomCat {
 		bool IsSleeping(UUID entityID) const;
 
 		// CharacterController3D runtime manipulation (JPH::CharacterVirtual).
-		bool MoveCharacter(Scene& scene, UUID entityID, const glm::vec3& displacement, float dt);
+		bool MoveCharacter(Scene& scene, UUID entityID, const glm::vec3& displacement, float dt,
+			const glm::quat* rootRotation = nullptr);
 		bool TeleportCharacter(Scene& scene, UUID entityID, const glm::vec3& position);
 
 		// Spatial queries (Unity Physics.* + TomCat 2D parity).

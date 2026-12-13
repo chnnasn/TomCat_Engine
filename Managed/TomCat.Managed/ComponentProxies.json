@@ -1342,6 +1342,7 @@
         { "name": "AlwaysUpdate", "propertyId": "4006", "kind": "Bool" },
         { "name": "RootMotion", "propertyId": "4012", "kind": "Bool" },
         { "name": "RootBone", "propertyId": "4013", "kind": "Int32" },
+        { "name": "RootMotionTarget", "propertyId": "4014", "kind": "Int32", "conversion": "Enum", "managedType": "RootMotionTarget" },
         { "name": "BlendDuration", "propertyId": "4007", "kind": "Float" },
         { "name": "DefaultMotionKind", "propertyId": "4008", "kind": "Int32", "conversion": "Enum", "managedType": "AnimatorMotionKind" },
         { "name": "DefaultMotionAsset", "propertyId": "4009", "kind": "UInt64" },

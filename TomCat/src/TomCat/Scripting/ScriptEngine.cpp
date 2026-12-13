@@ -1062,6 +1062,18 @@ namespace TomCat::Scripting {
 		m_PreviousFixedStepExposesTransitions = false;
 	}
 
+	bool ScriptEngine::DispatchRootMotion(uint64_t session, uint64_t id, uint64_t step, float* data)
+	{
+		auto runtime = GetRuntime();
+		if (!runtime || !session || session != m_ActiveFixedStepSceneSessionId) return false;
+		InvalidateProjectionSnapshots();
+		int32_t handled = 0;
+		auto status = runtime->RootMotion(id, step, data, handled);
+		if (!IsSuccess(status)) StopSceneAfterRuntimeFailure(session, "OnRootMotion", status);
+		else FlushDeferredCommands(session);
+		return handled != 0;
+	}
+
 	void ScriptEngine::FixedUpdateAll(uint64_t sceneSessionId, float fixedDeltaTime)
 	{
 		auto runtime = GetRuntime();

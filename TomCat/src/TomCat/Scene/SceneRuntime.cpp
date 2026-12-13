@@ -1070,6 +1070,10 @@ void Scene::SynchronizeRuntimeTransforms()
 		if (!SynchronizeRuntimePhysicsDefinitions())
 			return false;
 
+		PrepareRootMotion(GetFixedTimestep());
+		if (!m_RuntimeRunning || !m_PhysicsWorld || !SynchronizeRuntimePhysicsDefinitions())
+			return false;
+
 		constexpr int32_t velocityIterations = 6;
 		constexpr int32_t positionIterations = 2;
 		for (const auto& [uuid, body] : m_RuntimeBodies)

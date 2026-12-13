@@ -173,7 +173,7 @@ namespace TomCat::Scripting {
 			|| !m_ManagedApi.InstantiateAll || !m_ManagedApi.ApplySerializedFields
 			|| !m_ManagedApi.InvokeCreateAll || !m_ManagedApi.SetEnabled
 			|| !m_ManagedApi.UpdateAll
-			|| !m_ManagedApi.FixedUpdateAll || !m_ManagedApi.DispatchPhysicsEvents
+			|| !m_ManagedApi.RootMotion || !m_ManagedApi.FixedUpdateAll || !m_ManagedApi.DispatchPhysicsEvents
 			|| !m_ManagedApi.DestroyAll || !m_ManagedApi.BeginUnloadDomain
 			|| !m_ManagedApi.PollUnload || !m_ManagedApi.DestroyAttachments
 			|| !m_ManagedApi.InstantiateAttachments
@@ -390,6 +390,13 @@ namespace TomCat::Scripting {
 		if (EnsureScene("invoke OnUpdate") != ScriptStatus::Success)
 			return ScriptStatus::InvalidState;
 		return ConvertStatus(m_ManagedApi.UpdateAll(m_SceneRuntimeId, deltaTime), "Invoke OnUpdate");
+	}
+
+	ScriptStatus ManagedScriptRuntime::RootMotion(uint64_t id, uint64_t step, float* data, int32_t& handled)
+	{
+		auto status = EnsureScene("invoke OnRootMotion");
+		if (status != ScriptStatus::Success) return status;
+		return ConvertStatus(m_ManagedApi.RootMotion(m_SceneRuntimeId, id, step, data, &handled), "OnRootMotion");
 	}
 
 	ScriptStatus ManagedScriptRuntime::FixedUpdateAll(float fixedDeltaTime)

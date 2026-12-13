@@ -29,4 +29,5 @@ public unsafe struct ManagedApiV1
 	public delegate* unmanaged[Cdecl]<ulong, int, int> ResolveDeferredCommandBatch;
 	// Tail field introduced by Managed ABI v3.
 	public delegate* unmanaged[Cdecl]<ulong, ulong, NativeByteView*, int> InvokeMethod;
+    public delegate* unmanaged[Cdecl]<ulong, ulong, ulong, float*, int*, int> RootMotion;
 }
