@@ -10,6 +10,7 @@
 #include "Physics2DEvents.h"
 #include "TomCat/Physics3D/Physics3DEvents.h"
 #include "TomCat/Physics3D/Physics3DWorld.h"
+#include "TomCat/Physics3D/Physics3DAdvanced.h"
 #include "SceneRenderCache.h"
 #include "SceneChunkCache.h"
 #include "Cinematics.h"
@@ -493,6 +494,7 @@ namespace TomCat {
 		void OnRender3DComponentDestroyed(entt::registry&, entt::entity);
 		void OnRender3DTransformOrVisibilityChanged(entt::registry&, entt::entity);
 		void StepRuntimePhysics3D(float dt);
+		void StepRuntimeAdvancedPhysics3D(float stepDt);
 		bool DispatchPendingCollisionEvents3D();
 		void RenderRuntimeScene();
 		struct PixelPerfectFrame ResolveRuntimeCameraFrame(Entity cameraEntity,
@@ -612,6 +614,10 @@ namespace TomCat {
 		Physics2DSettings m_Physics2DSettings;
 		Physics3DSettings m_Physics3DSettings;
 		Scope<Physics3DWorld> m_Physics3DWorld;
+		std::unordered_map<uint64_t, VehicleSimulation3D> m_RuntimeVehicles;
+		std::unordered_map<uint64_t, RagdollController> m_RuntimeRagdolls;
+		std::unordered_map<uint64_t, ClothSimulator> m_RuntimeCloths;
+		std::unordered_map<uint64_t, SoftBodySimulator> m_RuntimeSoftBodies;
 		bool m_Physics3DSyncRequired = true;
 		bool m_Physics3DFullResyncRequired = true;
 		bool m_SuppressPhysics3DSyncInvalidation = false;

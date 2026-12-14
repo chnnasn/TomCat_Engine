@@ -396,10 +396,18 @@ namespace TomCat {
 		m_Physics3DWorld->SyncScene(*this, true);
 		m_LastPhysics3DImportRevision = AssetManager::Get().GetImportRevision();
 		m_Physics3DSyncRequired = false;
+		m_RuntimeVehicles.clear();
+		m_RuntimeRagdolls.clear();
+		m_RuntimeCloths.clear();
+		m_RuntimeSoftBodies.clear();
 	}
 
 	void Scene::StopRuntimePhysics3D()
 	{
+		m_RuntimeVehicles.clear();
+		m_RuntimeRagdolls.clear();
+		m_RuntimeCloths.clear();
+		m_RuntimeSoftBodies.clear();
 		ConnectPhysics3DSignals(false);
 		m_Physics3DAccumulator = 0.0;
 		m_SuppressPhysics3DSyncInvalidation = false;
@@ -437,6 +445,7 @@ namespace TomCat {
 		if (std::abs(dt - step3D) <= 1.0e-5f)
 		{
 			m_Physics3DWorld->Step(*this, step3D);
+			StepRuntimeAdvancedPhysics3D(step3D);
 		}
 		else
 		{
@@ -448,6 +457,7 @@ namespace TomCat {
 			{
 				m_Physics3DAccumulator = std::max(0.0, m_Physics3DAccumulator - stepDouble);
 				m_Physics3DWorld->Step(*this, step3D);
+				StepRuntimeAdvancedPhysics3D(step3D);
 				++substeps;
 			}
 			if (substeps == MaximumRuntimeSubsteps && m_Physics3DAccumulator + tol >= stepDouble)
@@ -455,6 +465,167 @@ namespace TomCat {
 		}
 		m_SuppressPhysics3DSyncInvalidation = false;
 		m_Physics3DSyncRequired = false;
+	}
+
+	void Scene::StepRuntimeAdvancedPhysics3D(float stepDt)
+	{
+		if (stepDt <= 0.0f) return;
+		const glm::vec3 gravity = m_Physics3DSettings.Gravity;
+		glm::vec3 cameraPos(0.0f);
+		if (Entity cam = GetPrimaryCameraEntity())
+			cameraPos = glm::vec3(GetRuntimeRenderTransform(cam.GetUUID())[3]);
+
+		auto sampleGroundHeight = [&](float x, float z, float refY, UUID ignoreEntity) -> float {
+			if (m_Physics3DWorld) {
+				const auto hits = m_Physics3DWorld->RaycastAll({ x, refY + 2.0f, z }, { 0.0f, -1.0f, 0.0f }, 50.0f, 0xFFFF, false);
+				for (const auto& hit : hits) {
+					if (hit.Entity != ignoreEntity)
+						return hit.Point.y;
+				}
+			}
+			return 0.0f;
+		};
+
+		// 1. Vehicles
+		auto vehView = m_Registry.view<ID, Transform, VehicleComponent>();
+		for (auto raw : vehView) {
+			auto& vc = vehView.get<VehicleComponent>(raw);
+			Entity e(raw, this);
+			if (!vc.Enabled || !IsActiveInHierarchy(e)) continue;
+			const UUID id = vehView.get<ID>(raw).id;
+			const uint64_t key = static_cast<uint64_t>(id);
+			auto& tf = vehView.get<Transform>(raw);
+			auto [it, inserted] = m_RuntimeVehicles.try_emplace(key, VehicleSimulation3D::CreateFourWheelSedan());
+			auto& sim = it->second;
+			if (inserted) {
+				sim.Position = tf._Translation;
+				sim.YawRad = tf._Rotation.y;
+				sim.Velocity = glm::vec3(0.0f);
+			}
+			sim.ChassisMass = std::max(50.0f, vc.ChassisMass);
+			sim.MaxEngineForce = std::max(0.0f, vc.MaxEngineForce);
+			sim.MaxBrakeForce = std::max(0.0f, vc.MaxBrakeForce);
+			sim.MaxSteerAngleRad = glm::radians(std::clamp(vc.MaxSteerAngleDeg, 1.0f, 75.0f));
+			for (auto& w : sim.Wheels) {
+				w.Radius = std::max(0.05f, vc.WheelRadius);
+				w.SuspensionRestLength = std::max(0.05f, vc.SuspensionRestLength);
+			}
+			VehicleInput in;
+			in.Throttle = std::clamp(vc.ThrottleInput, -1.0f, 1.0f);
+			in.Brake = std::clamp(vc.BrakeInput, 0.0f, 1.0f);
+			in.Steer = std::clamp(vc.SteerInput, -1.0f, 1.0f);
+			in.Handbrake = vc.Handbrake;
+			sim.StepFixed(stepDt, in, [&](float wx, float wz) { return sampleGroundHeight(wx, wz, sim.Position.y, id); });
+			tf._Translation = sim.Position;
+			tf._Rotation.y = sim.YawRad;
+			vc.CurrentSpeed = glm::length(glm::vec2(sim.Velocity.x, sim.Velocity.z));
+			int32_t grounded = 0;
+			for (const auto& ws : sim.WheelStates) if (ws.Grounded) ++grounded;
+			vc.GroundedWheels = grounded;
+			MarkEntityRender3DDirty(raw, true);
+		}
+
+		// 2. Ragdolls
+		auto ragView = m_Registry.view<ID, Transform, RagdollComponent>();
+		for (auto raw : ragView) {
+			auto& rc = ragView.get<RagdollComponent>(raw);
+			Entity e(raw, this);
+			if (!rc.Enabled || !IsActiveInHierarchy(e)) continue;
+			const UUID id = ragView.get<ID>(raw).id;
+			const uint64_t key = static_cast<uint64_t>(id);
+			auto& tf = ragView.get<Transform>(raw);
+			auto [it, inserted] = m_RuntimeRagdolls.try_emplace(key);
+			auto& ctrl = it->second;
+			if (inserted) {
+				const auto report = RagdollController::AutoFitWizard({
+					{ "Hips", 0.30f }, { "Spine", 0.45f }, { "Head", 0.25f },
+					{ "LeftUpperLeg", 0.45f }, { "RightUpperLeg", 0.45f }
+				}, std::max(1.0f, rc.TotalMass));
+				ctrl.Configure(report.Bones, std::max(1.0f, rc.TotalMass));
+			}
+			if (rc.StartPhysical && ctrl.GetState() == RagdollState::Animated) {
+				std::vector<RagdollBonePose> prevPoses(5), currPoses(5);
+				for (size_t i = 0; i < 5; ++i) {
+					const glm::vec3 p = tf._Translation + glm::vec3(0.0f, 0.25f * static_cast<float>(i), 0.0f);
+					prevPoses[i].Position = p;
+					currPoses[i].Position = p;
+				}
+				ctrl.ActivatePhysical(prevPoses, currPoses, stepDt);
+			} else if (!rc.StartPhysical && ctrl.GetState() == RagdollState::Physical) {
+				ctrl.BeginRecover(true, std::max(0.05f, rc.RecoverBlendDuration));
+			}
+			const float groundY = sampleGroundHeight(tf._Translation.x, tf._Translation.z, tf._Translation.y, id);
+			ctrl.Step(stepDt, groundY);
+			rc.RuntimeState = static_cast<int32_t>(ctrl.GetState());
+			if (ctrl.GetState() == RagdollState::Physical && !ctrl.GetBodies().empty()) {
+				tf._Translation = ctrl.GetBodies()[0].Position;
+				MarkEntityRender3DDirty(raw, true);
+			}
+		}
+
+		// 3. Cloth
+		auto clothView = m_Registry.view<ID, Transform, ClothComponent>();
+		for (auto raw : clothView) {
+			auto& cc = clothView.get<ClothComponent>(raw);
+			Entity e(raw, this);
+			if (!cc.Enabled || !IsActiveInHierarchy(e)) continue;
+			const uint64_t key = static_cast<uint64_t>(clothView.get<ID>(raw).id);
+			const auto& tf = clothView.get<Transform>(raw);
+			auto [it, inserted] = m_RuntimeCloths.try_emplace(key,
+				ClothSimulator::CreateFlagGrid(
+					static_cast<uint32_t>(std::clamp(cc.Columns, 2, 64)),
+					static_cast<uint32_t>(std::clamp(cc.Rows, 2, 64)),
+					std::max(0.02f, cc.Spacing), true));
+			auto& sim = it->second;
+			sim.SleepDistance = std::max(1.0f, cc.SleepDistance);
+			const float camDist = glm::length(tf._Translation - cameraPos);
+			sim.Step(stepDt, gravity, cc.Wind, {},
+				static_cast<uint32_t>(std::clamp(cc.Substeps, 1, 8)),
+				static_cast<uint32_t>(std::clamp(cc.Iterations, 1, 16)),
+				camDist);
+			cc.IsSleeping = sim.IsSleeping();
+			cc.MaxConstraintError = sim.GetMaxConstraintError();
+		}
+
+		// 4. SoftBody
+		auto softView = m_Registry.view<ID, Transform, SoftBodyComponent>();
+		for (auto raw : softView) {
+			auto& sc = softView.get<SoftBodyComponent>(raw);
+			Entity e(raw, this);
+			if (!sc.Enabled || !IsActiveInHierarchy(e)) continue;
+			const UUID id = softView.get<ID>(raw).id;
+			const uint64_t key = static_cast<uint64_t>(id);
+			auto& tf = softView.get<Transform>(raw);
+			auto [it, inserted] = m_RuntimeSoftBodies.try_emplace(key);
+			auto& sim = it->second;
+			if (inserted) {
+				// Closed unit cube manifold centered at entity transform
+				const glm::vec3 c = tf._Translation;
+				const glm::vec3 h = glm::max(tf._Scale * 0.5f, glm::vec3(0.05f));
+				std::vector<glm::vec3> pts = {
+					c + glm::vec3(-h.x, -h.y, -h.z), c + glm::vec3( h.x, -h.y, -h.z),
+					c + glm::vec3( h.x,  h.y, -h.z), c + glm::vec3(-h.x,  h.y, -h.z),
+					c + glm::vec3(-h.x, -h.y,  h.z), c + glm::vec3( h.x, -h.y,  h.z),
+					c + glm::vec3( h.x,  h.y,  h.z), c + glm::vec3(-h.x,  h.y,  h.z)
+				};
+				std::vector<uint32_t> tris = {
+					0,2,1, 0,3,2, 4,5,6, 4,6,7,
+					0,1,5, 0,5,4, 2,3,7, 2,7,6,
+					1,2,6, 1,6,5, 3,0,4, 3,4,7
+				};
+				sim.Initialize(pts, tris, std::clamp(sc.VolumeStiffness, 0.0f, 1.0f));
+			}
+			const float floorY = sampleGroundHeight(tf._Translation.x, tf._Translation.z, tf._Translation.y, id);
+			sim.Step(stepDt, gravity, floorY, static_cast<uint32_t>(std::clamp(sc.Iterations, 1, 16)));
+			sc.VolumeErrorRatio = sim.GetVolumeErrorRatio();
+			sc.IsSleeping = sim.IsSleeping();
+			if (!sim.GetPositions().empty()) {
+				glm::vec3 centroid(0.0f);
+				for (const auto& p : sim.GetPositions()) centroid += p;
+				tf._Translation = centroid / static_cast<float>(sim.GetPositions().size());
+				MarkEntityRender3DDirty(raw, true);
+			}
+		}
 	}
 
 	bool Scene::DispatchPendingCollisionEvents3D()

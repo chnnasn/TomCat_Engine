@@ -183,6 +183,7 @@ internal static unsafe partial class Program
 			VerifySceneStreamingCapability();
 			VerifyTextureAssetsCapability();
 			VerifyPhysics3DCapability();
+			VerifyRoadmapComponentProxies();
 			VerifyTweenRuntime();
 			VerifyTweenSafetyRegression();
 			VerifyStateMachineRuntime();
@@ -226,6 +227,37 @@ internal static unsafe partial class Program
     private static void VerifyConstructorGuard() =>
         Throws<InvalidOperationException>(static () => _ = new ConstructorProbe(),
             "TomCat API use in a script constructor must be rejected");
+
+	private static void VerifyRoadmapComponentProxies()
+	{
+		// Verify all 10 newly generated roadmap C# component proxy classes have matching
+		// ComponentTypeId constants and strongly-typed properties for C# gameplay scripts.
+		Check(ReflectionProbe.RegisteredTypeId == 0x9f00000000000038UL, "ReflectionProbe typeId mismatch");
+		Check(Decal.RegisteredTypeId == 0x9f00000000000039UL, "Decal typeId mismatch");
+		Check(WaterSurface.RegisteredTypeId == 0x9f0000000000003aUL, "WaterSurface typeId mismatch");
+		Check(VolumetricFog.RegisteredTypeId == 0x9f0000000000003bUL, "VolumetricFog typeId mismatch");
+		Check(PortalRoom.RegisteredTypeId == 0x9f0000000000003cUL, "PortalRoom typeId mismatch");
+		Check(Portal.RegisteredTypeId == 0x9f0000000000003dUL, "Portal typeId mismatch");
+		Check(Ragdoll.RegisteredTypeId == 0x9f0000000000003eUL, "Ragdoll typeId mismatch");
+		Check(Vehicle.RegisteredTypeId == 0x9f0000000000003fUL, "Vehicle typeId mismatch");
+		Check(Cloth.RegisteredTypeId == 0x9f00000000000040UL, "Cloth typeId mismatch");
+		Check(SoftBody.RegisteredTypeId == 0x9f00000000000041UL, "SoftBody typeId mismatch");
+
+		Check(typeof(Vehicle).GetProperty("ThrottleInput") is not null
+			&& typeof(Vehicle).GetProperty("SteerInput") is not null
+			&& typeof(Vehicle).GetProperty("CurrentSpeed") is not null,
+			"Vehicle C# proxy missing runtime driving properties");
+		Check(typeof(Portal).GetProperty("IsOpen") is not null
+			&& typeof(Portal).GetProperty("RoomA") is not null
+			&& typeof(Portal).GetProperty("RoomB") is not null,
+			"Portal C# proxy missing room/state properties");
+		Check(typeof(Decal).GetProperty("Color") is not null
+			&& typeof(WaterSurface).GetProperty("Size") is not null
+			&& typeof(Ragdoll).GetProperty("StartPhysical") is not null
+			&& typeof(Cloth).GetProperty("Wind") is not null
+			&& typeof(SoftBody).GetProperty("VolumeStiffness") is not null,
+			"Roadmap C# component proxies missing expected properties");
+	}
 
 	private static void VerifySaveDocumentCodec()
 	{

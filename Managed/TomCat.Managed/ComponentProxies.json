@@ -1402,6 +1402,158 @@
         { "name": "TextureSheetColumns", "propertyId": "4138", "kind": "Int32" },
         { "name": "TextureSheetRows", "propertyId": "4139", "kind": "Int32" }
       ]
+    },
+    {
+      "managedType": "ReflectionProbe",
+      "stableName": "TomCat.ReflectionProbe",
+      "typeId": "0x9f00000000000038",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3400", "kind": "Bool" },
+        { "name": "CaptureOffset", "propertyId": "3401", "kind": "Vector3" },
+        { "name": "InfluenceBoxSize", "propertyId": "3402", "kind": "Vector3" },
+        { "name": "ProjectionBoxSize", "propertyId": "3403", "kind": "Vector3" },
+        { "name": "Priority", "propertyId": "3404", "kind": "Int32" },
+        { "name": "BlendDistance", "propertyId": "3405", "kind": "Float" },
+        { "name": "Intensity", "propertyId": "3406", "kind": "Float" },
+        { "name": "Resolution", "propertyId": "3407", "kind": "Int32" },
+        { "name": "BoxProjection", "propertyId": "3408", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "Decal",
+      "stableName": "TomCat.Decal",
+      "typeId": "0x9f00000000000039",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3500", "kind": "Bool" },
+        { "name": "BoxSize", "propertyId": "3501", "kind": "Vector3" },
+        { "name": "Color", "propertyId": "3508", "kind": "Color" },
+        { "name": "Roughness", "propertyId": "3502", "kind": "Float" },
+        { "name": "MaxNormalAngleDeg", "propertyId": "3503", "kind": "Float" },
+        { "name": "AffectsAlbedo", "propertyId": "3504", "kind": "Bool" },
+        { "name": "AffectsNormal", "propertyId": "3505", "kind": "Bool" },
+        { "name": "AffectsRoughness", "propertyId": "3506", "kind": "Bool" },
+        { "name": "Priority", "propertyId": "3507", "kind": "Int32" }
+      ]
+    },
+    {
+      "managedType": "WaterSurface",
+      "stableName": "TomCat.WaterSurface",
+      "typeId": "0x9f0000000000003a",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3600", "kind": "Bool" },
+        { "name": "Size", "propertyId": "3609", "kind": "Vector2" },
+        { "name": "ShallowColor", "propertyId": "3601", "kind": "Vector3" },
+        { "name": "DeepColor", "propertyId": "3602", "kind": "Vector3" },
+        { "name": "AbsorptionDepth", "propertyId": "3603", "kind": "Float" },
+        { "name": "RippleScale", "propertyId": "3604", "kind": "Float" },
+        { "name": "RippleSpeed", "propertyId": "3605", "kind": "Float" },
+        { "name": "FresnelPower", "propertyId": "3606", "kind": "Float" },
+        { "name": "RefractionStrength", "propertyId": "3607", "kind": "Float" },
+        { "name": "EnableRefraction", "propertyId": "3608", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "VolumetricFog",
+      "stableName": "TomCat.VolumetricFog",
+      "typeId": "0x9f0000000000003b",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3700", "kind": "Bool" },
+        { "name": "Albedo", "propertyId": "3701", "kind": "Vector3" },
+        { "name": "Density", "propertyId": "3702", "kind": "Float" },
+        { "name": "Anisotropy", "propertyId": "3703", "kind": "Float" },
+        { "name": "MaxDistance", "propertyId": "3704", "kind": "Float" },
+        { "name": "TemporalBlend", "propertyId": "3705", "kind": "Float" }
+      ]
+    },
+    {
+      "managedType": "PortalRoom",
+      "stableName": "TomCat.PortalRoom",
+      "typeId": "0x9f0000000000003c",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3800", "kind": "Bool" },
+        { "name": "RoomId", "propertyId": "3802", "kind": "Int32" },
+        { "name": "BoundsHalfExtents", "propertyId": "3801", "kind": "Vector3" }
+      ]
+    },
+    {
+      "managedType": "Portal",
+      "stableName": "TomCat.Portal",
+      "typeId": "0x9f0000000000003d",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "3900", "kind": "Bool" },
+        { "name": "RoomA", "propertyId": "3903", "kind": "Int32" },
+        { "name": "RoomB", "propertyId": "3904", "kind": "Int32" },
+        { "name": "HalfSize", "propertyId": "3905", "kind": "Vector2" },
+        { "name": "IsOpen", "propertyId": "3901", "kind": "Bool" },
+        { "name": "CrossCell", "propertyId": "3902", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "Ragdoll",
+      "stableName": "TomCat.Ragdoll",
+      "typeId": "0x9f0000000000003e",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "4000", "kind": "Bool" },
+        { "name": "TotalMass", "propertyId": "4001", "kind": "Float" },
+        { "name": "RecoverBlendDuration", "propertyId": "4002", "kind": "Float" },
+        { "name": "StartPhysical", "propertyId": "4003", "kind": "Bool" }
+      ]
+    },
+    {
+      "managedType": "Vehicle",
+      "stableName": "TomCat.Vehicle",
+      "typeId": "0x9f0000000000003f",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "4100", "kind": "Bool" },
+        { "name": "ChassisMass", "propertyId": "4101", "kind": "Float" },
+        { "name": "MaxEngineForce", "propertyId": "4102", "kind": "Float" },
+        { "name": "MaxBrakeForce", "propertyId": "4103", "kind": "Float" },
+        { "name": "MaxSteerAngleDeg", "propertyId": "4104", "kind": "Float" },
+        { "name": "WheelRadius", "propertyId": "4105", "kind": "Float" },
+        { "name": "SuspensionRestLength", "propertyId": "4106", "kind": "Float" },
+        { "name": "ThrottleInput", "propertyId": "4107", "kind": "Float" },
+        { "name": "BrakeInput", "propertyId": "4108", "kind": "Float" },
+        { "name": "SteerInput", "propertyId": "4109", "kind": "Float" },
+        { "name": "Handbrake", "propertyId": "4110", "kind": "Bool" },
+        { "name": "CurrentSpeed", "propertyId": "4111", "kind": "Float" }
+      ]
+    },
+    {
+      "managedType": "Cloth",
+      "stableName": "TomCat.Cloth",
+      "typeId": "0x9f00000000000040",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "4200", "kind": "Bool" },
+        { "name": "Columns", "propertyId": "4201", "kind": "Int32" },
+        { "name": "Rows", "propertyId": "4202", "kind": "Int32" },
+        { "name": "Spacing", "propertyId": "4203", "kind": "Float" },
+        { "name": "SleepDistance", "propertyId": "4204", "kind": "Float" },
+        { "name": "Substeps", "propertyId": "4205", "kind": "Int32" },
+        { "name": "Iterations", "propertyId": "4206", "kind": "Int32" },
+        { "name": "Wind", "propertyId": "4207", "kind": "Vector3" }
+      ]
+    },
+    {
+      "managedType": "SoftBody",
+      "stableName": "TomCat.SoftBody",
+      "typeId": "0x9f00000000000041",
+      "generateProxy": true,
+      "properties": [
+        { "name": "Enabled", "propertyId": "4300", "kind": "Bool" },
+        { "name": "VolumeStiffness", "propertyId": "4301", "kind": "Float" },
+        { "name": "Mass", "propertyId": "4302", "kind": "Float" },
+        { "name": "Iterations", "propertyId": "4303", "kind": "Int32" },
+        { "name": "VolumeMode", "propertyId": "4304", "kind": "Bool" }
+      ]
     }
   ]
 }

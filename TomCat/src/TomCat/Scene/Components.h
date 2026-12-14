@@ -1728,6 +1728,8 @@ namespace TomCat {
 		float TotalMass = 75.0f;
 		float RecoverBlendDuration = 0.35f;
 		bool StartPhysical = false;
+		// Runtime read-only telemetry (not serialized): 0=Animated, 1=Physical, 2=Recovering
+		int32_t RuntimeState = 0;
 	};
 
 	struct VehicleComponent
@@ -1739,6 +1741,14 @@ namespace TomCat {
 		float MaxSteerAngleDeg = 30.0f;
 		float WheelRadius = 0.35f;
 		float SuspensionRestLength = 0.30f;
+		// Runtime / scriptable control inputs
+		float ThrottleInput = 0.0f;
+		float BrakeInput = 0.0f;
+		float SteerInput = 0.0f;
+		bool Handbrake = false;
+		// Runtime read-only telemetry
+		float CurrentSpeed = 0.0f;
+		int32_t GroundedWheels = 0;
 	};
 
 	struct ClothComponent
@@ -1750,6 +1760,10 @@ namespace TomCat {
 		float SleepDistance = 60.0f;
 		int32_t Substeps = 2;
 		int32_t Iterations = 4;
+		glm::vec3 Wind{ 1.5f, 0.0f, 0.0f };
+		// Runtime read-only telemetry
+		bool IsSleeping = false;
+		float MaxConstraintError = 0.0f;
 	};
 
 	struct SoftBodyComponent
@@ -1759,6 +1773,9 @@ namespace TomCat {
 		float Mass = 10.0f;
 		int32_t Iterations = 4;
 		bool VolumeMode = true;
+		// Runtime read-only telemetry
+		float VolumeErrorRatio = 0.0f;
+		bool IsSleeping = false;
 	};
 
 }

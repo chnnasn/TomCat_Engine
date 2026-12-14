@@ -4437,6 +4437,162 @@ namespace TomCat {
 			DrawCSharpScripts(entity);
 			ImGui::EndDisabled();
 		});
+		// Dedicated Inspectors for roadmap Rendering, Visibility, and Advanced Physics 3D components
+		// following docs/EDITOR_COMPONENT_DESIGN.zh-CN.md (left label / right control, separated read-only runtime).
+		richInspectors.emplace(ComponentIds::ReflectionProbe, [&]()
+		{
+			DrawComponent<ReflectionProbeComponent>("Reflection Probe", entity, m_Shared.Icons, EditorIcon::Shader, [&](ReflectionProbeComponent& c) {
+				bool changed = InspectorUI::Toggle("Box Projection", &c.BoxProjection);
+				changed |= InspectorUI::DragFloat("Intensity", &c.Intensity, 0.05f, 0.0f, 16.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Blend Distance", &c.BlendDistance, 0.05f, 0.0f, 100.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragInt("Priority", &c.Priority, 1.0f, -100, 100);
+				if (DrawVec3Control("Influence Box", c.InfluenceBoxSize, 10.0f)) { c.InfluenceBoxSize = glm::max(c.InfluenceBoxSize, glm::vec3(0.1f)); changed = true; }
+				if (c.BoxProjection && DrawVec3Control("Projection Box", c.ProjectionBoxSize, 10.0f)) { c.ProjectionBoxSize = glm::max(c.ProjectionBoxSize, glm::vec3(0.1f)); changed = true; }
+				if (ImGui::TreeNode("Advanced")) {
+					if (DrawVec3Control("Capture Offset", c.CaptureOffset, 0.0f)) changed = true;
+					changed |= InspectorUI::DragInt("Resolution", &c.Resolution, 16.0f, 32, 1024);
+					ImGui::TreePop();
+				}
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::Decal, [&]()
+		{
+			DrawComponent<DecalComponent>("Decal", entity, m_Shared.Icons, EditorIcon::Material, [&](DecalComponent& c) {
+				bool changed = DrawColorField("Color", glm::value_ptr(c.Color));
+				if (DrawVec3Control("Box Size", c.BoxSize, 2.0f)) { c.BoxSize = glm::max(c.BoxSize, glm::vec3(0.05f)); changed = true; }
+				changed |= InspectorUI::DragFloat("Max Normal Angle", &c.MaxNormalAngleDeg, 0.5f, 0.0f, 89.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragInt("Priority", &c.Priority, 1.0f, -100, 100);
+				changed |= InspectorUI::Toggle("Affects Albedo", &c.AffectsAlbedo);
+				changed |= InspectorUI::Toggle("Affects Roughness", &c.AffectsRoughness);
+				if (c.AffectsRoughness)
+					changed |= InspectorUI::DragFloat("Roughness", &c.Roughness, 0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::WaterSurface, [&]()
+		{
+			DrawComponent<WaterSurfaceComponent>("Water Surface", entity, m_Shared.Icons, EditorIcon::Material, [&](WaterSurfaceComponent& c) {
+				bool changed = false;
+				glm::vec3 shallow = c.ShallowColor;
+				glm::vec4 shallow4(shallow, 1.0f);
+				if (DrawColorField("Shallow Color", glm::value_ptr(shallow4))) { c.ShallowColor = glm::vec3(shallow4); changed = true; }
+				glm::vec4 deep4(c.DeepColor, 1.0f);
+				if (DrawColorField("Deep Color", glm::value_ptr(deep4))) { c.DeepColor = glm::vec3(deep4); changed = true; }
+				changed |= InspectorUI::DragFloat("Width (X)", &c.Size.x, 0.25f, 0.5f, 2000.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Length (Z)", &c.Size.y, 0.25f, 0.5f, 2000.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Absorption Depth", &c.AbsorptionDepth, 0.05f, 0.05f, 100.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Ripple Scale", &c.RippleScale, 0.05f, 0.01f, 50.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Ripple Speed", &c.RippleSpeed, 0.05f, 0.0f, 20.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Fresnel Power", &c.FresnelPower, 0.1f, 1.0f, 12.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::Toggle("Enable Refraction", &c.EnableRefraction);
+				if (c.EnableRefraction)
+					changed |= InspectorUI::DragFloat("Refraction Strength", &c.RefractionStrength, 0.002f, 0.0f, 0.25f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::VolumetricFog, [&]()
+		{
+			DrawComponent<VolumetricFogComponent>("Volumetric Fog", entity, m_Shared.Icons, EditorIcon::Shader, [&](VolumetricFogComponent& c) {
+				bool changed = false;
+				glm::vec4 albedo4(c.Albedo, 1.0f);
+				if (DrawColorField("Albedo", glm::value_ptr(albedo4))) { c.Albedo = glm::vec3(albedo4); changed = true; }
+				changed |= InspectorUI::DragFloat("Density", &c.Density, 0.002f, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Anisotropy (g)", &c.Anisotropy, 0.02f, -0.8f, 0.8f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Max Distance", &c.MaxDistance, 1.0f, 1.0f, 1000.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Temporal Blend", &c.TemporalBlend, 0.02f, 0.0f, 0.95f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::PortalRoom, [&]()
+		{
+			DrawComponent<PortalRoomComponent>("Portal Room", entity, m_Shared.Icons, EditorIcon::Entity, [&](PortalRoomComponent& c) {
+				int roomId = static_cast<int>(c.RoomId);
+				bool changed = InspectorUI::DragInt("Room ID", &roomId, 1.0f, 0, 65535);
+				if (changed) c.RoomId = static_cast<uint32_t>(std::max(0, roomId));
+				if (DrawVec3Control("Half Extents", c.BoundsHalfExtents, 8.0f)) { c.BoundsHalfExtents = glm::max(c.BoundsHalfExtents, glm::vec3(0.1f)); changed = true; }
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::Portal, [&]()
+		{
+			DrawComponent<PortalComponent>("Portal", entity, m_Shared.Icons, EditorIcon::Entity, [&](PortalComponent& c) {
+				int roomA = static_cast<int>(c.RoomA), roomB = static_cast<int>(c.RoomB);
+				bool changed = InspectorUI::Toggle("Is Open", &c.IsOpen);
+				if (InspectorUI::DragInt("Room A", &roomA, 1.0f, 0, 65535)) { c.RoomA = static_cast<uint32_t>(std::max(0, roomA)); changed = true; }
+				if (InspectorUI::DragInt("Room B", &roomB, 1.0f, 0, 65535)) { c.RoomB = static_cast<uint32_t>(std::max(0, roomB)); changed = true; }
+				changed |= InspectorUI::DragFloat("Half Width", &c.HalfSize.x, 0.05f, 0.1f, 50.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Half Height", &c.HalfSize.y, 0.05f, 0.1f, 50.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::Toggle("Cross-Cell Portal", &c.CrossCell);
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::Ragdoll, [&]()
+		{
+			DrawComponent<RagdollComponent>("Ragdoll", entity, m_Shared.Icons, EditorIcon::Rigidbody2D, [&](RagdollComponent& c) {
+				bool changed = InspectorUI::Toggle("Start Physical", &c.StartPhysical);
+				changed |= InspectorUI::DragFloat("Total Mass", &c.TotalMass, 0.5f, 1.0f, 1000.0f, "%.1f kg", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Recover Blend", &c.RecoverBlendDuration, 0.02f, 0.05f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+				if (ImGui::TreeNode("Runtime (Read-Only)")) {
+					const char* stateNames[] = { "Animated", "Physical", "Recovering" };
+					const int idx = std::clamp(c.RuntimeState, 0, 2);
+					ImGui::TextDisabled("State: %s", stateNames[idx]);
+					ImGui::TreePop();
+				}
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::Vehicle, [&]()
+		{
+			DrawComponent<VehicleComponent>("Vehicle", entity, m_Shared.Icons, EditorIcon::Rigidbody2D, [&](VehicleComponent& c) {
+				bool changed = InspectorUI::DragFloat("Chassis Mass", &c.ChassisMass, 10.0f, 50.0f, 50000.0f, "%.0f kg", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Max Engine Force", &c.MaxEngineForce, 100.0f, 0.0f, 200000.0f, "%.0f N", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Max Brake Force", &c.MaxBrakeForce, 100.0f, 0.0f, 200000.0f, "%.0f N", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Max Steer Angle", &c.MaxSteerAngleDeg, 0.5f, 1.0f, 75.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Wheel Radius", &c.WheelRadius, 0.01f, 0.05f, 3.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Suspension Rest", &c.SuspensionRestLength, 0.01f, 0.05f, 2.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				if (ImGui::TreeNode("Controls & Runtime")) {
+					changed |= InspectorUI::DragFloat("Throttle", &c.ThrottleInput, 0.02f, -1.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+					changed |= InspectorUI::DragFloat("Brake", &c.BrakeInput, 0.02f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+					changed |= InspectorUI::DragFloat("Steer", &c.SteerInput, 0.02f, -1.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+					changed |= InspectorUI::Toggle("Handbrake", &c.Handbrake);
+					ImGui::TextDisabled("Speed: %.2f m/s  |  Grounded Wheels: %d / 4", c.CurrentSpeed, c.GroundedWheels);
+					ImGui::TreePop();
+				}
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::Cloth, [&]()
+		{
+			DrawComponent<ClothComponent>("Cloth", entity, m_Shared.Icons, EditorIcon::Rigidbody2D, [&](ClothComponent& c) {
+				bool changed = InspectorUI::DragInt("Columns", &c.Columns, 1.0f, 2, 64);
+				changed |= InspectorUI::DragInt("Rows", &c.Rows, 1.0f, 2, 64);
+				changed |= InspectorUI::DragFloat("Spacing", &c.Spacing, 0.01f, 0.02f, 5.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+				if (DrawVec3Control("Wind", c.Wind, 0.0f)) changed = true;
+				if (ImGui::TreeNode("Solver & Runtime")) {
+					changed |= InspectorUI::DragFloat("Sleep Distance", &c.SleepDistance, 1.0f, 1.0f, 500.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+					changed |= InspectorUI::DragInt("Substeps", &c.Substeps, 1.0f, 1, 8);
+					changed |= InspectorUI::DragInt("Iterations", &c.Iterations, 1.0f, 1, 16);
+					ImGui::TextDisabled("Sleeping: %s  |  Max Error: %.4f", c.IsSleeping ? "Yes" : "No", c.MaxConstraintError);
+					ImGui::TreePop();
+				}
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
+		richInspectors.emplace(ComponentIds::SoftBody, [&]()
+		{
+			DrawComponent<SoftBodyComponent>("Soft Body", entity, m_Shared.Icons, EditorIcon::Rigidbody2D, [&](SoftBodyComponent& c) {
+				bool changed = InspectorUI::DragFloat("Volume Stiffness", &c.VolumeStiffness, 0.02f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragFloat("Mass", &c.Mass, 0.25f, 0.1f, 5000.0f, "%.2f kg", ImGuiSliderFlags_AlwaysClamp);
+				changed |= InspectorUI::DragInt("Iterations", &c.Iterations, 1.0f, 1, 16);
+				changed |= InspectorUI::Toggle("Volume Mode", &c.VolumeMode);
+				if (ImGui::TreeNode("Runtime (Read-Only)")) {
+					ImGui::TextDisabled("Volume Error: %.2f%%  |  Sleeping: %s", c.VolumeErrorRatio * 100.0f, c.IsSleeping ? "Yes" : "No");
+					ImGui::TreePop();
+				}
+				if (changed) m_Shared.MarkModified();
+			}, onModified);
+		});
         for (const ComponentDescriptor& descriptor :
             ComponentRegistry::Get().GetDescriptors())
         {

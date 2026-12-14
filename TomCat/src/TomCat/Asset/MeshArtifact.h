@@ -68,6 +68,13 @@ namespace TomCat {
         MeshArtifactMaterial Material;
 	};
 
+	struct MeshArtifactMorphTarget
+	{
+		std::string Name;
+		std::vector<std::array<float, 3>> PositionDeltas;
+		std::vector<std::array<float, 3>> NormalDeltas;
+	};
+
 	// Owning packed mesh. Vertex/index spans returned by this object remain valid
 	// until the object is moved, assigned or destroyed.
 	class MeshArtifact
@@ -79,6 +86,7 @@ namespace TomCat {
 			return part < m_Lods.size() ? m_Lods[part] : empty;
 		}
 		const std::vector<MeshArtifactPart>& GetParts() const { return m_Parts; }
+		const std::vector<MeshArtifactMorphTarget>& GetMorphTargets() const { return m_MorphTargets; }
 		[[nodiscard]] uint32_t GetVertexCount() const noexcept { return m_VertexCount; }
 		[[nodiscard]] uint32_t GetIndexCount() const noexcept { return m_IndexCount; }
 		[[nodiscard]] bool HasUV2() const noexcept { return m_HasUV2; }
@@ -95,6 +103,7 @@ namespace TomCat {
         SkeletonArtifact m_Skeleton;
 		std::vector<uint8_t> m_Bytes;
 		std::vector<MeshArtifactPart> m_Parts;
+		std::vector<MeshArtifactMorphTarget> m_MorphTargets;
 		std::vector<MeshLodIndices> m_Lods;
 		std::vector<std::array<float,4>> m_LegacyTangents;
 		uint32_t m_VertexStride = LegacyMeshArtifactVertexStride;

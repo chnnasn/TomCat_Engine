@@ -154,6 +154,64 @@ namespace TomCat {
             for(float v:{p.Metallic,p.Roughness,p.NormalScale,p.AlphaCutoff,p.Emission[0],p.Emission[1],p.Emission[2]}) AppendFloat(out,v);
             for(auto& map:p.Maps){AppendU32(out,static_cast<uint32_t>(map.size()));out.insert(out.end(),map.begin(),map.end());}
         }
+        void AppendMorphTargets(std::vector<uint8_t>& out, const std::vector<MeshArtifactMorphTarget>& targets) {
+            if (targets.empty()) return;
+            out.insert(out.end(), { 'M', 'R', 'P', 'H' });
+            AppendU32(out, static_cast<uint32_t>(targets.size()));
+            for (const auto& t : targets) {
+                AppendU32(out, static_cast<uint32_t>(t.Name.size()));
+                out.insert(out.end(), t.Name.begin(), t.Name.end());
+                AppendU32(out, static_cast<uint32_t>(t.PositionDeltas.size()));
+                for (const auto& d : t.PositionDeltas) { AppendFloat(out, d[0]); AppendFloat(out, d[1]); AppendFloat(out, d[2]); }
+                AppendU32(out, static_cast<uint32_t>(t.NormalDeltas.size()));
+                for (const auto& d : t.NormalDeltas) { AppendFloat(out, d[0]); AppendFloat(out, d[1]); AppendFloat(out, d[2]); }
+            }
+        }
+        bool ReadMorphTargets(std::span<const uint8_t> bytes, size_t& cursor, uint32_t vertexCount,
+            std::vector<MeshArtifactMorphTarget>* output) {
+            if (cursor == bytes.size()) return true;
+            if (bytes.size() - cursor < 8) return false;
+            if (bytes[cursor] != 'M' || bytes[cursor + 1] != 'R' || bytes[cursor + 2] != 'P' || bytes[cursor + 3] != 'H')
+                return false;
+            cursor += 4;
+            uint32_t count = 0;
+            if (!ReadU32(bytes, cursor, count) || count > 256) return false;
+            cursor += 4;
+            for (uint32_t i = 0; i < count; ++i) {
+                uint32_t nameLen = 0;
+                if (!ReadU32(bytes, cursor, nameLen) || nameLen > 256 || nameLen > bytes.size() - cursor - 4) return false;
+                cursor += 4;
+                std::string name(reinterpret_cast<const char*>(bytes.data() + cursor), nameLen);
+                cursor += nameLen;
+                uint32_t posCount = 0;
+                if (!ReadU32(bytes, cursor, posCount) || posCount != vertexCount) return false;
+                cursor += 4;
+                if (static_cast<uint64_t>(posCount) * 12ULL > bytes.size() - cursor) return false;
+                MeshArtifactMorphTarget target;
+                if (output) { target.Name = std::move(name); target.PositionDeltas.resize(posCount); }
+                for (uint32_t v = 0; v < posCount; ++v) {
+                    float x = 0, y = 0, z = 0;
+                    if (!ReadFloat(bytes, cursor, x) || !ReadFloat(bytes, cursor + 4, y) || !ReadFloat(bytes, cursor + 8, z))
+                        return false;
+                    cursor += 12;
+                    if (output) target.PositionDeltas[v] = { x, y, z };
+                }
+                uint32_t normCount = 0;
+                if (!ReadU32(bytes, cursor, normCount) || (normCount != 0 && normCount != vertexCount)) return false;
+                cursor += 4;
+                if (static_cast<uint64_t>(normCount) * 12ULL > bytes.size() - cursor) return false;
+                if (output) target.NormalDeltas.resize(normCount);
+                for (uint32_t v = 0; v < normCount; ++v) {
+                    float x = 0, y = 0, z = 0;
+                    if (!ReadFloat(bytes, cursor, x) || !ReadFloat(bytes, cursor + 4, y) || !ReadFloat(bytes, cursor + 8, z))
+                        return false;
+                    cursor += 12;
+                    if (output) target.NormalDeltas[v] = { x, y, z };
+                }
+                if (output) output->push_back(std::move(target));
+            }
+            return true;
+        }
 #ifndef TC_PLATFORM_WEB
         std::vector<uint8_t> ReadModelTexture(const aiScene* scene,const aiMaterial* material,
                 const std::filesystem::path& source,std::initializer_list<aiTextureType> types) {
@@ -467,9 +525,11 @@ namespace TomCat {
 			if (!count && !ReadLods(bytes, cursor, indexCount, vertexCount)) { error = "invalid mesh LOD indices"; return false; }
 			if (version == 5 || version == 7) {
                 SkeletonArtifact rig;
-                if(!ReadSkeleton(bytes.subspan(cursor),vertexCount,rig)){error="invalid skeletal animation data";return false;}
-                cursor=bytes.size();
+                size_t consumed = 0;
+                if(!ReadSkeleton(bytes.subspan(cursor),vertexCount,rig,&consumed)){error="invalid skeletal animation data";return false;}
+                cursor += consumed;
             }
+            if (!ReadMorphTargets(bytes, cursor, vertexCount, nullptr)) { error = "invalid morph target data"; return false; }
             if (cursor != bytes.size() || (count && covered != indexCount)) { error = "incomplete model parts"; return false; }
 		}
 		artifact.VertexStride = stride;
@@ -564,7 +624,12 @@ namespace TomCat {
 				decoded.m_Parts.push_back(std::move(part));
 			}
 			if (!count) ReadLods(bytes, cursor, view.IndexCount, view.VertexCount, &decoded.m_Lods.emplace_back());
-            if((version==5 || version==7) && !ReadSkeleton(std::span<const uint8_t>(bytes).subspan(cursor),view.VertexCount,decoded.m_Skeleton))return false;
+            if (version == 5 || version == 7) {
+                size_t consumed = 0;
+                if (!ReadSkeleton(std::span<const uint8_t>(bytes).subspan(cursor), view.VertexCount, decoded.m_Skeleton, &consumed)) return false;
+                cursor += consumed;
+            }
+            if (!ReadMorphTargets(bytes, cursor, view.VertexCount, &decoded.m_MorphTargets)) return false;
 		}
 		decoded.m_Bytes = std::move(bytes);
 		artifact = std::move(decoded);
@@ -649,7 +714,8 @@ namespace TomCat {
 		const AssetImportSettings& importSettings,
 		std::vector<uint8_t>& artifact, std::string& error, std::vector<MeshArtifactMaterial>* materials=nullptr,
         SkeletonArtifact* skeleton=nullptr,std::vector<uint32_t>* vertexRemap=nullptr,
-        std::vector<std::array<float,2>>* authoredUV2=nullptr)
+        std::vector<std::array<float,2>>* authoredUV2=nullptr,
+        std::vector<MeshArtifactMorphTarget>* morphTargets=nullptr)
 	{
 		artifact.clear();
 		error.clear();
@@ -709,27 +775,60 @@ namespace TomCat {
 				return ParseMeshArtifact(artifact, validation, error);
 			}
             bool rigged = importAnimations && scene->HasAnimations();
-            for(unsigned i=0;i<scene->mNumMeshes;++i) rigged|=scene->mMeshes[i]->HasBones();
+            bool hasMorphs = false;
+            for(unsigned i=0;i<scene->mNumMeshes;++i) {
+                rigged |= scene->mMeshes[i]->HasBones();
+                hasMorphs |= (scene->mMeshes[i]->mNumAnimMeshes > 0);
+            }
             std::vector<glm::mat4> meshWorld;
             if(rigged) {
                 if(!skeleton || !ImportSkeleton(*scene,*skeleton,meshWorld,error))return false;
                 if(!importAnimations) skeleton->Clips.clear();
                 ScaleSkeleton(*skeleton, modelScale);
+            } else if (hasMorphs) {
+                // aiProcess_PreTransformVertices strips Assimp mAnimMeshes; preserve morph targets
+                // and compute node world transforms manually.
+                meshWorld.assign(scene->mNumMeshes, glm::mat4(1.0f));
+                auto toGlm = [](const aiMatrix4x4& a) {
+                    glm::mat4 m(1.0f);
+                    for (int r = 0; r < 4; ++r)
+                        for (int c = 0; c < 4; ++c)
+                            m[c][r] = a[r][c];
+                    return m;
+                };
+                std::function<void(const aiNode*, const glm::mat4&)> walkNode = [&](const aiNode* node, const glm::mat4& parent) {
+                    if (!node) return;
+                    const glm::mat4 cur = parent * toGlm(node->mTransformation);
+                    for (unsigned i = 0; i < node->mNumMeshes; ++i) {
+                        const unsigned mi = node->mMeshes[i];
+                        if (mi < meshWorld.size()) meshWorld[mi] = cur;
+                    }
+                    for (unsigned c = 0; c < node->mNumChildren; ++c)
+                        walkNode(node->mChildren[c], cur);
+                };
+                walkNode(scene->mRootNode, glm::mat4(1.0f));
             } else {
                 scene=importer.ApplyPostProcessing(aiProcess_PreTransformVertices);
                 if(!scene){error=importer.GetErrorString();return false;}
             }
+            const bool applyMeshWorld = rigged || hasMorphs;
 			std::ostringstream obj;
 			obj.imbue(std::locale::classic());
 			obj.precision(9);
 			uint64_t offset = 1;
 			std::vector<MeshArtifactPart> parts;
 			std::vector<std::array<float, 2>> rawUV2;
+			std::vector<MeshArtifactMorphTarget> rawMorphs;
+			std::unordered_map<std::string, size_t> morphNameIndex;
 			bool hasAnyUV2 = false;
 			uint32_t firstIndex = 0;
+			uint32_t totalRawVertices = 0;
+			for (uint32_t m = 0; m < scene->mNumMeshes; ++m)
+				totalRawVertices += scene->mMeshes[m]->mNumVertices;
 			for (uint32_t m = 0; m < scene->mNumMeshes; ++m)
 			{
 				const aiMesh* mesh = scene->mMeshes[m];
+				const uint32_t meshBaseVertex = static_cast<uint32_t>(offset - 1);
 				MeshArtifactPart part;
 				part.FirstIndex = firstIndex;
 				if (mesh->mMaterialIndex < scene->mNumMaterials)
@@ -780,7 +879,7 @@ namespace TomCat {
 				{
                     auto p=mesh->mVertices[v];
                     auto n=mesh->HasNormals()?mesh->mNormals[v]:aiVector3D(0,1,0);
-                    if(rigged){
+                    if(applyMeshWorld){
                         const auto w=meshWorld[m]*glm::vec4(p.x,p.y,p.z,1);
                         const auto rawN=glm::inverseTranspose(glm::mat3(meshWorld[m]))*glm::vec3(n.x,n.y,n.z);
                         const auto norm=glm::dot(rawN,rawN)>1e-12f?glm::normalize(rawN):glm::vec3(0,1,0);
@@ -799,6 +898,46 @@ namespace TomCat {
 					obj << "v " << p.x << ' ' << p.y << ' ' << p.z << '\n';
 					obj << "vn " << n.x << ' ' << n.y << ' ' << n.z << '\n';
 					obj << "vt " << uv.x << ' ' << uv.y << '\n';
+				}
+				if (morphTargets && mesh->mNumAnimMeshes > 0)
+				{
+					const glm::mat3 normalMat = applyMeshWorld ? glm::inverseTranspose(glm::mat3(meshWorld[m])) : glm::mat3(1.0f);
+					for (uint32_t am = 0; am < mesh->mNumAnimMeshes; ++am)
+					{
+						const aiAnimMesh* animMesh = mesh->mAnimMeshes[am];
+						if (!animMesh || !animMesh->mVertices || animMesh->mNumVertices != mesh->mNumVertices)
+							continue;
+						std::string chName = animMesh->mName.length ? std::string(animMesh->mName.C_Str()) : ("Morph_" + std::to_string(am));
+						auto [it, inserted] = morphNameIndex.emplace(chName, rawMorphs.size());
+						if (inserted) {
+							MeshArtifactMorphTarget mt;
+							mt.Name = chName;
+							mt.PositionDeltas.assign(totalRawVertices, { 0.0f, 0.0f, 0.0f });
+							mt.NormalDeltas.assign(totalRawVertices, { 0.0f, 0.0f, 0.0f });
+							rawMorphs.push_back(std::move(mt));
+						}
+						auto& dst = rawMorphs[it->second];
+						for (uint32_t v = 0; v < mesh->mNumVertices; ++v)
+						{
+							aiVector3D baseP = mesh->mVertices[v];
+							aiVector3D targetP = animMesh->mVertices[v];
+							if (applyMeshWorld) {
+								const auto wb = meshWorld[m] * glm::vec4(baseP.x, baseP.y, baseP.z, 1.0f);
+								const auto wt = meshWorld[m] * glm::vec4(targetP.x, targetP.y, targetP.z, 1.0f);
+								baseP = { wb.x, wb.y, wb.z };
+								targetP = { wt.x, wt.y, wt.z };
+							}
+							const aiVector3D dp = (targetP - baseP) * modelScale;
+							dst.PositionDeltas[meshBaseVertex + v] = { dp.x, dp.y, dp.z };
+							if (animMesh->HasNormals() && mesh->HasNormals()) {
+								glm::vec3 bn(mesh->mNormals[v].x, mesh->mNormals[v].y, mesh->mNormals[v].z);
+								glm::vec3 tn(animMesh->mNormals[v].x, animMesh->mNormals[v].y, animMesh->mNormals[v].z);
+								if (applyMeshWorld) { bn = normalMat * bn; tn = normalMat * tn; }
+								const glm::vec3 dn = tn - bn;
+								dst.NormalDeltas[meshBaseVertex + v] = { dn.x, dn.y, dn.z };
+							}
+						}
+					}
 				}
 				for (uint32_t f = 0; f < mesh->mNumFaces; ++f)
 				{
@@ -826,7 +965,7 @@ namespace TomCat {
 			}
 			const std::string text = obj.str();
 			std::vector<uint32_t> remap;
-            if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", { { "flipUVs", "false" } }, artifact, error,nullptr,nullptr,(rigged || hasAnyUV2)?&remap:nullptr)) return false;
+            if (!BuildBaseMeshArtifact(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), "model.obj", { { "flipUVs", "false" } }, artifact, error,nullptr,nullptr,(rigged || hasAnyUV2 || !rawMorphs.empty())?&remap:nullptr)) return false;
             if(rigged){
                 auto original=std::move(skeleton->Skin);skeleton->Skin.clear();
                 for(auto index:remap)skeleton->Skin.push_back(original.at(index));
@@ -835,6 +974,21 @@ namespace TomCat {
                 authoredUV2->clear();
                 authoredUV2->reserve(remap.size());
                 for(auto index:remap) authoredUV2->push_back(index < rawUV2.size() ? rawUV2[index] : std::array<float,2>{0.0f, 0.0f});
+            }
+            if (morphTargets && !rawMorphs.empty()) {
+                morphTargets->clear();
+                morphTargets->reserve(rawMorphs.size());
+                for (const auto& rm : rawMorphs) {
+                    MeshArtifactMorphTarget remapped;
+                    remapped.Name = rm.Name;
+                    remapped.PositionDeltas.reserve(remap.size());
+                    remapped.NormalDeltas.reserve(remap.size());
+                    for (uint32_t idx : remap) {
+                        remapped.PositionDeltas.push_back(idx < rm.PositionDeltas.size() ? rm.PositionDeltas[idx] : std::array<float,3>{0.0f, 0.0f, 0.0f});
+                        remapped.NormalDeltas.push_back(idx < rm.NormalDeltas.size() ? rm.NormalDeltas[idx] : std::array<float,3>{0.0f, 0.0f, 0.0f});
+                    }
+                    morphTargets->push_back(std::move(remapped));
+                }
             }
 			AppendU32(artifact, static_cast<uint32_t>(parts.size()));
 			for (auto& part : parts) {
@@ -1342,7 +1496,8 @@ namespace TomCat {
 		std::vector<MeshArtifactMaterial> materials;
 		SkeletonArtifact rig;
 		std::vector<std::array<float, 2>> authoredUV2;
-        if (!BuildBaseMeshArtifact(source, path, settings, artifact, error, &materials, &rig, nullptr, &authoredUV2)) return false;
+		std::vector<MeshArtifactMorphTarget> morphTargets;
+        if (!BuildBaseMeshArtifact(source, path, settings, artifact, error, &materials, &rig, nullptr, &authoredUV2, &morphTargets)) return false;
 		MeshArtifactView view;
 		if (!ParseMeshArtifact(artifact, view, error)) return false;
 		bool wantUV2 = !authoredUV2.empty();
@@ -1410,6 +1565,8 @@ namespace TomCat {
 			if(parts)AppendPBR(tail,materials.at(i));
 		}
 		if(!rig.Bones.empty())WriteSkeleton(rig,tail);
+		if(!morphTargets.empty() && morphTargets[0].PositionDeltas.size() == vertices.size())
+			AppendMorphTargets(tail, morphTargets);
 		const uint32_t outStride = wantUV2 ? MeshArtifactUV2VertexStride : MeshArtifactVertexStride;
 		const uint32_t outVersion = wantUV2 ? (rig.Bones.empty() ? 6u : 7u) : (rig.Bones.empty() ? 4u : 5u);
 		const uint32_t outVertCount = static_cast<uint32_t>(vertices.size());

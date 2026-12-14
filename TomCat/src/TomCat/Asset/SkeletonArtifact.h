@@ -46,5 +46,5 @@ namespace TomCat {
         void Matrices(std::span<const BonePose> pose,std::vector<glm::mat4>& globals,std::vector<glm::mat4>& skin) const;
     };
     void WriteSkeleton(const SkeletonArtifact& rig,std::vector<uint8_t>& bytes);
-    bool ReadSkeleton(std::span<const uint8_t> bytes,uint32_t vertexCount,SkeletonArtifact& rig);
+    bool ReadSkeleton(std::span<const uint8_t> bytes,uint32_t vertexCount,SkeletonArtifact& rig,size_t* outConsumed=nullptr);
 }

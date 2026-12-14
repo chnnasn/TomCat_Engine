@@ -3911,6 +3911,7 @@ namespace TomCat {
 			d.Properties = {
 				BoolProperty<C>(3500, "Enabled", &C::Enabled),
 				Vector3Property<C>(3501, "BoxSize", &C::BoxSize),
+				ColorProperty<C>(3508, "Color", &C::Color),
 				FloatProperty<C>(3502, "Roughness", &C::Roughness, 0.0f, 1.0f),
 				FloatProperty<C>(3503, "MaxNormalAngleDeg", &C::MaxNormalAngleDeg, 0.0f, 89.0f),
 				BoolProperty<C>(3504, "AffectsAlbedo", &C::AffectsAlbedo),
@@ -3928,6 +3929,7 @@ namespace TomCat {
 			d.ScriptAccessible = d.UseGenericInspector = true;
 			d.Properties = {
 				BoolProperty<C>(3600, "Enabled", &C::Enabled),
+				Vector2Property<C>(3609, "Size", &C::Size, true),
 				Vector3Property<C>(3601, "ShallowColor", &C::ShallowColor),
 				Vector3Property<C>(3602, "DeepColor", &C::DeepColor),
 				FloatProperty<C>(3603, "AbsorptionDepth", &C::AbsorptionDepth, 0.05f),
@@ -3963,6 +3965,14 @@ namespace TomCat {
 			d.ScriptAccessible = d.UseGenericInspector = true;
 			d.Properties = {
 				BoolProperty<C>(3800, "Enabled", &C::Enabled),
+				Property(3802, "RoomId", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.GetComponent<C>().RoomId); },
+					[](Entity e, const PropertyValue& v, std::string& error) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val < 0) { error = "RoomId must be >= 0"; return false; }
+						e.GetComponent<C>().RoomId = static_cast<uint32_t>(val);
+						return true;
+					}, false, int32_t(0)),
 				Vector3Property<C>(3801, "BoundsHalfExtents", &C::BoundsHalfExtents)
 			};
 			return d;
@@ -3975,6 +3985,23 @@ namespace TomCat {
 			d.ScriptAccessible = d.UseGenericInspector = true;
 			d.Properties = {
 				BoolProperty<C>(3900, "Enabled", &C::Enabled),
+				Property(3903, "RoomA", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.GetComponent<C>().RoomA); },
+					[](Entity e, const PropertyValue& v, std::string& error) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val < 0) { error = "RoomA must be >= 0"; return false; }
+						e.GetComponent<C>().RoomA = static_cast<uint32_t>(val);
+						return true;
+					}, false, int32_t(0)),
+				Property(3904, "RoomB", PropertyKind::Int32,
+					[](Entity e) -> PropertyValue { return static_cast<int32_t>(e.GetComponent<C>().RoomB); },
+					[](Entity e, const PropertyValue& v, std::string& error) {
+						const int32_t val = std::get<int32_t>(v);
+						if (val < 0) { error = "RoomB must be >= 0"; return false; }
+						e.GetComponent<C>().RoomB = static_cast<uint32_t>(val);
+						return true;
+					}, false, int32_t(1)),
+				Vector2Property<C>(3905, "HalfSize", &C::HalfSize, true),
 				BoolProperty<C>(3901, "IsOpen", &C::IsOpen),
 				BoolProperty<C>(3902, "CrossCell", &C::CrossCell)
 			};
@@ -4007,7 +4034,12 @@ namespace TomCat {
 				FloatProperty<C>(4103, "MaxBrakeForce", &C::MaxBrakeForce, 0.0f),
 				FloatProperty<C>(4104, "MaxSteerAngleDeg", &C::MaxSteerAngleDeg, 1.0f, 75.0f),
 				FloatProperty<C>(4105, "WheelRadius", &C::WheelRadius, 0.05f),
-				FloatProperty<C>(4106, "SuspensionRestLength", &C::SuspensionRestLength, 0.05f)
+				FloatProperty<C>(4106, "SuspensionRestLength", &C::SuspensionRestLength, 0.05f),
+				FloatProperty<C>(4107, "ThrottleInput", &C::ThrottleInput, -1.0f, 1.0f),
+				FloatProperty<C>(4108, "BrakeInput", &C::BrakeInput, 0.0f, 1.0f),
+				FloatProperty<C>(4109, "SteerInput", &C::SteerInput, -1.0f, 1.0f),
+				BoolProperty<C>(4110, "Handbrake", &C::Handbrake),
+				FloatProperty<C>(4111, "CurrentSpeed", &C::CurrentSpeed)
 			};
 			return d;
 		}
@@ -4024,7 +4056,8 @@ namespace TomCat {
 				FloatProperty<C>(4203, "Spacing", &C::Spacing, 0.02f),
 				FloatProperty<C>(4204, "SleepDistance", &C::SleepDistance, 1.0f),
 				IntProperty<C>(4205, "Substeps", &C::Substeps),
-				IntProperty<C>(4206, "Iterations", &C::Iterations)
+				IntProperty<C>(4206, "Iterations", &C::Iterations),
+				Vector3Property<C>(4207, "Wind", &C::Wind)
 			};
 			return d;
 		}

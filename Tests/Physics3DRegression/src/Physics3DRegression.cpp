@@ -3,6 +3,9 @@
 #include "TomCat/Scene/TerrainSurfaceData.h"
 #include "TomCat/Scene/TerrainSurfaceV2.h"
 #include "TomCat/Physics3D/Physics3DAdvanced.h"
+#include "TomCat/Asset/MeshArtifact.h"
+#include "TomCat/Renderer/Model.h"
+#include "TomCat/Scene/SceneSerializer.h"
 #include "TomCat/Physics3D/Physics3DWorld.h"
 #include "TomCat/Project/Project.h"
 #include "TomCat/Scripting/ScriptGlue.h"
@@ -2037,9 +2040,281 @@ static void TestPhysicsCapabilityPrefix()
 	std::cout << "PASS TestPhysicsCapabilityPrefix\n";
 }
 
-int main()
+static void TestMorphImportAndRuntimeAdvancedPhysicsScene()
+{
+	// 1. Real glTF 2.0 embedded Morph Target (Blend Shape) import through Assimp -> MeshArtifact -> Model
+	{
+		// Minimal valid glTF 2.0 triangle with 1 POSITION morph target ("Smile", +0.5 on Y for vertex 0)
+		// Buffer layout: 3*vec3 base pos (36B) + 3*vec3 morph delta (36B) + 3*uint16 indices (6B) + 2B pad = 80 bytes
+		std::vector<uint8_t> bin;
+		auto pushF = [&](float v) {
+			uint32_t u = std::bit_cast<uint32_t>(v);
+			for (int i = 0; i < 4; ++i) bin.push_back(static_cast<uint8_t>(u >> (i * 8)));
+		};
+		auto pushU16 = [&](uint16_t v) {
+			bin.push_back(static_cast<uint8_t>(v & 0xFF));
+			bin.push_back(static_cast<uint8_t>(v >> 8));
+		};
+		// Base positions (36 bytes)
+		pushF(0.0f); pushF(0.0f); pushF(0.0f);
+		pushF(1.0f); pushF(0.0f); pushF(0.0f);
+		pushF(0.0f); pushF(1.0f); pushF(0.0f);
+		// Morph delta positions (36 bytes): v0 moves +0.5 on Y
+		pushF(0.0f); pushF(0.5f); pushF(0.0f);
+		pushF(0.0f); pushF(0.0f); pushF(0.0f);
+		pushF(0.0f); pushF(0.25f); pushF(0.0f);
+		// Indices (6 bytes + 2 pad)
+		pushU16(0); pushU16(1); pushU16(2); pushU16(0);
+
+		static const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		std::string b64;
+		for (size_t i = 0; i < bin.size(); i += 3) {
+			uint32_t v = static_cast<uint32_t>(bin[i]) << 16;
+			if (i + 1 < bin.size()) v |= static_cast<uint32_t>(bin[i + 1]) << 8;
+			if (i + 2 < bin.size()) v |= static_cast<uint32_t>(bin[i + 2]);
+			b64.push_back(kB64[(v >> 18) & 63]);
+			b64.push_back(kB64[(v >> 12) & 63]);
+			b64.push_back(i + 1 < bin.size() ? kB64[(v >> 6) & 63] : '=');
+			b64.push_back(i + 2 < bin.size() ? kB64[v & 63] : '=');
+		}
+		const std::string gltf =
+			"{\"asset\":{\"version\":\"2.0\"},"
+			"\"buffers\":[{\"uri\":\"data:application/octet-stream;base64," + b64 + "\",\"byteLength\":80}],"
+			"\"bufferViews\":["
+			"{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
+			"{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},"
+			"{\"buffer\":0,\"byteOffset\":72,\"byteLength\":6}],"
+			"\"accessors\":["
+			"{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+			"{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[0,0.5,0]},"
+			"{\"bufferView\":2,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+			"\"meshes\":[{\"name\":\"Face\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":2,\"targets\":[{\"POSITION\":1}]}],\"extras\":{\"targetNames\":[\"Smile\"]}}],"
+			"\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+
+		std::vector<uint8_t> artifactBytes;
+		std::string err;
+		const bool built = BuildMeshArtifact(
+			std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(gltf.data()), gltf.size()),
+			"morph_face.gltf", artifactBytes, err);
+		Check(built, "BuildMeshArtifact failed on glTF with morph target: " + err);
+
+		MeshArtifact decoded;
+		Check(DecodeMeshArtifact(std::move(artifactBytes), decoded, err),
+			"DecodeMeshArtifact failed on glTF morph artifact: " + err);
+		Check(decoded.GetMorphTargets().size() == 1,
+			"Expected 1 imported morph target, got " + std::to_string(decoded.GetMorphTargets().size()));
+		const auto& mt = decoded.GetMorphTargets()[0];
+		Check(mt.PositionDeltas.size() == decoded.GetVertexCount(), "Morph target vertex delta count mismatch");
+		float maxDeltaY = 0.0f;
+		for (const auto& d : mt.PositionDeltas) maxDeltaY = std::max(maxDeltaY, d[1]);
+		Check(std::abs(maxDeltaY - 0.5f) < 0.02f, "Imported glTF morph target Y delta did not match 0.5");
+	}
+
+	// 2. Full .tomcat serialization roundtrip of all 10 new roadmap components
+	auto scene = CreateRef<Scene>();
+	UUID carId{}, ragId{}, clothId{}, softId{}, portalId{}, roomId{}, waterId{}, decalId{};
+	{
+		auto floor = scene->CreateEntity("Ground");
+		SetPose(floor, { 0.0f, -0.5f, 0.0f });
+		floor.AddComponent<BoxCollider3D>().Size = { 100.0f, 0.5f, 100.0f };
+
+		auto probe = scene->CreateEntity("Probe");
+		auto& rp = probe.AddComponent<ReflectionProbeComponent>();
+		rp.Intensity = 2.25f; rp.Priority = 7; rp.BoxProjection = true; rp.InfluenceBoxSize = { 14.0f, 8.0f, 14.0f };
+
+		auto decal = scene->CreateEntity("Decal");
+		decalId = decal.GetUUID();
+		auto& dc = decal.AddComponent<DecalComponent>();
+		dc.Color = { 0.9f, 0.2f, 0.1f, 0.8f }; dc.BoxSize = { 3.0f, 3.0f, 1.5f };
+
+		auto water = scene->CreateEntity("Water");
+		waterId = water.GetUUID();
+		auto& wc = water.AddComponent<WaterSurfaceComponent>();
+		wc.Size = { 48.0f, 64.0f }; wc.AbsorptionDepth = 6.5f;
+
+		auto fog = scene->CreateEntity("Fog");
+		auto& vf = fog.AddComponent<VolumetricFogComponent>();
+		vf.Density = 0.045f; vf.Anisotropy = 0.5f;
+
+		auto room = scene->CreateEntity("RoomA");
+		roomId = room.GetUUID();
+		auto& pr = room.AddComponent<PortalRoomComponent>();
+		pr.RoomId = 3; pr.BoundsHalfExtents = { 6.0f, 4.0f, 6.0f };
+
+		auto portal = scene->CreateEntity("Door");
+		portalId = portal.GetUUID();
+		auto& pc = portal.AddComponent<PortalComponent>();
+		pc.RoomA = 3; pc.RoomB = 4; pc.IsOpen = false; pc.HalfSize = { 1.5f, 2.2f };
+
+		auto car = scene->CreateEntity("Sedan");
+		carId = car.GetUUID();
+		SetPose(car, { 0.0f, 0.65f, 0.0f });
+		auto& vc = car.AddComponent<VehicleComponent>();
+		vc.ThrottleInput = 1.0f; vc.MaxEngineForce = 16000.0f;
+
+		auto rag = scene->CreateEntity("HeroRagdoll");
+		ragId = rag.GetUUID();
+		SetPose(rag, { 4.0f, 2.0f, 0.0f });
+		auto& rc = rag.AddComponent<RagdollComponent>();
+		rc.StartPhysical = true; rc.TotalMass = 80.0f;
+
+		auto flag = scene->CreateEntity("FlagCloth");
+		clothId = flag.GetUUID();
+		SetPose(flag, { -4.0f, 3.0f, 0.0f });
+		auto& cc = flag.AddComponent<ClothComponent>();
+		cc.Columns = 6; cc.Rows = 5; cc.Wind = { 3.0f, 0.0f, 0.5f };
+
+		auto jelly = scene->CreateEntity("JellySoftBody");
+		softId = jelly.GetUUID();
+		SetPose(jelly, { 0.0f, 2.5f, -4.0f });
+		auto& sc = jelly.AddComponent<SoftBodyComponent>();
+		sc.VolumeStiffness = 0.9f; sc.Iterations = 6;
+	}
+
+	const auto tmpPath = std::filesystem::temp_directory_path() / ("tomcat_trackc_rt_" + std::to_string(uint64_t(UUID())) + ".tomcat");
+	{
+		SceneSerializer ser(scene);
+		ser.Serialize(tmpPath.string());
+	}
+	auto reloaded = CreateRef<Scene>();
+	{
+		SceneSerializer ser(reloaded);
+		Check(ser.Deserialize(tmpPath.string()), "Failed to deserialize scene with all 10 new roadmap components");
+	}
+	std::error_code ec;
+	std::filesystem::remove(tmpPath, ec);
+
+	// Verify serialized fields survived roundtrip
+	Entity rCar = reloaded->FindEntityByUUID(carId);
+	Entity rRag = reloaded->FindEntityByUUID(ragId);
+	Entity rCloth = reloaded->FindEntityByUUID(clothId);
+	Entity rSoft = reloaded->FindEntityByUUID(softId);
+	Entity rPortal = reloaded->FindEntityByUUID(portalId);
+	Entity rRoom = reloaded->FindEntityByUUID(roomId);
+	Entity rWater = reloaded->FindEntityByUUID(waterId);
+	Entity rDecal = reloaded->FindEntityByUUID(decalId);
+	Check(rCar && rRag && rCloth && rSoft && rPortal && rRoom && rWater && rDecal, "Missing entities after roundtrip");
+	Check(rRoom.GetComponent<PortalRoomComponent>().RoomId == 3, "PortalRoom.RoomId lost on roundtrip");
+	Check(rPortal.GetComponent<PortalComponent>().RoomA == 3 && rPortal.GetComponent<PortalComponent>().RoomB == 4
+		&& !rPortal.GetComponent<PortalComponent>().IsOpen, "Portal fields lost on roundtrip");
+	Check(std::abs(rWater.GetComponent<WaterSurfaceComponent>().Size.x - 48.0f) < 1e-3f, "WaterSurface.Size lost on roundtrip");
+	Check(std::abs(rDecal.GetComponent<DecalComponent>().Color.r - 0.9f) < 1e-3f, "Decal.Color lost on roundtrip");
+
+	// 3. Continuous runtime 3D physics world simulation across 60 fixed steps
+	const float startCarZ = rCar.GetComponent<Transform>()._Translation.z;
+	const float startRagY = rRag.GetComponent<Transform>()._Translation.y;
+	const float startSoftY = rSoft.GetComponent<Transform>()._Translation.y;
+	Check(reloaded->OnRuntimeStart(), "Failed to start reloaded scene runtime");
+	StepFrames(*reloaded, 60);
+
+	const auto& vcAfter = rCar.GetComponent<VehicleComponent>();
+	const float endCarZ = rCar.GetComponent<Transform>()._Translation.z;
+	Check(vcAfter.GroundedWheels == 4 && vcAfter.CurrentSpeed > 1.0f && endCarZ > startCarZ + 1.0f,
+		"Runtime Vehicle did not drive forward on ground (speed=" + std::to_string(vcAfter.CurrentSpeed)
+		+ ", dz=" + std::to_string(endCarZ - startCarZ) + ", grounded=" + std::to_string(vcAfter.GroundedWheels) + ")");
+
+	const auto& rcAfter = rRag.GetComponent<RagdollComponent>();
+	const float endRagY = rRag.GetComponent<Transform>()._Translation.y;
+	Check(rcAfter.RuntimeState == 1 && endRagY < startRagY - 0.5f,
+		"Runtime Ragdoll did not fall physically onto ground");
+
+	const auto& ccAfter = rCloth.GetComponent<ClothComponent>();
+	Check(!ccAfter.IsSleeping && std::isfinite(ccAfter.MaxConstraintError) && ccAfter.MaxConstraintError < 0.25f,
+		"Runtime Cloth failed stability check");
+
+	const auto& scAfter = rSoft.GetComponent<SoftBodyComponent>();
+	const float endSoftY = rSoft.GetComponent<Transform>()._Translation.y;
+	Check(endSoftY < startSoftY - 0.5f && scAfter.VolumeErrorRatio < 0.15f,
+		"Runtime SoftBody did not fall with volume preservation (dy=" + std::to_string(endSoftY - startSoftY)
+		+ ", volErr=" + std::to_string(scAfter.VolumeErrorRatio) + ")");
+
+	reloaded->OnRuntimeStop();
+	std::cout << "PASS TestMorphImportAndRuntimeAdvancedPhysicsScene (vehicle dz=" << (endCarZ - startCarZ)
+		<< "m, speed=" << vcAfter.CurrentSpeed << "m/s)\n";
+}
+
+int main(int argc, char** argv)
 {
 	Log::Init();
+	if (argc == 3 && std::string_view(argv[1]) == "--write-e2e-scene")
+	{
+		auto scene = CreateRef<Scene>();
+		auto cam = scene->CreateEntity("MainCamera");
+		SetPose(cam, { 0.0f, 3.0f, -8.0f });
+		cam.GetComponent<Transform>()._Rotation = { glm::radians(15.0f), 0.0f, 0.0f };
+		auto& cc = cam.AddComponent<C_Camera>();
+		cc._Camera.SetPerspective(glm::radians(60.0f), 0.1f, 200.0f);
+
+		auto env = scene->CreateEntity("Env");
+		auto& e3d = env.AddComponent<Environment3D>();
+		e3d.ShowSky = true;
+		e3d.RenderQuality = 1;
+
+		auto sun = scene->CreateEntity("Sun");
+		sun.GetComponent<Transform>()._Rotation = { glm::radians(45.0f), glm::radians(30.0f), 0.0f };
+		auto& dl = sun.AddComponent<Light3D>();
+		dl.Type = 0; dl.Intensity = 2.5f; dl.CastShadows = true;
+
+		auto pt = scene->CreateEntity("PointLamp");
+		SetPose(pt, { 2.0f, 3.0f, 2.0f });
+		auto& pl = pt.AddComponent<Light3D>();
+		pl.Type = 1; pl.Intensity = 15.0f; pl.Range = 18.0f; pl.CastShadows = true;
+
+		auto floor = scene->CreateEntity("Ground");
+		SetPose(floor, { 0.0f, -0.5f, 0.0f });
+		floor.GetComponent<Transform>()._Scale = { 40.0f, 1.0f, 40.0f };
+		floor.AddComponent<MeshComponent>().PrimitiveType = 1;
+		floor.AddComponent<BoxCollider3D>().Size = { 20.0f, 0.5f, 20.0f };
+
+		auto probe = scene->CreateEntity("Probe");
+		SetPose(probe, { 0.0f, 2.0f, 0.0f });
+		probe.AddComponent<ReflectionProbeComponent>().Intensity = 1.5f;
+
+		auto decal = scene->CreateEntity("Decal");
+		SetPose(decal, { 0.0f, 0.1f, 0.0f });
+		decal.GetComponent<Transform>()._Rotation = { glm::radians(-90.0f), 0.0f, 0.0f };
+		auto& dc = decal.AddComponent<DecalComponent>();
+		dc.Color = { 0.9f, 0.2f, 0.1f, 0.9f };
+
+		auto water = scene->CreateEntity("Water");
+		SetPose(water, { 12.0f, 0.05f, 6.0f });
+		water.AddComponent<WaterSurfaceComponent>().Size = { 12.0f, 12.0f };
+
+		auto fog = scene->CreateEntity("VolFog");
+		fog.AddComponent<VolumetricFogComponent>().Density = 0.015f;
+
+		auto room = scene->CreateEntity("Room0");
+		auto& pr = room.AddComponent<PortalRoomComponent>();
+		pr.RoomId = 0; pr.BoundsHalfExtents = { 30.0f, 20.0f, 30.0f };
+
+		auto portal = scene->CreateEntity("Portal0");
+		auto& pc = portal.AddComponent<PortalComponent>();
+		pc.RoomA = 0; pc.RoomB = 1; pc.IsOpen = true;
+
+		auto car = scene->CreateEntity("Sedan");
+		SetPose(car, { 0.0f, 0.65f, 0.0f });
+		car.AddComponent<MeshComponent>().PrimitiveType = 1;
+		auto& vc = car.AddComponent<VehicleComponent>();
+		vc.ThrottleInput = 0.8f;
+
+		auto rag = scene->CreateEntity("RagdollActor");
+		SetPose(rag, { 3.0f, 2.0f, 0.0f });
+		rag.AddComponent<MeshComponent>().PrimitiveType = 1;
+		rag.AddComponent<RagdollComponent>().StartPhysical = true;
+
+		auto flag = scene->CreateEntity("Flag");
+		SetPose(flag, { -3.0f, 2.5f, 0.0f });
+		flag.AddComponent<ClothComponent>();
+
+		auto jelly = scene->CreateEntity("Jelly");
+		SetPose(jelly, { 0.0f, 2.5f, 3.0f });
+		jelly.AddComponent<MeshComponent>().PrimitiveType = 1;
+		jelly.AddComponent<SoftBodyComponent>();
+
+		SceneSerializer ser(scene);
+		ser.Serialize(argv[2]);
+		return 0;
+	}
 	// Install the log capture before any worker thread exists.
 	LogCapture();
 	int failed = 0;
@@ -2063,6 +2338,7 @@ int main()
     run("TestTerrainCollider",TestTerrainCollider);
     run("TestTerrainV2SplatmapLodAndHoles",TestTerrainV2SplatmapLodAndHoles);
     run("TestPhysicsDebugRagdollVehicleClothSoftBody",TestPhysicsDebugRagdollVehicleClothSoftBody);
+    run("TestMorphImportAndRuntimeAdvancedPhysicsScene",TestMorphImportAndRuntimeAdvancedPhysicsScene);
 	run("TestCompoundAndImplicitStatic", TestCompoundAndImplicitStatic);
 	run("TestFreezeDOFsAndForceModes", TestFreezeDOFsAndForceModes);
 	run("TestCollisionTriggerAndLayerFiltering", TestCollisionTriggerAndLayerFiltering);

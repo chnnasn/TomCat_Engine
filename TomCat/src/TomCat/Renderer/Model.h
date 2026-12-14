@@ -3,6 +3,7 @@
 #include "TomCat/Core/Base.h"
 #include "TomCat/Renderer/Mesh.h"
 #include "TomCat/Asset/SkeletonArtifact.h"
+#include "TomCat/Asset/MeshArtifact.h"
 #include "TomCat/Asset/Asset.h"
 #include "TomCat/Renderer/Texture.h"
 
@@ -28,6 +29,7 @@ namespace TomCat {
 		Model() = default;
         Ref<Mesh> GetParticleGeometry(AssetHandle source);
         const SkeletonArtifact& GetSkeleton() const {return m_Rig;}
+        const std::vector<MeshArtifactMorphTarget>& GetMorphTargets() const { return m_MorphTargets; }
 		static Ref<Model> CreateSkeletonOnly(SkeletonArtifact rig) { auto m = CreateRef<Model>(); m->m_Rig = std::move(rig); return m; }
 
 		static Ref<Model> FromArtifact(const class MeshArtifact& artifact);
@@ -62,6 +64,7 @@ namespace TomCat {
 	private:
         Ref<Mesh> m_ParticleGeometry;
         SkeletonArtifact m_Rig;
+        std::vector<MeshArtifactMorphTarget> m_MorphTargets;
 		std::vector<ModelSubmesh> m_Submeshes;
 		std::string m_Path;
 	};

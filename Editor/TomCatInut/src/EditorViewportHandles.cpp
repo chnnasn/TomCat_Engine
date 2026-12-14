@@ -466,6 +466,9 @@ namespace TomCat {
 			&& (selected.HasComponent<BoxCollider3D>() || selected.HasComponent<SphereCollider3D>()
 				|| selected.HasComponent<CapsuleCollider3D>() || selected.HasComponent<CharacterController3D>()
 				|| selected.HasComponent<ParticleSystem3D>()
+				|| selected.HasComponent<ReflectionProbeComponent>() || selected.HasComponent<DecalComponent>()
+				|| selected.HasComponent<WaterSurfaceComponent>() || selected.HasComponent<PortalRoomComponent>()
+				|| selected.HasComponent<PortalComponent>()
 				|| selected.HasComponent<HingeJoint3D>() || selected.HasComponent<DistanceJoint3D>()
 				|| selected.HasComponent<FixedJoint3D>() || selected.HasComponent<BallSocketJoint3D>()))
 		{
@@ -585,6 +588,70 @@ namespace TomCat {
 					drawRing(center, rx, ry, color);
 					drawRing(center, rx, rz, color);
 					drawRing(center, ry, rz, color);
+				}
+			}
+
+			auto drawWireBox = [&](const glm::vec3& center, const glm::vec3& halfExt, const glm::vec4& col) {
+				glm::vec3 corners[8];
+				for (int i = 0; i < 8; ++i)
+				{
+					const glm::vec3 local{ (i & 1) ? halfExt.x : -halfExt.x, (i & 2) ? halfExt.y : -halfExt.y, (i & 4) ? halfExt.z : -halfExt.z };
+					corners[i] = center + worldRot * local;
+				}
+				constexpr int edges[12][2] = { {0,1},{1,3},{3,2},{2,0}, {4,5},{5,7},{7,6},{6,4}, {0,4},{1,5},{2,6},{3,7} };
+				for (const auto& e : edges)
+					Renderer2D::DrawLine(corners[e[0]], corners[e[1]], col);
+			};
+			if (selected.HasComponent<ReflectionProbeComponent>())
+			{
+				const auto& rp = selected.GetComponent<ReflectionProbeComponent>();
+				if (rp.Enabled)
+				{
+					drawWireBox(worldPos, glm::max(rp.InfluenceBoxSize * 0.5f, glm::vec3(0.05f)), { 0.25f, 0.85f, 1.0f, 1.0f });
+					if (rp.BoxProjection)
+						drawWireBox(worldPos, glm::max(rp.ProjectionBoxSize * 0.5f, glm::vec3(0.05f)), { 1.0f, 0.85f, 0.25f, 0.9f });
+				}
+			}
+			if (selected.HasComponent<DecalComponent>())
+			{
+				const auto& dc = selected.GetComponent<DecalComponent>();
+				if (dc.Enabled)
+				{
+					const glm::vec3 h = glm::max(dc.BoxSize * 0.5f, glm::vec3(0.02f)) * worldScale;
+					drawWireBox(worldPos, h, { 1.0f, 0.55f, 0.15f, 1.0f });
+					Renderer2D::DrawLine(worldPos, worldPos + worldRot * glm::vec3(0.0f, 0.0f, h.z * 1.4f), { 1.0f, 0.35f, 0.15f, 1.0f });
+				}
+			}
+			if (selected.HasComponent<PortalRoomComponent>())
+			{
+				const auto& pr = selected.GetComponent<PortalRoomComponent>();
+				if (pr.Enabled)
+					drawWireBox(worldPos, glm::max(pr.BoundsHalfExtents, glm::vec3(0.05f)), { 0.2f, 0.9f, 0.75f, 0.95f });
+			}
+			if (selected.HasComponent<PortalComponent>())
+			{
+				const auto& pc = selected.GetComponent<PortalComponent>();
+				if (pc.Enabled)
+				{
+					const glm::vec4 col = pc.IsOpen ? glm::vec4(0.25f, 0.95f, 0.45f, 1.0f) : glm::vec4(0.95f, 0.25f, 0.25f, 1.0f);
+					const glm::vec3 rx = worldRot * glm::vec3(std::max(0.05f, pc.HalfSize.x), 0.0f, 0.0f);
+					const glm::vec3 ry = worldRot * glm::vec3(0.0f, std::max(0.05f, pc.HalfSize.y), 0.0f);
+					const glm::vec3 c0 = worldPos - rx - ry, c1 = worldPos + rx - ry, c2 = worldPos + rx + ry, c3 = worldPos - rx + ry;
+					Renderer2D::DrawLine(c0, c1, col); Renderer2D::DrawLine(c1, c2, col);
+					Renderer2D::DrawLine(c2, c3, col); Renderer2D::DrawLine(c3, c0, col);
+				}
+			}
+			if (selected.HasComponent<WaterSurfaceComponent>())
+			{
+				const auto& wc = selected.GetComponent<WaterSurfaceComponent>();
+				if (wc.Enabled)
+				{
+					const glm::vec4 col(0.15f, 0.65f, 0.95f, 1.0f);
+					const glm::vec3 rx = worldRot * glm::vec3(std::max(0.1f, wc.Size.x * 0.5f), 0.0f, 0.0f);
+					const glm::vec3 rz = worldRot * glm::vec3(0.0f, 0.0f, std::max(0.1f, wc.Size.y * 0.5f));
+					const glm::vec3 c0 = worldPos - rx - rz, c1 = worldPos + rx - rz, c2 = worldPos + rx + rz, c3 = worldPos - rx + rz;
+					Renderer2D::DrawLine(c0, c1, col); Renderer2D::DrawLine(c1, c2, col);
+					Renderer2D::DrawLine(c2, c3, col); Renderer2D::DrawLine(c3, c0, col);
 				}
 			}
 

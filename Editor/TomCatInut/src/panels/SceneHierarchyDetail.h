@@ -170,6 +170,12 @@ namespace HierarchyDetail {
 		case ComponentIds::ParticleSystem2D:
 		case ComponentIds::Light2D:
 		case ComponentIds::TextRenderer:
+		case ComponentIds::ReflectionProbe:
+		case ComponentIds::Decal:
+		case ComponentIds::WaterSurface:
+		case ComponentIds::VolumetricFog:
+		case ComponentIds::PortalRoom:
+		case ComponentIds::Portal:
 			return "Rendering";
 		case ComponentIds::Animator:
 		case ComponentIds::SpriteAnimator:
@@ -197,6 +203,10 @@ namespace HierarchyDetail {
 		case ComponentIds::HingeJoint3D:
 		case ComponentIds::DistanceJoint3D:
 		case ComponentIds::BallSocketJoint3D:
+		case ComponentIds::Ragdoll:
+		case ComponentIds::Vehicle:
+		case ComponentIds::Cloth:
+		case ComponentIds::SoftBody:
 			return "Physics 3D";
 		case ComponentIds::AudioSource:
 		case ComponentIds::AudioListener:

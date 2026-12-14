@@ -70,7 +70,7 @@ namespace TomCat {
         w.Word(uint32_t(rig.Clips.size()));for(const auto& c:rig.Clips){w.Text(c.Name);w.Float(c.Duration);w.Float(c.FrameRate);
             w.Word(uint32_t(c.Tracks.size()));for(const auto& t:c.Tracks){w.Word(t.Bone);w.Keys(t.Position);w.Keys(t.Rotation);w.Keys(t.Scale);}}
     }
-    bool ReadSkeleton(std::span<const uint8_t> bytes,uint32_t vertexCount,SkeletonArtifact& rig) {
+    bool ReadSkeleton(std::span<const uint8_t> bytes,uint32_t vertexCount,SkeletonArtifact& rig,size_t* outConsumed) {
         Reader r{bytes};SkeletonArtifact result;
         result.Bones.resize(r.Count(MaxSkinBones,112));if(result.Bones.empty())return false;
         for(int i=0;i<int(result.Bones.size());++i){auto& b=result.Bones[i];b.Name=r.Text();b.Parent=std::bit_cast<int32_t>(r.Word());
@@ -92,7 +92,9 @@ namespace TomCat {
                 t.Bone=r.Word();if(t.Bone>=result.Bones.size())return false;
                 r.Keys(t.Position,c.Duration);r.Keys(t.Rotation,c.Duration);r.Keys(t.Scale,c.Duration);
                 if(!r.Good)return false;}}
-        if(!r.Good || !r.Bytes.empty())return false;
+        if(!r.Good)return false;
+        if(!outConsumed && !r.Bytes.empty())return false;
+        if(outConsumed) *outConsumed = bytes.size() - r.Bytes.size();
         rig=std::move(result);return true;
     }
     int SkeletonArtifact::FindBone(const std::string& name) const {
