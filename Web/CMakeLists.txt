@@ -33,7 +33,7 @@ target_include_directories(tc_jolt PUBLIC "${TC_VENDOR}/JoltPhysics")
 
 set(TC_SOURCES)
 set(TC_EDITOR_LIB "${TC_ROOT}/TomCatEditor/src")
-foreach(component Core Asset Audio Math Module Physics3D Project Renderer RHI Runtime Save Scene Scripting Utils)
+foreach(component Core Asset Audio Lighting Math Module Physics3D Project Renderer RHI Runtime Save Scene Scripting Utils)
   file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${TC_SRC}/TomCat/${component}/*.cpp")
   list(APPEND TC_SOURCES ${sources})
 endforeach()

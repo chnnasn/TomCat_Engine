@@ -24,6 +24,7 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <unordered_map>
 #include <meshoptimizer.h>

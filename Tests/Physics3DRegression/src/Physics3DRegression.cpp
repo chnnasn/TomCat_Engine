@@ -19,6 +19,7 @@
 #include <spdlog/sinks/callback_sink.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <filesystem>

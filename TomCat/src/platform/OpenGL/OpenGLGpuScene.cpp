@@ -6,6 +6,8 @@
 #include "OpenGLApi.h"
 #include "OpenGLBuffer.h"
 #include <GLFW/glfw3.h>
+#include <algorithm>
+#include <memory>
 #include <stdexcept>
 
 namespace TomCat {

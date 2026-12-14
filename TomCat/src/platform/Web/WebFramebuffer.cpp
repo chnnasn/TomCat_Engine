@@ -199,13 +199,16 @@ void OpenGLFramebuffer::PresentToWindow(uint32_t x, uint32_t y, uint32_t width, 
   glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 }
 void OpenGLFramebuffer::BindColorAttachment(uint32_t slot) const {
+    BindColorAttachmentIndex(slot, 0);
+}
+void OpenGLFramebuffer::BindColorAttachmentIndex(uint32_t slot, uint32_t attachmentIndex) const {
     glActiveTexture(GL_TEXTURE0 + slot);
     if (m_Specification.Samples > 1) {
       Resolve();
-      glBindTexture(GL_TEXTURE_2D, m_ResolveAttachments.at(0));
+      glBindTexture(GL_TEXTURE_2D, m_ResolveAttachments.at(attachmentIndex));
       return;
     }
-    glBindTexture(GL_TEXTURE_2D, m_ColorAttachments.at(0));
+    glBindTexture(GL_TEXTURE_2D, m_ColorAttachments.at(attachmentIndex));
 }
 void OpenGLFramebuffer::SetColorMipChain(const std::vector<Ref<Framebuffer>>&) {
     throw std::logic_error("Floating-point framebuffer mip chains require a desktop backend");

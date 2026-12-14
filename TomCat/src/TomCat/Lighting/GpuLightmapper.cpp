@@ -796,6 +796,9 @@ void main() {
 			std::vector<glm::vec4> gpuRadiance;
 			if (!gpuTexels.empty())
 			{
+#ifdef TC_PLATFORM_WEB
+				gpuReason = "GPU Compute shaders are not supported on WebGL2; fell back to CPU.";
+#else
 				const auto api = RendererAPI::GetAPI();
 				if (api == RendererAPI::API::OpenGL)
 					gpuDispatched = DispatchOpenGLLightmapCompute(job, gpuRadiance, &gpuReason);
@@ -803,6 +806,7 @@ void main() {
 					gpuDispatched = DispatchVulkanLightmapCompute(job, gpuRadiance, &gpuReason);
 				else
 					gpuReason = "No active OpenGL/Vulkan compute backend; fell back to CPU.";
+#endif
 			}
 			else
 			{

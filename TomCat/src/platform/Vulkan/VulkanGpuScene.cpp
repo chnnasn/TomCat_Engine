@@ -5,6 +5,7 @@
 #include "TomCat/Lighting/GpuLightmapper.h"
 #include "VulkanShader.h"
 #include <shaderc/shaderc.hpp>
+#include <cstring>
 
 namespace TomCat {
 namespace {
