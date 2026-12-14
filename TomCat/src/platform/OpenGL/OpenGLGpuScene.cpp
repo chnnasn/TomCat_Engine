@@ -340,9 +340,7 @@ bool DispatchOpenGLLightmapCompute(const GpuLightmapComputeJob& job, std::vector
         return false;
     }
     try {
-        static std::unique_ptr<Program> s_LightmapProg;
-        if (!s_LightmapProg)
-            s_LightmapProg = std::make_unique<Program>(GetGpuLightmapComputeShaderSource());
+        Program lightmapProg(GetGpuLightmapComputeShaderSource());
 
         const uint32_t texelCount = static_cast<uint32_t>(job.Texels->size());
         outRadiance.assign(texelCount, glm::vec4(0.0f));
@@ -380,7 +378,7 @@ bool DispatchOpenGLLightmapCompute(const GpuLightmapComputeJob& job, std::vector
 
         GLint prevProg = 0;
         glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
-        glUseProgram(s_LightmapProg->Id);
+        glUseProgram(lightmapProg.Id);
 
         const uint32_t batchSize = std::max<uint32_t>(64u, job.TileBatchTexels);
         GpuBakeConfigStd430 cfg = job.Config;

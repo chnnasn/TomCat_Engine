@@ -2284,7 +2284,7 @@ void main(){
     void Renderer3D::Shutdown()
     {
         Mesh::ClearSharedPrimitives();
-        s = {};
+        s = Data();
     }
     void Renderer3D::BeginScene(const RenderCameraView &view)
     {
