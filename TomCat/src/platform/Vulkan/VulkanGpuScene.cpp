@@ -2,6 +2,7 @@
 #ifndef TC_PLATFORM_WEB
 #include "TomCat/Renderer/GpuScene.h"
 #include "TomCat/Renderer/LightGrid.h"
+#include "TomCat/Lighting/GpuLightmapper.h"
 #include "VulkanShader.h"
 #include <shaderc/shaderc.hpp>
 
@@ -337,6 +338,137 @@ Ref<GpuDrawStream> CreateVulkanDrawStream() {
     return device->ComputeQueue && device->Features.multiDrawIndirect && device->Features.drawIndirectFirstInstance
                ? std::make_shared<VKStream>(device)
                : nullptr;
+}
+
+bool DispatchVulkanLightmapCompute(const GpuLightmapComputeJob& job, std::vector<glm::vec4>& outRadiance, std::string* outReason) {
+    if (!job.Texels || job.Texels->empty()) {
+        if (outReason) *outReason = "Empty lightmap texel buffer.";
+        return false;
+    }
+    try {
+        auto device = VulkanDevice::Current();
+        if (!device || !device->ComputeQueue) {
+            if (outReason) *outReason = "Vulkan compute queue unavailable; fell back to CPU.";
+            return false;
+        }
+        VkDescriptorSetLayoutBinding bindings[6]{};
+        for (uint32_t i = 0; i < 6; ++i)
+            bindings[i] = { i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr };
+        VkDescriptorSetLayoutCreateInfo setInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+        setInfo.bindingCount = 6;
+        setInfo.pBindings = bindings;
+        VkDescriptorSetLayout descLayout{};
+        VulkanCheck(vkCreateDescriptorSetLayout(device->Device, &setInfo, nullptr, &descLayout), "Create lightmap compute descriptor layout");
+
+        VkPipelineLayoutCreateInfo plInfo{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+        plInfo.setLayoutCount = 1;
+        plInfo.pSetLayouts = &descLayout;
+        VkPipelineLayout pipeLayout{};
+        VulkanCheck(vkCreatePipelineLayout(device->Device, &plInfo, nullptr, &pipeLayout), "Create lightmap compute pipeline layout");
+
+        shaderc::Compiler compiler;
+        auto spv = compiler.CompileGlslToSpv(GetGpuLightmapComputeShaderSource(), shaderc_compute_shader, "TomCat.GpuLightmapper");
+        if (spv.GetCompilationStatus() != shaderc_compilation_status_success) {
+            vkDestroyPipelineLayout(device->Device, pipeLayout, nullptr);
+            vkDestroyDescriptorSetLayout(device->Device, descLayout, nullptr);
+            if (outReason) *outReason = std::string("Vulkan lightmap shader compile error: ") + spv.GetErrorMessage();
+            return false;
+        }
+        std::vector<uint32_t> code(spv.cbegin(), spv.cend());
+        VkShaderModuleCreateInfo smInfo{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+        smInfo.codeSize = code.size() * 4;
+        smInfo.pCode = code.data();
+        VkShaderModule mod{};
+        VulkanCheck(vkCreateShaderModule(device->Device, &smInfo, nullptr, &mod), "Create lightmap compute module");
+
+        VkComputePipelineCreateInfo cpInfo{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+        cpInfo.layout = pipeLayout;
+        cpInfo.stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+        cpInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        cpInfo.stage.pName = "main";
+        cpInfo.stage.module = mod;
+        VkPipeline pipeline{};
+        const VkResult pipeRes = vkCreateComputePipelines(device->Device, VK_NULL_HANDLE, 1, &cpInfo, nullptr, &pipeline);
+        vkDestroyShaderModule(device->Device, mod, nullptr);
+        VulkanCheck(pipeRes, "Create lightmap compute pipeline");
+
+        auto cleanupPipeline = [&]() {
+            vkDestroyPipeline(device->Device, pipeline, nullptr);
+            vkDestroyPipelineLayout(device->Device, pipeLayout, nullptr);
+            vkDestroyDescriptorSetLayout(device->Device, descLayout, nullptr);
+        };
+
+        const uint32_t texelCount = static_cast<uint32_t>(job.Texels->size());
+        outRadiance.assign(texelCount, glm::vec4(0.0f));
+        static const uint8_t zero[16]{};
+
+        auto makeBuf = [&](const void* data, size_t bytes) {
+            const size_t safeBytes = std::max<size_t>(bytes, 16);
+            return device->Buffer(safeBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bytes ? data : zero);
+        };
+        auto bNodes = makeBuf(job.Nodes ? job.Nodes->data() : nullptr, job.Nodes ? job.Nodes->size() * sizeof(GpuBvhNodeStd430) : 0);
+        auto bTris = makeBuf(job.Triangles ? job.Triangles->data() : nullptr, job.Triangles ? job.Triangles->size() * sizeof(GpuBakeTriStd430) : 0);
+        auto bLights = makeBuf(job.Lights ? job.Lights->data() : nullptr, job.Lights ? job.Lights->size() * sizeof(GpuBakeLightStd430) : 0);
+        auto bTexels = makeBuf(job.Texels->data(), job.Texels->size() * sizeof(GpuBakeTexelStd430));
+        auto bOut = device->Buffer(outRadiance.size() * sizeof(glm::vec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, nullptr);
+        auto bCfg = device->Buffer(sizeof(GpuBakeConfigStd430), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &job.Config);
+
+        const uint32_t batchSize = std::max<uint32_t>(64u, job.TileBatchTexels);
+        GpuBakeConfigStd430 cfg = job.Config;
+        for (uint32_t offset = 0; offset < texelCount; offset += batchSize) {
+            if (job.CancelFlag && job.CancelFlag->load(std::memory_order_relaxed)) {
+                cleanupPipeline();
+                if (outReason) *outReason = "GPU lightmap bake canceled.";
+                return false;
+            }
+            const uint32_t count = std::min(batchSize, texelCount - offset);
+            cfg.Params.z = offset;
+            cfg.Params.w = count;
+            std::memcpy(bCfg->Mapped, &cfg, sizeof(cfg));
+
+            auto set = device->AllocateDescriptor(descLayout);
+            VkDescriptorBufferInfo infos[6] = {
+                { bNodes->Buffer, 0, bNodes->Size },
+                { bTris->Buffer, 0, bTris->Size },
+                { bLights->Buffer, 0, bLights->Size },
+                { bTexels->Buffer, 0, bTexels->Size },
+                { bOut->Buffer, 0, bOut->Size },
+                { bCfg->Buffer, 0, bCfg->Size }
+            };
+            VkWriteDescriptorSet writes[6]{};
+            for (uint32_t i = 0; i < 6; ++i) {
+                writes[i] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+                writes[i].dstSet = set;
+                writes[i].dstBinding = i;
+                writes[i].descriptorCount = 1;
+                writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[i].pBufferInfo = &infos[i];
+            }
+            vkUpdateDescriptorSets(device->Device, 6, writes, 0, nullptr);
+            device->Keep(bNodes);
+            device->Keep(bTris);
+            device->Keep(bLights);
+            device->Keep(bTexels);
+            device->Keep(bOut);
+            device->Keep(bCfg);
+
+            auto cb = device->Commands();
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &set, 0, nullptr);
+            vkCmdDispatch(cb, (count + 63u) / 64u, 1, 1);
+            device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
+            device->SubmitAndWait();
+        }
+
+        std::memcpy(outRadiance.data(), bOut->Mapped, outRadiance.size() * sizeof(glm::vec4));
+        cleanupPipeline();
+        if (outReason) *outReason = "Vulkan Compute Pipeline (BVH tile-batched)";
+        return true;
+    } catch (const std::exception& ex) {
+        if (outReason) *outReason = std::string("Vulkan compute lightmapper failed: ") + ex.what();
+        return false;
+    }
 }
 } // namespace TomCat
 #endif

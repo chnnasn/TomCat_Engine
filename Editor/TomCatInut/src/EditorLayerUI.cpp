@@ -655,10 +655,27 @@ namespace TomCat {
                         }
                         else
                         {
-                            if (ImGui::Button("Bake Lightmaps (Async)"))
+                            if (ImGui::Button(m_LightmapUseGpu ? "Bake Lightmaps (GPU)" : "Bake Lightmaps (Async)"))
                             {
-                                m_AsyncLightmapJob.Start(*m_ActiveScene, m_LightmapSceneVersion,
-                                    m_LightmapBakeSettings, m_LightmapUseGpu, false);
+                                if (m_LightmapUseGpu)
+                                {
+                                    const auto snap = LightmapBaker::CaptureSnapshot(*m_ActiveScene);
+                                    GpuLightmapperConfig gpuCfg;
+                                    auto gpuRes = GpuLightmapper::Bake(snap, m_LightmapBakeSettings, gpuCfg, &m_LastGpuBakeDiag);
+                                    if (gpuRes.Succeeded)
+                                    {
+                                        LightmapBaker::ApplyBakeResultToScene(*m_ActiveScene, gpuRes);
+                                        m_LastLightmapBake = std::move(gpuRes);
+                                        m_ConsolePanel.Push(ConsoleMessageSeverity::Info,
+                                            std::string("GPU lightmap bake finished (") + m_LastGpuBakeDiag.BackendReason
+                                            + ", " + std::to_string(m_LastGpuBakeDiag.TotalMs) + " ms)", "Lighting");
+                                    }
+                                }
+                                else
+                                {
+                                    m_AsyncLightmapJob.Start(*m_ActiveScene, m_LightmapSceneVersion,
+                                        m_LightmapBakeSettings, false, false);
+                                }
                             }
                             ImGui::SameLine();
                             if (m_LastLightmapBake.Succeeded && ImGui::Button("Incremental Rebake"))

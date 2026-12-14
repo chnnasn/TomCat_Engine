@@ -28,6 +28,60 @@ namespace TomCat {
 		uint64_t GeometryCacheKey = 0;
 	};
 
+	// Std430-aligned GPU Compute Lightmapper payloads shared by OpenGL & Vulkan backends.
+	struct alignas(16) GpuBvhNodeStd430
+	{
+		glm::vec4 BoundsMinLeftFirst{ 0.0f }; // xyz=BoundsMin, w=uintBitsToFloat(LeftFirst)
+		glm::vec4 BoundsMaxTriCount{ 0.0f };  // xyz=BoundsMax, w=uintBitsToFloat(TriCount)
+	};
+	struct alignas(16) GpuBakeTriStd430
+	{
+		glm::vec4 P0{ 0.0f };
+		glm::vec4 E1{ 0.0f };
+		glm::vec4 E2{ 0.0f };
+		glm::vec4 N0{ 0.0f };
+		glm::vec4 N1{ 0.0f };
+		glm::vec4 N2{ 0.0f };
+		glm::vec4 GeoNormalMetallic{ 0.0f }; // xyz=GeoNormal, w=Metallic
+		glm::vec4 AlbedoPad{ 0.0f };         // rgb=Albedo
+		glm::vec4 EmissionPad{ 0.0f };       // rgb=Emission
+	};
+	struct alignas(16) GpuBakeLightStd430
+	{
+		glm::vec4 PositionType{ 0.0f };    // xyz=Position, w=Type
+		glm::vec4 DirectionRange{ 0.0f };  // xyz=Direction, w=Range
+		glm::vec4 ColorIntensity{ 0.0f };  // rgb=Color, w=Intensity
+		glm::vec4 ConeShadow{ 0.0f };      // x=InnerCos, y=OuterCos, z=CastShadows
+	};
+	struct alignas(16) GpuBakeTexelStd430
+	{
+		glm::vec4 PosSeedLo{ 0.0f };       // xyz=Position, w=uintBitsToFloat(seedLo)
+		glm::vec4 NormalSeedHi{ 0.0f };    // xyz=Normal, w=uintBitsToFloat(seedHi)
+		glm::vec4 GeoNormalValid{ 0.0f };  // xyz=GeoNormal, w=Valid(1/0)
+	};
+	struct alignas(16) GpuBakeConfigStd430
+	{
+		glm::uvec4 Counts{ 0 };            // x=nodeCount, y=triCount, z=lightCount, w=texelCount
+		glm::uvec4 Params{ 0 };            // x=samples, y=bounces, z=batchOffset, w=batchCount
+		glm::vec4 SkyColorIntensity{ 0.0f };
+		glm::vec4 GroundColorAmbient{ 0.0f };
+		glm::vec4 IndirectPad{ 1.0f, 0.0f, 0.0f, 0.0f };
+	};
+	struct GpuLightmapComputeJob
+	{
+		const std::vector<GpuBvhNodeStd430>* Nodes = nullptr;
+		const std::vector<GpuBakeTriStd430>* Triangles = nullptr;
+		const std::vector<GpuBakeLightStd430>* Lights = nullptr;
+		const std::vector<GpuBakeTexelStd430>* Texels = nullptr;
+		GpuBakeConfigStd430 Config{};
+		uint32_t TileBatchTexels = 4096;
+		const std::atomic<bool>* CancelFlag = nullptr;
+	};
+
+	const char* GetGpuLightmapComputeShaderSource();
+	bool DispatchOpenGLLightmapCompute(const GpuLightmapComputeJob& job, std::vector<glm::vec4>& outRadiance, std::string* outReason);
+	bool DispatchVulkanLightmapCompute(const GpuLightmapComputeJob& job, std::vector<glm::vec4>& outRadiance, std::string* outReason);
+
 	struct GpuLightmapperConfig
 	{
 		uint32_t TileSize = 64;

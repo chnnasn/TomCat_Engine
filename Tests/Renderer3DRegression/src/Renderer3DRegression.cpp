@@ -1321,6 +1321,79 @@ static void TestAdvancedRenderingAndPortalPipeline(const Ref<Framebuffer>& buffe
     }
 }
 
+static void TestGpuLightmapperComputePipeline()
+{
+    // Build a simple Cornell-style lit 3D scene and verify real GPU Compute Lightmap solving
+    // matches CPU reference within normalized RMSE <= 5% with zero NaN texels.
+    Scene scene;
+    auto env = scene.CreateEntity("Env");
+    auto& e3d = env.AddComponent<Environment3D>();
+    e3d.SkyColor = { 0.45f, 0.55f, 0.75f, 1.0f };
+    e3d.GroundColor = { 0.12f, 0.10f, 0.08f, 1.0f };
+    e3d.Intensity = 1.0f;
+    e3d.AmbientIntensity = 0.5f;
+
+    auto sun = scene.CreateEntity("Sun");
+    sun.GetComponent<Transform>()._Rotation = { glm::radians(45.0f), glm::radians(25.0f), 0.0f };
+    auto& l = sun.AddComponent<Light3D>();
+    l.Type = 0;
+    l.Intensity = 2.5f;
+    l.CastShadows = true;
+
+    auto floor = scene.CreateEntity("Floor");
+    floor.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 0.0f };
+    floor.GetComponent<Transform>()._Scale = { 6.0f, 0.2f, 6.0f };
+    auto& fm = floor.AddComponent<MeshComponent>();
+    fm.PrimitiveType = 1;
+    fm.Color = { 0.85f, 0.85f, 0.82f, 1.0f };
+    fm.ContributeGI = true;
+    fm.ReceiveLightmap = true;
+
+    auto pillar = scene.CreateEntity("Pillar");
+    pillar.GetComponent<Transform>()._Translation = { 0.0f, 1.2f, 0.0f };
+    pillar.GetComponent<Transform>()._Scale = { 1.2f, 2.2f, 1.2f };
+    auto& pm = pillar.AddComponent<MeshComponent>();
+    pm.PrimitiveType = 1;
+    pm.Color = { 0.85f, 0.25f, 0.20f, 1.0f };
+    pm.ContributeGI = true;
+    pm.ReceiveLightmap = true;
+
+    const BakeSceneSnapshot snap = LightmapBaker::CaptureSnapshot(scene);
+    LightmapBakeSettings settings;
+    settings.AtlasResolution = 64;
+    settings.SamplesPerTexel = 64;
+    settings.Bounces = 2;
+    settings.Seed = 1337;
+    settings.FilterAtlas = true;
+
+    const LightmapBakeResult cpuRef = LightmapBaker::Bake(snap, settings);
+    Check(cpuRef.Succeeded && !cpuRef.Pages.empty(), "CPU reference lightmap bake failed");
+
+    GpuLightmapperConfig cfg;
+    cfg.TileSize = 32;
+    cfg.MaxVramBudgetMB = 256;
+    GpuBakeDiagnostics diag;
+    const LightmapBakeResult gpuRes = GpuLightmapper::Bake(snap, settings, cfg, &diag);
+    Check(gpuRes.Succeeded && diag.UsedGpuCompute && !diag.FellBackToCpu,
+        "GPU Lightmapper did not execute real GPU Compute Shader path: " + diag.BackendReason);
+    Check(diag.BvhNodeCount > 0 && diag.NanTexelsFixed == 0, "GPU Lightmapper BVH or NaN sanitization failed");
+
+    uint32_t validTexels = 0, nanCount = 0;
+    const double nrmse = GpuLightmapper::ComputeNormalizedRmse(cpuRef, gpuRes, &validTexels, &nanCount);
+    Check(validTexels > 50 && nanCount == 0 && nrmse <= 0.05,
+        "GPU Compute lightmap diverged from CPU reference (valid=" + std::to_string(validTexels)
+        + ", nan=" + std::to_string(nanCount) + ", nRMSE=" + std::to_string(nrmse) + ")");
+
+    // Verify VRAM budget overflow cleanly triggers CPU fallback
+    GpuLightmapperConfig tightCfg;
+    tightCfg.MaxVramBudgetMB = 0;
+    tightCfg.AllowCpuFallback = true;
+    GpuBakeDiagnostics fallbackDiag;
+    const LightmapBakeResult fbRes = GpuLightmapper::Bake(snap, settings, tightCfg, &fallbackDiag);
+    Check(fbRes.Succeeded && !fallbackDiag.UsedGpuCompute && fallbackDiag.FellBackToCpu,
+        "GPU Lightmapper did not fall back to CPU when VRAM budget was exceeded");
+}
+
 static void TestShadowCachingStaticAndMovingDoor(const Ref<Framebuffer>& buffer)
 {
     auto buildStreet = [&]() {
@@ -2852,6 +2925,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         TestPbrCity30kGpuBatching(buffer);
         TestShadowCachingStaticAndMovingDoor(buffer);
         TestAdvancedRenderingAndPortalPipeline(buffer);
+        TestGpuLightmapperComputePipeline();
         TestTextureBatches(buffer);
         TestSpatialChanges(buffer);
         {

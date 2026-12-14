@@ -2,8 +2,10 @@
 #ifndef TC_PLATFORM_WEB
 #include "TomCat/Renderer/GpuScene.h"
 #include "TomCat/Renderer/LightGrid.h"
+#include "TomCat/Lighting/GpuLightmapper.h"
 #include "OpenGLApi.h"
 #include "OpenGLBuffer.h"
+#include <GLFW/glfw3.h>
 #include <stdexcept>
 
 namespace TomCat {
@@ -324,6 +326,87 @@ Ref<LightGridCompute> CreateOpenGLLightGrid() {
 }
 Ref<GpuDrawStream> CreateOpenGLDrawStream() {
     return GLAD_GL_VERSION_4_5 ? std::make_shared<GLStream>() : nullptr;
+}
+
+bool DispatchOpenGLLightmapCompute(const GpuLightmapComputeJob& job, std::vector<glm::vec4>& outRadiance, std::string* outReason) {
+    if (!GLAD_GL_VERSION_4_5 || !glDispatchCompute || !glfwGetCurrentContext()) {
+        if (outReason) *outReason = "OpenGL 4.5 compute context not active on current thread; fell back to CPU.";
+        return false;
+    }
+    if (!job.Texels || job.Texels->empty()) {
+        if (outReason) *outReason = "Empty lightmap texel buffer.";
+        return false;
+    }
+    try {
+        static std::unique_ptr<Program> s_LightmapProg;
+        if (!s_LightmapProg)
+            s_LightmapProg = std::make_unique<Program>(GetGpuLightmapComputeShaderSource());
+
+        const uint32_t texelCount = static_cast<uint32_t>(job.Texels->size());
+        outRadiance.assign(texelCount, glm::vec4(0.0f));
+
+        BufferBinding storage(GL_SHADER_STORAGE_BUFFER, GL_SHADER_STORAGE_BUFFER_BINDING);
+        IndexedBinding s0(GL_SHADER_STORAGE_BUFFER, 0, GL_SHADER_STORAGE_BUFFER_BINDING, GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        IndexedBinding s1(GL_SHADER_STORAGE_BUFFER, 1, GL_SHADER_STORAGE_BUFFER_BINDING, GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        IndexedBinding s2(GL_SHADER_STORAGE_BUFFER, 2, GL_SHADER_STORAGE_BUFFER_BINDING, GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        IndexedBinding s3(GL_SHADER_STORAGE_BUFFER, 3, GL_SHADER_STORAGE_BUFFER_BINDING, GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        IndexedBinding s4(GL_SHADER_STORAGE_BUFFER, 4, GL_SHADER_STORAGE_BUFFER_BINDING, GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+        IndexedBinding s5(GL_SHADER_STORAGE_BUFFER, 5, GL_SHADER_STORAGE_BUFFER_BINDING, GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
+
+        Buffer bNodes, bTris, bLights, bTexels, bOut, bCfg;
+        auto upload = [](GLuint id, const void* data, size_t bytes, GLenum usage) {
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, id);
+            const size_t safeBytes = std::max<size_t>(bytes, 16);
+            static const uint8_t zero[16]{};
+            glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(safeBytes), bytes ? data : zero, usage);
+        };
+        upload(bNodes.Id, job.Nodes ? job.Nodes->data() : nullptr, job.Nodes ? job.Nodes->size() * sizeof(GpuBvhNodeStd430) : 0, GL_STATIC_DRAW);
+        upload(bTris.Id, job.Triangles ? job.Triangles->data() : nullptr, job.Triangles ? job.Triangles->size() * sizeof(GpuBakeTriStd430) : 0, GL_STATIC_DRAW);
+        upload(bLights.Id, job.Lights ? job.Lights->data() : nullptr, job.Lights ? job.Lights->size() * sizeof(GpuBakeLightStd430) : 0, GL_STATIC_DRAW);
+        upload(bTexels.Id, job.Texels->data(), job.Texels->size() * sizeof(GpuBakeTexelStd430), GL_STATIC_DRAW);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, bOut.Id);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(outRadiance.size() * sizeof(glm::vec4)), nullptr, GL_STREAM_READ);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, bCfg.Id);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(GpuBakeConfigStd430), &job.Config, GL_STREAM_DRAW);
+
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, bNodes.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, bTris.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, bLights.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, bTexels.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, bOut.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, bCfg.Id);
+
+        GLint prevProg = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
+        glUseProgram(s_LightmapProg->Id);
+
+        const uint32_t batchSize = std::max<uint32_t>(64u, job.TileBatchTexels);
+        GpuBakeConfigStd430 cfg = job.Config;
+        for (uint32_t offset = 0; offset < texelCount; offset += batchSize) {
+            if (job.CancelFlag && job.CancelFlag->load(std::memory_order_relaxed)) {
+                glUseProgram(prevProg);
+                if (outReason) *outReason = "GPU lightmap bake canceled.";
+                return false;
+            }
+            const uint32_t count = std::min(batchSize, texelCount - offset);
+            cfg.Params.z = offset;
+            cfg.Params.w = count;
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, bCfg.Id);
+            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(cfg), &cfg);
+            glDispatchCompute((count + 63u) / 64u, 1, 1);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+        }
+        glUseProgram(prevProg);
+        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, bOut.Id);
+        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(outRadiance.size() * sizeof(glm::vec4)), outRadiance.data());
+
+        if (outReason) *outReason = "OpenGL 4.5 Compute Shader (BVH tile-batched)";
+        return true;
+    } catch (const std::exception& ex) {
+        if (outReason) *outReason = std::string("OpenGL compute lightmapper failed: ") + ex.what();
+        return false;
+    }
 }
 } // namespace TomCat
 #endif
