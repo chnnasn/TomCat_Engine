@@ -2,6 +2,7 @@
 #include "TomCat/Renderer/GpuExecutionError.h"
 #include "TomCat/Renderer/ScreenLightingBudget.h"
 #include "TomCat/Renderer/RenderGraph.h"
+#include "TomCat/Renderer/AdvancedRendering.h"
 #include "TomCat/Module/ModuleSystem.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/Renderer/RenderCommand.h"
@@ -62,6 +63,44 @@ namespace TomCat
         };
         static_assert(sizeof(GpuGIData) == 192);
 
+        constexpr int MaxGpuProbes = 8;
+        constexpr int MaxGpuDecals = 16;
+        constexpr uint32_t PointShadowFaceSize = 512;
+        struct alignas(16) GpuProbeData
+        {
+            glm::vec4 PositionIntensity{ 0.0f };    // xyz=worldPos, w=intensity
+            glm::vec4 CaptureOffsetBlend{ 0.0f };   // xyz=captureOffset, w=blendDistance
+            glm::vec4 InfluenceHalfFlags{ 0.0f };   // xyz=influenceHalf, w=boxProjection(1/0)
+            glm::vec4 ProjectionHalfUnused{ 0.0f }; // xyz=projHalf, w=priority
+            glm::vec4 TintUnused{ 1.0f };           // rgb=tint, w=0
+        };
+        struct alignas(16) GpuDecalData
+        {
+            glm::mat4 InvModel{ 1.0f };
+            glm::vec4 Color{ 1.0f };
+            glm::vec4 ForwardCutoff{ 0.0f, 0.0f, 1.0f, 0.5f }; // xyz=local+Z in world, w=cosMaxAngle
+            glm::vec4 Params{ 0.5f, 1.0f, 0.0f, 0.0f };        // x=roughness, y=affectsAlbedo, z=affectsRoughness, w=0
+        };
+        struct alignas(16) GpuSceneEffectsData
+        {
+            glm::ivec4 Counts{ 0, 0, 0, -1 };                  // x=probes, y=decals, z=volFog, w=pointShadowLightIdx
+            glm::vec4 PointShadowParams{ 0.0f, 0.004f, 10.0f, 1.0f / float(PointShadowFaceSize * 3) };
+            glm::vec4 PointLightPosRange{ 0.0f, 0.0f, 0.0f, 10.0f };
+            glm::mat4 PointFaces[6]{};
+            glm::vec4 VolFogAlbedoDensity{ 0.65f, 0.72f, 0.82f, 0.02f };
+            glm::vec4 VolFogParams{ 0.35f, 120.0f, 0.0f, 0.0f }; // x=anisotropy, y=maxDist, z=time, w=0
+            GpuProbeData Probes[MaxGpuProbes]{};
+            GpuDecalData Decals[MaxGpuDecals]{};
+        };
+        struct alignas(16) GpuWaterData
+        {
+            glm::mat4 Model{ 1.0f };
+            glm::vec4 ShallowAbsorption{ 0.12f, 0.52f, 0.58f, 4.0f };
+            glm::vec4 DeepFresnel{ 0.02f, 0.10f, 0.18f, 5.0f };
+            glm::vec4 WaveParams{ 1.0f, 0.8f, 0.0f, 0.025f }; // x=rippleScale, y=rippleSpeed, z=time, w=refraction
+            glm::ivec4 EntitySize{ -1, 0, 0, 0 };
+        };
+
         struct Submission
         {
             Ref<Mesh> Geometry;
@@ -86,14 +125,15 @@ namespace TomCat
 #include "ScreenLighting.inl"
         struct Data
         {
-            Ref<Shader> Lit, LitColorOnly, LitMRT, Depth, Sky, SkyMRT;
-            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO, GIUBO;
+            Ref<Shader> Lit, LitColorOnly, LitMRT, Depth, Sky, SkyMRT, Water;
+            Ref<UniformBuffer> CameraUBO, LightingUBO, MaterialUBO, GIUBO, SceneEffectsUBO, WaterUBO;
             Ref<Texture2D> BoneTexture;
             Ref<Texture2D> LightGrid;
             ScreenLighting Effects[2];
             bool UseRenderGraph = true;
             RGCompileReport LastRenderGraphReport;
             uint32_t GridSlot = 0, GridRows = 0, GridUploadRows = 0;
+            uint32_t PointShadowSlot = 0;
             std::vector<glm::vec4> GridData;
             std::vector<glm::ivec4> GridBounds;
             std::vector<int> GridCoverage;
@@ -119,6 +159,11 @@ namespace TomCat
             Renderer3D::Environment Environment;
             Renderer3D::Surface Surface;
             std::vector<Renderer3D::Light> Lights;
+            std::vector<Renderer3D::ReflectionProbe> ReflectionProbes;
+            std::vector<Renderer3D::Decal> Decals;
+            std::vector<Renderer3D::WaterSurface> WaterSurfaces;
+            Renderer3D::VolumetricFog VolumetricFog;
+            GpuSceneEffectsData SceneEffects;
             std::vector<Submission> Queue, MaterialQueue;
             GpuSceneCache* GpuCache = nullptr;
             GpuSceneCache* PersistentGpu = nullptr;
@@ -170,8 +215,8 @@ namespace TomCat
                 std::optional<Renderer3D::Environment> Source;
                 uint64_t PanoramaRevision = 0;
             } IBL;
-            Ref<Framebuffer> ShadowTarget, SpotTarget;
-            Ref<VertexArray> SkyArray;
+            Ref<Framebuffer> ShadowTarget, SpotTarget, PointTarget;
+            Ref<VertexArray> SkyArray, WaterQuad;
             Ref<Texture2D> WhiteTexture;
         } s;
         const std::string Blocks = R"GLSL(
@@ -277,6 +322,55 @@ vec3 evalProbeSH(vec3 n) {
  r+=u_SH[4].rgb*(c2*n.x*n.y)+u_SH[5].rgb*(c2*n.y*n.z)+u_SH[6].rgb*(c3*(3.0*n.z*n.z-1.0))
    +u_SH[7].rgb*(c2*n.x*n.z)+u_SH[8].rgb*(c4*(n.x*n.x-n.y*n.y));
  return max(r,vec3(0.0));
+}
+)GLSL";
+        const std::string SceneEffectsBlock=R"GLSL(
+struct GpuProbe { vec4 posInt; vec4 capBlend; vec4 infHalfFlags; vec4 projHalfPrio; vec4 tintUnused; };
+struct GpuDecal { mat4 invModel; vec4 color; vec4 forwardCutoff; vec4 params; };
+layout(std140,binding=5) uniform SceneEffects3D {
+ ivec4 u_EffectsCounts;
+ vec4 u_PointShadowParams;
+ vec4 u_PointLightPosRange;
+ mat4 u_PointFaces[6];
+ vec4 u_VolFogAlbedoDensity;
+ vec4 u_VolFogParams;
+ GpuProbe u_Probes[8];
+ GpuDecal u_Decals[16];
+};
+vec3 boxProjectDir(vec3 worldPos, vec3 reflDir, GpuProbe p) {
+ if(p.infHalfFlags.w<0.5) return reflDir;
+ vec3 lp=worldPos-p.posInt.xyz;
+ vec3 he=max(p.projHalfPrio.xyz,vec3(0.0001));
+ if(any(greaterThan(abs(lp),he))) return reflDir;
+ float tMin=1e20;
+ for(int a=0;a<3;++a){
+  float d=reflDir[a];
+  if(abs(d)<=1e-6) continue;
+  float plane=d>0.0?he[a]:-he[a];
+  float t=(plane-lp[a])/d;
+  if(t>1e-5 && t<tMin) tMin=t;
+ }
+ if(tMin>1e19) return reflDir;
+ vec3 corr=(lp+reflDir*tMin)-p.capBlend.xyz;
+ float cl=length(corr);
+ return cl>1e-6 ? corr/cl : reflDir;
+}
+vec3 applyVolumetricFog(vec3 col, vec3 worldPos, vec3 camPos) {
+ if(u_EffectsCounts.z<=0 || u_VolFogAlbedoDensity.w<=0.0) return col;
+ vec3 delta=worldPos-camPos;
+ float dist=min(length(delta),max(u_VolFogParams.y,0.1));
+ vec3 viewDir=dist>1e-4 ? delta/length(delta) : vec3(0,0,-1);
+ float g=clamp(u_VolFogParams.x,-0.9,0.9);
+ vec3 lightDir=u_Counts.x>0 ? normalize(-u_Lights[0].directionRange.xyz) : vec3(0,1,0);
+ vec3 lightCol=u_Counts.x>0 ? u_Lights[0].colorIntensity.rgb*min(u_Lights[0].colorIntensity.a,4.0) : vec3(1.0);
+ float cosT=dot(viewDir,lightDir);
+ float denom=max(1.0+g*g-2.0*g*cosT,0.05);
+ float phase=(1.0-g*g)/(4.0*PI*pow(denom,1.5));
+ float heightFactor=exp(-max(0.0,0.5*(worldPos.y+camPos.y))*0.04);
+ float opticalDepth=u_VolFogAlbedoDensity.w*dist*heightFactor;
+ float trans=exp(-opticalDepth);
+ vec3 inScatter=u_VolFogAlbedoDensity.rgb*(vec3(0.35)+lightCol*(0.25+phase*2.5))*(1.0-trans);
+ return col*trans+inScatter;
 }
 )GLSL";
         std::string SkinFunctions(uint32_t boneTexSlot) {
@@ -790,6 +884,18 @@ float visibility(int index,vec3 n,vec3 l) {
  for(int k=0;k<2;k++) if(index==u_SpotIndices[k])
   return shadowTile(u_SpotMap,u_Spots[k],vec2(float(k)*0.5,0),vec2(0.5,1),lightCone(index).z*slope);
 #endif
+#ifdef TC_POINT_SHADOWS
+ if(u_PointShadowParams.x>0.5 && index==u_EffectsCounts.w) {
+  vec3 dv=v_Position-u_PointLightPosRange.xyz;
+  vec3 ad=abs(dv);
+  int face=0;
+  if(ad.x>=ad.y && ad.x>=ad.z) face=dv.x>=0.0 ? 0 : 1;
+  else if(ad.y>=ad.x && ad.y>=ad.z) face=dv.y>=0.0 ? 2 : 3;
+  else face=dv.z>=0.0 ? 4 : 5;
+  vec2 offset=vec2(float(face%3)/3.0, float(face/3)*0.5);
+  return shadowTile(u_PointShadowMap,u_PointFaces[face],offset,vec2(1.0/3.0,0.5),u_PointShadowParams.y*slope);
+ }
+#endif
  return 1.0;
 }
 void main() {
@@ -837,6 +943,20 @@ void main() {
  float ao=u_Params.z*(u_Maps.z>=0?sampleAlbedo(u_Maps.z,v_UV,uvDx,uvDy).r:1.0);
  vec3 emissive=u_Emission.rgb*(u_Maps.w>=0?sampleAlbedo(u_Maps.w,v_UV,uvDx,uvDy).rgb:vec3(1));
  float nv=max(dot(n,v),0.001), metal=clamp(u_Params.x*mr.b,0.0,1.0), rough=clamp(u_Params.y*mr.g,0.045,1.0);
+ for(int di=0;di<u_EffectsCounts.y;++di){
+  vec3 dlp=(u_Decals[di].invModel*vec4(v_Position,1.0)).xyz;
+  if(all(lessThanEqual(abs(dlp),vec3(0.5)))){
+   vec3 dFwd=normalize(u_Decals[di].forwardCutoff.xyz);
+   float nd=dot(n,dFwd);
+   if(nd>=u_Decals[di].forwardCutoff.w){
+    float zFade=1.0-clamp(abs(dlp.z)*2.0,0.0,1.0);
+    float aFade=clamp((nd-u_Decals[di].forwardCutoff.w)/max(1.0-u_Decals[di].forwardCutoff.w,0.001),0.0,1.0);
+    float w=clamp(u_Decals[di].color.a*zFade*aFade,0.0,1.0);
+    if(u_Decals[di].params.y>0.5) base.rgb=mix(base.rgb,u_Decals[di].color.rgb,w);
+    if(u_Decals[di].params.z>0.5) rough=clamp(mix(rough,u_Decals[di].params.x,w),0.045,1.0);
+   }
+  }
+ }
  vec3 rimGlow=u_Stylized.rgb*pow(1.0-clamp(nv,0.0,1.0),max(u_Stylized.a,0.25));
  vec3 result=vec3(0);
  if(shadingModel==2) {
@@ -963,7 +1083,26 @@ void main() {
  } else if(u_GIParams.y>0.001) {
   diffuse=mix(diffuse,evalProbeSH(n),clamp(u_GIParams.y,0.0,1.0));
  }
- vec3 specular=textureLod(u_Prefilter,envUV(reflect(-v,n)),rough*4.0).rgb;
+ vec3 reflDir=reflect(-v,n);
+ vec3 specular=textureLod(u_Prefilter,envUV(reflDir),rough*4.0).rgb;
+ if(u_EffectsCounts.x>0) {
+  float rem=1.0;
+  vec3 probeAccum=vec3(0.0);
+  int usedProbes=0;
+  for(int pi=0;pi<u_EffectsCounts.x && usedProbes<2 && rem>0.001;++pi){
+   vec3 lp=v_Position-u_Probes[pi].posInt.xyz;
+   vec3 dEdge=max(u_Probes[pi].infHalfFlags.xyz,vec3(0.001))-abs(lp);
+   float minEdge=min(dEdge.x,min(dEdge.y,dEdge.z));
+   if(minEdge<=0.0) continue;
+   float pw=min(clamp(minEdge/max(u_Probes[pi].capBlend.w,0.001),0.0,1.0),rem);
+   vec3 pDir=boxProjectDir(v_Position,reflDir,u_Probes[pi]);
+   vec3 pSpec=textureLod(u_Prefilter,envUV(pDir),rough*4.0).rgb*u_Probes[pi].tintUnused.rgb*u_Probes[pi].posInt.w;
+   probeAccum+=pSpec*pw;
+   rem-=pw;
+   ++usedProbes;
+  }
+  specular=probeAccum+specular*max(rem,0.0);
+ }
  vec2 brdf=texture(u_Brdf,vec2(nv,rough)).rg;
  vec3 indirectDiff=(1.0-f)*(1.0-metal)*base.rgb*diffuse*ao;
  vec3 specFactor=(f0*brdf.x+brdf.y)*ao;
@@ -981,10 +1120,30 @@ void main() {
  } else if(u_GIParams.y>0.001) {
   diffuse=mix(diffuse,evalProbeSH(n),clamp(u_GIParams.y,0.0,1.0));
  }
- result+=((1.0-f)*(1.0-metal)*base.rgb*diffuse+f*environment(reflect(-v,n))*u_Ground.a)*ao;
+ vec3 reflDir=reflect(-v,n);
+ vec3 envSpec=environment(reflDir);
+ if(u_EffectsCounts.x>0) {
+  float rem=1.0;
+  vec3 probeAccum=vec3(0.0);
+  int usedProbes=0;
+  for(int pi=0;pi<u_EffectsCounts.x && usedProbes<2 && rem>0.001;++pi){
+   vec3 lp=v_Position-u_Probes[pi].posInt.xyz;
+   vec3 dEdge=max(u_Probes[pi].infHalfFlags.xyz,vec3(0.001))-abs(lp);
+   float minEdge=min(dEdge.x,min(dEdge.y,dEdge.z));
+   if(minEdge<=0.0) continue;
+   float pw=min(clamp(minEdge/max(u_Probes[pi].capBlend.w,0.001),0.0,1.0),rem);
+   vec3 pDir=boxProjectDir(v_Position,reflDir,u_Probes[pi]);
+   probeAccum+=environment(pDir)*u_Probes[pi].tintUnused.rgb*u_Probes[pi].posInt.w*pw;
+   rem-=pw;
+   ++usedProbes;
+  }
+  envSpec=probeAccum+envSpec*max(rem,0.0);
+ }
+ result+=((1.0-f)*(1.0-metal)*base.rgb*diffuse+f*envSpec*u_Ground.a)*ao;
  writeAuxZero();
 #endif
  result+=rimGlow+emissive;
+ result=applyVolumetricFog(result,v_Position,u_CameraPosition.xyz);
  color=vec4(displayColor(result),base.a);
 #ifndef TC_COLOR_ONLY
  entity=u_Entity.x;
@@ -1059,6 +1218,10 @@ void main() {
             s.Lights = {Renderer3D::Light{}};
             s.Environment = {};
             s.Surface = {};
+            s.ReflectionProbes.clear();
+            s.Decals.clear();
+            s.WaterSurfaces.clear();
+            s.VolumetricFog = {};
         }
         struct ShadowViews {
             std::vector<glm::mat4> Matrices;
@@ -1841,9 +2004,11 @@ void main() {
 #ifdef __EMSCRIPTEN__
         bakedIBL = false;
 #endif
-        const bool grid = bakedIBL && maxTextureSlots >= 14;
-        s.AlbedoSlots = std::min(16u, maxTextureSlots - (grid ? 10u : bakedIBL ? 7u : reservedTextureSlots));
-        s.BoneTexSlot = s.AlbedoSlots + (bakedIBL ? 6u : 2u);
+        const bool pointShadows = bakedIBL && maxTextureSlots >= 12;
+        const bool grid = bakedIBL && maxTextureSlots >= 15;
+        s.AlbedoSlots = std::min(16u, maxTextureSlots - (grid ? 11u : pointShadows ? 9u : bakedIBL ? 7u : reservedTextureSlots));
+        s.PointShadowSlot = pointShadows ? (s.AlbedoSlots + 6u) : 0u;
+        s.BoneTexSlot = s.AlbedoSlots + (pointShadows ? 7u : bakedIBL ? 6u : 2u);
         auto state = RenderCommand::CaptureState();
         const std::string header = "#version 450 core\n";
         std::string iblBindings;
@@ -1854,6 +2019,8 @@ void main() {
                 iblBindings += "layout(binding=" + std::to_string(s.AlbedoSlots+2+i)
                     + ") uniform sampler2D " + names[i] + ";\n";
             iblBindings+="#define TC_SPOT_SHADOWS\nlayout(binding="+std::to_string(s.AlbedoSlots+5)+") uniform sampler2D u_SpotMap;\n";
+            if (pointShadows)
+                iblBindings += "#define TC_POINT_SHADOWS\nlayout(binding=" + std::to_string(s.PointShadowSlot) + ") uniform sampler2D u_PointShadowMap;\n";
             s.IBL.Bake=Shader::Create("TomCat.Renderer3D.BakeIBL", header + R"GLSL(
 layout(location=0) out vec2 uv;
 void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_Position=vec4(uv*2.0-1.0,0,1); }
@@ -1864,9 +2031,9 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             iblBindings += "#define TC_LIGHT_GRID\nlayout(binding=" + std::to_string(s.GridSlot) + ") uniform sampler2D u_LightGrid;\n";
         }
         const std::string skinFunctions = SkinFunctions(s.BoneTexSlot);
-        const std::string meshFragment=header+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
-        const std::string meshFragmentColorOnly=header+"#define TC_COLOR_ONLY\n"+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
-        const std::string meshFragmentMRT=header+"#define TC_MRT_OUTPUT\n"+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const std::string meshFragment=header+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+SceneEffectsBlock+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const std::string meshFragmentColorOnly=header+"#define TC_COLOR_ONLY\n"+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+SceneEffectsBlock+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
+        const std::string meshFragmentMRT=header+"#define TC_MRT_OUTPUT\n"+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+SceneEffectsBlock+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
         const auto meshVertex=Blocks+MaterialBlock+GIBlock+skinFunctions+MeshVertex;
         const auto skinned=header+"#define TC_SKINNED\n";
         s.Lit=Shader::Create("TomCat.Renderer3D.PBR",header+meshVertex,meshFragment);
@@ -1965,7 +2132,109 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 litShader->SetInt("u_Prefilter", slot + 1);
                 litShader->SetInt("u_Brdf", slot + 2);
                 litShader->SetInt("u_SpotMap", s.AlbedoSlots + 5);
+                if (pointShadows)
+                    litShader->SetInt("u_PointShadowMap", static_cast<int>(s.PointShadowSlot));
             }
+        }
+        const std::string waterBlock = R"GLSL(
+layout(std140,binding=6) uniform WaterSurface3D {
+ mat4 u_WaterModel;
+ vec4 u_WaterShallowAbs;
+ vec4 u_WaterDeepFresnel;
+ vec4 u_WaterWaveParams;
+ ivec4 u_WaterEntity;
+};
+)GLSL";
+        s.Water = Shader::Create("TomCat.Renderer3D.Water",
+            header + Blocks + waterBlock + R"GLSL(
+layout(location=0) in vec3 a_Pos;
+layout(location=1) in vec2 a_UV;
+layout(location=0) out vec3 v_WorldPos;
+layout(location=1) out vec2 v_UV;
+void main(){
+ vec4 w=u_WaterModel*vec4(a_Pos,1.0);
+ v_WorldPos=w.xyz;
+ v_UV=a_UV;
+ gl_Position=u_VP*w;
+}
+)GLSL",
+            header + Blocks + EnvironmentFunctions + SceneEffectsBlock + waterBlock + R"GLSL(
+layout(location=0) in vec3 v_WorldPos;
+layout(location=1) in vec2 v_UV;
+layout(location=0) out vec4 color;
+layout(location=1) out int entity;
+void main(){
+ vec3 v=normalize(u_CameraPosition.xyz-v_WorldPos);
+ float scale=max(u_WaterWaveParams.x,0.01);
+ float t=u_WaterWaveParams.z*u_WaterWaveParams.y;
+ float wx=sin(v_WorldPos.x*scale*2.1+t*1.7)+0.5*cos(v_WorldPos.z*scale*3.3-t*1.3);
+ float wz=cos(v_WorldPos.z*scale*2.5+t*1.4)+0.5*sin(v_WorldPos.x*scale*2.9+t*1.9);
+ vec3 n=normalize(vec3(wx*0.06,1.0,wz*0.06));
+ float nv=max(dot(n,v),0.001);
+ float fresnel=clamp(0.02+0.98*pow(1.0-nv,max(u_WaterDeepFresnel.w,1.0)),0.0,1.0);
+ float viewDepth=clamp((1.0-nv)*u_WaterShallowAbs.w,0.0,max(u_WaterShallowAbs.w,0.1));
+ float absorb=exp(-viewDepth/max(u_WaterShallowAbs.w,0.05));
+ vec3 bodyCol=mix(u_WaterDeepFresnel.rgb,u_WaterShallowAbs.rgb,absorb);
+ vec3 reflDir=reflect(-v,n);
+ vec3 reflCol=environment(reflDir);
+ if(u_EffectsCounts.x>0) {
+  float rem=1.0;
+  vec3 pAcc=vec3(0.0);
+  int used=0;
+  for(int pi=0;pi<u_EffectsCounts.x && used<2 && rem>0.001;++pi){
+   vec3 lp=v_WorldPos-u_Probes[pi].posInt.xyz;
+   vec3 dEdge=max(u_Probes[pi].infHalfFlags.xyz,vec3(0.001))-abs(lp);
+   float minEdge=min(dEdge.x,min(dEdge.y,dEdge.z));
+   if(minEdge<=0.0) continue;
+   float pw=min(clamp(minEdge/max(u_Probes[pi].capBlend.w,0.001),0.0,1.0),rem);
+   pAcc+=environment(boxProjectDir(v_WorldPos,reflDir,u_Probes[pi]))*u_Probes[pi].tintUnused.rgb*u_Probes[pi].posInt.w*pw;
+   rem-=pw;
+   ++used;
+  }
+  reflCol=pAcc+reflCol*max(rem,0.0);
+ }
+ vec3 sunSpec=vec3(0.0);
+ if(u_Counts.x>0 && u_Lights[0].colorIntensity.a>0.0){
+  vec3 l=normalize(-u_Lights[0].directionRange.xyz);
+  vec3 h=normalize(v+l);
+  float nh=max(dot(n,h),0.0);
+  sunSpec=u_Lights[0].colorIntensity.rgb*(u_Lights[0].colorIntensity.a*pow(nh,96.0)*0.45);
+ }
+ vec3 outCol=mix(bodyCol,reflCol,fresnel)+sunSpec;
+ outCol=applyVolumetricFog(outCol,v_WorldPos,u_CameraPosition.xyz);
+ color=vec4(displayColor(outCol),clamp(0.72+0.25*fresnel,0.0,0.98));
+ entity=u_WaterEntity.x;
+}
+)GLSL");
+        s.Water->Bind();
+        s.Water->SetInt("u_Panorama", 1);
+        s.SceneEffectsUBO = UniformBuffer::Create(sizeof(GpuSceneEffectsData), 5);
+        {
+            GpuSceneEffectsData defaultFx{};
+            s.SceneEffectsUBO->SetData(&defaultFx, sizeof(defaultFx));
+        }
+        s.WaterUBO = UniformBuffer::Create(sizeof(GpuWaterData), 6);
+        {
+            GpuWaterData defaultWater{};
+            s.WaterUBO->SetData(&defaultWater, sizeof(defaultWater));
+        }
+        s.WaterQuad = VertexArray::Create();
+        {
+            struct WaterVtx { float x, y, z, u, v; };
+            WaterVtx verts[4] = {
+                { -0.5f, 0.0f, -0.5f, 0.0f, 0.0f },
+                {  0.5f, 0.0f, -0.5f, 1.0f, 0.0f },
+                {  0.5f, 0.0f,  0.5f, 1.0f, 1.0f },
+                { -0.5f, 0.0f,  0.5f, 0.0f, 1.0f },
+            };
+            uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
+            auto vb = VertexBuffer::Create(reinterpret_cast<float*>(verts), static_cast<uint32_t>(sizeof(verts)));
+            vb->SetLayout({
+                { ShaderDataType::Float3, "a_Pos" },
+                { ShaderDataType::Float2, "a_UV" }
+            });
+            s.WaterQuad->AddVertexBuffer(vb);
+            s.WaterQuad->SetIndexBuffer(IndexBuffer::Create(idx, 6));
         }
         s.MaterialUBO=UniformBuffer::Create(sizeof(MaterialTable),3);
         s.GIUBO = UniformBuffer::Create(sizeof(GpuGIData), 4);
@@ -1989,6 +2258,13 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         if(bakedIBL) {
             shadow.Height=ShadowSize/2;
             s.SpotTarget=Framebuffer::Create(shadow);
+        }
+        if(pointShadows) {
+            FramebufferSpecification ptSpec;
+            ptSpec.Width = PointShadowFaceSize * 3;
+            ptSpec.Height = PointShadowFaceSize * 2;
+            ptSpec.Attachments = { FramebufferTextureFormat::DEPTH32F };
+            s.PointTarget = Framebuffer::Create(ptSpec);
         }
     }
     namespace {
@@ -2022,6 +2298,17 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
     {
         s.Lights = lights;
         s.Environment = environment;
+    }
+    void Renderer3D::SetSceneEffects(const std::vector<ReflectionProbe>& probes,
+        const std::vector<Decal>& decals, const VolumetricFog& volumetricFog)
+    {
+        s.ReflectionProbes = probes;
+        s.Decals = decals;
+        s.VolumetricFog = volumetricFog;
+    }
+    void Renderer3D::SubmitWaterSurface(const WaterSurface& water)
+    {
+        s.WaterSurfaces.push_back(water);
     }
     glm::vec3 Renderer3D::GetCameraPosition() { return s.Camera.Position; }
     const glm::mat4& Renderer3D::GetViewProjection() { return s.Camera.VP; }
@@ -2127,7 +2414,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         const auto flushStarted = Clock::now();
         s.Stats.CpuSubmitMs += std::chrono::duration<float, std::milli>(flushStarted - s.SubmitStarted).count();
         s.SubmitStarted = flushStarted;
-        const bool hasGeometry = !s.Queue.empty() || s.PersistentGpuSubmitted;
+        const bool hasGeometry = !s.Queue.empty() || s.PersistentGpuSubmitted || !s.WaterSurfaces.empty();
         const bool wantsRealtimeGI = s.Environment.RealtimeGIEnabled && s.Environment.RealtimeGIIntensity > 0.0f;
         if (!hasGeometry || (s.Environment.Quality<2 && !wantsRealtimeGI)) {
             for (auto& effect : s.Effects) {
@@ -2176,7 +2463,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Stats.DroppedLights = uint32_t(s.Lights.size() - submitted);
         s.Stats.EffectiveQuality = tiled ? 1 : 0;
         s.Stats.QualityReason = tiled ? "Clustered Forward+ (CPU compact pool)" : env.Quality > 0 ? "Light table unavailable" : "Compatibility";
-        int shadow = -1, spotCount=0;
+        int shadow = -1, spotCount=0, pointShadowIdx = -1;
         for (int i = 0; i < submitted; i++)
         {
             const auto &l = s.Lights[i];
@@ -2204,7 +2491,58 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             } else if(s.SpotTarget && spotCount<2 && l.Type==2 && l.CastShadows && l.Intensity>0) {
                 b.Spots[spotCount]=BuildShadowViews(l).Matrices.front();
                 b.SpotIndices[spotCount++]=i;
+            } else if (s.PointTarget && pointShadowIdx < 0 && l.Type == 1 && l.CastShadows && l.Intensity > 0) {
+                pointShadowIdx = i;
             }
+        }
+        // Pack SceneEffects3D UBO (ReflectionProbes, Decals, VolumetricFog, PointLight 6-face shadow)
+        s.SceneEffects = GpuSceneEffectsData{};
+        {
+            auto sortedProbes = s.ReflectionProbes;
+            std::stable_sort(sortedProbes.begin(), sortedProbes.end(), [](const ReflectionProbe& a, const ReflectionProbe& b) {
+                return a.Priority > b.Priority;
+            });
+            const int probeCount = static_cast<int>(std::min<size_t>(sortedProbes.size(), MaxGpuProbes));
+            s.SceneEffects.Counts.x = probeCount;
+            s.Stats.ActiveReflectionProbes = static_cast<uint32_t>(probeCount);
+            for (int i = 0; i < probeCount; ++i) {
+                const auto& p = sortedProbes[i];
+                s.SceneEffects.Probes[i].PositionIntensity = glm::vec4(p.Position, std::max(0.0f, p.Intensity));
+                s.SceneEffects.Probes[i].CaptureOffsetBlend = glm::vec4(p.CaptureOffset, std::max(0.01f, p.BlendDistance));
+                s.SceneEffects.Probes[i].InfluenceHalfFlags = glm::vec4(glm::max(p.InfluenceHalfExtents, glm::vec3(0.01f)), p.BoxProjection ? 1.0f : 0.0f);
+                s.SceneEffects.Probes[i].ProjectionHalfUnused = glm::vec4(glm::max(p.ProjectionHalfExtents, glm::vec3(0.01f)), static_cast<float>(p.Priority));
+                s.SceneEffects.Probes[i].TintUnused = glm::vec4(p.Tint, 0.0f);
+            }
+            auto sortedDecals = s.Decals;
+            std::stable_sort(sortedDecals.begin(), sortedDecals.end(), [](const Decal& a, const Decal& b) {
+                return a.Priority < b.Priority;
+            });
+            const int decalCount = static_cast<int>(std::min<size_t>(sortedDecals.size(), MaxGpuDecals));
+            s.SceneEffects.Counts.y = decalCount;
+            s.Stats.ActiveDecals = static_cast<uint32_t>(decalCount);
+            for (int i = 0; i < decalCount; ++i) {
+                const auto& d = sortedDecals[i];
+                s.SceneEffects.Decals[i].InvModel = d.InvModel;
+                s.SceneEffects.Decals[i].Color = d.Color;
+                const glm::vec3 fwd = glm::length(d.Forward) > 1e-6f ? glm::normalize(d.Forward) : glm::vec3(0.0f, 0.0f, 1.0f);
+                s.SceneEffects.Decals[i].ForwardCutoff = glm::vec4(fwd, d.CosMaxAngle);
+                s.SceneEffects.Decals[i].Params = glm::vec4(d.Roughness, d.AffectsAlbedo ? 1.0f : 0.0f, d.AffectsRoughness ? 1.0f : 0.0f, 0.0f);
+            }
+            s.SceneEffects.Counts.z = (s.VolumetricFog.Enabled && s.VolumetricFog.Density > 0.0f) ? 1 : 0;
+            s.Stats.VolumetricFogActive = (s.SceneEffects.Counts.z != 0);
+            s.SceneEffects.VolFogAlbedoDensity = glm::vec4(s.VolumetricFog.Albedo, std::max(0.0f, s.VolumetricFog.Density));
+            s.SceneEffects.VolFogParams = glm::vec4(s.VolumetricFog.Anisotropy, std::max(0.1f, s.VolumetricFog.MaxDistance), 0.0f, 0.0f);
+            s.SceneEffects.Counts.w = pointShadowIdx;
+            if (pointShadowIdx >= 0) {
+                const auto& pl = s.Lights[pointShadowIdx];
+                const float range = std::max(pl.Range, 0.25f);
+                const auto faces = PointLightShadowManager::BuildCubemapFaceMatrices(pl.Position, std::min(0.05f, range * 0.01f), range);
+                for (int f = 0; f < 6; ++f) s.SceneEffects.PointFaces[f] = faces[f];
+                s.SceneEffects.PointLightPosRange = glm::vec4(pl.Position, range);
+                s.SceneEffects.PointShadowParams = glm::vec4(1.0f, std::max(0.002f, pl.ShadowBias * 2.0f), range, 1.0f / float(PointShadowFaceSize * 3));
+            }
+            if (s.SceneEffectsUBO)
+                s.SceneEffectsUBO->SetData(&s.SceneEffects, sizeof(s.SceneEffects));
         }
         s.CameraUBO->SetData(&s.Camera, sizeof(s.Camera));
         if (tiled) UploadLightGrid();
@@ -2236,7 +2574,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         }
         if (hasGeometry)
             PrepareBonePaletteForFlush();
-        if ((shadow >= 0 || spotCount) && hasGeometry)
+        if ((shadow >= 0 || spotCount || pointShadowIdx >= 0) && hasGeometry)
         {
             RenderCommand::ScopedGpuPass gpuPass("GPU ShadowMap");
             auto drawAtlas=[&](const Ref<Framebuffer>& target, const glm::mat4* matrices, int count,
@@ -2308,6 +2646,27 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                           s.GpuCache ? s.GpuCache->ShadowCache.Spots : nullptr,
                           s.LastSpotAtlasOwner, spotIDs);
             }
+            if (pointShadowIdx >= 0 && s.PointTarget) {
+                s.Depth->Bind();
+                std::array<int, 16> slots{};
+                std::iota(slots.begin(), slots.end(), 2);
+                s.Depth->SetIntArray("u_Albedos", slots.data(), s.AlbedoSlots);
+                for (uint32_t i = 0; i < s.AlbedoSlots; ++i) s.WhiteTexture->Bind(i + 2);
+                s.PointTarget->Bind();
+                s.PointTarget->ClearDepth();
+                {
+                    DrawGroup group;
+                    for (int face = 0; face < 6; ++face) {
+                        const uint32_t tx = static_cast<uint32_t>(face % 3) * PointShadowFaceSize;
+                        const uint32_t ty = static_cast<uint32_t>(face / 3) * PointShadowFaceSize;
+                        RenderCommand::SetViewport(tx, ty, PointShadowFaceSize, PointShadowFaceSize);
+                        b.ShadowVP = s.SceneEffects.PointFaces[face];
+                        s.LightingUBO->SetData(&b, sizeof(b));
+                        DrawPass(b.ShadowVP, true);
+                        ++s.Stats.PointShadowFacesRedrawn;
+                    }
+                }
+            }
         }
         state->RestoreTarget();
         {
@@ -2332,6 +2691,10 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 if(s.SpotTarget) {
                     s.SpotTarget->BindDepthAttachment(s.AlbedoSlots+5);
                     primary->SetInt("u_SpotMap",s.AlbedoSlots+5);
+                }
+                if (s.PointTarget && s.PointShadowSlot) {
+                    s.PointTarget->BindDepthAttachment(s.PointShadowSlot);
+                    primary->SetInt("u_PointShadowMap", static_cast<int>(s.PointShadowSlot));
                 }
                 if (s.GridSlot) {
                     (tiled ? s.LightGrid : s.WhiteTexture)->Bind(s.GridSlot);
@@ -2505,6 +2868,31 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 RenderCommand::SetBlending(false);
                 DrawPass(s.Camera.VP,false,true,true);
             }
+            if (!s.WaterSurfaces.empty() && s.Water && s.WaterQuad && s.WaterUBO) {
+                RenderCommand::ScopedGpuPass gpuPass("GPU Water");
+                RenderCommand::SetDepthTest(true);
+                RenderCommand::SetDepthWrite(false);
+                RenderCommand::SetCullFaces(false);
+                RenderCommand::SetBlending(true);
+                state->SelectOutputs(true, true);
+                s.Water->Bind();
+                BindEnvironment(s.Water);
+                for (const auto& w : s.WaterSurfaces) {
+                    GpuWaterData wd{};
+                    const glm::mat4 scale = glm::scale(glm::mat4(1.0f), glm::vec3(std::max(0.01f, w.Size.x), 1.0f, std::max(0.01f, w.Size.y)));
+                    wd.Model = w.Transform * scale;
+                    wd.ShallowAbsorption = glm::vec4(w.ShallowColor, std::max(0.05f, w.AbsorptionDepth));
+                    wd.DeepFresnel = glm::vec4(w.DeepColor, std::max(1.0f, w.FresnelPower));
+                    wd.WaveParams = glm::vec4(w.RippleScale, w.RippleSpeed, w.Time, w.RefractionStrength);
+                    wd.EntitySize = glm::ivec4(w.EntityID, 0, 0, 0);
+                    s.WaterUBO->SetData(&wd, sizeof(wd));
+                    RenderCommand::DrawIndexed(s.WaterQuad, 6);
+                    ++s.Stats.DrawCalls;
+                    ++s.Stats.WaterDraws;
+                }
+                RenderCommand::SetBlending(false);
+                RenderCommand::SetDepthWrite(true);
+            }
         }
         if(b.Counts.y) {
             RenderCommand::ScopedGpuPass gpuPass("GPU PostProcess");
@@ -2526,6 +2914,7 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         s.Stats.CpuFlushMs += std::chrono::duration<float, std::milli>(Clock::now() - flushStarted).count();
         s.SubmitStarted = Clock::now();
         s.Queue.clear();
+        s.WaterSurfaces.clear();
     }
     void Renderer3D::DrawMesh(const Ref<Mesh> &mesh, const glm::mat4 &transform, const Ref<Texture2D> &texture,
                               const glm::vec4 &color, bool useTexture, int entityID)

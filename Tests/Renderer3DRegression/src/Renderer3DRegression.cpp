@@ -1089,6 +1089,238 @@ static void TestPbrCity30kGpuBatching(const Ref<Framebuffer>& buffer)
     }
 }
 
+static void TestAdvancedRenderingAndPortalPipeline(const Ref<Framebuffer>& buffer)
+{
+    auto renderSceneFrame = [&](Scene& scene, const glm::vec3& camPos, const glm::vec3& camRotEuler,
+                                std::vector<uint8_t>& outPixels, Renderer3D::Statistics& outStats) {
+        scene.OnViewportResize(128, 128);
+        Entity camEntity = scene.GetPrimaryCameraEntity();
+        if (!camEntity) {
+            camEntity = scene.CreateEntity("TestCam");
+            auto& cc = camEntity.AddComponent<C_Camera>();
+            cc._Camera.SetPerspective(glm::radians(60.0f), 0.1f, 100.0f);
+        }
+        camEntity.GetComponent<Transform>()._Translation = camPos;
+        camEntity.GetComponent<Transform>()._Rotation = camRotEuler;
+
+        buffer->Bind();
+        RenderCommand::SetClearColor({ 0.0f, 0.0f, 0.0f, 1.0f });
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1, -1);
+        Renderer3D::ResetStats();
+        scene.OnRenderRuntime();
+        outStats = Renderer3D::GetStatsBlocking();
+        Check(buffer->ReadColorAttachment(0, outPixels), "Failed to read GPU color buffer in advanced rendering test");
+    };
+    auto pixelAt = [](const std::vector<uint8_t>& px, int x, int y) {
+        const size_t i = (static_cast<size_t>(y) * 128 + static_cast<size_t>(x)) * 4;
+        return glm::ivec4(px[i], px[i + 1], px[i + 2], px[i + 3]);
+    };
+
+    // 1. Point Light 6-Face Shadow + Decal Projection on a white receiver wall
+    {
+        Scene scene;
+        auto env = scene.CreateEntity("Env");
+        auto& e3d = env.AddComponent<Environment3D>();
+        e3d.ShowSky = false;
+        e3d.AmbientIntensity = 0.05f;
+        e3d.RenderQuality = 0;
+
+        auto wall = scene.CreateEntity("Wall");
+        wall.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 6.0f };
+        wall.GetComponent<Transform>()._Scale = { 12.0f, 12.0f, 0.4f };
+        auto& wallMesh = wall.AddComponent<MeshComponent>();
+        wallMesh.PrimitiveType = 1; // Cube
+        wallMesh.Color = { 1.0f, 1.0f, 1.0f, 1.0f };
+        wallMesh.Roughness = 0.8f;
+
+        auto blocker = scene.CreateEntity("Blocker");
+        blocker.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 3.5f };
+        blocker.GetComponent<Transform>()._Scale = { 1.0f, 1.0f, 0.4f };
+        auto& blockerMesh = blocker.AddComponent<MeshComponent>();
+        blockerMesh.PrimitiveType = 1;
+        blockerMesh.Color = { 0.2f, 0.2f, 0.2f, 1.0f };
+
+        auto pt = scene.CreateEntity("PointLight");
+        pt.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 1.0f };
+        auto& light = pt.AddComponent<Light3D>();
+        light.Type = 1; // Point
+        light.Intensity = 40.0f;
+        light.Range = 20.0f;
+        light.CastShadows = true;
+
+        std::vector<uint8_t> shadowPixels;
+        Renderer3D::Statistics stats;
+        // Camera looks slightly downward (+X pitch) from above past the blocker at the wall behind it (+Z)
+        renderSceneFrame(scene, { 0.0f, 2.2f, -0.5f }, { glm::radians(18.0f), 0.0f, 0.0f }, shadowPixels, stats);
+        Check(stats.PointShadowFacesRedrawn == 6, "Point light 6-face shadow pass did not redraw all 6 faces");
+        // Verify wall has both dark shadowed region behind blocker and bright lit region on sides
+        uint8_t minWallR = 255, maxWallR = 0;
+        const int wallId = static_cast<int>(static_cast<uint32_t>(wall));
+        for (int y = 20; y < 108; y += 2) {
+            for (int x = 16; x < 112; x += 2) {
+                if (buffer->ReadPixel(1, x, y) == wallId) {
+                    const uint8_t r = static_cast<uint8_t>(pixelAt(shadowPixels, x, y).r);
+                    minWallR = std::min(minWallR, r);
+                    maxWallR = std::max(maxWallR, r);
+                }
+            }
+        }
+        Check(maxWallR > minWallR + 30,
+            "Point light shadow did not create distinct lit vs shadowed contrast on receiver wall (max="
+            + std::to_string(maxWallR) + ", min=" + std::to_string(minWallR) + ")");
+
+        // Now remove blocker and project a bright red Decal onto the center of the wall (facing -Z)
+        scene.DestroyEntity(blocker);
+        auto decal = scene.CreateEntity("RedDecal");
+        decal.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 5.8f };
+        decal.GetComponent<Transform>()._Rotation = { 0.0f, glm::pi<float>(), 0.0f };
+        auto& dc = decal.AddComponent<DecalComponent>();
+        dc.BoxSize = { 2.5f, 2.5f, 1.2f };
+        dc.Color = { 1.0f, 0.05f, 0.05f, 1.0f };
+        dc.AffectsAlbedo = true;
+        dc.MaxNormalAngleDeg = 75.0f;
+
+        std::vector<uint8_t> decalPixels;
+        renderSceneFrame(scene, { 0.0f, 0.0f, -0.5f }, { 0.0f, 0.0f, 0.0f }, decalPixels, stats);
+        Check(stats.ActiveDecals == 1, "DecalComponent was not submitted to Renderer3D");
+        const glm::ivec4 insideDecal = pixelAt(decalPixels, 64, 64);
+        const glm::ivec4 outsideDecal = pixelAt(decalPixels, 10, 64);
+        Check(insideDecal.r > insideDecal.g + 50 && insideDecal.r > insideDecal.b + 50,
+            "Decal did not tint wall pixels red inside projection box");
+        Check(std::abs(outsideDecal.r - outsideDecal.g) < 15,
+            "Decal leaked outside projection box bounds");
+    }
+
+    // 2. Reflection Probe + Volumetric Fog + Water Surface live GPU rendering
+    {
+        Scene scene;
+        auto env = scene.CreateEntity("Env");
+        auto& e3d = env.AddComponent<Environment3D>();
+        e3d.ShowSky = false;
+        e3d.SkyColor = { 0.5f, 0.6f, 0.9f, 1.0f };
+        e3d.GroundColor = { 0.2f, 0.2f, 0.25f, 1.0f };
+        e3d.AmbientIntensity = 0.8f;
+        e3d.RenderQuality = 0;
+
+        auto dl = scene.CreateEntity("Sun");
+        dl.GetComponent<Transform>()._Rotation = { glm::radians(45.0f), 0.0f, 0.0f };
+        auto& sun = dl.AddComponent<Light3D>();
+        sun.Type = 0;
+        sun.Intensity = 0.2f;
+        sun.CastShadows = false;
+
+        auto metalSphere = scene.CreateEntity("MetalSphere");
+        metalSphere.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 4.0f };
+        metalSphere.GetComponent<Transform>()._Scale = { 2.0f, 2.0f, 2.0f };
+        auto& sm = metalSphere.AddComponent<MeshComponent>();
+        sm.PrimitiveType = 1; // Cube
+        sm.Metallic = 1.0f;
+        sm.Roughness = 0.08f;
+        sm.Color = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+        std::vector<uint8_t> basePixels, probePixels, fogPixels;
+        Renderer3D::Statistics stats;
+        renderSceneFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, basePixels, stats);
+        const glm::ivec4 baseCenter = pixelAt(basePixels, 64, 64);
+
+        auto probe = scene.CreateEntity("Probe");
+        probe.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 4.0f };
+        auto& rp = probe.AddComponent<ReflectionProbeComponent>();
+        rp.InfluenceBoxSize = { 12.0f, 12.0f, 12.0f };
+        rp.ProjectionBoxSize = { 12.0f, 12.0f, 12.0f };
+        rp.Intensity = 3.5f;
+        rp.BoxProjection = true;
+
+        renderSceneFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, probePixels, stats);
+        const glm::ivec4 probeCenter = pixelAt(probePixels, 64, 64);
+        Check(stats.ActiveReflectionProbes == 1, "ReflectionProbeComponent was not submitted to Renderer3D");
+        Check(probeCenter.b > baseCenter.b + 15 || probeCenter.r > baseCenter.r + 15,
+            "ReflectionProbe did not visibly affect glossy metallic surface specular");
+
+        // Volumetric fog test: add strong bright fog over distant dark box
+        scene.DestroyEntity(probe);
+        sm.Metallic = 0.0f;
+        sm.Color = { 0.02f, 0.02f, 0.02f, 1.0f };
+        metalSphere.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 14.0f };
+        metalSphere.GetComponent<Transform>()._Scale = { 8.0f, 8.0f, 2.0f };
+        renderSceneFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, basePixels, stats);
+        const glm::ivec4 noFogPx = pixelAt(basePixels, 64, 64);
+
+        auto fog = scene.CreateEntity("VolFog");
+        auto& vf = fog.AddComponent<VolumetricFogComponent>();
+        vf.Albedo = { 0.85f, 0.90f, 1.0f };
+        vf.Density = 0.12f;
+        vf.Anisotropy = 0.4f;
+        vf.MaxDistance = 80.0f;
+        renderSceneFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, fogPixels, stats);
+        const glm::ivec4 withFogPx = pixelAt(fogPixels, 64, 64);
+        Check(stats.VolumetricFogActive, "VolumetricFogComponent was not active in Renderer3D");
+        Check(withFogPx.b > noFogPx.b + 25, "VolumetricFog did not visibly scatter light over distance");
+
+        // Water Surface test
+        scene.DestroyEntity(fog);
+        scene.DestroyEntity(metalSphere);
+        auto water = scene.CreateEntity("Water");
+        water.GetComponent<Transform>()._Translation = { 0.0f, -1.0f, 6.0f };
+        auto& wc = water.AddComponent<WaterSurfaceComponent>();
+        wc.Size = { 20.0f, 20.0f };
+        wc.ShallowColor = { 0.08f, 0.65f, 0.78f };
+        wc.DeepColor = { 0.02f, 0.14f, 0.30f };
+
+        std::vector<uint8_t> waterPixels;
+        renderSceneFrame(scene, { 0.0f, 3.0f, 0.0f }, { glm::radians(32.0f), 0.0f, 0.0f }, waterPixels, stats);
+        Check(stats.WaterDraws == 1, "WaterSurfaceComponent was not drawn by Renderer3D");
+        Check(buffer->ReadPixel(1, 64, 64) == static_cast<int>(static_cast<uint32_t>(water)),
+            "WaterSurface picking ID mismatch");
+        const glm::ivec4 waterPx = pixelAt(waterPixels, 64, 64);
+        Check(waterPx.b > waterPx.r + 15 && waterPx.g > waterPx.r + 10,
+            "WaterSurface did not render blue/teal absorption & reflection coloration");
+    }
+
+    // 3. Portal / PVS runtime culling in Scene::Render3DComponents
+    {
+        Scene scene;
+        auto room0 = scene.CreateEntity("Room0");
+        room0.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 0.0f };
+        auto& r0 = room0.AddComponent<PortalRoomComponent>();
+        r0.RoomId = 0;
+        r0.BoundsHalfExtents = { 5.0f, 4.0f, 5.0f };
+
+        auto room1 = scene.CreateEntity("Room1");
+        room1.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 12.0f };
+        auto& r1 = room1.AddComponent<PortalRoomComponent>();
+        r1.RoomId = 1;
+        r1.BoundsHalfExtents = { 5.0f, 4.0f, 5.0f };
+
+        auto portal = scene.CreateEntity("DoorPortal");
+        portal.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 6.0f };
+        auto& pc = portal.AddComponent<PortalComponent>();
+        pc.RoomA = 0;
+        pc.RoomB = 1;
+        pc.HalfSize = { 2.0f, 2.5f };
+        pc.IsOpen = false;
+
+        auto target = scene.CreateEntity("Room1Target");
+        target.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 11.0f };
+        target.GetComponent<Transform>()._Scale = { 3.0f, 3.0f, 3.0f };
+        auto& tm = target.AddComponent<MeshComponent>();
+        tm.PrimitiveType = 1;
+        tm.Color = { 0.9f, 0.8f, 0.2f, 1.0f };
+
+        std::vector<uint8_t> px;
+        Renderer3D::Statistics stats;
+        renderSceneFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, px, stats);
+        Check(buffer->ReadPixel(1, 64, 64) != static_cast<int>(static_cast<uint32_t>(target)),
+            "Closed portal failed to cull static mesh in Room 1");
+
+        pc.IsOpen = true;
+        renderSceneFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, px, stats);
+        Check(buffer->ReadPixel(1, 64, 64) == static_cast<int>(static_cast<uint32_t>(target)),
+            "Open portal failed to render static mesh in Room 1");
+    }
+}
+
 static void TestShadowCachingStaticAndMovingDoor(const Ref<Framebuffer>& buffer)
 {
     auto buildStreet = [&]() {
@@ -2619,6 +2851,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         TestIncrementalRenderCache100kCameraPan(buffer);
         TestPbrCity30kGpuBatching(buffer);
         TestShadowCachingStaticAndMovingDoor(buffer);
+        TestAdvancedRenderingAndPortalPipeline(buffer);
         TestTextureBatches(buffer);
         TestSpatialChanges(buffer);
         {

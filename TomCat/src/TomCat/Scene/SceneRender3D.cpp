@@ -6,6 +6,8 @@
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Scene/SceneOpenWorld.h"
+#include "TomCat/Scene/StaticVisibility.h"
+#include "TomCat/Renderer/Frustum.h"
 
 namespace TomCat {
     bool Scene::SetMaterialInstanceValue(MeshComponent& mesh,uint32_t slot,int field,glm::vec4 value,AssetHandle texture)
@@ -153,9 +155,166 @@ namespace TomCat {
             environment.Quality = AssetManager::Get().ResolveRenderQuality(environment.Quality);
             environment.DebugView = AssetManager::Get().GetRenderDebug();
             Renderer3D::SetLighting(renderLights, environment);
+
+            // Submit local ReflectionProbes, Decals, VolumetricFog, and WaterSurfaces into Renderer3D
+            std::vector<Renderer3D::ReflectionProbe> probes;
+            auto probeView = registry.view<ID, Transform, ReflectionProbeComponent>();
+            for (auto raw : probeView) {
+                const auto& p = probeView.get<ReflectionProbeComponent>(raw);
+                if (!p.Enabled || !visible(raw)) continue;
+                const auto xform = scene.GetRuntimeRenderTransform(probeView.get<ID>(raw).id);
+                Renderer3D::ReflectionProbe rp;
+                rp.Position = glm::vec3(xform[3]);
+                rp.CaptureOffset = p.CaptureOffset;
+                rp.InfluenceHalfExtents = glm::max(p.InfluenceBoxSize * 0.5f, glm::vec3(0.05f));
+                rp.ProjectionHalfExtents = glm::max(p.ProjectionBoxSize * 0.5f, glm::vec3(0.05f));
+                rp.BlendDistance = p.BlendDistance;
+                rp.Intensity = p.Intensity;
+                rp.Priority = p.Priority;
+                rp.BoxProjection = p.BoxProjection;
+                probes.push_back(rp);
+            }
+
+            std::vector<Renderer3D::Decal> decals;
+            auto decalView = registry.view<ID, Transform, DecalComponent>();
+            for (auto raw : decalView) {
+                const auto& d = decalView.get<DecalComponent>(raw);
+                if (!d.Enabled || !visible(raw)) continue;
+                const auto xform = scene.GetRuntimeRenderTransform(decalView.get<ID>(raw).id);
+                const glm::mat4 scaled = xform * glm::scale(glm::mat4(1.0f), glm::max(d.BoxSize, glm::vec3(0.01f)));
+                Renderer3D::Decal rd;
+                rd.InvModel = glm::inverse(scaled);
+                const glm::vec3 fwd = glm::vec3(xform * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f));
+                rd.Forward = glm::length(fwd) > 1e-6f ? glm::normalize(fwd) : glm::vec3(0.0f, 0.0f, 1.0f);
+                rd.Color = d.Color;
+                rd.Roughness = d.Roughness;
+                rd.CosMaxAngle = std::cos(glm::radians(std::clamp(d.MaxNormalAngleDeg, 0.0f, 89.0f)));
+                rd.AffectsAlbedo = d.AffectsAlbedo;
+                rd.AffectsRoughness = d.AffectsRoughness;
+                rd.Priority = d.Priority;
+                decals.push_back(rd);
+            }
+
+            Renderer3D::VolumetricFog volFog;
+            auto fogView = registry.view<ID, VolumetricFogComponent>();
+            uint64_t chosenFog = UINT64_MAX;
+            for (auto raw : fogView) {
+                const auto& vf = fogView.get<VolumetricFogComponent>(raw);
+                const uint64_t id = static_cast<uint64_t>(fogView.get<ID>(raw).id);
+                if (!vf.Enabled || !visible(raw) || id >= chosenFog) continue;
+                chosenFog = id;
+                volFog.Enabled = true;
+                volFog.Albedo = vf.Albedo;
+                volFog.Density = vf.Density;
+                volFog.Anisotropy = vf.Anisotropy;
+                volFog.MaxDistance = vf.MaxDistance;
+                volFog.TemporalBlend = vf.TemporalBlend;
+            }
+            Renderer3D::SetSceneEffects(probes, decals, volFog);
+
+            auto waterView = registry.view<ID, Transform, WaterSurfaceComponent>();
+            for (auto raw : waterView) {
+                const auto& w = waterView.get<WaterSurfaceComponent>(raw);
+                if (!w.Enabled || !visible(raw)) continue;
+                Renderer3D::WaterSurface rw;
+                rw.Transform = scene.GetRuntimeRenderTransform(waterView.get<ID>(raw).id);
+                rw.Size = w.Size;
+                rw.ShallowColor = w.ShallowColor;
+                rw.DeepColor = w.DeepColor;
+                rw.AbsorptionDepth = w.AbsorptionDepth;
+                rw.RippleScale = w.RippleScale;
+                rw.RippleSpeed = w.RippleSpeed;
+                rw.FresnelPower = w.FresnelPower;
+                rw.RefractionStrength = w.RefractionStrength;
+                rw.Time = m_OpenWorldTime;
+                rw.EntityID = static_cast<int>(static_cast<uint32_t>(raw));
+                Renderer3D::SubmitWaterSurface(rw);
+            }
+
             const glm::vec3 camPos = Renderer3D::GetCameraPosition();
             std::unordered_set<entt::entity> suppressedByProxy;
             OpenWorldSystems::EvaluateAndSubmitDistantProxies(scene, editor, camPos, suppressedByProxy);
+
+            // Static Portal + PVS culling for indoor rooms when PortalRoomComponent entities exist
+            auto roomView = registry.view<ID, Transform, PortalRoomComponent>();
+            if (roomView.begin() != roomView.end()) {
+                std::vector<PvsRoomDef> pvsRooms;
+                for (auto raw : roomView) {
+                    const auto& rc = roomView.get<PortalRoomComponent>(raw);
+                    if (!rc.Enabled || !visible(raw)) continue;
+                    const auto xform = scene.GetRuntimeRenderTransform(roomView.get<ID>(raw).id);
+                    const glm::vec3 center = glm::vec3(xform[3]);
+                    const glm::vec3 he = glm::max(rc.BoundsHalfExtents, glm::vec3(0.05f));
+                    PvsRoomDef room;
+                    room.RoomId = rc.RoomId;
+                    room.BoundsMin = center - he;
+                    room.BoundsMax = center + he;
+                    pvsRooms.push_back(room);
+                }
+                if (!pvsRooms.empty()) {
+                    std::vector<PvsPortalDef> pvsPortals;
+                    auto portalView = registry.view<ID, Transform, PortalComponent>();
+                    uint32_t nextPortalId = 1;
+                    for (auto raw : portalView) {
+                        const auto& pc = portalView.get<PortalComponent>(raw);
+                        if (!pc.Enabled || !visible(raw)) continue;
+                        const auto xform = scene.GetRuntimeRenderTransform(portalView.get<ID>(raw).id);
+                        PvsPortalDef pw;
+                        pw.PortalId = nextPortalId++;
+                        pw.RoomA = pc.RoomA;
+                        pw.RoomB = pc.RoomB;
+                        pw.Center = glm::vec3(xform[3]);
+                        const glm::vec3 nrm = glm::vec3(xform * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f));
+                        const glm::vec3 rgt = glm::vec3(xform * glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
+                        const glm::vec3 upv = glm::vec3(xform * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
+                        pw.Normal = glm::length(nrm) > 1e-6f ? glm::normalize(nrm) : glm::vec3(0.0f, 0.0f, 1.0f);
+                        pw.Right = glm::length(rgt) > 1e-6f ? glm::normalize(rgt) : glm::vec3(1.0f, 0.0f, 0.0f);
+                        pw.Up = glm::length(upv) > 1e-6f ? glm::normalize(upv) : glm::vec3(0.0f, 1.0f, 0.0f);
+                        pw.HalfSize = glm::max(pc.HalfSize, glm::vec2(0.05f));
+                        pw.IsOpen = pc.IsOpen;
+                        pw.CrossCell = pc.CrossCell;
+                        pvsPortals.push_back(pw);
+                    }
+
+                    std::vector<PvsStaticCluster> clusters;
+                    std::unordered_map<uint64_t, entt::entity> clusterToEntity;
+                    auto meshView = registry.view<ID, Transform, MeshComponent>();
+                    for (auto raw : meshView) {
+                        const auto& mc = meshView.get<MeshComponent>(raw);
+                        if (!mc.Enabled || !visible(raw)) continue;
+                        const uint64_t eid = static_cast<uint64_t>(meshView.get<ID>(raw).id);
+                        const auto xform = scene.GetRuntimeRenderTransform(meshView.get<ID>(raw).id);
+                        const glm::vec3 pos = glm::vec3(xform[3]);
+                        PvsStaticCluster cluster;
+                        cluster.ClusterId = UUID(eid);
+                        cluster.IsDynamic = registry.any_of<Rigidbody3D>(raw);
+                        cluster.BoundsMin = pos - glm::vec3(0.5f);
+                        cluster.BoundsMax = pos + glm::vec3(0.5f);
+                        uint32_t roomMatches = 0;
+                        for (const auto& r : pvsRooms) {
+                            if (pos.x >= r.BoundsMin.x && pos.x <= r.BoundsMax.x &&
+                                pos.y >= r.BoundsMin.y && pos.y <= r.BoundsMax.y &&
+                                pos.z >= r.BoundsMin.z && pos.z <= r.BoundsMax.z) {
+                                if (roomMatches == 0) cluster.RoomId = r.RoomId;
+                                ++roomMatches;
+                            }
+                        }
+                        cluster.SpansMultipleRooms = (roomMatches > 1);
+                        clusters.push_back(cluster);
+                        clusterToEntity[eid] = raw;
+                    }
+
+                    const CompressedPvsData pvs = PortalVisibilitySolver::BakeConservativePvs(pvsRooms, pvsPortals);
+                    const auto vis = PortalVisibilitySolver::EvaluateVisibleSet(
+                        camPos, Renderer3D::GetViewProjection(),
+                        VisibilityCameraRole::MainCamera,
+                        pvsRooms, pvsPortals, clusters, &pvs, pvs.BakeHash, true);
+                    for (const auto& [eid, raw] : clusterToEntity) {
+                        if (vis.VisibleClusters.count(eid) == 0)
+                            suppressedByProxy.insert(raw);
+                    }
+                }
+            }
 			SubmitSkinnedMeshes(editor);
             m_RenderCache.SubmitMeshes(scene, editor, suppressedByProxy.empty() ? nullptr : &suppressedByProxy);
             OpenWorldSystems::SubmitFoliage(scene, editor, camPos, m_OpenWorldTime);

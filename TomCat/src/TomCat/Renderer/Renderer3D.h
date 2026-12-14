@@ -69,8 +69,57 @@ namespace TomCat {
 			glm::vec4 WindParams{ 0.0f }; // x=strength, y=speed, z=time, w=unused
 			glm::vec3 WindDirection{ 1.0f, 0.0f, 0.0f };
 		};
+		struct ReflectionProbe
+		{
+			glm::vec3 Position{ 0.0f };
+			glm::vec3 CaptureOffset{ 0.0f };
+			glm::vec3 InfluenceHalfExtents{ 5.0f };
+			glm::vec3 ProjectionHalfExtents{ 5.0f };
+			float BlendDistance = 1.0f;
+			float Intensity = 1.0f;
+			int Priority = 0;
+			bool BoxProjection = true;
+			glm::vec3 Tint{ 1.0f };
+		};
+		struct Decal
+		{
+			glm::mat4 InvModel{ 1.0f };
+			glm::vec3 Forward{ 0.0f, 0.0f, 1.0f }; // local +Z in world space (surface normal must align with this)
+			glm::vec4 Color{ 1.0f };
+			float Roughness = 0.5f;
+			float CosMaxAngle = 0.5f;
+			bool AffectsAlbedo = true;
+			bool AffectsRoughness = false;
+			int Priority = 0;
+		};
+		struct WaterSurface
+		{
+			glm::mat4 Transform{ 1.0f };
+			glm::vec2 Size{ 32.0f, 32.0f };
+			glm::vec3 ShallowColor{ 0.12f, 0.52f, 0.58f };
+			glm::vec3 DeepColor{ 0.02f, 0.10f, 0.18f };
+			float AbsorptionDepth = 4.0f;
+			float RippleScale = 1.0f;
+			float RippleSpeed = 0.8f;
+			float FresnelPower = 5.0f;
+			float RefractionStrength = 0.025f;
+			float Time = 0.0f;
+			int EntityID = -1;
+		};
+		struct VolumetricFog
+		{
+			bool Enabled = false;
+			glm::vec3 Albedo{ 0.65f, 0.72f, 0.82f };
+			float Density = 0.02f;
+			float Anisotropy = 0.35f;
+			float MaxDistance = 120.0f;
+			float TemporalBlend = 0.85f;
+		};
 		// Call between BeginScene and submission. An empty list intentionally disables direct light.
 		static void SetLighting(const std::vector<Light>& lights, const Environment& environment);
+		static void SetSceneEffects(const std::vector<ReflectionProbe>& probes,
+			const std::vector<Decal>& decals, const VolumetricFog& volumetricFog);
+		static void SubmitWaterSurface(const WaterSurface& water);
 		static void SetGpuSceneCache(GpuSceneCache* cache);
 		static void SetShadowCacheScope(uint64_t sceneToken, bool editorView, bool globalDirty,
 			std::span<const RenderBounds> dirtyBounds);
@@ -126,6 +175,11 @@ namespace TomCat {
             uint64_t StatsWindow = 0, GpuCountsWindow = 0;
             uint32_t StatsView = 0;
             bool GpuCountsPending = false;
+            uint32_t ActiveReflectionProbes = 0;
+            uint32_t ActiveDecals = 0;
+            uint32_t WaterDraws = 0;
+            uint32_t PointShadowFacesRedrawn = 0;
+            bool VolumetricFogActive = false;
 		};
 
 		// Starts a new stats window. `view` keys completed GPU counts so a delayed
