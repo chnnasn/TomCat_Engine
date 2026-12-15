@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "TomCat/Renderer/Mesh.h"
+#include "TomCat/Renderer/RenderCommand.h"
 #include "TomCat/Asset/MeshArtifact.h"
 #include "TomCat/Utils/PathUtils.h"
 
@@ -41,20 +42,23 @@ namespace TomCat {
             }
         }
 
-		m_VertexArray = VertexArray::Create();
+		if (RenderCommand::HasRendererAPI())
+		{
+			m_VertexArray = VertexArray::Create();
 
-		Ref<VertexBuffer> vertexBuffer = VertexBuffer::Create((float*)vertices.data(), (uint32_t)(vertices.size() * sizeof(Vertex)));
-		vertexBuffer->SetLayout({
-			{ ShaderDataType::Float3, "a_Position" },
-			{ ShaderDataType::Float3, "a_Normal"   },
-			{ ShaderDataType::Float2, "a_TexCoord" },
-            { ShaderDataType::Float4, "a_Tangent" },
-			{ ShaderDataType::Float2, "a_TexCoord2", false, false, 14 }
-			});
-		m_VertexArray->AddVertexBuffer(vertexBuffer);
+			Ref<VertexBuffer> vertexBuffer = VertexBuffer::Create((float*)vertices.data(), (uint32_t)(vertices.size() * sizeof(Vertex)));
+			vertexBuffer->SetLayout({
+				{ ShaderDataType::Float3, "a_Position" },
+				{ ShaderDataType::Float3, "a_Normal"   },
+				{ ShaderDataType::Float2, "a_TexCoord" },
+				{ ShaderDataType::Float4, "a_Tangent" },
+				{ ShaderDataType::Float2, "a_TexCoord2", false, false, 14 }
+				});
+			m_VertexArray->AddVertexBuffer(vertexBuffer);
 
-		Ref<IndexBuffer> indexBuffer = IndexBuffer::Create((uint32_t*)indices.data(), m_IndexCount);
-		m_VertexArray->SetIndexBuffer(indexBuffer);
+			Ref<IndexBuffer> indexBuffer = IndexBuffer::Create((uint32_t*)indices.data(), m_IndexCount);
+			m_VertexArray->SetIndexBuffer(indexBuffer);
+		}
 	}
 
 	Mesh::Mesh(const Ref<VertexBuffer>& vertexBuffer, const Ref<std::vector<glm::vec3>>& positions, const std::vector<uint32_t>& indices)
