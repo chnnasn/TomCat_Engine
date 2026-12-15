@@ -64,15 +64,18 @@ namespace TomCat
         static_assert(sizeof(GpuGIData) == 192);
 
         constexpr int MaxGpuProbes = 8;
-        constexpr int MaxGpuDecals = 16;
-        constexpr uint32_t PointShadowFaceSize = 512;
+        constexpr int MaxCapturedProbes = 4;
+        constexpr int MaxGpuDecals = 64;
+        constexpr int MaxPointShadowLights = 4;
+        constexpr uint32_t PointShadowFaceSize = 256;
+        constexpr uint32_t ProbeCaptureFaceSize = 64;
         struct alignas(16) GpuProbeData
         {
             glm::vec4 PositionIntensity{ 0.0f };    // xyz=worldPos, w=intensity
             glm::vec4 CaptureOffsetBlend{ 0.0f };   // xyz=captureOffset, w=blendDistance
             glm::vec4 InfluenceHalfFlags{ 0.0f };   // xyz=influenceHalf, w=boxProjection(1/0)
             glm::vec4 ProjectionHalfUnused{ 0.0f }; // xyz=projHalf, w=priority
-            glm::vec4 TintUnused{ 1.0f };           // rgb=tint, w=0
+            glm::vec4 TintAtlasSlot{ 1.0f, 1.0f, 1.0f, -1.0f }; // rgb=tint, w=capturedAtlasSlot(-1 if none)
         };
         struct alignas(16) GpuDecalData
         {
@@ -83,15 +86,17 @@ namespace TomCat
         };
         struct alignas(16) GpuSceneEffectsData
         {
-            glm::ivec4 Counts{ 0, 0, 0, -1 };                  // x=probes, y=decals, z=volFog, w=pointShadowLightIdx
-            glm::vec4 PointShadowParams{ 0.0f, 0.004f, 10.0f, 1.0f / float(PointShadowFaceSize * 3) };
-            glm::vec4 PointLightPosRange{ 0.0f, 0.0f, 0.0f, 10.0f };
-            glm::mat4 PointFaces[6]{};
+            glm::ivec4 Counts{ 0, 0, 0, 0 };                   // x=probes, y=decals, z=volFog, w=pointShadowLightCount
+            glm::ivec4 PointShadowLightIndices{ -1, -1, -1, -1 };
+            glm::vec4 PointShadowParams[MaxPointShadowLights]{};
+            glm::vec4 PointLightPosRange[MaxPointShadowLights]{};
+            glm::mat4 PointFaces[MaxPointShadowLights * 6]{};
             glm::vec4 VolFogAlbedoDensity{ 0.65f, 0.72f, 0.82f, 0.02f };
             glm::vec4 VolFogParams{ 0.35f, 120.0f, 0.0f, 0.0f }; // x=anisotropy, y=maxDist, z=time, w=0
             GpuProbeData Probes[MaxGpuProbes]{};
             GpuDecalData Decals[MaxGpuDecals]{};
         };
+        static_assert(sizeof(GpuSceneEffectsData) <= 16384);
         struct alignas(16) GpuWaterData
         {
             glm::mat4 Model{ 1.0f };
@@ -131,9 +136,18 @@ namespace TomCat
             Ref<Texture2D> LightGrid;
             ScreenLighting Effects[2];
             bool UseRenderGraph = true;
+            RGTransientPool TransientPool;
             RGCompileReport LastRenderGraphReport;
             uint32_t GridSlot = 0, GridRows = 0, GridUploadRows = 0;
             uint32_t PointShadowSlot = 0;
+            uint32_t ProbeAtlasSlot = 0;
+            uint32_t TemporalFrameIndex = 0;
+            struct CapturedProbeSlot {
+                uint64_t ProbeId = 0;
+                glm::vec3 Position{ 0.0f };
+                bool Valid = false;
+            };
+            std::array<CapturedProbeSlot, MaxCapturedProbes> CapturedProbes{};
             std::vector<glm::vec4> GridData;
             std::vector<glm::ivec4> GridBounds;
             std::vector<int> GridCoverage;
@@ -215,7 +229,7 @@ namespace TomCat
                 std::optional<Renderer3D::Environment> Source;
                 uint64_t PanoramaRevision = 0;
             } IBL;
-            Ref<Framebuffer> ShadowTarget, SpotTarget, PointTarget;
+            Ref<Framebuffer> ShadowTarget, SpotTarget, PointTarget, ProbeAtlasTarget;
             Ref<VertexArray> SkyArray, WaterQuad;
             Ref<Texture2D> WhiteTexture;
         } s;
@@ -325,17 +339,18 @@ vec3 evalProbeSH(vec3 n) {
 }
 )GLSL";
         const std::string SceneEffectsBlock=R"GLSL(
-struct GpuProbe { vec4 posInt; vec4 capBlend; vec4 infHalfFlags; vec4 projHalfPrio; vec4 tintUnused; };
+struct GpuProbe { vec4 posInt; vec4 capBlend; vec4 infHalfFlags; vec4 projHalfPrio; vec4 tintAtlas; };
 struct GpuDecal { mat4 invModel; vec4 color; vec4 forwardCutoff; vec4 params; };
 layout(std140,binding=5) uniform SceneEffects3D {
  ivec4 u_EffectsCounts;
- vec4 u_PointShadowParams;
- vec4 u_PointLightPosRange;
- mat4 u_PointFaces[6];
+ ivec4 u_PointShadowLightIndices;
+ vec4 u_PointShadowParams[4];
+ vec4 u_PointLightPosRange[4];
+ mat4 u_PointFaces[24];
  vec4 u_VolFogAlbedoDensity;
  vec4 u_VolFogParams;
  GpuProbe u_Probes[8];
- GpuDecal u_Decals[16];
+ GpuDecal u_Decals[64];
 };
 vec3 boxProjectDir(vec3 worldPos, vec3 reflDir, GpuProbe p) {
  if(p.infHalfFlags.w<0.5) return reflDir;
@@ -354,6 +369,27 @@ vec3 boxProjectDir(vec3 worldPos, vec3 reflDir, GpuProbe p) {
  vec3 corr=(lp+reflDir*tMin)-p.capBlend.xyz;
  float cl=length(corr);
  return cl>1e-6 ? corr/cl : reflDir;
+}
+vec2 probeAtlasUV(int slot, vec3 dir) {
+ vec3 ad=abs(dir);
+ int face=0;
+ vec2 st=vec2(0.5);
+ float ma=1.0;
+ if(ad.x>=ad.y && ad.x>=ad.z) {
+  ma=max(ad.x,1e-5);
+  if(dir.x>=0.0) { face=0; st=vec2(-dir.z,-dir.y); }
+  else           { face=1; st=vec2( dir.z,-dir.y); }
+ } else if(ad.y>=ad.x && ad.y>=ad.z) {
+  ma=max(ad.y,1e-5);
+  if(dir.y>=0.0) { face=2; st=vec2( dir.x, dir.z); }
+  else           { face=3; st=vec2( dir.x,-dir.z); }
+ } else {
+  ma=max(ad.z,1e-5);
+  if(dir.z>=0.0) { face=4; st=vec2( dir.x,-dir.y); }
+  else           { face=5; st=vec2(-dir.x,-dir.y); }
+ }
+ vec2 uv=clamp(0.5*(st/ma)+0.5, vec2(0.02), vec2(0.98));
+ return vec2((float(face)+uv.x)/6.0, (float(slot)+uv.y)/4.0);
 }
 vec3 applyVolumetricFog(vec3 col, vec3 worldPos, vec3 camPos) {
  if(u_EffectsCounts.z<=0 || u_VolFogAlbedoDensity.w<=0.0) return col;
@@ -885,15 +921,17 @@ float visibility(int index,vec3 n,vec3 l) {
   return shadowTile(u_SpotMap,u_Spots[k],vec2(float(k)*0.5,0),vec2(0.5,1),lightCone(index).z*slope);
 #endif
 #ifdef TC_POINT_SHADOWS
- if(u_PointShadowParams.x>0.5 && index==u_EffectsCounts.w) {
-  vec3 dv=v_Position-u_PointLightPosRange.xyz;
-  vec3 ad=abs(dv);
-  int face=0;
-  if(ad.x>=ad.y && ad.x>=ad.z) face=dv.x>=0.0 ? 0 : 1;
-  else if(ad.y>=ad.x && ad.y>=ad.z) face=dv.y>=0.0 ? 2 : 3;
-  else face=dv.z>=0.0 ? 4 : 5;
-  vec2 offset=vec2(float(face%3)/3.0, float(face/3)*0.5);
-  return shadowTile(u_PointShadowMap,u_PointFaces[face],offset,vec2(1.0/3.0,0.5),u_PointShadowParams.y*slope);
+ for(int p=0;p<u_EffectsCounts.w && p<4;++p) {
+  if(index==u_PointShadowLightIndices[p] && u_PointShadowParams[p].x>0.5) {
+   vec3 dv=v_Position-u_PointLightPosRange[p].xyz;
+   vec3 ad=abs(dv);
+   int face=0;
+   if(ad.x>=ad.y && ad.x>=ad.z) face=dv.x>=0.0 ? 0 : 1;
+   else if(ad.y>=ad.x && ad.y>=ad.z) face=dv.y>=0.0 ? 2 : 3;
+   else face=dv.z>=0.0 ? 4 : 5;
+   vec2 offset=vec2(float(face)/6.0, float(p)*0.25);
+   return shadowTile(u_PointShadowMap,u_PointFaces[p*6+face],offset,vec2(1.0/6.0,0.25),u_PointShadowParams[p].y*slope);
+  }
  }
 #endif
  return 1.0;
@@ -1096,7 +1134,14 @@ void main() {
    if(minEdge<=0.0) continue;
    float pw=min(clamp(minEdge/max(u_Probes[pi].capBlend.w,0.001),0.0,1.0),rem);
    vec3 pDir=boxProjectDir(v_Position,reflDir,u_Probes[pi]);
-   vec3 pSpec=textureLod(u_Prefilter,envUV(pDir),rough*4.0).rgb*u_Probes[pi].tintUnused.rgb*u_Probes[pi].posInt.w;
+   vec3 pSample=textureLod(u_Prefilter,envUV(pDir),rough*4.0).rgb;
+#ifdef TC_PROBE_ATLAS
+   if(u_Probes[pi].tintAtlas.w>=0.0) {
+    int pSlot=clamp(int(u_Probes[pi].tintAtlas.w+0.5),0,3);
+    pSample=texture(u_ProbeAtlas,probeAtlasUV(pSlot,pDir)).rgb;
+   }
+#endif
+   vec3 pSpec=pSample*u_Probes[pi].tintAtlas.rgb*u_Probes[pi].posInt.w;
    probeAccum+=pSpec*pw;
    rem-=pw;
    ++usedProbes;
@@ -1133,7 +1178,7 @@ void main() {
    if(minEdge<=0.0) continue;
    float pw=min(clamp(minEdge/max(u_Probes[pi].capBlend.w,0.001),0.0,1.0),rem);
    vec3 pDir=boxProjectDir(v_Position,reflDir,u_Probes[pi]);
-   probeAccum+=environment(pDir)*u_Probes[pi].tintUnused.rgb*u_Probes[pi].posInt.w*pw;
+   probeAccum+=environment(pDir)*u_Probes[pi].tintAtlas.rgb*u_Probes[pi].posInt.w*pw;
    rem-=pw;
    ++usedProbes;
   }
@@ -1791,9 +1836,9 @@ void main() {
         }
 
         void DrawPass(const glm::mat4 &vp, bool shadow, bool transparent=false, bool picking=false,
-                      bool mrt=false, RenderState* activeState=nullptr) {
+                      bool mrt=false, RenderState* activeState=nullptr, bool forceColorOnly=false) {
             if (s.GpuReady && !transparent) {
-                (shadow ? s.Depth : (mrt && s.LitMRT ? s.LitMRT : s.Lit))->Bind();
+                (shadow ? s.Depth : (forceColorOnly ? s.LitColorOnly : (mrt && s.LitMRT ? s.LitMRT : s.Lit)))->Bind();
                 DrawGpuScene(vp, shadow);
             }
             const size_t queueStart = (s.GpuReady && !s.PersistentGpuSubmitted) ? s.GpuCount : 0;
@@ -1848,7 +1893,7 @@ void main() {
                 uint32_t used = 0;
                 std::array<Texture2D *, 16> textures{};
                 const bool useCustomShader = !shadow && first->Material && first->Material->CustomShader;
-                const bool colorOnlyPass = !shadow && transparent && !picking;
+                const bool colorOnlyPass = forceColorOnly || (!shadow && transparent && !picking);
                 const Ref<Shader>& fallbackShader = first->Skin
                     ? (shadow ? s.SkinnedDepth : (colorOnlyPass ? s.SkinnedLitColorOnly : (mrt && s.SkinnedLitMRT ? s.SkinnedLitMRT : s.SkinnedLit)))
                     : (shadow ? s.Depth : (colorOnlyPass ? s.LitColorOnly : (mrt && s.LitMRT ? s.LitMRT : s.Lit)));
@@ -2006,9 +2051,10 @@ void main() {
 #endif
         const bool pointShadows = bakedIBL && maxTextureSlots >= 12;
         const bool grid = bakedIBL && maxTextureSlots >= 15;
-        s.AlbedoSlots = std::min(16u, maxTextureSlots - (grid ? 11u : pointShadows ? 9u : bakedIBL ? 7u : reservedTextureSlots));
+        s.AlbedoSlots = std::min(16u, maxTextureSlots - (grid ? 12u : pointShadows ? 10u : bakedIBL ? 7u : reservedTextureSlots));
         s.PointShadowSlot = pointShadows ? (s.AlbedoSlots + 6u) : 0u;
-        s.BoneTexSlot = s.AlbedoSlots + (pointShadows ? 7u : bakedIBL ? 6u : 2u);
+        s.ProbeAtlasSlot = pointShadows ? (s.AlbedoSlots + 7u) : 0u;
+        s.BoneTexSlot = s.AlbedoSlots + (pointShadows ? 8u : bakedIBL ? 6u : 2u);
         auto state = RenderCommand::CaptureState();
         const std::string header = "#version 450 core\n";
         std::string iblBindings;
@@ -2019,8 +2065,10 @@ void main() {
                 iblBindings += "layout(binding=" + std::to_string(s.AlbedoSlots+2+i)
                     + ") uniform sampler2D " + names[i] + ";\n";
             iblBindings+="#define TC_SPOT_SHADOWS\nlayout(binding="+std::to_string(s.AlbedoSlots+5)+") uniform sampler2D u_SpotMap;\n";
-            if (pointShadows)
+            if (pointShadows) {
                 iblBindings += "#define TC_POINT_SHADOWS\nlayout(binding=" + std::to_string(s.PointShadowSlot) + ") uniform sampler2D u_PointShadowMap;\n";
+                iblBindings += "#define TC_PROBE_ATLAS\nlayout(binding=" + std::to_string(s.ProbeAtlasSlot) + ") uniform sampler2D u_ProbeAtlas;\n";
+            }
             s.IBL.Bake=Shader::Create("TomCat.Renderer3D.BakeIBL", header + R"GLSL(
 layout(location=0) out vec2 uv;
 void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_Position=vec4(uv*2.0-1.0,0,1); }
@@ -2132,8 +2180,10 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
                 litShader->SetInt("u_Prefilter", slot + 1);
                 litShader->SetInt("u_Brdf", slot + 2);
                 litShader->SetInt("u_SpotMap", s.AlbedoSlots + 5);
-                if (pointShadows)
+                if (pointShadows) {
                     litShader->SetInt("u_PointShadowMap", static_cast<int>(s.PointShadowSlot));
+                    litShader->SetInt("u_ProbeAtlas", static_cast<int>(s.ProbeAtlasSlot));
+                }
             }
         }
         const std::string waterBlock = R"GLSL(
@@ -2187,7 +2237,7 @@ void main(){
    float minEdge=min(dEdge.x,min(dEdge.y,dEdge.z));
    if(minEdge<=0.0) continue;
    float pw=min(clamp(minEdge/max(u_Probes[pi].capBlend.w,0.001),0.0,1.0),rem);
-   pAcc+=environment(boxProjectDir(v_WorldPos,reflDir,u_Probes[pi]))*u_Probes[pi].tintUnused.rgb*u_Probes[pi].posInt.w*pw;
+   pAcc+=environment(boxProjectDir(v_WorldPos,reflDir,u_Probes[pi]))*u_Probes[pi].tintAtlas.rgb*u_Probes[pi].posInt.w*pw;
    rem-=pw;
    ++used;
   }
@@ -2261,10 +2311,16 @@ void main(){
         }
         if(pointShadows) {
             FramebufferSpecification ptSpec;
-            ptSpec.Width = PointShadowFaceSize * 3;
-            ptSpec.Height = PointShadowFaceSize * 2;
+            ptSpec.Width = PointShadowFaceSize * 6;
+            ptSpec.Height = PointShadowFaceSize * MaxPointShadowLights;
             ptSpec.Attachments = { FramebufferTextureFormat::DEPTH32F };
             s.PointTarget = Framebuffer::Create(ptSpec);
+
+            FramebufferSpecification probeSpec;
+            probeSpec.Width = ProbeCaptureFaceSize * 6;
+            probeSpec.Height = ProbeCaptureFaceSize * MaxCapturedProbes;
+            probeSpec.Attachments = { FramebufferTextureFormat::RGBA16F, FramebufferTextureFormat::Depth };
+            s.ProbeAtlasTarget = Framebuffer::Create(probeSpec);
         }
     }
     namespace {
@@ -2284,6 +2340,7 @@ void main(){
     void Renderer3D::Shutdown()
     {
         Mesh::ClearSharedPrimitives();
+        s.TransientPool.Clear();
         s = Data();
     }
     void Renderer3D::BeginScene(const RenderCameraView &view)
@@ -2313,6 +2370,41 @@ void main(){
     glm::vec3 Renderer3D::GetCameraPosition() { return s.Camera.Position; }
     const glm::mat4& Renderer3D::GetViewProjection() { return s.Camera.VP; }
 
+    namespace {
+        void AppendAuxCaptureViewProjections(std::vector<glm::mat4>& projections)
+        {
+            if (s.PointTarget && s.PointShadowSlot) {
+                int pointCount = 0;
+                for (size_t i = 0; i < std::min(s.Lights.size(), LightLimit()) && pointCount < MaxPointShadowLights; ++i) {
+                    const auto& light = s.Lights[i];
+                    if (light.Type == 1 && light.CastShadows && light.Intensity > 0.0f && light.Range > 0.01f) {
+                        const auto faces = PointLightShadowManager::BuildCubemapFaceMatrices(
+                            light.Position, 0.05f, std::max(0.5f, light.Range));
+                        projections.insert(projections.end(), faces.begin(), faces.end());
+                        ++pointCount;
+                    }
+                }
+            }
+            if (s.ProbeAtlasTarget && s.ProbeAtlasSlot && !s.ReflectionProbes.empty()) {
+                auto sorted = s.ReflectionProbes;
+                std::stable_sort(sorted.begin(), sorted.end(), [](const Renderer3D::ReflectionProbe& a, const Renderer3D::ReflectionProbe& b) {
+                    return a.Priority > b.Priority;
+                });
+                const int count = static_cast<int>(std::min<size_t>(sorted.size(), MaxCapturedProbes));
+                for (int i = 0; i < count; ++i) {
+                    const auto& p = sorted[i];
+                    const auto& slot = s.CapturedProbes[i];
+                    const bool moved = glm::length(slot.Position - p.Position) > 0.05f;
+                    if (!slot.Valid || slot.ProbeId != p.ProbeId || moved || p.NeedsCapture || p.Realtime) {
+                        const auto faces = PointLightShadowManager::BuildCubemapFaceMatrices(
+                            p.Position + p.CaptureOffset, 0.1f, 80.0f);
+                        projections.insert(projections.end(), faces.begin(), faces.end());
+                    }
+                }
+            }
+        }
+    }
+
     std::vector<glm::mat4> Renderer3D::GetShadowViewProjections()
     {
         std::vector<glm::mat4> projections;
@@ -2327,6 +2419,7 @@ void main(){
             auto views=BuildShadowViews(light);
             projections.insert(projections.end(),views.Matrices.begin(),views.Matrices.end());
         }
+        AppendAuxCaptureViewProjections(projections);
         return projections;
     }
     std::vector<glm::mat4> Renderer3D::GetActiveShadowViewProjections()
@@ -2358,6 +2451,7 @@ void main(){
                 }
             }
         }
+        AppendAuxCaptureViewProjections(projections);
         return projections;
     }
     void Renderer3D::SetGpuSceneCache(GpuSceneCache* cache) { s.GpuCache = cache; }
@@ -2463,7 +2557,9 @@ void main(){
         s.Stats.DroppedLights = uint32_t(s.Lights.size() - submitted);
         s.Stats.EffectiveQuality = tiled ? 1 : 0;
         s.Stats.QualityReason = tiled ? "Clustered Forward+ (CPU compact pool)" : env.Quality > 0 ? "Light table unavailable" : "Compatibility";
-        int shadow = -1, spotCount=0, pointShadowIdx = -1;
+        int shadow = -1, spotCount = 0;
+        std::array<int, MaxPointShadowLights> pointShadowIndices{ -1, -1, -1, -1 };
+        int pointShadowCount = 0;
         for (int i = 0; i < submitted; i++)
         {
             const auto &l = s.Lights[i];
@@ -2491,12 +2587,27 @@ void main(){
             } else if(s.SpotTarget && spotCount<2 && l.Type==2 && l.CastShadows && l.Intensity>0) {
                 b.Spots[spotCount]=BuildShadowViews(l).Matrices.front();
                 b.SpotIndices[spotCount++]=i;
-            } else if (s.PointTarget && pointShadowIdx < 0 && l.Type == 1 && l.CastShadows && l.Intensity > 0) {
-                pointShadowIdx = i;
+            } else if (s.PointTarget && pointShadowCount < MaxPointShadowLights && l.Type == 1 && l.CastShadows && l.Intensity > 0) {
+                pointShadowIndices[pointShadowCount++] = i;
             }
         }
-        // Pack SceneEffects3D UBO (ReflectionProbes, Decals, VolumetricFog, PointLight 6-face shadow)
+        const glm::mat4 unjitteredVP = s.Camera.VP;
+        const glm::mat4 unjitteredInvVP = s.Camera.InverseVP;
+        const auto viewportSize = RenderCommand::GetRendererAPI().GetViewportSize();
+        if (b.Counts.y && (env.AntiAliasingMode == 1 || env.AntiAliasingMode == 2) && viewportSize.x > 0 && viewportSize.y > 0) {
+            const glm::vec2 jitter = Renderer3D::ComputeHaltonJitter(s.TemporalFrameIndex, viewportSize);
+            glm::mat4 jMat(1.0f);
+            jMat[3][0] = jitter.x;
+            jMat[3][1] = jitter.y;
+            s.Camera.VP = jMat * unjitteredVP;
+            s.Camera.InverseVP = glm::inverse(s.Camera.VP);
+            ++s.TemporalFrameIndex;
+        }
+        s.Stats.ActiveAntiAliasingMode = env.AntiAliasingMode;
+
+        // Pack SceneEffects3D UBO (ReflectionProbes + 6-face atlas slots, 64 frustum-culled Decals, VolumetricFog, 4-light PointShadow Atlas)
         s.SceneEffects = GpuSceneEffectsData{};
+        std::vector<std::pair<int, ReflectionProbe>> probesToCapture;
         {
             auto sortedProbes = s.ReflectionProbes;
             std::stable_sort(sortedProbes.begin(), sortedProbes.end(), [](const ReflectionProbe& a, const ReflectionProbe& b) {
@@ -2505,41 +2616,95 @@ void main(){
             const int probeCount = static_cast<int>(std::min<size_t>(sortedProbes.size(), MaxGpuProbes));
             s.SceneEffects.Counts.x = probeCount;
             s.Stats.ActiveReflectionProbes = static_cast<uint32_t>(probeCount);
+            bool anyProbeDirty = false;
+            const int atlasProbeCount = (s.ProbeAtlasTarget && s.ProbeAtlasSlot)
+                ? std::min(probeCount, MaxCapturedProbes) : 0;
+            for (int i = 0; i < atlasProbeCount; ++i) {
+                const auto& p = sortedProbes[i];
+                const auto& slot = s.CapturedProbes[i];
+                const bool moved = glm::length(slot.Position - p.Position) > 0.05f;
+                if (!slot.Valid || slot.ProbeId != p.ProbeId || moved || p.NeedsCapture || p.Realtime) {
+                    anyProbeDirty = true;
+                    break;
+                }
+            }
             for (int i = 0; i < probeCount; ++i) {
                 const auto& p = sortedProbes[i];
+                int atlasSlot = -1;
+                if (i < atlasProbeCount) {
+                    atlasSlot = i;
+                    auto& slot = s.CapturedProbes[atlasSlot];
+                    if (anyProbeDirty) {
+                        slot.ProbeId = p.ProbeId;
+                        slot.Position = p.Position;
+                        slot.Valid = true;
+                        probesToCapture.emplace_back(atlasSlot, p);
+                    }
+                }
                 s.SceneEffects.Probes[i].PositionIntensity = glm::vec4(p.Position, std::max(0.0f, p.Intensity));
                 s.SceneEffects.Probes[i].CaptureOffsetBlend = glm::vec4(p.CaptureOffset, std::max(0.01f, p.BlendDistance));
                 s.SceneEffects.Probes[i].InfluenceHalfFlags = glm::vec4(glm::max(p.InfluenceHalfExtents, glm::vec3(0.01f)), p.BoxProjection ? 1.0f : 0.0f);
                 s.SceneEffects.Probes[i].ProjectionHalfUnused = glm::vec4(glm::max(p.ProjectionHalfExtents, glm::vec3(0.01f)), static_cast<float>(p.Priority));
-                s.SceneEffects.Probes[i].TintUnused = glm::vec4(p.Tint, 0.0f);
+                s.SceneEffects.Probes[i].TintAtlasSlot = glm::vec4(p.Tint, static_cast<float>(atlasSlot));
             }
-            auto sortedDecals = s.Decals;
-            std::stable_sort(sortedDecals.begin(), sortedDecals.end(), [](const Decal& a, const Decal& b) {
-                return a.Priority < b.Priority;
+
+            // Spatial frustum culling + priority/distance sorting for up to 64 active GPU decals
+            const Frustum camFrustum(unjitteredVP);
+            const glm::vec3 camPos = glm::vec3(s.Camera.Position);
+            s.Stats.SubmittedDecals = static_cast<uint32_t>(s.Decals.size());
+            std::vector<std::pair<float, const Decal*>> visibleDecals;
+            visibleDecals.reserve(s.Decals.size());
+            uint32_t culledDecals = 0;
+            for (const auto& d : s.Decals) {
+                RenderBounds db;
+                if (d.HasWorldBounds) {
+                    db = RenderBounds{ d.WorldCenter, d.WorldHalfExtents, true };
+                } else {
+                    const glm::mat4 model = glm::inverse(d.InvModel);
+                    db = RenderBounds::Transform(glm::vec3(-0.5f), glm::vec3(0.5f), model);
+                }
+                if (db.Valid && !camFrustum.Intersects(db)) {
+                    ++culledDecals;
+                    continue;
+                }
+                const float distSq = glm::dot(db.Center - camPos, db.Center - camPos);
+                visibleDecals.emplace_back(distSq, &d);
+            }
+            std::stable_sort(visibleDecals.begin(), visibleDecals.end(), [](const auto& a, const auto& b) {
+                if (a.second->Priority != b.second->Priority) return a.second->Priority < b.second->Priority;
+                return a.first < b.first;
             });
-            const int decalCount = static_cast<int>(std::min<size_t>(sortedDecals.size(), MaxGpuDecals));
+            const int decalCount = static_cast<int>(std::min<size_t>(visibleDecals.size(), MaxGpuDecals));
+            s.Stats.CulledDecals = culledDecals + static_cast<uint32_t>(visibleDecals.size() - static_cast<size_t>(decalCount));
             s.SceneEffects.Counts.y = decalCount;
             s.Stats.ActiveDecals = static_cast<uint32_t>(decalCount);
             for (int i = 0; i < decalCount; ++i) {
-                const auto& d = sortedDecals[i];
+                const auto& d = *visibleDecals[i].second;
                 s.SceneEffects.Decals[i].InvModel = d.InvModel;
                 s.SceneEffects.Decals[i].Color = d.Color;
                 const glm::vec3 fwd = glm::length(d.Forward) > 1e-6f ? glm::normalize(d.Forward) : glm::vec3(0.0f, 0.0f, 1.0f);
                 s.SceneEffects.Decals[i].ForwardCutoff = glm::vec4(fwd, d.CosMaxAngle);
                 s.SceneEffects.Decals[i].Params = glm::vec4(d.Roughness, d.AffectsAlbedo ? 1.0f : 0.0f, d.AffectsRoughness ? 1.0f : 0.0f, 0.0f);
             }
-            s.SceneEffects.Counts.z = (s.VolumetricFog.Enabled && s.VolumetricFog.Density > 0.0f) ? 1 : 0;
-            s.Stats.VolumetricFogActive = (s.SceneEffects.Counts.z != 0);
+            const bool volFogEnabled = s.VolumetricFog.Enabled && s.VolumetricFog.Density > 0.0f;
+            const bool useTemporalVolFog = volFogEnabled && (b.Counts.y != 0) && (s.VolumetricFog.TemporalBlend > 0.01f);
+            s.SceneEffects.Counts.z = (volFogEnabled && !useTemporalVolFog) ? 1 : 0;
+            s.Stats.VolumetricFogActive = volFogEnabled;
+            s.Stats.TemporalVolumetricFogActive = useTemporalVolFog;
             s.SceneEffects.VolFogAlbedoDensity = glm::vec4(s.VolumetricFog.Albedo, std::max(0.0f, s.VolumetricFog.Density));
             s.SceneEffects.VolFogParams = glm::vec4(s.VolumetricFog.Anisotropy, std::max(0.1f, s.VolumetricFog.MaxDistance), 0.0f, 0.0f);
-            s.SceneEffects.Counts.w = pointShadowIdx;
-            if (pointShadowIdx >= 0) {
-                const auto& pl = s.Lights[pointShadowIdx];
+
+            s.SceneEffects.Counts.w = pointShadowCount;
+            s.Stats.ActivePointShadowLights = static_cast<uint32_t>(pointShadowCount);
+            for (int p = 0; p < pointShadowCount; ++p) {
+                const int lightIdx = pointShadowIndices[p];
+                s.SceneEffects.PointShadowLightIndices[p] = lightIdx;
+                const auto& pl = s.Lights[lightIdx];
                 const float range = std::max(pl.Range, 0.25f);
                 const auto faces = PointLightShadowManager::BuildCubemapFaceMatrices(pl.Position, std::min(0.05f, range * 0.01f), range);
-                for (int f = 0; f < 6; ++f) s.SceneEffects.PointFaces[f] = faces[f];
-                s.SceneEffects.PointLightPosRange = glm::vec4(pl.Position, range);
-                s.SceneEffects.PointShadowParams = glm::vec4(1.0f, std::max(0.002f, pl.ShadowBias * 2.0f), range, 1.0f / float(PointShadowFaceSize * 3));
+                for (int f = 0; f < 6; ++f) s.SceneEffects.PointFaces[p * 6 + f] = faces[f];
+                s.SceneEffects.PointLightPosRange[p] = glm::vec4(pl.Position, range);
+                s.SceneEffects.PointShadowParams[p] = glm::vec4(1.0f, std::max(0.002f, pl.ShadowBias * 2.0f), range, 1.0f / float(PointShadowFaceSize * 6));
             }
             if (s.SceneEffectsUBO)
                 s.SceneEffectsUBO->SetData(&s.SceneEffects, sizeof(s.SceneEffects));
@@ -2574,7 +2739,7 @@ void main(){
         }
         if (hasGeometry)
             PrepareBonePaletteForFlush();
-        if ((shadow >= 0 || spotCount || pointShadowIdx >= 0) && hasGeometry)
+        if ((shadow >= 0 || spotCount || pointShadowCount > 0) && hasGeometry)
         {
             RenderCommand::ScopedGpuPass gpuPass("GPU ShadowMap");
             auto drawAtlas=[&](const Ref<Framebuffer>& target, const glm::mat4* matrices, int count,
@@ -2646,7 +2811,7 @@ void main(){
                           s.GpuCache ? s.GpuCache->ShadowCache.Spots : nullptr,
                           s.LastSpotAtlasOwner, spotIDs);
             }
-            if (pointShadowIdx >= 0 && s.PointTarget) {
+            if (pointShadowCount > 0 && s.PointTarget) {
                 s.Depth->Bind();
                 std::array<int, 16> slots{};
                 std::iota(slots.begin(), slots.end(), 2);
@@ -2656,17 +2821,76 @@ void main(){
                 s.PointTarget->ClearDepth();
                 {
                     DrawGroup group;
-                    for (int face = 0; face < 6; ++face) {
-                        const uint32_t tx = static_cast<uint32_t>(face % 3) * PointShadowFaceSize;
-                        const uint32_t ty = static_cast<uint32_t>(face / 3) * PointShadowFaceSize;
-                        RenderCommand::SetViewport(tx, ty, PointShadowFaceSize, PointShadowFaceSize);
-                        b.ShadowVP = s.SceneEffects.PointFaces[face];
-                        s.LightingUBO->SetData(&b, sizeof(b));
-                        DrawPass(b.ShadowVP, true);
-                        ++s.Stats.PointShadowFacesRedrawn;
+                    for (int p = 0; p < pointShadowCount; ++p) {
+                        for (int face = 0; face < 6; ++face) {
+                            const uint32_t tx = static_cast<uint32_t>(face) * PointShadowFaceSize;
+                            const uint32_t ty = static_cast<uint32_t>(p) * PointShadowFaceSize;
+                            RenderCommand::SetViewport(tx, ty, PointShadowFaceSize, PointShadowFaceSize);
+                            b.ShadowVP = s.SceneEffects.PointFaces[p * 6 + face];
+                            s.LightingUBO->SetData(&b, sizeof(b));
+                            DrawPass(b.ShadowVP, true);
+                            ++s.Stats.PointShadowFacesRedrawn;
+                        }
                     }
                 }
             }
+        }
+        // Capture dirty / realtime local ReflectionProbes across 6 cubemap faces into ProbeAtlasTarget
+        if (!probesToCapture.empty() && s.ProbeAtlasTarget && s.LitColorOnly && hasGeometry) {
+            RenderCommand::ScopedGpuPass gpuPass("GPU ReflectionProbeCapture");
+            const CameraData savedCam = s.Camera;
+            const int savedProbeCount = s.SceneEffects.Counts.x;
+            const int savedHdrFlag = b.Counts.y;
+            s.SceneEffects.Counts.x = 0;
+            s.SceneEffectsUBO->SetData(&s.SceneEffects, sizeof(s.SceneEffects));
+            b.Counts.y = 1;
+            s.LightingUBO->SetData(&b, sizeof(b));
+
+            s.ProbeAtlasTarget->Bind();
+            RenderCommand::SetClearColor(glm::vec4(env.SkyColor * env.Intensity, 1.0f));
+            RenderCommand::Clear();
+            s.LitColorOnly->Bind();
+            BindEnvironment(s.LitColorOnly);
+            if (s.IBL.Source) {
+                const auto slot = s.AlbedoSlots + 2;
+                s.IBL.Irradiance->BindColorAttachment(slot);
+                s.IBL.Prefilter->BindColorAttachment(slot + 1);
+                s.IBL.Brdf->BindColorAttachment(slot + 2);
+                s.LitColorOnly->SetInt("u_Irradiance", slot);
+                s.LitColorOnly->SetInt("u_Prefilter", slot + 1);
+                s.LitColorOnly->SetInt("u_Brdf", slot + 2);
+            }
+            std::array<int, 16> pSlots{};
+            std::iota(pSlots.begin(), pSlots.end(), 2);
+            s.LitColorOnly->SetIntArray("u_Albedos", pSlots.data(), s.AlbedoSlots);
+            s.LitColorOnly->SetInt("u_ShadowMap", 0);
+            s.ShadowTarget->BindDepthAttachment(0);
+            if (s.SpotTarget) { s.SpotTarget->BindDepthAttachment(s.AlbedoSlots + 5); s.LitColorOnly->SetInt("u_SpotMap", s.AlbedoSlots + 5); }
+            if (s.PointTarget && s.PointShadowSlot) { s.PointTarget->BindDepthAttachment(s.PointShadowSlot); s.LitColorOnly->SetInt("u_PointShadowMap", static_cast<int>(s.PointShadowSlot)); }
+            if (s.ProbeAtlasSlot) { s.WhiteTexture->Bind(s.ProbeAtlasSlot); s.LitColorOnly->SetInt("u_ProbeAtlas", static_cast<int>(s.ProbeAtlasSlot)); }
+            if (s.GridSlot) { (tiled ? s.LightGrid : s.WhiteTexture)->Bind(s.GridSlot); }
+
+            for (const auto& [atlasSlot, probe] : probesToCapture) {
+                const glm::vec3 capPos = probe.Position + probe.CaptureOffset;
+                const auto faceMats = PointLightShadowManager::BuildCubemapFaceMatrices(capPos, 0.1f, 80.0f);
+                const uint32_t ty = static_cast<uint32_t>(atlasSlot) * ProbeCaptureFaceSize;
+                for (int face = 0; face < 6; ++face) {
+                    const uint32_t tx = static_cast<uint32_t>(face) * ProbeCaptureFaceSize;
+                    RenderCommand::SetViewport(tx, ty, ProbeCaptureFaceSize, ProbeCaptureFaceSize);
+                    s.Camera = { faceMats[face], glm::inverse(faceMats[face]), glm::vec4(capPos, 1.0f) };
+                    s.CameraUBO->SetData(&s.Camera, sizeof(s.Camera));
+                    s.LitColorOnly->Bind();
+                    { DrawGroup group; DrawPass(faceMats[face], false, false, false, false, nullptr, true); }
+                }
+                ++s.Stats.CapturedReflectionProbes;
+            }
+
+            s.Camera = savedCam;
+            s.CameraUBO->SetData(&s.Camera, sizeof(s.Camera));
+            s.SceneEffects.Counts.x = savedProbeCount;
+            s.SceneEffectsUBO->SetData(&s.SceneEffects, sizeof(s.SceneEffects));
+            b.Counts.y = savedHdrFlag;
+            s.LightingUBO->SetData(&b, sizeof(b));
         }
         state->RestoreTarget();
         {
@@ -2695,6 +2919,10 @@ void main(){
                 if (s.PointTarget && s.PointShadowSlot) {
                     s.PointTarget->BindDepthAttachment(s.PointShadowSlot);
                     primary->SetInt("u_PointShadowMap", static_cast<int>(s.PointShadowSlot));
+                }
+                if (s.ProbeAtlasTarget && s.ProbeAtlasSlot) {
+                    s.ProbeAtlasTarget->BindColorAttachment(s.ProbeAtlasSlot);
+                    primary->SetInt("u_ProbeAtlas", static_cast<int>(s.ProbeAtlasSlot));
                 }
                 if (s.GridSlot) {
                     (tiled ? s.LightGrid : s.WhiteTexture)->Bind(s.GridSlot);
@@ -2746,42 +2974,169 @@ void main(){
                 try {
                     if (s.UseRenderGraph) {
                         RenderGraph graph;
-                        RGResourceDesc desc{ size.x, size.y, FramebufferTextureFormat::RGBA16F, 1, false, "OpaqueMRT" };
+                        const auto work = ultra ? size : (size + 1u) / 2u;
+                        const int depthLevels = ScreenLightingDepthLevels(size.x, size.y);
+                        effects.DepthLevels = depthLevels;
+                        using Fmt = FramebufferTextureFormat;
+                        RGResourceDesc desc{ size.x, size.y, Fmt::RGBA16F, 1, false, "OpaqueMRT" };
                         auto hOpaque = graph.ImportTexture("OpaqueMRT", effects.OpaqueMRT, desc);
-                        auto hNormals = graph.CreateTransient("ScreenNormals", { size.x, size.y, FramebufferTextureFormat::RGBA16F, 1, false, "ScreenNormals" });
-                        auto hDepth = graph.CreateTransient("HiZDepth", { (size.x + 1u) / 2u, (size.y + 1u) / 2u, FramebufferTextureFormat::RG16F, 1, false, "HiZDepth" });
-                        auto hAO = graph.CreateTransient("GTAO", { size.x, size.y, FramebufferTextureFormat::RG16F, 1, false, "GTAO" });
-                        auto hSSR = graph.CreateTransient("SSR", { (size.x + 1u) / 2u, (size.y + 1u) / 2u, FramebufferTextureFormat::RGBA16F, 1, false, "SSR" });
-                        auto hSSGI = graph.CreateTransient("SSGI", { (size.x + 1u) / 2u, (size.y + 1u) / 2u, FramebufferTextureFormat::RGBA16F, 1, false, "SSGI" });
+                        auto hNormals = graph.CreateTransient("ScreenNormals", { size.x, size.y, Fmt::RGBA16F, 1, false, "ScreenNormals" });
+                        std::array<RGResourceHandle, 5> hDepth{};
+                        glm::uvec2 mipExtent = size;
+                        for (int i = 0; i < depthLevels; ++i) {
+                            mipExtent = (mipExtent + 1u) / 2u;
+                            hDepth[i] = graph.CreateTransient("HiZDepth_" + std::to_string(i),
+                                { mipExtent.x, mipExtent.y, Fmt::RG16F, 1, false, "HiZDepth_" + std::to_string(i) });
+                        }
+                        const bool wantsAO = env.AOStrength > 0.0f;
+                        RGResourceHandle hAORaw{}, hAOFiltered{};
+                        if (wantsAO) {
+                            hAORaw = graph.CreateTransient("GTAORaw", { work.x, work.y, Fmt::RG16F, 1, false, "GTAORaw" });
+                            hAOFiltered = graph.CreateTransient("GTAOFiltered", { size.x, size.y, Fmt::RG16F, 1, false, "GTAOFiltered" });
+                        }
+                        auto hSSR = graph.CreateTransient("SSR", { work.x, work.y, Fmt::RGBA16F, 1, false, "SSR" });
+                        RGResourceHandle hSSGIRaw{}, hSSGIFiltered{};
+                        if (wantsRealtimeGI) {
+                            hSSGIRaw = graph.CreateTransient("SSGIRaw", { work.x, work.y, Fmt::RGBA16F, 1, false, "SSGIRaw" });
+                            hSSGIFiltered = graph.CreateTransient("SSGIFiltered", { work.x, work.y, Fmt::RGBA16F, 1, false, "SSGIFiltered" });
+                        }
                         auto hOut = graph.ImportTexture("ScreenCompositeOut", nullptr, desc);
 
-                        graph.AddPass("ScreenLightingEvaluate", [&](RGPassBuilder& b) {
+                        auto savedEval = RenderCommand::CaptureState();
+
+                        // Pass 1: Reconstruct screen normals + linear metric depth
+                        graph.AddPass("ScreenNormals", [&](RGPassBuilder& b) {
                             b.Read(hOpaque, RGUsage::SampledRead);
                             hNormals = b.Write(hNormals, RGUsage::ColorWrite);
-                            hDepth = b.Write(hDepth, RGUsage::ColorWrite);
-                            if (env.AOStrength > 0) hAO = b.Write(hAO, RGUsage::ColorWrite);
-                            hSSR = b.Write(hSSR, RGUsage::ColorWrite);
-                            if (wantsRealtimeGI) hSSGI = b.Write(hSSGI, RGUsage::ColorWrite);
-                            b.SetExecute([&](const RGPassContext&) {
-                                effects.Evaluate(effects.OpaqueMRT, ultra, env.AOStrength > 0, wantsRealtimeGI);
+                            b.SetExecute([&, hOpaque, hNormals](const RGPassContext& ctx) {
+                                RenderCommand::ScopedGpuPass gpuPass("GPU ScreenNormals");
+                                auto mrt = ctx.GetFramebuffer(hOpaque);
+                                mrt->BindColorAttachmentIndex(0, 0);
+                                mrt->BindDepthAttachment(1);
+                                effects.RunTargetPass(0, ctx.GetFramebuffer(hNormals), ultra);
                             });
                         });
+
+                        // Pass 2: Hierarchical min-depth pyramid
+                        for (int i = 0; i < depthLevels; ++i) {
+                            const RGResourceHandle srcH = (i == 0) ? hNormals : hDepth[i - 1];
+                            graph.AddPass("HiZDepth_" + std::to_string(i), [&](RGPassBuilder& b) {
+                                b.Read(hOpaque, RGUsage::SampledRead);
+                                b.Read(srcH, RGUsage::SampledRead);
+                                hDepth[i] = b.Write(hDepth[i], RGUsage::ColorWrite);
+                                b.SetExecute([&, hOpaque, srcH, dstH = hDepth[i]](const RGPassContext& ctx) {
+                                    ctx.GetFramebuffer(hOpaque)->BindDepthAttachment(1);
+                                    ctx.GetFramebuffer(srcH)->BindColorAttachment(0);
+                                    effects.RunTargetPass(1, ctx.GetFramebuffer(dstH), ultra);
+                                });
+                            });
+                        }
+
+                        // Pass 3 & 4: GTAO Raw + Bilateral Filter (hAORaw aliases after filter when not debug-viewed)
+                        if (wantsAO) {
+                            graph.AddPass("GTAORaw", [&](RGPassBuilder& b) {
+                                b.Read(hOpaque, RGUsage::SampledRead);
+                                b.Read(hNormals, RGUsage::SampledRead);
+                                hAORaw = b.Write(hAORaw, RGUsage::ColorWrite);
+                                b.SetExecute([&, hOpaque, hNormals, hAORaw](const RGPassContext& ctx) {
+                                    RenderCommand::ScopedGpuPass gpuPass("GPU GTAO Raw");
+                                    ctx.GetFramebuffer(hOpaque)->BindDepthAttachment(1);
+                                    ctx.GetFramebuffer(hNormals)->BindColorAttachment(2);
+                                    effects.RunTargetPass(2, ctx.GetFramebuffer(hAORaw), ultra);
+                                });
+                            });
+                            graph.AddPass("GTAOFilter", [&](RGPassBuilder& b) {
+                                b.Read(hAORaw, RGUsage::SampledRead);
+                                b.Read(hNormals, RGUsage::SampledRead);
+                                hAOFiltered = b.Write(hAOFiltered, RGUsage::ColorWrite);
+                                b.SetExecute([&, hAORaw, hNormals, hAOFiltered](const RGPassContext& ctx) {
+                                    RenderCommand::ScopedGpuPass gpuPass("GPU GTAO Filter");
+                                    ctx.GetFramebuffer(hAORaw)->BindColorAttachment(0);
+                                    ctx.GetFramebuffer(hNormals)->BindColorAttachment(2);
+                                    effects.RunTargetPass(3, ctx.GetFramebuffer(hAOFiltered), ultra);
+                                });
+                            });
+                        }
+
+                        // Pass 5: Screen-Space Reflections (SSR)
+                        graph.AddPass("SSR", [&](RGPassBuilder& b) {
+                            b.Read(hOpaque, RGUsage::SampledRead);
+                            b.Read(hNormals, RGUsage::SampledRead);
+                            for (int i = 0; i < depthLevels; ++i) b.Read(hDepth[i], RGUsage::SampledRead);
+                            hSSR = b.Write(hSSR, RGUsage::ColorWrite);
+                            b.SetExecute([&, hOpaque, hNormals, hDepth, depthLevels, hSSR](const RGPassContext& ctx) {
+                                RenderCommand::ScopedGpuPass gpuPass("GPU SSR");
+                                auto mrt = ctx.GetFramebuffer(hOpaque);
+                                mrt->BindColorAttachmentIndex(0, 0);
+                                mrt->BindDepthAttachment(1);
+                                ctx.GetFramebuffer(hNormals)->BindColorAttachment(2);
+                                for (int i = 0; i < 5; ++i)
+                                    ctx.GetFramebuffer(hDepth[std::min(i, depthLevels - 1)])->BindColorAttachment(3 + i);
+                                mrt->BindColorAttachmentIndex(8, 3);
+                                effects.RunTargetPass(4, ctx.GetFramebuffer(hSSR), ultra);
+                            });
+                        });
+
+                        // Pass 6 & 7: Real-time SSGI Raw + Edge-Preserving Denoise
+                        if (wantsRealtimeGI) {
+                            graph.AddPass("SSGIRaw", [&](RGPassBuilder& b) {
+                                b.Read(hOpaque, RGUsage::SampledRead);
+                                b.Read(hNormals, RGUsage::SampledRead);
+                                for (int i = 0; i < depthLevels; ++i) b.Read(hDepth[i], RGUsage::SampledRead);
+                                hSSGIRaw = b.Write(hSSGIRaw, RGUsage::ColorWrite);
+                                b.SetExecute([&, hOpaque, hNormals, hDepth, depthLevels, hSSGIRaw](const RGPassContext& ctx) {
+                                    RenderCommand::ScopedGpuPass gpuPass("GPU SSGI Raw");
+                                    auto mrt = ctx.GetFramebuffer(hOpaque);
+                                    mrt->BindColorAttachmentIndex(0, 0);
+                                    mrt->BindDepthAttachment(1);
+                                    ctx.GetFramebuffer(hNormals)->BindColorAttachment(2);
+                                    for (int i = 0; i < 5; ++i)
+                                        ctx.GetFramebuffer(hDepth[std::min(i, depthLevels - 1)])->BindColorAttachment(3 + i);
+                                    effects.RunTargetPass(6, ctx.GetFramebuffer(hSSGIRaw), ultra);
+                                });
+                            });
+                            graph.AddPass("SSGIFilter", [&](RGPassBuilder& b) {
+                                b.Read(hSSGIRaw, RGUsage::SampledRead);
+                                b.Read(hNormals, RGUsage::SampledRead);
+                                hSSGIFiltered = b.Write(hSSGIFiltered, RGUsage::ColorWrite);
+                                b.SetExecute([&, hSSGIRaw, hNormals, hSSGIFiltered](const RGPassContext& ctx) {
+                                    RenderCommand::ScopedGpuPass gpuPass("GPU SSGI Filter");
+                                    ctx.GetFramebuffer(hSSGIRaw)->BindColorAttachment(0);
+                                    ctx.GetFramebuffer(hNormals)->BindColorAttachment(2);
+                                    effects.RunTargetPass(7, ctx.GetFramebuffer(hSSGIFiltered), ultra);
+                                });
+                            });
+                        }
+
+                        // Pass 8: Final Screen Composite
+                        const int depthDebugIdx = std::min(2, depthLevels - 1);
                         graph.AddPass("ScreenComposite", [&](RGPassBuilder& b) {
                             b.Read(hOpaque, RGUsage::SampledRead);
                             b.Read(hNormals, RGUsage::SampledRead);
-                            b.Read(hDepth, RGUsage::SampledRead);
-                            if (env.AOStrength > 0) b.Read(hAO, RGUsage::SampledRead);
+                            if (env.DebugView == 3) b.Read(hDepth[depthDebugIdx], RGUsage::SampledRead);
+                            if (wantsAO) {
+                                if (env.DebugView == 4) b.Read(hAORaw, RGUsage::SampledRead);
+                                b.Read(hAOFiltered, RGUsage::SampledRead);
+                            }
                             b.Read(hSSR, RGUsage::SampledRead);
-                            if (wantsRealtimeGI) b.Read(hSSGI, RGUsage::SampledRead);
+                            if (wantsRealtimeGI) b.Read(hSSGIFiltered, RGUsage::SampledRead);
                             b.Write(hOut, RGUsage::ColorWrite);
                             b.SetSideEffect(true);
-                            b.SetExecute([&](const RGPassContext&) {
-                                state->CopyDepthAndPickingFrom(effects.OpaqueMRT);
+                            b.SetExecute([&, hOpaque, hNormals, hDepthDebug = hDepth[depthDebugIdx], hAORaw, hAOFiltered, hSSR, hSSGIFiltered, wantsAO](const RGPassContext& ctx) {
+                                auto mrt = ctx.GetFramebuffer(hOpaque);
+                                state->CopyDepthAndPickingFrom(mrt);
                                 auto savedComp = RenderCommand::CaptureState();
-                                effects.Composite(effects.OpaqueMRT, *state, ultra, env.DebugView,
-                                                  env.AOStrength, env.AmbientIntensity,
-                                                  s.IBL.Prefilter, s.WhiteTexture,
-                                                  wantsRealtimeGI ? env.RealtimeGIIntensity : 0.0f);
+                                effects.CompositeTargets(
+                                    mrt, *state,
+                                    ctx.GetFramebuffer(hNormals),
+                                    env.DebugView == 3 ? ctx.GetFramebuffer(hDepthDebug) : nullptr,
+                                    (wantsAO && env.DebugView == 4) ? ctx.GetFramebuffer(hAORaw) : nullptr,
+                                    wantsAO ? ctx.GetFramebuffer(hAOFiltered) : nullptr,
+                                    ctx.GetFramebuffer(hSSR),
+                                    wantsRealtimeGI ? ctx.GetFramebuffer(hSSGIFiltered) : nullptr,
+                                    ultra, env.DebugView, env.AOStrength, env.AmbientIntensity,
+                                    s.IBL.Prefilter, s.WhiteTexture,
+                                    wantsRealtimeGI ? env.RealtimeGIIntensity : 0.0f);
                                 TomCatModule::RenderPassContextV1 hookCtx{};
                                 hookCtx.Width = size.x;
                                 hookCtx.Height = size.y;
@@ -2789,10 +3144,11 @@ void main(){
                                 ModuleSystem::Get().ExecuteRenderPasses(TomCatModule::RenderPassHookPoint::AfterOpaque, hookCtx);
                             });
                         });
+
                         std::string graphErr;
                         if (!graph.Compile(&graphErr))
                             throw std::runtime_error("RenderGraph compile failed: " + graphErr);
-                        graph.Execute(nullptr, false);
+                        graph.Execute(&s.TransientPool, true);
                         s.LastRenderGraphReport = graph.GetReport();
                     } else {
                         effects.Evaluate(effects.OpaqueMRT, ultra, env.AOStrength > 0, wantsRealtimeGI);
@@ -2908,7 +3264,22 @@ void main(){
             stylized.OutlineThickness = env.OutlineThickness;
             stylized.OutlineDepthSensitivity = env.OutlineDepthSensitivity;
             stylized.OutlineNormalSensitivity = env.OutlineNormalSensitivity;
-            PostProcessPipeline::Get().Apply3D(*state,s.Camera.VP,s.Camera.InverseVP,env.Exposure,env.Saturation,env.BloomStrength,s.Stats.EffectiveQuality>=2 ? 0.f : env.AOStrength,stylized);
+            stylized.VolumetricFogEnabled = s.Stats.TemporalVolumetricFogActive;
+            stylized.VolFogAlbedo = s.VolumetricFog.Albedo;
+            stylized.VolFogDensity = s.VolumetricFog.Density;
+            stylized.VolFogAnisotropy = s.VolumetricFog.Anisotropy;
+            stylized.VolFogMaxDistance = s.VolumetricFog.MaxDistance;
+            stylized.VolFogTemporalBlend = s.VolumetricFog.TemporalBlend;
+            if (!s.Lights.empty()) {
+                stylized.PrimaryLightDir = glm::length(s.Lights[0].Direction) > 1e-5f
+                    ? glm::normalize(s.Lights[0].Direction) : glm::vec3(0.0f, -1.0f, 0.0f);
+                stylized.PrimaryLightColor = s.Lights[0].Color * std::min(s.Lights[0].Intensity, 4.0f);
+            }
+            stylized.AntiAliasingMode = env.AntiAliasingMode;
+            stylized.TemporalBlend = env.TemporalBlend;
+            stylized.Sharpness = env.Sharpness;
+            stylized.FrameIndex = s.TemporalFrameIndex;
+            PostProcessPipeline::Get().Apply3D(*state, unjitteredVP, unjitteredInvVP, env.Exposure, env.Saturation, env.BloomStrength, s.Stats.EffectiveQuality >= 2 ? 0.f : env.AOStrength, stylized);
         }
         state.reset();
         s.Stats.CpuFlushMs += std::chrono::duration<float, std::milli>(Clock::now() - flushStarted).count();
@@ -3060,5 +3431,32 @@ void main(){
     RGCompileReport Renderer3D::GetLastRenderGraphReport()
     {
         return s.LastRenderGraphReport;
+    }
+    glm::vec2 Renderer3D::ComputeHaltonJitter(uint32_t frameIndex, glm::uvec2 viewportSize)
+    {
+        if (viewportSize.x == 0 || viewportSize.y == 0) return glm::vec2(0.0f);
+        auto halton = [](uint32_t idx, uint32_t base) -> float {
+            float f = 1.0f, r = 0.0f;
+            while (idx > 0) {
+                f /= static_cast<float>(base);
+                r += f * static_cast<float>(idx % base);
+                idx /= base;
+            }
+            return r;
+        };
+        const uint32_t sampleIdx = (frameIndex % 16u) + 1u;
+        const float jx = (halton(sampleIdx, 2u) - 0.5f) * (2.0f / static_cast<float>(viewportSize.x));
+        const float jy = (halton(sampleIdx, 3u) - 0.5f) * (2.0f / static_cast<float>(viewportSize.y));
+        return { jx, jy };
+    }
+    void Renderer3D::InvalidateTemporalHistory()
+    {
+        s.TemporalFrameIndex = 0;
+        PostProcessPipeline::Get().ResetTemporalHistory();
+    }
+    void Renderer3D::InvalidateReflectionProbes()
+    {
+        for (auto& slot : s.CapturedProbes)
+            slot = {};
     }
 } // namespace TomCat

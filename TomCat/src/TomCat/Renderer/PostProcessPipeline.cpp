@@ -105,9 +105,19 @@ void main(){
 		Release();
 	}
 
+	void PostProcessPipeline::ResetTemporalHistory()
+	{
+		m_HasTemporalHistory = false;
+		m_HasVolFogHistory = false;
+		m_HistoryPingPong = 0;
+		m_HistoryExtent = { 0, 0 };
+	}
+
 	void PostProcessPipeline::Release()
 	{
         m_HDRShaders={}; m_HDRParameters.reset(); m_AO.reset(); m_FilteredAO.reset(); m_Tone.reset(); m_Stylized.reset();
+        m_VolFogHistory={}; m_TemporalHistory={}; m_VolFogComposite.reset();
+        ResetTemporalHistory();
         m_BloomDown={}; m_BloomUp={}; m_WhiteAO.reset(); m_BlackBloom.reset();
 		m_ColorGrade.Reset();
 		m_PaletteSwap.Reset();
@@ -168,20 +178,40 @@ void main(){
         if(!size.x || !size.y) return;
         // Descriptors are rebound for each pass; the only draw to the scene target
         // samples a separate display-space image and writes to color zero.
+        if (m_HistoryExtent != size) {
+            ResetTemporalHistory();
+            m_HistoryExtent = size;
+        }
+        const bool useVolFog = stylized.VolumetricFogEnabled && stylized.VolFogDensity > 0.0f;
+        const bool useTAA = stylized.AntiAliasingMode == 1 || stylized.AntiAliasingMode == 2;
+        const bool useTSR = stylized.AntiAliasingMode == 2;
+        const glm::mat4 prevVP = (m_HasTemporalHistory || m_HasVolFogHistory) ? m_PrevVP : vp;
+
         struct Params {
-            glm::mat4 VP, InverseVP;
+            glm::mat4 VP, InverseVP, PrevVP;
             glm::vec4 Settings;
             glm::vec4 FogColorStart;
             glm::vec4 OutlineColorThick;
             glm::vec4 StylizedParams; // x=fogEnabled, y=fogEnd, z=outlineDepthSens, w=outlineNormalSens
             glm::vec4 CameraPosition;
+            glm::vec4 VolFogAlbedoDensity; // rgb=albedo, w=density
+            glm::vec4 VolFogParams;        // x=anisotropy, y=maxDist, z=temporalBlend, w=historyValid
+            glm::vec4 LightDirIntensity;   // xyz=lightDir, w=frameIndex
+            glm::vec4 LightColorTemp;      // rgb=lightCol, w=taaBlend
+            glm::vec4 TemporalParams;      // x=taaValid, y=tsrSharpness, z=aaMode, w=0
         } params{
-            vp, inverseVP,
+            vp, inverseVP, prevVP,
             { exposure, saturation, bloomStrength, aoStrength },
             { stylized.FogColor.r, stylized.FogColor.g, stylized.FogColor.b, stylized.FogStart },
             { stylized.OutlineColor.r, stylized.OutlineColor.g, stylized.OutlineColor.b, stylized.OutlineEnabled ? std::max(0.5f, stylized.OutlineThickness) : 0.0f },
             { stylized.FogEnabled ? 1.0f : 0.0f, std::max(stylized.FogEnd, stylized.FogStart + 0.01f), stylized.OutlineDepthSensitivity, stylized.OutlineNormalSensitivity },
-            { stylized.CameraPosition.x, stylized.CameraPosition.y, stylized.CameraPosition.z, 1.0f }
+            { stylized.CameraPosition.x, stylized.CameraPosition.y, stylized.CameraPosition.z, 1.0f },
+            { stylized.VolFogAlbedo.r, stylized.VolFogAlbedo.g, stylized.VolFogAlbedo.b, std::max(0.0f, stylized.VolFogDensity) },
+            { std::clamp(stylized.VolFogAnisotropy, -0.9f, 0.9f), std::max(0.1f, stylized.VolFogMaxDistance),
+              std::clamp(stylized.VolFogTemporalBlend, 0.0f, 0.97f), m_HasVolFogHistory ? 1.0f : 0.0f },
+            { stylized.PrimaryLightDir.x, stylized.PrimaryLightDir.y, stylized.PrimaryLightDir.z, static_cast<float>(stylized.FrameIndex & 255u) },
+            { stylized.PrimaryLightColor.r, stylized.PrimaryLightColor.g, stylized.PrimaryLightColor.b, std::clamp(stylized.TemporalBlend, 0.0f, 0.97f) },
+            { m_HasTemporalHistory ? 1.0f : 0.0f, useTSR ? std::clamp(stylized.Sharpness, 0.0f, 1.0f) : 0.0f, static_cast<float>(stylized.AntiAliasingMode), 0.0f }
         };
         if(!m_HDRParameters) m_HDRParameters=UniformBuffer::Create(sizeof(params),2);
         m_HDRParameters->SetData(&params,sizeof(params));
@@ -199,10 +229,24 @@ void main(){
         resize(m_Tone, size, FramebufferTextureFormat::RGBA8);
         static const char* common=R"GLSL(#version 450 core
 layout(location=0) in vec2 v_UV;layout(location=0) out vec4 color;
-layout(std140,binding=2) uniform HDRParams { mat4 vp,invVP; vec4 settings; vec4 fogColorStart; vec4 outlineColorThick; vec4 stylizedParams; vec4 cameraPosition; };
+layout(std140,binding=2) uniform HDRParams {
+ mat4 vp,invVP,prevVP;
+ vec4 settings;
+ vec4 fogColorStart;
+ vec4 outlineColorThick;
+ vec4 stylizedParams;
+ vec4 cameraPosition;
+ vec4 volFogAlbedoDensity;
+ vec4 volFogParams;
+ vec4 lightDirFrame;
+ vec4 lightColorTemp;
+ vec4 temporalParams;
+};
 vec2 bounded(sampler2D t,vec2 uv){vec2 h=0.5/vec2(textureSize(t,0));return clamp(uv,h,1.0-h);}
 vec3 rgb(sampler2D t,vec2 uv){return texture(t,bounded(t,uv)).rgb;}
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+vec3 rgbToYCoCg(vec3 c){return vec3(.25*c.r+.5*c.g+.25*c.b, .5*c.r-.5*c.b, -.25*c.r+.5*c.g-.25*c.b);}
+vec3 yCoCgToRgb(vec3 y){return vec3(y.x+y.y-y.z, y.x+y.z, y.x-y.y-y.z);}
 )GLSL";
         static const char* bodies[]={
 R"GLSL(layout(binding=1) uniform sampler2D depthTex;
@@ -310,8 +354,106 @@ void main(){
   c=mix(c,outlineColorThick.rgb,edge);
  }
  color=vec4(c,scene.a);
+})GLSL",
+// 7: Temporal Volumetric Fog Accumulation (reprojects previous-frame scattering + transmittance)
+R"GLSL(layout(binding=0) uniform sampler2D prevFogTex;
+layout(binding=1) uniform sampler2D depthTex;
+void main(){
+ float d=texture(depthTex,bounded(depthTex,v_UV)).r;
+ vec4 pH=invVP*vec4(v_UV*2.-1.,d*2.-1.,1.);
+ vec3 worldPos=abs(pH.w)>1e-6 ? pH.xyz/pH.w : cameraPosition.xyz;
+ vec3 delta=worldPos-cameraPosition.xyz;
+ float rawDist=length(delta);
+ float maxDist=max(volFogParams.y,0.1);
+ float dist=(d>=0.999999) ? maxDist : min(rawDist,maxDist);
+ vec3 viewDir=rawDist>1e-4 ? delta/rawDist : vec3(0,0,-1);
+ float g=volFogParams.x;
+ vec3 lightDir=normalize(-lightDirFrame.xyz);
+ float cosT=dot(viewDir,lightDir);
+ float denom=max(1.0+g*g-2.0*g*cosT,0.05);
+ float phase=(1.0-g*g)/(12.5663706*pow(denom,1.5));
+ float jitter=fract(sin(dot(gl_FragCoord.xy+lightDirFrame.w,vec2(12.9898,78.233)))*43758.5453);
+ float trans=1.0;
+ vec3 scatter=vec3(0.0);
+ const int STEPS=8;
+ float stepLen=dist/float(STEPS);
+ for(int i=0;i<STEPS;++i){
+  float t=(float(i)+jitter)*stepLen;
+  vec3 sp=cameraPosition.xyz+viewDir*t;
+  float hFactor=exp(-max(0.0,sp.y)*0.04);
+  float sigma=volFogAlbedoDensity.w*hFactor;
+  float stepTrans=exp(-sigma*stepLen);
+  vec3 inS=volFogAlbedoDensity.rgb*(vec3(0.35)+lightColorTemp.rgb*(0.25+phase*2.2))*(1.0-stepTrans);
+  scatter+=trans*inS;
+  trans*=stepTrans;
+ }
+ vec4 curr=vec4(scatter,trans);
+ if(volFogParams.w>0.5){
+  vec4 prevClip=prevVP*vec4(worldPos,1.0);
+  if(prevClip.w>1e-4){
+   vec2 prevUV=prevClip.xy/prevClip.w*0.5+0.5;
+   if(all(greaterThanEqual(prevUV,vec2(0.0))) && all(lessThanEqual(prevUV,vec2(1.0)))){
+    vec4 hist=texture(prevFogTex,bounded(prevFogTex,prevUV));
+    float disocc=abs(hist.a-curr.a);
+    float w=volFogParams.z*(1.0-smoothstep(0.15,0.45,disocc));
+    curr=mix(curr,hist,w);
+   }
+  }
+ }
+ color=curr;
+})GLSL",
+// 8: Composite Temporal Volumetric Fog over tone-mapped color
+R"GLSL(layout(binding=0) uniform sampler2D sourceTex;
+layout(binding=1) uniform sampler2D fogTex;
+void main(){
+ vec4 scene=texture(sourceTex,v_UV);
+ vec4 fog=texture(fogTex,bounded(fogTex,v_UV));
+ vec3 outCol=scene.rgb*clamp(fog.a,0.0,1.0)+max(fog.rgb,vec3(0.0));
+ color=vec4(clamp(outCol,0.0,1.0),scene.a);
+})GLSL",
+// 9: TAA / TSR Temporal Resolve (depth reprojection + 3x3 YCoCg variance clamp + optional TSR RCAS sharpen)
+R"GLSL(layout(binding=0) uniform sampler2D currTex;
+layout(binding=1) uniform sampler2D histTex;
+layout(binding=2) uniform sampler2D depthTex;
+void main(){
+ vec2 px=1.0/vec2(textureSize(currTex,0));
+ vec4 curr=texture(currTex,v_UV);
+ vec3 m1=vec3(0.0), m2=vec3(0.0);
+ for(int y=-1;y<=1;++y) for(int x=-1;x<=1;++x){
+  vec3 c=rgbToYCoCg(rgb(currTex,v_UV+vec2(x,y)*px));
+  m1+=c; m2+=c*c;
+ }
+ vec3 mean=m1/9.0;
+ vec3 sigma=sqrt(max(m2/9.0-mean*mean,vec3(0.0)));
+ float gamma=1.25;
+ vec3 boxMin=mean-gamma*sigma;
+ vec3 boxMax=mean+gamma*sigma;
+ vec3 resolved=curr.rgb;
+ if(temporalParams.x>0.5){
+  float d=texture(depthTex,bounded(depthTex,v_UV)).r;
+  vec4 pH=invVP*vec4(v_UV*2.-1.,d*2.-1.,1.);
+  vec3 worldPos=abs(pH.w)>1e-6 ? pH.xyz/pH.w : cameraPosition.xyz;
+  vec4 prevClip=prevVP*vec4(worldPos,1.0);
+  if(prevClip.w>1e-4){
+   vec2 prevUV=prevClip.xy/prevClip.w*0.5+0.5;
+   if(all(greaterThanEqual(prevUV,vec2(0.0))) && all(lessThanEqual(prevUV,vec2(1.0)))){
+    vec3 histY=clamp(rgbToYCoCg(rgb(histTex,prevUV)),boxMin,boxMax);
+    vec3 histRgb=clamp(yCoCgToRgb(histY),0.0,1.0);
+    resolved=mix(curr.rgb,histRgb,lightColorTemp.w);
+   }
+  }
+ }
+ if(temporalParams.y>0.01){
+  vec3 n=rgb(currTex,v_UV+vec2(0,px.y)), s=rgb(currTex,v_UV-vec2(0,px.y));
+  vec3 e=rgb(currTex,v_UV+vec2(px.x,0)), w=rgb(currTex,v_UV-vec2(px.x,0));
+  vec3 minC=min(resolved,min(min(n,s),min(e,w)));
+  vec3 maxC=max(resolved,max(max(n,s),max(e,w)));
+  vec3 sharp=resolved+(resolved-0.25*(n+s+e+w))*temporalParams.y;
+  resolved=clamp(sharp,minC,maxC);
+ }
+ color=vec4(clamp(resolved,0.0,1.0),curr.a);
 })GLSL"};
-        static const char* names[]={"SSAO","BilateralAO","BloomDown","BloomUp","ToneMap","FXAA","Stylized3D"};
+        static const char* names[]={"SSAO","BilateralAO","BloomDown","BloomUp","ToneMap","FXAA","Stylized3D","TemporalVolFog","CompositeVolFog","TemporalAA"};
         auto draw=[&](size_t i,const Ref<Framebuffer>& destination) {
             if(destination) destination->Bind(); else target.RestoreTarget();
             if(!m_HDRShaders[i]) m_HDRShaders[i]=Shader::Create(std::string("TomCat.HDR.")+names[i],kFullscreenVertexShader,std::string(common)+bodies[i]);
@@ -360,16 +502,50 @@ void main(){
         if (useAO) m_FilteredAO->BindColorAttachment(2);
         else bindSolid(m_WhiteAO, 0xffffffffu, 2);
         draw(4,m_Tone);
+        Ref<Framebuffer> currentSource = m_Tone;
+        const uint32_t currIdx = m_HistoryPingPong & 1u;
+        const uint32_t prevIdx = 1u - currIdx;
+        if (useVolFog) {
+            resize(m_VolFogHistory[0], half, FramebufferTextureFormat::RGBA16F);
+            resize(m_VolFogHistory[1], half, FramebufferTextureFormat::RGBA16F);
+            resize(m_VolFogComposite, size, FramebufferTextureFormat::RGBA8);
+            target.BindHdrSource(0, 1);
+            if (m_HasVolFogHistory) m_VolFogHistory[prevIdx]->BindColorAttachment(0);
+            else bindSolid(m_BlackBloom, 0xffffffffu, 0);
+            draw(7, m_VolFogHistory[currIdx]);
+            currentSource->BindColorAttachment(0);
+            m_VolFogHistory[currIdx]->BindColorAttachment(1);
+            draw(8, m_VolFogComposite);
+            currentSource = m_VolFogComposite;
+            m_HasVolFogHistory = true;
+        } else {
+            m_HasVolFogHistory = false;
+        }
         if (useStylized) {
             resize(m_Stylized, size, FramebufferTextureFormat::RGBA8);
             target.BindHdrSource(0, 1);
-            m_Tone->BindColorAttachment(0);
+            currentSource->BindColorAttachment(0);
             draw(6, m_Stylized);
-            m_Stylized->BindColorAttachment(0);
-        } else {
-            m_Tone->BindColorAttachment(0);
+            currentSource = m_Stylized;
         }
-        draw(5,nullptr);
+        if (useTAA) {
+            resize(m_TemporalHistory[0], size, FramebufferTextureFormat::RGBA8);
+            resize(m_TemporalHistory[1], size, FramebufferTextureFormat::RGBA8);
+            target.BindHdrSource(0, 2);
+            currentSource->BindColorAttachment(0);
+            if (m_HasTemporalHistory) m_TemporalHistory[prevIdx]->BindColorAttachment(1);
+            else currentSource->BindColorAttachment(1);
+            draw(9, m_TemporalHistory[currIdx]);
+            m_TemporalHistory[currIdx]->BindColorAttachment(0);
+            draw(5, nullptr);
+            m_HasTemporalHistory = true;
+        } else {
+            currentSource->BindColorAttachment(0);
+            draw(5, nullptr);
+            m_HasTemporalHistory = false;
+        }
+        m_PrevVP = vp;
+        m_HistoryPingPong = prevIdx;
     }
 
 	void PostProcessPipeline::ApplyColorGrade(float exposure, float saturation, float vignette)

@@ -145,6 +145,9 @@ namespace TomCat {
                 environment.OutlineNormalSensitivity = e.OutlineNormalSensitivity;
                 environment.RealtimeGIEnabled = e.RealtimeGIEnabled;
                 environment.RealtimeGIIntensity = e.RealtimeGIIntensity;
+                environment.AntiAliasingMode = e.AntiAliasingMode;
+                environment.TemporalBlend = e.TemporalBlend;
+                environment.Sharpness = e.Sharpness;
             }
             if (environments.begin() == environments.end())
                 environment.ShowSky = defaultSky;
@@ -160,10 +163,11 @@ namespace TomCat {
             std::vector<Renderer3D::ReflectionProbe> probes;
             auto probeView = registry.view<ID, Transform, ReflectionProbeComponent>();
             for (auto raw : probeView) {
-                const auto& p = probeView.get<ReflectionProbeComponent>(raw);
+                auto& p = probeView.get<ReflectionProbeComponent>(raw);
                 if (!p.Enabled || !visible(raw)) continue;
                 const auto xform = scene.GetRuntimeRenderTransform(probeView.get<ID>(raw).id);
                 Renderer3D::ReflectionProbe rp;
+                rp.ProbeId = static_cast<uint64_t>(probeView.get<ID>(raw).id);
                 rp.Position = glm::vec3(xform[3]);
                 rp.CaptureOffset = p.CaptureOffset;
                 rp.InfluenceHalfExtents = glm::max(p.InfluenceBoxSize * 0.5f, glm::vec3(0.05f));
@@ -172,6 +176,9 @@ namespace TomCat {
                 rp.Intensity = p.Intensity;
                 rp.Priority = p.Priority;
                 rp.BoxProjection = p.BoxProjection;
+                rp.Realtime = (p.UpdateMode == ReflectionProbeUpdateMode::Realtime);
+                rp.NeedsCapture = p.NeedsCapture || rp.Realtime;
+                p.NeedsCapture = false;
                 probes.push_back(rp);
             }
 
@@ -181,7 +188,8 @@ namespace TomCat {
                 const auto& d = decalView.get<DecalComponent>(raw);
                 if (!d.Enabled || !visible(raw)) continue;
                 const auto xform = scene.GetRuntimeRenderTransform(decalView.get<ID>(raw).id);
-                const glm::mat4 scaled = xform * glm::scale(glm::mat4(1.0f), glm::max(d.BoxSize, glm::vec3(0.01f)));
+                const glm::vec3 boxSz = glm::max(d.BoxSize, glm::vec3(0.01f));
+                const glm::mat4 scaled = xform * glm::scale(glm::mat4(1.0f), boxSz);
                 Renderer3D::Decal rd;
                 rd.InvModel = glm::inverse(scaled);
                 const glm::vec3 fwd = glm::vec3(xform * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f));
@@ -192,6 +200,10 @@ namespace TomCat {
                 rd.AffectsAlbedo = d.AffectsAlbedo;
                 rd.AffectsRoughness = d.AffectsRoughness;
                 rd.Priority = d.Priority;
+                const auto decalBounds = RenderBounds::Transform(glm::vec3(-0.5f), glm::vec3(0.5f), scaled);
+                rd.WorldCenter = decalBounds.Center;
+                rd.WorldHalfExtents = decalBounds.Extent;
+                rd.HasWorldBounds = decalBounds.Valid;
                 decals.push_back(rd);
             }
 

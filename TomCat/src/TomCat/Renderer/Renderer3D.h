@@ -50,6 +50,9 @@ namespace TomCat {
 			float OutlineNormalSensitivity = 0.45f;
 			bool RealtimeGIEnabled = false;
 			float RealtimeGIIntensity = 1.0f;
+			int AntiAliasingMode = 0; // 0 = FXAA, 1 = TAA, 2 = TSR
+			float TemporalBlend = 0.90f;
+			float Sharpness = 0.35f;
 		};
 		struct Surface
 		{
@@ -71,6 +74,7 @@ namespace TomCat {
 		};
 		struct ReflectionProbe
 		{
+			uint64_t ProbeId = 0;
 			glm::vec3 Position{ 0.0f };
 			glm::vec3 CaptureOffset{ 0.0f };
 			glm::vec3 InfluenceHalfExtents{ 5.0f };
@@ -79,6 +83,8 @@ namespace TomCat {
 			float Intensity = 1.0f;
 			int Priority = 0;
 			bool BoxProjection = true;
+			bool Realtime = false;
+			bool NeedsCapture = true;
 			glm::vec3 Tint{ 1.0f };
 		};
 		struct Decal
@@ -91,6 +97,9 @@ namespace TomCat {
 			bool AffectsAlbedo = true;
 			bool AffectsRoughness = false;
 			int Priority = 0;
+			glm::vec3 WorldCenter{ 0.0f };
+			glm::vec3 WorldHalfExtents{ 0.5f };
+			bool HasWorldBounds = false;
 		};
 		struct WaterSurface
 		{
@@ -176,11 +185,22 @@ namespace TomCat {
             uint32_t StatsView = 0;
             bool GpuCountsPending = false;
             uint32_t ActiveReflectionProbes = 0;
+            uint32_t CapturedReflectionProbes = 0;
+            uint32_t SubmittedDecals = 0;
+            uint32_t CulledDecals = 0;
             uint32_t ActiveDecals = 0;
             uint32_t WaterDraws = 0;
+            uint32_t ActivePointShadowLights = 0;
             uint32_t PointShadowFacesRedrawn = 0;
             bool VolumetricFogActive = false;
+            bool TemporalVolumetricFogActive = false;
+            int32_t ActiveAntiAliasingMode = 0;
 		};
+
+		// Halton(2, 3) sub-pixel NDC jitter for TAA/TSR projection matrices.
+		static glm::vec2 ComputeHaltonJitter(uint32_t frameIndex, glm::uvec2 viewportSize);
+		static void InvalidateTemporalHistory();
+		static void InvalidateReflectionProbes();
 
 		// Starts a new stats window. `view` keys completed GPU counts so a delayed
 		// value is never borrowed from another view (for example, Scene vs. Game).

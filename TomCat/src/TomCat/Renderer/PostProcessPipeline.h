@@ -60,7 +60,23 @@ namespace TomCat {
 			float OutlineThickness = 1.0f;
 			float OutlineDepthSensitivity = 0.8f;
 			float OutlineNormalSensitivity = 0.45f;
+			// Temporal Volumetric Fog accumulation
+			bool VolumetricFogEnabled = false;
+			glm::vec3 VolFogAlbedo{ 0.65f, 0.72f, 0.82f };
+			float VolFogDensity = 0.02f;
+			float VolFogAnisotropy = 0.35f;
+			float VolFogMaxDistance = 120.0f;
+			float VolFogTemporalBlend = 0.85f;
+			glm::vec3 PrimaryLightDir{ 0.0f, -1.0f, 0.0f };
+			glm::vec3 PrimaryLightColor{ 1.0f, 1.0f, 1.0f };
+			// Temporal Anti-Aliasing / Super Resolution (0=FXAA, 1=TAA, 2=TSR)
+			int32_t AntiAliasingMode = 0;
+			float TemporalBlend = 0.90f;
+			float Sharpness = 0.35f;
+			uint32_t FrameIndex = 0;
 		};
+
+		void ResetTemporalHistory();
 
 		// Built-in fullscreen post-process effects. Neutral or non-finite
 		// parameters early-out without touching GPU resources.
@@ -106,9 +122,17 @@ namespace TomCat {
 
 	private:
 		RendererAPI& m_RendererAPI;
-        std::array<Ref<Shader>,7> m_HDRShaders;
+        std::array<Ref<Shader>,10> m_HDRShaders;
         Ref<UniformBuffer> m_HDRParameters;
         Ref<Framebuffer> m_AO,m_FilteredAO,m_Tone,m_Stylized;
+        std::array<Ref<Framebuffer>,2> m_VolFogHistory;
+        std::array<Ref<Framebuffer>,2> m_TemporalHistory;
+        Ref<Framebuffer> m_VolFogComposite;
+        glm::mat4 m_PrevVP{ 1.0f };
+        glm::uvec2 m_HistoryExtent{ 0, 0 };
+        uint32_t m_HistoryPingPong = 0;
+        bool m_HasTemporalHistory = false;
+        bool m_HasVolFogHistory = false;
         std::array<Ref<Framebuffer>,5> m_BloomDown;
         std::array<Ref<Framebuffer>,4> m_BloomUp;
         Ref<Texture2D> m_WhiteAO, m_BlackBloom;
