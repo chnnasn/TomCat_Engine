@@ -1,8 +1,12 @@
 #include "tcpch.h"
 #include "TomCat/Scene/TerrainSurfaceV2.h"
 #include "TomCat/Core/UUID.h"
+#include "TomCat/Utils/PngWriter.h"
 
 #include <yaml-cpp/yaml.h>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 
 #include <algorithm>
 #include <cmath>
@@ -251,6 +255,111 @@ namespace TomCat {
 	void TerrainSurfaceV2::SetHeightCm(int32_t gx, int32_t gz, uint16_t cm)
 	{
 		SyncSharedSampleToTouchingChunks(gx, gz, cm, nullptr, nullptr, nullptr);
+	}
+
+	float TerrainSurfaceV2::SampleHeightBilinear(float localX, float localZ) const
+	{
+		const float fx = std::clamp(localX / Spacing, 0.0f, static_cast<float>(TotalCellsX()));
+		const float fz = std::clamp(localZ / Spacing, 0.0f, static_cast<float>(TotalCellsZ()));
+		const int32_t x0 = std::min<int32_t>(static_cast<int32_t>(std::floor(fx)), static_cast<int32_t>(TotalCellsX()) - 1);
+		const int32_t z0 = std::min<int32_t>(static_cast<int32_t>(std::floor(fz)), static_cast<int32_t>(TotalCellsZ()) - 1);
+		const float tx = fx - static_cast<float>(x0);
+		const float tz = fz - static_cast<float>(z0);
+		if (tx + tz <= 1.0f)
+		{
+			return GetHeightMeters(x0, z0) * (1.0f - tx - tz)
+				+ GetHeightMeters(x0 + 1, z0) * tx
+				+ GetHeightMeters(x0, z0 + 1) * tz;
+		}
+		return GetHeightMeters(x0 + 1, z0 + 1) * (tx + tz - 1.0f)
+			+ GetHeightMeters(x0, z0 + 1) * (1.0f - tx)
+			+ GetHeightMeters(x0 + 1, z0) * (1.0f - tz);
+	}
+
+	void TerrainSurfaceV2::FlattenAll(float heightMeters)
+	{
+		if (!std::isfinite(heightMeters))
+			return;
+		const uint16_t cm = static_cast<uint16_t>(std::lround(std::clamp(heightMeters, 0.0f, MaxHeightMeters()) * 100.0f));
+		for (auto& chunk : Chunks)
+		{
+			std::fill(chunk.HeightsCm.begin(), chunk.HeightsCm.end(), cm);
+			++chunk.Version;
+		}
+	}
+
+	bool TerrainSurfaceV2::SetHeightLimitMeters(float maxHeightMeters)
+	{
+		if (!std::isfinite(maxHeightMeters) || maxHeightMeters < 1.0f || maxHeightMeters > 655.35f)
+			return false;
+		const uint16_t next = static_cast<uint16_t>(std::lround(maxHeightMeters * 100.0f));
+		for (const auto& chunk : Chunks)
+			for (uint16_t h : chunk.HeightsCm)
+				if (h > next)
+					return false;
+		HeightLimitCm = next;
+		return true;
+	}
+
+	uint32_t TerrainSurfaceV2::CountHoleCells() const
+	{
+		uint32_t holes = 0;
+		for (const auto& chunk : Chunks)
+		{
+			for (uint8_t byte : chunk.HolesBitmap)
+			{
+				uint8_t v = byte;
+				while (v) { v &= static_cast<uint8_t>(v - 1); ++holes; }
+			}
+		}
+		return holes;
+	}
+
+	uint64_t TerrainSurfaceV2::ComputeStateHash() const
+	{
+		uint64_t h = 14695981039346656037ULL;
+		auto mix = [&](uint64_t v) {
+			h ^= v;
+			h *= 1099511628211ULL;
+		};
+		mix(HeightLimitCm);
+		mix(EightLayerMode ? 1ULL : 0ULL);
+		mix(ChunksX);
+		mix(ChunksZ);
+		mix(ChunkCells);
+		for (const auto& chunk : Chunks)
+			mix(chunk.ComputeChecksum());
+		mix(ComputePaintHash());
+		return h;
+	}
+
+	uint64_t TerrainSurfaceV2::ComputePaintHash() const
+	{
+		uint64_t h = 14695981039346656037ULL;
+		auto mixBytes = [&](const void* ptr, size_t n) {
+			const auto* b = static_cast<const uint8_t*>(ptr);
+			for (size_t i = 0; i < n; ++i)
+			{
+				h ^= b[i];
+				h *= 1099511628211ULL;
+			}
+		};
+		mixBytes(&EightLayerMode, sizeof(EightLayerMode));
+		for (const auto& l : Layers)
+		{
+			mixBytes(&l.DefaultAlbedo, sizeof(l.DefaultAlbedo));
+			mixBytes(&l.DefaultRoughness, sizeof(l.DefaultRoughness));
+			mixBytes(&l.TilingScale, sizeof(l.TilingScale));
+			const uint64_t a = static_cast<uint64_t>(l.Albedo);
+			mixBytes(&a, sizeof(a));
+		}
+		for (const auto& chunk : Chunks)
+		{
+			mixBytes(chunk.Weights0.data(), chunk.Weights0.size() * 4);
+			mixBytes(chunk.Weights1.data(), chunk.Weights1.size() * 4);
+			mixBytes(chunk.PaintedFlags.data(), chunk.PaintedFlags.size());
+		}
+		return h;
 	}
 
 	bool TerrainSurfaceV2::IsHoleCell(int32_t cx, int32_t cz) const
@@ -771,6 +880,133 @@ namespace TomCat {
 		}
 	}
 
+	void TerrainSurfaceV2::BuildStitchedLodMesh(const std::vector<uint32_t>& chunkLods,
+		std::vector<Vertex>& outVertices, std::vector<uint32_t>& outIndices) const
+	{
+		outVertices.clear();
+		outIndices.clear();
+		std::vector<uint32_t> clamped(Chunks.size(), 0u);
+		for (size_t i = 0; i < std::min(chunkLods.size(), clamped.size()); ++i)
+			clamped[i] = std::min(chunkLods[i], MaxLodLevel);
+		EnforceNeighborLodDelta(clamped);
+
+		std::vector<Vertex> chunkVerts;
+		std::vector<uint32_t> chunkIdx;
+		for (uint32_t cz = 0; cz < ChunksZ; ++cz)
+		{
+			for (uint32_t cx = 0; cx < ChunksX; ++cx)
+			{
+				const uint32_t lod = clamped[ChunkIndex(cx, cz)];
+				uint8_t stitch = TerrainStitchNone;
+				if (cz > 0 && clamped[ChunkIndex(cx, cz - 1)] > lod) stitch |= TerrainStitchNorth;
+				if (cz + 1 < ChunksZ && clamped[ChunkIndex(cx, cz + 1)] > lod) stitch |= TerrainStitchSouth;
+				if (cx > 0 && clamped[ChunkIndex(cx - 1, cz)] > lod) stitch |= TerrainStitchWest;
+				if (cx + 1 < ChunksX && clamped[ChunkIndex(cx + 1, cz)] > lod) stitch |= TerrainStitchEast;
+				BuildChunkMeshLOD(cx, cz, lod, stitch, chunkVerts, chunkIdx);
+				const uint32_t base = static_cast<uint32_t>(outVertices.size());
+				outVertices.insert(outVertices.end(), chunkVerts.begin(), chunkVerts.end());
+				outIndices.reserve(outIndices.size() + chunkIdx.size());
+				for (uint32_t idx : chunkIdx)
+					outIndices.push_back(base + idx);
+			}
+		}
+	}
+
+	std::string TerrainSurfaceV2::ExportObj(const std::vector<uint32_t>* chunkLods) const
+	{
+		std::vector<Vertex> vertices;
+		std::vector<uint32_t> indices;
+		if (chunkLods && !chunkLods->empty())
+			BuildStitchedLodMesh(*chunkLods, vertices, indices);
+		else
+			BuildFullCollisionMesh(vertices, indices);
+
+		std::ostringstream out;
+		out.imbue(std::locale::classic());
+		out << std::setprecision(8);
+		for (const auto& v : vertices)
+		{
+			out << "v " << v.Position.x << " " << v.Position.y << " " << v.Position.z << "\n"
+				<< "vn " << v.Normal.x << " " << v.Normal.y << " " << v.Normal.z << "\n"
+				<< "vt " << v.TexCoord.x << " " << v.TexCoord.y << "\n";
+		}
+		for (size_t i = 0; i < indices.size(); ++i)
+		{
+			const uint32_t j = indices[i] + 1;
+			out << (i % 3 ? " " : "f ") << j << "/" << j << "/" << j;
+			if (i % 3 == 2) out << "\n";
+		}
+		return out.str();
+	}
+
+	std::vector<uint8_t> TerrainSurfaceV2::BuildCompositeAlbedoPng(bool linearPreview) const
+	{
+		const uint32_t cellsX = TotalCellsX();
+		const uint32_t cellsZ = TotalCellsZ();
+		const uint32_t texW = std::clamp(cellsX * 4u, 64u, 1024u);
+		const uint32_t texH = std::clamp(cellsZ * 4u, 64u, 1024u);
+		const uint32_t layerCount = EightLayerMode ? 8u : 4u;
+		std::vector<uint8_t> pixels(static_cast<size_t>(texW) * texH * 4u, 255u);
+
+		auto toByte = [&](float srgb) -> uint8_t {
+			const float c = std::clamp(srgb, 0.0f, 1.0f);
+			const float v = linearPreview
+				? (c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f))
+				: c;
+			return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+		};
+
+		for (uint32_t z = 0; z < texH; ++z)
+		{
+			const float fz = (static_cast<float>(z) + 0.5f) / static_cast<float>(texH) * static_cast<float>(cellsZ);
+			const int32_t z0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(fz)), 0, static_cast<int32_t>(cellsZ));
+			const int32_t z1 = std::min<int32_t>(z0 + 1, static_cast<int32_t>(cellsZ));
+			const float tz = fz - static_cast<float>(z0);
+
+			for (uint32_t x = 0; x < texW; ++x)
+			{
+				const float fx = (static_cast<float>(x) + 0.5f) / static_cast<float>(texW) * static_cast<float>(cellsX);
+				const int32_t x0 = std::clamp<int32_t>(static_cast<int32_t>(std::floor(fx)), 0, static_cast<int32_t>(cellsX));
+				const int32_t x1 = std::min<int32_t>(x0 + 1, static_cast<int32_t>(cellsX));
+				const float tx = fx - static_cast<float>(x0);
+
+				const bool painted = IsPaintedSample(x0, z0) || IsPaintedSample(x1, z0)
+					|| IsPaintedSample(x0, z1) || IsPaintedSample(x1, z1);
+				glm::vec3 rgb(0.0f);
+				if (!painted)
+				{
+					const float gray = (((x / 4u + z / 4u) & 1u) ? 158.0f : 190.0f) / 255.0f;
+					rgb = glm::vec3(gray);
+				}
+				else
+				{
+					const auto w00 = GetLayerWeights(x0, z0);
+					const auto w10 = GetLayerWeights(x1, z0);
+					const auto w01 = GetLayerWeights(x0, z1);
+					const auto w11 = GetLayerWeights(x1, z1);
+					float sumW = 0.0f;
+					for (uint32_t li = 0; li < layerCount; ++li)
+					{
+						const float a = glm::mix(static_cast<float>(w00[li]), static_cast<float>(w10[li]), tx);
+						const float b = glm::mix(static_cast<float>(w01[li]), static_cast<float>(w11[li]), tx);
+						const float w = glm::mix(a, b, tz) / 255.0f;
+						if (w <= 1e-5f) continue;
+						rgb += Layers[li].DefaultAlbedo * w;
+						sumW += w;
+					}
+					if (sumW > 1e-5f) rgb /= sumW;
+					else rgb = Layers[0].DefaultAlbedo;
+				}
+				const size_t px = (static_cast<size_t>(z) * texW + x) * 4u;
+				pixels[px + 0] = toByte(rgb.r);
+				pixels[px + 1] = toByte(rgb.g);
+				pixels[px + 2] = toByte(rgb.b);
+				pixels[px + 3] = 255u;
+			}
+		}
+		return EncodePngRGBA(static_cast<int>(texW), static_cast<int>(texH), pixels);
+	}
+
 	TerrainRaycastHit TerrainSurfaceV2::Raycast(const glm::vec3& rayOrigin, const glm::vec3& rayDir,
 		float maxDistance, bool ignoreHoles) const
 	{
@@ -926,6 +1162,9 @@ namespace TomCat {
 			out << YAML::Key << "normal" << YAML::Value << static_cast<uint64_t>(l.Normal);
 			out << YAML::Key << "roughness" << YAML::Value << static_cast<uint64_t>(l.Roughness);
 			out << YAML::Key << "tiling" << YAML::Value << l.TilingScale;
+			out << YAML::Key << "defaultAlbedo" << YAML::Value << YAML::Flow << YAML::BeginSeq
+				<< l.DefaultAlbedo.r << l.DefaultAlbedo.g << l.DefaultAlbedo.b << YAML::EndSeq;
+			out << YAML::Key << "defaultRoughness" << YAML::Value << l.DefaultRoughness;
 			out << YAML::EndMap;
 		}
 		out << YAML::EndSeq;
@@ -985,6 +1224,9 @@ namespace TomCat {
 					if (ln["normal"]) loaded.Layers[li].Normal = AssetHandle(ln["normal"].as<uint64_t>());
 					if (ln["roughness"]) loaded.Layers[li].Roughness = AssetHandle(ln["roughness"].as<uint64_t>());
 					if (ln["tiling"]) loaded.Layers[li].TilingScale = ln["tiling"].as<float>();
+					if (ln["defaultAlbedo"] && ln["defaultAlbedo"].size() == 3)
+						loaded.Layers[li].DefaultAlbedo = { ln["defaultAlbedo"][0].as<float>(), ln["defaultAlbedo"][1].as<float>(), ln["defaultAlbedo"][2].as<float>() };
+					if (ln["defaultRoughness"]) loaded.Layers[li].DefaultRoughness = ln["defaultRoughness"].as<float>();
 					++li;
 				}
 			}

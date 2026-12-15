@@ -136,10 +136,16 @@ namespace TomCat {
 		// Sample access with unique shared-edge ownership synchronization across chunks.
 		uint16_t GetHeightCm(int32_t gx, int32_t gz) const;
 		float GetHeightMeters(int32_t gx, int32_t gz) const { return GetHeightCm(gx, gz) * 0.01f; }
+		float SampleHeightBilinear(float localX, float localZ) const;
 		void SetHeightCm(int32_t gx, int32_t gz, uint16_t cm);
+		void FlattenAll(float heightMeters);
+		bool SetHeightLimitMeters(float maxHeightMeters);
 
 		bool IsHoleCell(int32_t cx, int32_t cz) const;
 		void SetHoleCell(int32_t cx, int32_t cz, bool hole);
+		uint32_t CountHoleCells() const;
+		uint64_t ComputeStateHash() const;
+		uint64_t ComputePaintHash() const;
 
 		// Paints a PBR layer weight (0..7) normalizing remaining weights proportionally so sum == 255.
 		void PaintLayerWeight(int32_t gx, int32_t gz, uint32_t layerIndex, float paintStrength);
@@ -172,7 +178,11 @@ namespace TomCat {
 		void EnforceNeighborLodDelta(std::vector<uint32_t>& chunkLods) const;
 		void BuildChunkMeshLOD(uint32_t chunkX, uint32_t chunkZ, uint32_t requestedLod,
 			uint8_t stitchMask, std::vector<Vertex>& outVertices, std::vector<uint32_t>& outIndices) const;
+		void BuildStitchedLodMesh(const std::vector<uint32_t>& chunkLods,
+			std::vector<Vertex>& outVertices, std::vector<uint32_t>& outIndices) const;
 		void BuildFullCollisionMesh(std::vector<Vertex>& outVertices, std::vector<uint32_t>& outIndices) const;
+		std::string ExportObj(const std::vector<uint32_t>* chunkLods = nullptr) const;
+		std::vector<uint8_t> BuildCompositeAlbedoPng(bool linearPreview = false) const;
 
 		// Raycast honoring holes (ignoreHoles=true hits unclipped heightfield for Fill-Hole tool).
 		TerrainRaycastHit Raycast(const glm::vec3& localOriginRay, const glm::vec3& localDir,
