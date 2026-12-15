@@ -88,6 +88,19 @@ namespace TomCat {
 		AssetHandle ResolvedHandle = AssetHandle(0);
 		int32_t ResolvedPrimitive = -1;
 		uint64_t ImportRevision = ~uint64_t(0);
+		// Blend Shapes / Morph Target weights (driven by animation, Inspector, or C#)
+		std::vector<float> MorphWeights;
+		// Runtime evaluated deformed submeshes (non-serialized)
+		std::vector<Ref<Mesh>> MorphedSubmeshes;
+		uint64_t AppliedMorphHash = 0;
+		const TomCat::Model* AppliedMorphModel = nullptr;
+		uint32_t ActiveMorphTargets = 0;
+		bool SetMorphWeight(size_t index, float weight) {
+			if (index >= 256 || !std::isfinite(weight)) return false;
+			if (MorphWeights.size() <= index) MorphWeights.resize(index + 1, 0.0f);
+			MorphWeights[index] = std::clamp(weight, 0.0f, 1.0f);
+			return true;
+		}
 	};
 
     struct SkinnedMeshComponent : MeshComponent {
@@ -183,7 +196,7 @@ namespace TomCat {
     };
 
     struct Animator3DComponent {
-        bool Enabled=true,Playing=true,Loop=true,AlwaysUpdate=false,EnableAnimationLOD=false;
+        bool Enabled=true,Playing=true,Loop=true,AlwaysUpdate=false,EnableAnimationLOD=false,EnableHumanoidRetargeting=false;
         float Speed=1,BlendDuration=0;
         AssetHandle Clip{0};
         std::string ClipName;
@@ -276,6 +289,10 @@ namespace TomCat {
 		float OutlineNormalSensitivity = 0.45f;
 		bool RealtimeGIEnabled = false;
 		float RealtimeGIIntensity = 1.0f;
+		// 0 = FXAA (default), 1 = TAA, 2 = TSR (TAA + contrast-adaptive sharpening)
+		int32_t AntiAliasingMode = 0;
+		float TemporalBlend = 0.90f;
+		float Sharpness = 0.35f;
 		std::string LightmapDataPath;
 	};
 
@@ -1659,6 +1676,7 @@ namespace TomCat {
 		int32_t Resolution = 128;
 		bool BoxProjection = true;
 		ReflectionProbeUpdateMode UpdateMode = ReflectionProbeUpdateMode::Baked;
+		bool NeedsCapture = true;
 		AssetHandle ExternalCubemap{ 0 };
 		uint32_t CullingMask = 0xFFFFFFFFu;
 		std::string StaleReason;
@@ -1730,6 +1748,8 @@ namespace TomCat {
 		bool StartPhysical = false;
 		// Runtime read-only telemetry (not serialized): 0=Animated, 1=Physical, 2=Recovering
 		int32_t RuntimeState = 0;
+		float BlendWeight = 0.0f;
+		int32_t ActiveBoneCount = 0;
 	};
 
 	struct VehicleComponent
@@ -1761,9 +1781,11 @@ namespace TomCat {
 		int32_t Substeps = 2;
 		int32_t Iterations = 4;
 		glm::vec3 Wind{ 1.5f, 0.0f, 0.0f };
+		bool UpdateMesh = true;
 		// Runtime read-only telemetry
 		bool IsSleeping = false;
 		float MaxConstraintError = 0.0f;
+		uint32_t ActiveCollisions = 0;
 	};
 
 	struct SoftBodyComponent
@@ -1773,9 +1795,11 @@ namespace TomCat {
 		float Mass = 10.0f;
 		int32_t Iterations = 4;
 		bool VolumeMode = true;
+		bool UpdateMesh = true;
 		// Runtime read-only telemetry
 		float VolumeErrorRatio = 0.0f;
 		bool IsSleeping = false;
+		uint32_t ActiveCollisions = 0;
 	};
 
 }

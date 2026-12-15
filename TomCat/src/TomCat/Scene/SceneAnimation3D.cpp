@@ -10,9 +10,11 @@
 #include "TomCat/Lighting/LightmapBaker.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/Renderer3D.h"
+#include "TomCat/Scene/CharacterAnimationAdvanced.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <atomic>
 #include <condition_variable>
+#include <cstring>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -481,7 +483,50 @@ namespace TomCat {
 					const bool useExternal = state.ExternalSkeleton != nullptr && state.CurrentRig == state.ExternalSkeleton.get();
 					const SkeletonArtifact& activeRig = useExternal ? *state.ExternalSkeleton : rig;
 					if (useExternal)
-						rig.SampleFrom(activeRig, state.Current, ClipTime(activeRig, state.Current, state.Time, a->Loop), pose);
+					{
+						bool retargeted = false;
+						if (a->EnableHumanoidRetargeting && !activeRig.Bones.empty() && !rig.Bones.empty())
+						{
+							std::vector<std::string> srcNames, dstNames;
+							srcNames.reserve(activeRig.Bones.size());
+							dstNames.reserve(rig.Bones.size());
+							for (const auto& b : activeRig.Bones) srcNames.push_back(b.Name);
+							for (const auto& b : rig.Bones) dstNames.push_back(b.Name);
+							const HumanoidAvatarAsset srcAv = HumanoidAvatarAsset::AutoGuessFromSkeleton("Source", srcNames);
+							const HumanoidAvatarAsset dstAv = HumanoidAvatarAsset::AutoGuessFromSkeleton("Target", dstNames);
+							std::vector<BonePose> srcPose;
+							activeRig.Sample(state.Current, ClipTime(activeRig, state.Current, state.Time, a->Loop), srcPose);
+							HumanoidPoseFrame srcFrame;
+							for (size_t hb = 0; hb < static_cast<size_t>(HumanoidBone::Count); ++hb)
+							{
+								const int32_t sIdx = srcAv.Mappings[hb].SourceBoneIndex;
+								if (sIdx >= 0 && static_cast<size_t>(sIdx) < srcPose.size())
+								{
+									srcFrame.LocalRotations[hb] = srcPose[sIdx].Rotation;
+									if (hb == static_cast<size_t>(HumanoidBone::Hips))
+										srcFrame.RootTranslation = srcPose[sIdx].Translation;
+								}
+							}
+							const RetargetResult ret = HumanoidRetargeter::RetargetFrame(srcAv, dstAv, srcFrame);
+							if (ret.Succeeded)
+							{
+								rig.Sample(-1, 0.0f, pose);
+								for (size_t hb = 0; hb < static_cast<size_t>(HumanoidBone::Count); ++hb)
+								{
+									const int32_t dIdx = dstAv.Mappings[hb].SourceBoneIndex;
+									if (dIdx >= 0 && static_cast<size_t>(dIdx) < pose.size())
+									{
+										pose[dIdx].Rotation = ret.Pose.LocalRotations[hb];
+										if (hb == static_cast<size_t>(HumanoidBone::Hips))
+											pose[dIdx].Translation = ret.Pose.RootTranslation;
+									}
+								}
+								retargeted = true;
+							}
+						}
+						if (!retargeted)
+							rig.SampleFrom(activeRig, state.Current, ClipTime(activeRig, state.Current, state.Time, a->Loop), pose);
+					}
 					else
 						rig.Sample(state.Current, ClipTime(rig, state.Current, state.Time, a->Loop), pose);
 
@@ -2206,41 +2251,117 @@ namespace TomCat {
 
 			// Pure read/lazy-cache pose evaluation: never advances clocks or state machines.
 			// Multiple cameras or shadow passes reuse the exact evaluated palette for the current PoseRevision.
-			if (useUnified && unified->Enabled)
+			// Skip overwriting bone palette while Ragdoll owns the skeleton (Physical or Recovering blend)
+			const auto* rag = m_Registry.try_get<RagdollComponent>(raw);
+			const bool ragdollOwnsPose = rag && rag->Enabled && rag->RuntimeState != 0 && mesh.Palette && !mesh.Bones.empty();
+			if (!ragdollOwnsPose)
 			{
-				if (unified->Runtime.ModelIdentity != mesh.Model.get()
-					|| unified->Runtime.CurrentRig == nullptr
-					|| unified->Runtime.Restart != unified->Runtime.AppliedRestart)
+				if (useUnified && unified->Enabled)
 				{
-					SynchronizeUnifiedSkeletalAnimator(*unified, &mesh, 0.0f, false);
+					if (unified->Runtime.ModelIdentity != mesh.Model.get()
+						|| unified->Runtime.CurrentRig == nullptr
+						|| unified->Runtime.Restart != unified->Runtime.AppliedRestart)
+					{
+						SynchronizeUnifiedSkeletalAnimator(*unified, &mesh, 0.0f, false);
+					}
+					const bool lodThrottled = unified->EnableAnimationLOD && !unified->AlwaysUpdate && !editor
+						&& mesh.Palette && !mesh.Bones.empty();
+					if (!lodThrottled && (unified->Runtime.EvaluatedPoseRevision != unified->Runtime.PoseRevision
+						|| !mesh.Palette || mesh.Bones.empty()))
+					{
+						EvaluateUnifiedSkeletalPose(*this, entity, mesh, *unified);
+					}
 				}
-				const bool lodThrottled = unified->EnableAnimationLOD && !unified->AlwaysUpdate && !editor
-					&& mesh.Palette && !mesh.Bones.empty();
-				if (!lodThrottled && (unified->Runtime.EvaluatedPoseRevision != unified->Runtime.PoseRevision
-					|| !mesh.Palette || mesh.Bones.empty()))
+				else if (a && a->Enabled)
 				{
-					EvaluateUnifiedSkeletalPose(*this, entity, mesh, *unified);
+					if (a->Runtime.ModelIdentity != mesh.Model.get()
+						|| a->Runtime.CurrentRig == nullptr
+						|| a->Runtime.Restart != a->Runtime.AppliedRestart)
+					{
+						SynchronizeAnimator3DState(*a, &mesh, 0.0f, false);
+					}
+					const bool lodThrottled = a->EnableAnimationLOD && !a->AlwaysUpdate && !editor
+						&& mesh.Palette && !mesh.Bones.empty();
+					if (!lodThrottled && (a->Runtime.EvaluatedPoseRevision != a->Runtime.PoseRevision
+						|| !mesh.Palette || mesh.Bones.empty()))
+					{
+						EvaluateSkeletalPose(mesh, a);
+					}
+				}
+				else if (!mesh.Palette || mesh.Bones.empty())
+				{
+					EvaluateSkeletalPose(mesh, nullptr);
 				}
 			}
-			else if (a && a->Enabled)
+
+			// Evaluate Blend Shapes / Morph Targets on skinned character submeshes (preserves GPU skin weights)
+			if (!mesh.Model->GetMorphTargets().empty() && !mesh.MorphWeights.empty())
 			{
-				if (a->Runtime.ModelIdentity != mesh.Model.get()
-					|| a->Runtime.CurrentRig == nullptr
-					|| a->Runtime.Restart != a->Runtime.AppliedRestart)
-				{
-					SynchronizeAnimator3DState(*a, &mesh, 0.0f, false);
+				uint64_t wh = 14695981039346656037ULL;
+				bool anyWeight = false;
+				for (float w : mesh.MorphWeights) {
+					if (std::abs(w) > 1e-5f) anyWeight = true;
+					uint32_t bits = 0; std::memcpy(&bits, &w, sizeof(uint32_t));
+					wh ^= bits; wh *= 1099511628211ULL;
 				}
-				const bool lodThrottled = a->EnableAnimationLOD && !a->AlwaysUpdate && !editor
-					&& mesh.Palette && !mesh.Bones.empty();
-				if (!lodThrottled && (a->Runtime.EvaluatedPoseRevision != a->Runtime.PoseRevision
-					|| !mesh.Palette || mesh.Bones.empty()))
+				if (mesh.AppliedMorphModel != mesh.Model.get() || mesh.AppliedMorphHash != wh
+					|| (anyWeight && mesh.MorphedSubmeshes.size() != mesh.Model->GetSubmeshes().size()))
 				{
-					EvaluateSkeletalPose(mesh, a);
+					mesh.AppliedMorphModel = mesh.Model.get();
+					mesh.AppliedMorphHash = wh;
+					const auto& parts = mesh.Model->GetSubmeshes();
+					const auto& modelMorphs = mesh.Model->GetMorphTargets();
+					if (!anyWeight) {
+						mesh.MorphedSubmeshes.clear();
+						mesh.ActiveMorphTargets = 0;
+					} else {
+						mesh.MorphedSubmeshes.resize(parts.size());
+						size_t vertexOffset = 0;
+						uint32_t maxActive = 0;
+						for (size_t sj = 0; sj < parts.size(); ++sj) {
+							mesh.MorphedSubmeshes[sj].reset();
+							const auto& part = parts[sj];
+							if (!part.Mesh || !part.Mesh->GetVertices() || part.Mesh->GetVertices()->empty()) continue;
+							const auto& baseVerts = *part.Mesh->GetVertices();
+							const size_t vc = baseVerts.size();
+							MorphTargetChunk chunk;
+							chunk.BaseVertexCount = static_cast<uint32_t>(vc);
+							chunk.Targets.reserve(modelMorphs.size());
+							for (const auto& mt : modelMorphs) {
+								MorphTargetDef def;
+								def.Name = mt.Name;
+								def.DefaultWeight = 0.0f;
+								const auto copyVec3Slice = [](const std::vector<std::array<float, 3>>& src,
+								                              size_t offset, size_t count,
+								                              std::vector<glm::vec3>& dst) {
+									size_t start = 0;
+									if (src.size() >= offset + count)
+										start = offset;
+									else if (src.size() != count)
+										return;
+									dst.resize(count);
+									for (size_t k = 0; k < count; ++k) {
+										const auto& a = src[start + k];
+										dst[k] = glm::vec3(a[0], a[1], a[2]);
+									}
+								};
+								copyVec3Slice(mt.PositionDeltas, vertexOffset, vc, def.PositionDeltas);
+								copyVec3Slice(mt.NormalDeltas, vertexOffset, vc, def.NormalDeltas);
+								chunk.Targets.push_back(std::move(def));
+							}
+							std::vector<Vertex> deformed;
+							const MorphEvalReport rep = MorphTargetEvaluator::Evaluate(baseVerts, chunk, mesh.MorphWeights, deformed);
+							maxActive = std::max(maxActive, rep.ActiveTargetCount);
+							if (!rep.BypassedZeroWeight && !deformed.empty()) {
+								auto dm = Mesh::Create(deformed, part.Mesh->GetTriangleIndices());
+								if (part.Mesh->HasSkin()) dm->SetSkin(part.Mesh->GetSkin());
+								mesh.MorphedSubmeshes[sj] = std::move(dm);
+							}
+							vertexOffset += vc;
+						}
+						mesh.ActiveMorphTargets = maxActive;
+					}
 				}
-			}
-			else if (!mesh.Palette || mesh.Bones.empty())
-			{
-				EvaluateSkeletalPose(mesh, nullptr);
 			}
 
 			SH9 probeSH; float probeWeight = 0.0f;
@@ -2260,7 +2381,8 @@ namespace TomCat {
 				const auto override = mesh.SlotMaterial(i);
 				surface.Material = override ? override : part.Material;
 				Renderer3D::SetSurface(surface);
-				Renderer3D::DrawMesh(part.Mesh, world, override ? nullptr : part.DiffuseTexture,
+				const Ref<Mesh>& drawMesh = (i < mesh.MorphedSubmeshes.size() && mesh.MorphedSubmeshes[i]) ? mesh.MorphedSubmeshes[i] : part.Mesh;
+				Renderer3D::DrawMesh(drawMesh, world, override ? nullptr : part.DiffuseTexture,
 					override ? mesh.Color : mesh.Color * part.DiffuseColor, part.UseTexture, int(raw));
 				++i;
 			}

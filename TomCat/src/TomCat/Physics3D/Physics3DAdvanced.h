@@ -2,6 +2,7 @@
 
 #include "TomCat/Core/Base.h"
 #include "TomCat/Core/UUID.h"
+#include "TomCat/Renderer/Mesh.h"
 #include "TomCat/Scene/Components.h"
 
 #include <glm/glm.hpp>
@@ -148,6 +149,29 @@ namespace TomCat {
 		float Mass = 5.0f;
 	};
 
+	struct SkeletonArtifact;
+
+	struct DynamicRigidCollider
+	{
+		UUID EntityId{ 0 };
+		int32_t Shape = 0; // 0 = Sphere, 1 = Box (OBB/AABB), 2 = Capsule
+		glm::vec3 Center{ 0.0f };
+		glm::vec3 HalfExtents{ 0.5f };
+		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		float Radius = 0.5f;
+		float HalfHeight = 0.5f;
+		glm::vec3 Velocity{ 0.0f };
+		float Mass = 10.0f;
+		bool IsDynamic = true;
+	};
+
+	struct PhysicsImpulseFeedback
+	{
+		UUID EntityId{ 0 };
+		glm::vec3 Impulse{ 0.0f };
+		glm::vec3 WorldPoint{ 0.0f };
+	};
+
 	struct RagdollWizardReport
 	{
 		bool Valid = true;
@@ -162,6 +186,11 @@ namespace TomCat {
 			const std::vector<std::pair<std::string, float>>& boneLengths,
 			float totalMass = 75.0f);
 
+		// Auto-fits an articulated ragdoll directly from any character SkeletonArtifact.
+		static RagdollWizardReport AutoFitFromSkeleton(
+			const SkeletonArtifact& skeleton,
+			float totalMass = 75.0f);
+
 		void Configure(const std::vector<RagdollBoneConfig>& bones, float totalMass = 75.0f);
 
 		// Switches Animated -> Physical initializing bone velocities from previous 2 animation frames.
@@ -170,8 +199,12 @@ namespace TomCat {
 			const std::vector<RagdollBonePose>& currFramePoses,
 			float dt);
 
-		// Advances physical bodies under gravity & ground plane when Physical, or blends back when Recovering.
-		void Step(float dt, float groundY = 0.0f, const std::vector<RagdollBonePose>* targetGetUpPose = nullptr);
+		// Advances physical bodies under gravity, articulated parent-child constraints, ground plane,
+		// and dynamic scene rigidbody collisions when Physical, or blends back when Recovering.
+		void Step(float dt, float groundY = 0.0f,
+			const std::vector<RagdollBonePose>* targetGetUpPose = nullptr,
+			const std::vector<DynamicRigidCollider>* dynamicColliders = nullptr,
+			std::vector<PhysicsImpulseFeedback>* outImpulses = nullptr);
 
 		// Switches Physical -> Recovering if standing clearance is available.
 		bool BeginRecover(bool standingClearanceFree, float blendDuration = 0.35f);
@@ -180,13 +213,22 @@ namespace TomCat {
 		void ClearBodies();
 
 		RagdollState GetState() const { return m_State; }
+		const std::vector<RagdollBoneConfig>& GetConfig() const { return m_Config; }
 		const std::vector<RagdollBoneBody>& GetBodies() const { return m_Bodies; }
 		bool ShouldSuspendCharacterController() const { return m_State == RagdollState::Physical; }
 		float GetRecoverBlendAlpha() const { return m_RecoverAlpha; }
+		float GetPhysicsBlendWeight() const
+		{
+			if (m_State == RagdollState::Physical) return 1.0f;
+			if (m_State == RagdollState::Recovering) return 1.0f - m_RecoverAlpha;
+			return 0.0f;
+		}
 
 	private:
 		RagdollState m_State = RagdollState::Animated;
 		std::vector<RagdollBoneConfig> m_Config;
+		std::vector<int32_t> m_ParentIndices;
+		std::vector<float> m_RestParentDistances;
 		std::vector<RagdollBoneBody> m_Bodies;
 		float m_TotalMass = 75.0f;
 		float m_RecoverElapsed = 0.0f;
@@ -289,13 +331,25 @@ namespace TomCat {
 		// Resets Verlet history on entity teleport so cloth never explodes.
 		void TeleportReset(const glm::vec3& worldDelta);
 
+		// Collides cloth particles against dynamic scene rigid bodies and emits impulse feedback.
+		uint32_t CollideWithRigidBodies(const std::vector<DynamicRigidCollider>& colliders,
+			const glm::vec3& clothWorldOrigin, float dt,
+			std::vector<PhysicsImpulseFeedback>* outImpulses = nullptr);
+
+		// Builds a renderable cloth mesh with recomputed smooth normals and UVs.
+		void BuildRenderMesh(std::vector<Vertex>& outVertices, std::vector<uint32_t>& outIndices) const;
+
 		bool IsSleeping() const { return m_Sleeping; }
 		float GetMaxConstraintError() const { return m_MaxConstraintError; }
+		uint32_t GetColumns() const { return m_Columns; }
+		uint32_t GetRows() const { return m_Rows; }
 		const std::vector<ClothVertex>& GetVertices() const { return m_Vertices; }
 
 		float SleepDistance = 60.0f;
 
 	private:
+		uint32_t m_Columns = 0;
+		uint32_t m_Rows = 0;
 		std::vector<ClothVertex> m_Vertices;
 		std::vector<ClothConstraint> m_Constraints;
 		bool m_Sleeping = false;
@@ -321,12 +375,17 @@ namespace TomCat {
 			std::string* outError = nullptr);
 
 		void Step(float dt, const glm::vec3& gravity, float floorY = 0.0f, uint32_t iterations = 4);
+		uint32_t CollideWithRigidBodies(const std::vector<DynamicRigidCollider>& colliders, float dt,
+			std::vector<PhysicsImpulseFeedback>* outImpulses = nullptr);
+		void BuildRenderMesh(std::vector<Vertex>& outVertices, std::vector<uint32_t>& outIndices,
+			const glm::vec3& localOrigin) const;
 		float ComputeCurrentVolume() const;
 		float GetRestVolume() const { return m_RestVolume; }
 		float GetVolumeErrorRatio() const;
 		float GetMaxSpeed() const { return m_MaxSpeed; }
 		bool IsSleeping() const { return m_Sleeping; }
 		const std::vector<glm::vec3>& GetPositions() const { return m_Positions; }
+		const std::vector<uint32_t>& GetIndices() const { return m_Indices; }
 
 	private:
 		std::vector<glm::vec3> m_Positions;

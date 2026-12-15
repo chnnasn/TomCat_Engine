@@ -48,6 +48,7 @@ namespace TomCat {
         bool IsClosedPrimitive() const { return m_ClosedPrimitive; }
         Ref<VertexArray> GetInstancedArray(const Ref<VertexBuffer>& instances, unsigned lod = 0, bool skinned = false);
         void SetSkin(const Ref<VertexBuffer>& weights) { m_Skin=weights; m_InstancedArrays={}; m_SkinnedInstancedArrays={}; }
+        const Ref<VertexBuffer>& GetSkin() const { return m_Skin; }
         bool HasSkin() const {return bool(m_Skin);}
         void SetLods(const std::vector<std::vector<uint32_t>>& levels);
         unsigned GetLodCount() const { return 1 + static_cast<unsigned>(m_LodBuffers.size()); }

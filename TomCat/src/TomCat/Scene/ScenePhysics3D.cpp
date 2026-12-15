@@ -2,8 +2,11 @@
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Renderer/Model.h"
 #include "TomCat/Scripting/ScriptEngine.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtx/quaternion.hpp>
 #include <algorithm>
 
 namespace TomCat {
@@ -398,6 +401,8 @@ namespace TomCat {
 		m_Physics3DSyncRequired = false;
 		m_RuntimeVehicles.clear();
 		m_RuntimeRagdolls.clear();
+		m_RagdollPrevPoses.clear();
+		m_RagdollBoneIndices.clear();
 		m_RuntimeCloths.clear();
 		m_RuntimeSoftBodies.clear();
 	}
@@ -406,6 +411,8 @@ namespace TomCat {
 	{
 		m_RuntimeVehicles.clear();
 		m_RuntimeRagdolls.clear();
+		m_RagdollPrevPoses.clear();
+		m_RagdollBoneIndices.clear();
 		m_RuntimeCloths.clear();
 		m_RuntimeSoftBodies.clear();
 		ConnectPhysics3DSignals(false);
@@ -525,7 +532,59 @@ namespace TomCat {
 			MarkEntityRender3DDirty(raw, true);
 		}
 
-		// 2. Ragdolls
+		// Collect active scene RigidBody3D colliders for dynamic bidirectional interaction with Ragdoll/Cloth/SoftBody
+		std::vector<DynamicRigidCollider> sceneColliders;
+		std::vector<PhysicsImpulseFeedback> impulseFeedback;
+		{
+			auto rbView = m_Registry.view<ID, Transform, Rigidbody3D>();
+			for (auto raw : rbView) {
+				Entity re(raw, this);
+				if (!IsActiveInHierarchy(re)) continue;
+				const auto& rb = rbView.get<Rigidbody3D>(raw);
+				const UUID rid = rbView.get<ID>(raw).id;
+				const glm::mat4 world = GetRuntimeRenderTransform(rid);
+				const glm::vec3 worldPos = glm::vec3(world[3]);
+				const glm::vec3 scale(
+					glm::length(glm::vec3(world[0])),
+					glm::length(glm::vec3(world[1])),
+					glm::length(glm::vec3(world[2])));
+				glm::mat3 rotM(1.0f);
+				if (scale.x > 1e-5f) rotM[0] = glm::vec3(world[0]) / scale.x;
+				if (scale.y > 1e-5f) rotM[1] = glm::vec3(world[1]) / scale.y;
+				if (scale.z > 1e-5f) rotM[2] = glm::vec3(world[2]) / scale.z;
+				const glm::quat worldRot = glm::normalize(glm::quat_cast(rotM));
+				glm::vec3 vel(0.0f);
+				if (m_Physics3DWorld) m_Physics3DWorld->GetLinearVelocity(rid, vel);
+				const bool isDyn = (rb.Type == Rigidbody3D::BodyType::Dynamic);
+				const float mass = rb.Mass > 0.0f ? rb.Mass : 10.0f;
+
+				if (auto* sc = m_Registry.try_get<SphereCollider3D>(raw); sc && sc->Enabled && !sc->IsTrigger) {
+					DynamicRigidCollider c;
+					c.EntityId = rid; c.Shape = 0;
+					c.Center = worldPos + worldRot * (sc->Offset * scale);
+					c.Radius = std::max(0.02f, sc->Radius * std::max({ scale.x, scale.y, scale.z }));
+					c.Rotation = worldRot; c.Velocity = vel; c.Mass = mass; c.IsDynamic = isDyn;
+					sceneColliders.push_back(c);
+				} else if (auto* bc = m_Registry.try_get<BoxCollider3D>(raw); bc && bc->Enabled && !bc->IsTrigger) {
+					DynamicRigidCollider c;
+					c.EntityId = rid; c.Shape = 1;
+					c.Center = worldPos + worldRot * (bc->Offset * scale);
+					c.HalfExtents = glm::max(bc->Size * scale, glm::vec3(0.02f));
+					c.Rotation = worldRot; c.Velocity = vel; c.Mass = mass; c.IsDynamic = isDyn;
+					sceneColliders.push_back(c);
+				} else if (auto* cc = m_Registry.try_get<CapsuleCollider3D>(raw); cc && cc->Enabled && !cc->IsTrigger) {
+					DynamicRigidCollider c;
+					c.EntityId = rid; c.Shape = 2;
+					c.Center = worldPos + worldRot * (cc->Offset * scale);
+					c.Radius = std::max(0.02f, cc->Radius * std::max(scale.x, scale.z));
+					c.HalfHeight = std::max(0.02f, cc->Height * 0.5f * scale.y - c.Radius);
+					c.Rotation = worldRot; c.Velocity = vel; c.Mass = mass; c.IsDynamic = isDyn;
+					sceneColliders.push_back(c);
+				}
+			}
+		}
+
+		// 2. Ragdolls (arbitrary skeleton auto-fit + per-bone skinning drive + smooth animated<->physical blend + dynamic rigidbody collision)
 		auto ragView = m_Registry.view<ID, Transform, RagdollComponent>();
 		for (auto raw : ragView) {
 			auto& rc = ragView.get<RagdollComponent>(raw);
@@ -534,36 +593,100 @@ namespace TomCat {
 			const UUID id = ragView.get<ID>(raw).id;
 			const uint64_t key = static_cast<uint64_t>(id);
 			auto& tf = ragView.get<Transform>(raw);
+			auto* skinned = m_Registry.try_get<SkinnedMeshComponent>(raw);
+			if (skinned && static_cast<uint64_t>(skinned->MeshHandle) != 0) m_RenderCache.ResolveGeometry(*skinned);
+			const bool hasSkeleton = skinned && skinned->Model && !skinned->Model->GetSkeleton().Bones.empty();
+
 			auto [it, inserted] = m_RuntimeRagdolls.try_emplace(key);
 			auto& ctrl = it->second;
-			if (inserted) {
-				const auto report = RagdollController::AutoFitWizard({
-					{ "Hips", 0.30f }, { "Spine", 0.45f }, { "Head", 0.25f },
-					{ "LeftUpperLeg", 0.45f }, { "RightUpperLeg", 0.45f }
-				}, std::max(1.0f, rc.TotalMass));
-				ctrl.Configure(report.Bones, std::max(1.0f, rc.TotalMass));
-			}
-			if (rc.StartPhysical && ctrl.GetState() == RagdollState::Animated) {
-				std::vector<RagdollBonePose> prevPoses(5), currPoses(5);
-				for (size_t i = 0; i < 5; ++i) {
-					const glm::vec3 p = tf._Translation + glm::vec3(0.0f, 0.25f * static_cast<float>(i), 0.0f);
-					prevPoses[i].Position = p;
-					currPoses[i].Position = p;
+			const size_t desiredBoneCount = hasSkeleton ? skinned->Model->GetSkeleton().Bones.size() : 5u;
+			if (inserted || ctrl.GetConfig().size() != desiredBoneCount) {
+				if (hasSkeleton) {
+					const auto& rig = skinned->Model->GetSkeleton();
+					const auto report = RagdollController::AutoFitFromSkeleton(rig, std::max(1.0f, rc.TotalMass));
+					ctrl.Configure(report.Bones, std::max(1.0f, rc.TotalMass));
+					auto& map = m_RagdollBoneIndices[key];
+					map.resize(rig.Bones.size());
+					for (size_t bi = 0; bi < rig.Bones.size(); ++bi) map[bi] = static_cast<int32_t>(bi);
+				} else {
+					const auto report = RagdollController::AutoFitWizard({
+						{ "Hips", 0.30f }, { "Spine", 0.45f }, { "Head", 0.25f },
+						{ "LeftUpperLeg", 0.45f }, { "RightUpperLeg", 0.45f }
+					}, std::max(1.0f, rc.TotalMass));
+					ctrl.Configure(report.Bones, std::max(1.0f, rc.TotalMass));
+					m_RagdollBoneIndices[key].clear();
 				}
-				ctrl.ActivatePhysical(prevPoses, currPoses, stepDt);
+			}
+
+			// Extract current animated bone world poses (for velocity inheritance and smooth get-up blending)
+			const glm::mat4 entityWorld = GetRuntimeRenderTransform(id);
+			std::vector<RagdollBonePose> animPoses(ctrl.GetConfig().size());
+			if (hasSkeleton) {
+				const auto& rig = skinned->Model->GetSkeleton();
+				if (skinned->Bones.size() != rig.Bones.size()) {
+					std::vector<BonePose> restPose;
+					rig.Sample(-1, 0.0f, restPose);
+					if (!skinned->Palette) skinned->Palette = CreateRef<std::vector<glm::mat4>>();
+					rig.Matrices(restPose, skinned->Bones, *skinned->Palette);
+				}
+				for (size_t i = 0; i < animPoses.size() && i < skinned->Bones.size(); ++i) {
+					const glm::mat4 bw = entityWorld * skinned->Bones[i];
+					animPoses[i].Position = glm::vec3(bw[3]);
+					glm::mat3 rm(bw);
+					for (int c = 0; c < 3; ++c) {
+						const float l = glm::length(rm[c]);
+						if (l > 1e-6f) rm[c] /= l;
+					}
+					animPoses[i].Rotation = glm::normalize(glm::quat_cast(rm));
+				}
+			} else {
+				for (size_t i = 0; i < animPoses.size(); ++i) {
+					animPoses[i].Position = tf._Translation + glm::vec3(0.0f, 0.25f * static_cast<float>(i), 0.0f);
+					animPoses[i].Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+				}
+			}
+
+			auto& prevPoses = m_RagdollPrevPoses[key];
+			if (prevPoses.size() != animPoses.size()) prevPoses = animPoses;
+
+			if (rc.StartPhysical && ctrl.GetState() == RagdollState::Animated) {
+				ctrl.ActivatePhysical(prevPoses, animPoses, stepDt);
 			} else if (!rc.StartPhysical && ctrl.GetState() == RagdollState::Physical) {
 				ctrl.BeginRecover(true, std::max(0.05f, rc.RecoverBlendDuration));
 			}
+
 			const float groundY = sampleGroundHeight(tf._Translation.x, tf._Translation.z, tf._Translation.y, id);
-			ctrl.Step(stepDt, groundY);
+			ctrl.Step(stepDt, groundY, &animPoses, &sceneColliders, &impulseFeedback);
 			rc.RuntimeState = static_cast<int32_t>(ctrl.GetState());
-			if (ctrl.GetState() == RagdollState::Physical && !ctrl.GetBodies().empty()) {
-				tf._Translation = ctrl.GetBodies()[0].Position;
+			rc.BlendWeight = ctrl.GetPhysicsBlendWeight();
+			rc.ActiveBoneCount = static_cast<int32_t>(ctrl.GetBodies().size());
+
+			if (ctrl.GetState() != RagdollState::Animated && !ctrl.GetBodies().empty()) {
+				const float physWeight = rc.BlendWeight;
+				if (ctrl.GetState() == RagdollState::Physical)
+					tf._Translation = ctrl.GetBodies()[0].Position;
+				if (hasSkeleton) {
+					const auto& rig = skinned->Model->GetSkeleton();
+					const glm::mat4 nextWorld = GetRuntimeRenderTransform(id);
+					const glm::mat4 invWorld = glm::inverse(nextWorld);
+					if (!skinned->Palette) skinned->Palette = CreateRef<std::vector<glm::mat4>>();
+					skinned->Bones.resize(rig.Bones.size(), glm::mat4(1.0f));
+					skinned->Palette->resize(rig.Bones.size(), glm::mat4(1.0f));
+					for (size_t bi = 0; bi < rig.Bones.size() && bi < ctrl.GetBodies().size(); ++bi) {
+						const auto& body = ctrl.GetBodies()[bi];
+						const glm::vec3 blendedPos = glm::mix(animPoses[bi].Position, body.Position, physWeight);
+						const glm::quat blendedRot = glm::normalize(glm::slerp(animPoses[bi].Rotation, body.Rotation, physWeight));
+						const glm::mat4 boneWorld = glm::translate(glm::mat4(1.0f), blendedPos) * glm::toMat4(blendedRot);
+						skinned->Bones[bi] = invWorld * boneWorld;
+						(*skinned->Palette)[bi] = skinned->Bones[bi] * rig.Bones[bi].InverseBind;
+					}
+				}
 				MarkEntityRender3DDirty(raw, true);
 			}
+			prevPoses = std::move(animPoses);
 		}
 
-		// 3. Cloth
+		// 3. Cloth (real-time vertex mesh deformation + dynamic rigidbody collision & impulse feedback)
 		auto clothView = m_Registry.view<ID, Transform, ClothComponent>();
 		for (auto raw : clothView) {
 			auto& cc = clothView.get<ClothComponent>(raw);
@@ -583,11 +706,26 @@ namespace TomCat {
 				static_cast<uint32_t>(std::clamp(cc.Substeps, 1, 8)),
 				static_cast<uint32_t>(std::clamp(cc.Iterations, 1, 16)),
 				camDist);
+			cc.ActiveCollisions = sim.CollideWithRigidBodies(sceneColliders, tf._Translation, stepDt, &impulseFeedback);
 			cc.IsSleeping = sim.IsSleeping();
 			cc.MaxConstraintError = sim.GetMaxConstraintError();
+
+			if (cc.UpdateMesh && !cc.IsSleeping) {
+				std::vector<Vertex> verts;
+				std::vector<uint32_t> inds;
+				sim.BuildRenderMesh(verts, inds);
+				if (!verts.empty() && inds.size() >= 3) {
+					auto& mc = e.HasComponent<MeshComponent>() ? e.GetComponent<MeshComponent>() : e.AddComponent<MeshComponent>();
+					mc.PrimitiveType = 0;
+					mc.MeshHandle = AssetHandle(0);
+					mc.Model.reset();
+					mc.MeshAsset = Mesh::Create(verts, inds);
+					MarkEntityRender3DDirty(raw, true);
+				}
+			}
 		}
 
-		// 4. SoftBody
+		// 4. SoftBody (real-time closed-manifold mesh deformation + dynamic rigidbody collision & impulse feedback)
 		auto softView = m_Registry.view<ID, Transform, SoftBodyComponent>();
 		for (auto raw : softView) {
 			auto& sc = softView.get<SoftBodyComponent>(raw);
@@ -599,7 +737,6 @@ namespace TomCat {
 			auto [it, inserted] = m_RuntimeSoftBodies.try_emplace(key);
 			auto& sim = it->second;
 			if (inserted) {
-				// Closed unit cube manifold centered at entity transform
 				const glm::vec3 c = tf._Translation;
 				const glm::vec3 h = glm::max(tf._Scale * 0.5f, glm::vec3(0.05f));
 				std::vector<glm::vec3> pts = {
@@ -617,13 +754,35 @@ namespace TomCat {
 			}
 			const float floorY = sampleGroundHeight(tf._Translation.x, tf._Translation.z, tf._Translation.y, id);
 			sim.Step(stepDt, gravity, floorY, static_cast<uint32_t>(std::clamp(sc.Iterations, 1, 16)));
+			sc.ActiveCollisions = sim.CollideWithRigidBodies(sceneColliders, stepDt, &impulseFeedback);
 			sc.VolumeErrorRatio = sim.GetVolumeErrorRatio();
 			sc.IsSleeping = sim.IsSleeping();
 			if (!sim.GetPositions().empty()) {
 				glm::vec3 centroid(0.0f);
 				for (const auto& p : sim.GetPositions()) centroid += p;
-				tf._Translation = centroid / static_cast<float>(sim.GetPositions().size());
+				centroid /= static_cast<float>(sim.GetPositions().size());
+				tf._Translation = centroid;
+				if (sc.UpdateMesh) {
+					std::vector<Vertex> verts;
+					std::vector<uint32_t> inds;
+					sim.BuildRenderMesh(verts, inds, centroid);
+					if (!verts.empty() && inds.size() >= 3) {
+						auto& mc = e.HasComponent<MeshComponent>() ? e.GetComponent<MeshComponent>() : e.AddComponent<MeshComponent>();
+						mc.PrimitiveType = 0;
+						mc.MeshHandle = AssetHandle(0);
+						mc.Model.reset();
+						mc.MeshAsset = Mesh::Create(verts, inds);
+					}
+				}
 				MarkEntityRender3DDirty(raw, true);
+			}
+		}
+
+		// Apply bidirectional impulses from Ragdoll / Cloth / SoftBody back onto dynamic Jolt RigidBody3D actors
+		if (m_Physics3DWorld && !impulseFeedback.empty()) {
+			for (const auto& fb : impulseFeedback) {
+				if (glm::dot(fb.Impulse, fb.Impulse) > 1e-8f)
+					m_Physics3DWorld->AddForceAtPosition(fb.EntityId, fb.Impulse, fb.WorldPoint, ForceMode3D::Impulse);
 			}
 		}
 	}

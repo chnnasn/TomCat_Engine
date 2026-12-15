@@ -48,6 +48,12 @@ namespace TomCat {
             mesh.AlbedoImportRevision = albedoRev;
         }
         const uint64_t meshAssetRev = uint64_t(mesh.MeshHandle) ? assets.GetAssetImportRevision(mesh.MeshHandle) : 0ULL;
+        if (!uint64_t(mesh.MeshHandle) && (mesh.Model || (mesh.MeshAsset && mesh.PrimitiveType == 0 && mesh.ResolvedPrimitive == -1))) {
+            mesh.ResolvedHandle = mesh.MeshHandle;
+            mesh.ResolvedPrimitive = mesh.PrimitiveType;
+            mesh.ImportRevision = meshAssetRev;
+            return;
+        }
         if (mesh.ResolvedHandle == mesh.MeshHandle && mesh.ResolvedPrimitive == mesh.PrimitiveType
             && mesh.ImportRevision == meshAssetRev && (mesh.MeshAsset || mesh.Model || !uint64_t(mesh.MeshHandle))) return;
 

@@ -616,6 +616,8 @@ namespace TomCat {
 		Scope<Physics3DWorld> m_Physics3DWorld;
 		std::unordered_map<uint64_t, VehicleSimulation3D> m_RuntimeVehicles;
 		std::unordered_map<uint64_t, RagdollController> m_RuntimeRagdolls;
+		std::unordered_map<uint64_t, std::vector<RagdollBonePose>> m_RagdollPrevPoses;
+		std::unordered_map<uint64_t, std::vector<int32_t>> m_RagdollBoneIndices;
 		std::unordered_map<uint64_t, ClothSimulator> m_RuntimeCloths;
 		std::unordered_map<uint64_t, SoftBodySimulator> m_RuntimeSoftBodies;
 		bool m_Physics3DSyncRequired = true;

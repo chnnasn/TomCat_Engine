@@ -6,8 +6,10 @@
 #include "TomCat/Lighting/LightmapBaker.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/Renderer/Model.h"
+#include "TomCat/Scene/CharacterAnimationAdvanced.h"
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 
 namespace TomCat {
     namespace {
@@ -667,29 +669,124 @@ namespace TomCat {
         Renderer3D::DrawMesh(geometry, world, mesh.AlbedoTexture, mesh.Color, useTexture, entity);
     }
 
-    void SceneRenderCache::SubmitProxySlot(Scene& scene, size_t slot)
-    {
-        const auto& p = m_Proxies[slot];
-        if (!p.Occupied || !p.Active || p.Skinned) return;
-        auto& registry = scene.m_Registry;
-        const auto& mesh = registry.get<MeshComponent>(p.Entity);
-        if (mesh.Model) {
-            auto surface=MeshSurface(scene, mesh, p.Pose.World);
+        static uint64_t HashMorphWeights(const std::vector<float>& weights) {
+            uint64_t h = 14695981039346656037ULL;
+            for (float w : weights) {
+                uint32_t bits = 0;
+                std::memcpy(&bits, &w, sizeof(uint32_t));
+                h ^= bits;
+                h *= 1099511628211ULL;
+            }
+            return h;
+        }
+
+        static bool HasActiveMorphWeights(const MeshComponent& mesh) {
+            if (!mesh.Model || mesh.Model->GetMorphTargets().empty() || mesh.MorphWeights.empty())
+                return false;
+            for (float w : mesh.MorphWeights)
+                if (std::abs(w) > 1e-5f) return true;
+            return false;
+        }
+
+        static void UpdateMorphedSubmeshes(MeshComponent& mesh) {
+            if (!mesh.Model || mesh.Model->GetMorphTargets().empty() || mesh.MorphWeights.empty()) {
+                mesh.MorphedSubmeshes.clear();
+                mesh.AppliedMorphHash = 0;
+                mesh.AppliedMorphModel = nullptr;
+                mesh.ActiveMorphTargets = 0;
+                return;
+            }
+            const uint64_t wh = HashMorphWeights(mesh.MorphWeights);
+            if (mesh.AppliedMorphModel == mesh.Model.get() && mesh.AppliedMorphHash == wh
+                && mesh.MorphedSubmeshes.size() == mesh.Model->GetSubmeshes().size())
+                return;
+
+            mesh.AppliedMorphModel = mesh.Model.get();
+            mesh.AppliedMorphHash = wh;
             const auto& parts = mesh.Model->GetSubmeshes();
+            const auto& modelMorphs = mesh.Model->GetMorphTargets();
+            if (!HasActiveMorphWeights(mesh)) {
+                mesh.MorphedSubmeshes.clear();
+                mesh.ActiveMorphTargets = 0;
+                return;
+            }
+
+            mesh.MorphedSubmeshes.resize(parts.size());
+            size_t vertexOffset = 0;
+            uint32_t maxActive = 0;
             for (size_t j = 0; j < parts.size(); ++j) {
                 const auto& part = parts[j];
-                const auto override = mesh.SlotMaterial(j);
-                surface.Material = override ? override : part.Material;
-                Renderer3D::SetSurface(surface);
-                const bool instanced = j < mesh.InstanceMaterials.size() && mesh.InstanceMaterials[j];
-                auto texture = instanced ? nullptr : (mesh.AlbedoTexture ? mesh.AlbedoTexture : (override ? nullptr : part.DiffuseTexture));
-                Renderer3D::DrawMesh(part.Mesh, p.Pose.World, texture, override ? mesh.Color : mesh.Color * part.DiffuseColor,
-                    bool(texture), static_cast<int>(p.Entity));
+                mesh.MorphedSubmeshes[j].reset();
+                if (!part.Mesh || !part.Mesh->GetVertices() || part.Mesh->GetVertices()->empty())
+                    continue;
+                const auto& baseVerts = *part.Mesh->GetVertices();
+                const size_t vc = baseVerts.size();
+
+                MorphTargetChunk chunk;
+                chunk.BaseVertexCount = static_cast<uint32_t>(vc);
+                chunk.Targets.reserve(modelMorphs.size());
+                for (const auto& mt : modelMorphs) {
+                    MorphTargetDef def;
+                    def.Name = mt.Name;
+                    def.DefaultWeight = 0.0f;
+                    const auto copyVec3Slice = [](const std::vector<std::array<float, 3>>& src,
+                                                  size_t offset, size_t count,
+                                                  std::vector<glm::vec3>& dst) {
+                        size_t start = 0;
+                        if (src.size() >= offset + count)
+                            start = offset;
+                        else if (src.size() != count)
+                            return;
+                        dst.resize(count);
+                        for (size_t k = 0; k < count; ++k) {
+                            const auto& a = src[start + k];
+                            dst[k] = glm::vec3(a[0], a[1], a[2]);
+                        }
+                    };
+                    copyVec3Slice(mt.PositionDeltas, vertexOffset, vc, def.PositionDeltas);
+                    copyVec3Slice(mt.NormalDeltas, vertexOffset, vc, def.NormalDeltas);
+                    chunk.Targets.push_back(std::move(def));
+                }
+
+                std::vector<Vertex> deformed;
+                const MorphEvalReport rep = MorphTargetEvaluator::Evaluate(baseVerts, chunk, mesh.MorphWeights, deformed);
+                maxActive = std::max(maxActive, rep.ActiveTargetCount);
+                if (!rep.BypassedZeroWeight && !deformed.empty()) {
+                    auto deformedMesh = Mesh::Create(deformed, part.Mesh->GetTriangleIndices());
+                    if (part.Mesh->HasSkin())
+                        deformedMesh->SetSkin(part.Mesh->GetSkin());
+                    mesh.MorphedSubmeshes[j] = std::move(deformedMesh);
+                }
+                vertexOffset += vc;
             }
-        } else {
-            SubmitGeometry(scene, mesh, mesh.MeshAsset, p.Pose.World, static_cast<int>(p.Entity));
+            mesh.ActiveMorphTargets = maxActive;
         }
-    }
+
+        void SceneRenderCache::SubmitProxySlot(Scene& scene, size_t slot)
+        {
+            const auto& p = m_Proxies[slot];
+            if (!p.Occupied || !p.Active || p.Skinned) return;
+            auto& registry = scene.m_Registry;
+            auto& mesh = registry.get<MeshComponent>(p.Entity);
+            if (mesh.Model) {
+                UpdateMorphedSubmeshes(mesh);
+                auto surface=MeshSurface(scene, mesh, p.Pose.World);
+                const auto& parts = mesh.Model->GetSubmeshes();
+                for (size_t j = 0; j < parts.size(); ++j) {
+                    const auto& part = parts[j];
+                    const auto override = mesh.SlotMaterial(j);
+                    surface.Material = override ? override : part.Material;
+                    Renderer3D::SetSurface(surface);
+                    const bool instanced = j < mesh.InstanceMaterials.size() && mesh.InstanceMaterials[j];
+                    auto texture = instanced ? nullptr : (mesh.AlbedoTexture ? mesh.AlbedoTexture : (override ? nullptr : part.DiffuseTexture));
+                    const Ref<Mesh>& drawMesh = (j < mesh.MorphedSubmeshes.size() && mesh.MorphedSubmeshes[j]) ? mesh.MorphedSubmeshes[j] : part.Mesh;
+                    Renderer3D::DrawMesh(drawMesh, p.Pose.World, texture, override ? mesh.Color : mesh.Color * part.DiffuseColor,
+                        bool(texture), static_cast<int>(p.Entity));
+                }
+            } else {
+                SubmitGeometry(scene, mesh, mesh.MeshAsset, p.Pose.World, static_cast<int>(p.Entity));
+            }
+        }
 
     bool SceneRenderCache::SyncPersistentGpuScene(Scene& scene)
     {
@@ -889,6 +986,7 @@ namespace TomCat {
             if (!p.Occupied || !p.Active || p.Skinned) continue;
             const auto& comp = registry.get<MeshComponent>(p.Entity);
             if (comp.Model) {
+                if (HasActiveMorphWeights(comp)) { m_FallbackProxySlots.push_back(slot); continue; }
                 const auto& parts = comp.Model->GetSubmeshes();
                 bool hasTransparent = false;
                 for (size_t j = 0; j < parts.size(); ++j) {

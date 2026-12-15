@@ -152,11 +152,11 @@ namespace TomCat {
             { ShaderDataType::Float4, "a_Tangent"  },
             { ShaderDataType::Float2, "a_TexCoord2", false, false, 14 }
         });
+        model->m_MorphTargets = artifact.GetMorphTargets();
         Ref<VertexBuffer> weights;
         if(!artifact.GetSkeleton().Bones.empty()) {
             const auto& rig=artifact.GetSkeleton();
             model->m_Rig=rig;
-            model->m_MorphTargets = artifact.GetMorphTargets();
             struct GPUWeight {glm::ivec4 Bones;glm::vec4 Weights;};
             std::vector<GPUWeight> buffer;buffer.reserve(rig.Skin.size());
             for(const auto& s:rig.Skin) buffer.push_back({{s.Bones[0],s.Bones[1],s.Bones[2],s.Bones[3]},s.Weights});
