@@ -2951,11 +2951,9 @@ static void TestRoadmapV2GpuEndToEnd(const Ref<Framebuffer>& hdrBuffer)
         pushF(-1.5f); pushF( 1.5f); pushF(0.0f);
         // Morph delta: shift all 4 vertices +6.0m on Y (completely out of center camera ray)
         for (int i = 0; i < 4; ++i) { pushF(0.0f); pushF(6.0f); pushF(0.0f); }
-        // Both front and back faces so ray hits regardless of winding
+        // Two CCW triangles facing -Z toward camera at (0,0,0) with well-defined (0,0,-1) normal
         pushU16(0); pushU16(2); pushU16(1);
         pushU16(0); pushU16(3); pushU16(2);
-        pushU16(0); pushU16(1); pushU16(2);
-        pushU16(0); pushU16(2); pushU16(3);
 
         static const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         std::string b64;
@@ -2970,25 +2968,27 @@ static void TestRoadmapV2GpuEndToEnd(const Ref<Framebuffer>& hdrBuffer)
         }
         const std::string gltf =
             "{\"asset\":{\"version\":\"2.0\"},"
-            "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64," + b64 + "\",\"byteLength\":120}],"
+            "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64," + b64 + "\",\"byteLength\":108}],"
             "\"bufferViews\":["
             "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
             "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
-            "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":24}],"
+            "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":12}],"
             "\"accessors\":["
             "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[-1.5,-1.5,0],\"max\":[1.5,1.5,0]},"
             "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[0,6,0],\"max\":[0,6,0]},"
-            "{\"bufferView\":2,\"componentType\":5123,\"count\":12,\"type\":\"SCALAR\"}],"
+            "{\"bufferView\":2,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],"
             "\"meshes\":[{\"name\":\"MorphQuad\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":2,\"targets\":[{\"POSITION\":1}]}],\"extras\":{\"targetNames\":[\"LiftUp\"]}}],"
             "\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
 
         std::vector<uint8_t> artifactBytes;
         std::string err;
-        Check(BuildMeshArtifact(
+        const bool builtMorph = BuildMeshArtifact(
             std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(gltf.data()), gltf.size()),
-            "morph_quad.gltf", artifactBytes, err), "Morph quad BuildMeshArtifact failed: " + err);
+            "morph_quad.gltf", artifactBytes, err);
+        Check(builtMorph, "Morph quad BuildMeshArtifact failed: " + err);
         MeshArtifact decoded;
-        Check(DecodeMeshArtifact(std::move(artifactBytes), decoded, err), "Morph quad DecodeMeshArtifact failed: " + err);
+        const bool decodedMorph = DecodeMeshArtifact(std::move(artifactBytes), decoded, err);
+        Check(decodedMorph, "Morph quad DecodeMeshArtifact failed: " + err);
         auto model = Model::FromArtifact(decoded);
         Check(model && !model->GetMorphTargets().empty(), "Model::FromArtifact lost morph targets");
 
