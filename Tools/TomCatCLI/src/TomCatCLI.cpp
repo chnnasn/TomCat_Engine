@@ -272,6 +272,16 @@ namespace {
 			}
 			return result;
 		}
+		if (result.Operation == Command::BuildHlod)
+		{
+			if (result.ScenePath.empty())
+				result.Error = "build-hlod requires --scene <WorldManifest.tcworld>";
+			else if (!MakeAbsolute(result.ScenePath, "--scene", result.Error)
+				|| !MakeAbsolute(result.ProjectPath, "--project", result.Error)
+				|| !MakeAbsolute(result.OutputPath, "--output", result.Error))
+				return result;
+			return result;
+		}
 		if (result.Operation == Command::MigrateVfx)
 		{
 			if (!result.RecoverJournalPath.empty())
@@ -473,14 +483,130 @@ namespace {
 				std::cerr << "build-hlod: manifest error: " << e << '\n';
 			return 7;
 		}
+
+		struct AssetCleanup {
+			bool Mounted = false;
+			~AssetCleanup() {
+				if (Mounted) {
+					TomCat::AssetManager::Get().Shutdown();
+					TomCat::AssetJobSystem::Get().Shutdown();
+				}
+			}
+		} assetCleanup;
+
+		std::filesystem::path assetsRoot = options.ScenePath.parent_path();
+		if (!options.ProjectPath.empty())
+		{
+			auto project = TomCat::Project::Load(options.ProjectPath);
+			if (!project)
+			{
+				std::cerr << "build-hlod: failed to load project: " << TomCat::PathToUTF8(options.ProjectPath) << '\n';
+				return 5;
+			}
+			assetsRoot = project->GetAssetPath();
+			TomCat::AssetManager& assets = TomCat::AssetManager::Get();
+			if (assets.SetProject(project) && assets.Refresh())
+				assetCleanup.Mounted = true;
+		}
+
+		std::vector<std::filesystem::path> sceneFiles;
+		std::unordered_set<std::string> seenPaths;
+		auto tryAddScene = [&](const std::filesystem::path& p) {
+			std::error_code ec;
+			if (p.empty() || !std::filesystem::exists(p, ec) || ec) return;
+			const std::string norm = p.lexically_normal().string();
+			if (seenPaths.insert(norm).second)
+				sceneFiles.push_back(p);
+		};
+
+		for (const auto& cell : manifest.Cells)
+		{
+			if (!cell.ScenePathHint.empty())
+			{
+				std::filesystem::path p(cell.ScenePathHint);
+				if (p.is_relative())
+					p = assetsRoot / p;
+				tryAddScene(p);
+			}
+			else if (assetCleanup.Mounted && static_cast<uint64_t>(cell.SceneHandle) != 0)
+			{
+				tryAddScene(TomCat::AssetManager::Get().GetRegistry().GetFileSystemPath(cell.SceneHandle));
+			}
+		}
+		if (sceneFiles.empty())
+		{
+			std::error_code ec;
+			for (const auto& entry : std::filesystem::recursive_directory_iterator(assetsRoot, ec))
+			{
+				if (entry.is_regular_file())
+				{
+					const auto ext = entry.path().extension();
+					if (ext == ".tomcat" || ext == ".tcscene")
+						tryAddScene(entry.path());
+				}
+			}
+		}
+
+		std::vector<TomCat::HlodSourceMeshEntry> meshEntries;
+		for (const auto& scenePath : sceneFiles)
+		{
+			auto scene = TomCat::CreateRef<TomCat::Scene>();
+			TomCat::SceneSerializer serializer(scene);
+			if (serializer.Deserialize(scenePath.string()))
+				TomCat::BatchHlodBuilder::CollectEntriesFromScene(*scene, meshEntries);
+		}
+
+		std::unordered_map<uint64_t, TomCat::HlodClusterResult> prevCache;
+		for (const auto& cell : manifest.Cells)
+		{
+			if (cell.BakeDependencyHash != 0)
+			{
+				TomCat::HlodClusterResult prev;
+				prev.CellX = cell.X;
+				prev.CellZ = cell.Z;
+				prev.InputHash = cell.BakeDependencyHash;
+				prevCache[TomCat::BatchHlodBuilder::MakeClusterKey(cell.X, cell.Z, 0)] = prev;
+			}
+		}
+
 		TomCat::BatchHlodBuildOptions opts;
 		opts.CellSize = manifest.CellSize;
 		opts.Incremental = options.IncrementalBake;
-		const auto report = TomCat::BatchHlodBuilder::Build({}, opts);
+		const std::filesystem::path hlodOutDir = !options.OutputPath.empty()
+			? options.OutputPath : (assetsRoot / "HLOD" / manifest.WorldName);
+		const auto report = TomCat::BatchHlodBuilder::BuildAndExportProxies(
+			meshEntries, opts, hlodOutDir, prevCache.empty() ? nullptr : &prevCache);
+		if (!report.Succeeded)
+		{
+			std::cerr << "build-hlod: build failed: " << report.Error << '\n';
+			return 8;
+		}
+
+		for (const auto& cluster : report.Clusters)
+		{
+			TomCat::AssetHandle importedProxy(0);
+			if (assetCleanup.Mounted && !cluster.ExportedObjPath.empty())
+				importedProxy = TomCat::AssetManager::Get().ImportAsset(cluster.ExportedObjPath);
+			for (auto& cell : manifest.Cells)
+			{
+				if (cell.X == cluster.CellX && cell.Z == cluster.CellZ)
+				{
+					cell.BakeDependencyHash = cluster.InputHash;
+					if (static_cast<uint64_t>(importedProxy) != 0)
+						cell.HlodProxyHandle = importedProxy;
+					break;
+				}
+			}
+		}
+		(void)manifest.SaveToFile(options.ScenePath, &err);
+
 		std::cout << "Built HLOD for world '" << manifest.WorldName << "' ("
+			<< sceneFiles.size() << " scenes, "
+			<< meshEntries.size() << " source meshes, "
 			<< manifest.Cells.size() << " cells, "
 			<< report.ClustersRebuilt << " rebuilt, "
-			<< report.ClustersReused << " reused)\n";
+			<< report.ClustersReused << " reused, "
+			<< report.ExcludedEntities << " excluded)\n";
 		return 0;
 	}
 

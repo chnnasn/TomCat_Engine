@@ -1,11 +1,18 @@
 #include "tcpch.h"
 #include "TomCat/Scene/OpenWorldToolchain.h"
+#include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Renderer/Model.h"
+#include "TomCat/Scene/Entity.h"
+#include "TomCat/Scene/Scene.h"
 
+#include <meshoptimizer.h>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <iomanip>
+#include <locale>
 #include <sstream>
 
 namespace TomCat {
@@ -770,6 +777,211 @@ namespace TomCat {
 
 		rep.Succeeded = true;
 		return rep;
+	}
+
+	uint32_t BatchHlodBuilder::CollectEntriesFromScene(Scene& scene, std::vector<HlodSourceMeshEntry>& outEntries)
+	{
+		uint32_t added = 0;
+		auto& registry = scene.GetRegistry();
+		auto& assets = AssetManager::Get();
+		auto view = registry.view<ID, Transform, MeshComponent>();
+		for (auto raw : view)
+		{
+			Entity entity(raw, &scene);
+			const auto& mc = view.get<MeshComponent>(raw);
+			if (!mc.Enabled || !scene.IsActiveInHierarchy(entity))
+				continue;
+
+			HlodSourceMeshEntry entry;
+			entry.EntityId = view.get<ID>(raw).id;
+			entry.MeshHandle = mc.MeshHandle;
+			entry.MaterialHandle = !mc.MaterialSlots.empty() ? mc.MaterialSlots[0] : AssetHandle(0);
+			entry.PrimitiveType = mc.PrimitiveType;
+			entry.WorldTransform = scene.GetRuntimeRenderTransform(entry.EntityId);
+			entry.IsSkinned = entity.HasComponent<Animator3DComponent>() || entity.HasComponent<AnimatorComponent>();
+			entry.IsInteractableOrDynamic = (entity.HasComponent<Rigidbody3D>() && entity.ReadComponent<Rigidbody3D>().Type != Rigidbody3D::BodyType::Static)
+				|| entity.HasComponent<VehicleComponent>()
+				|| entity.HasComponent<RagdollComponent>()
+				|| entity.HasComponent<ClothComponent>()
+				|| entity.HasComponent<SoftBodyComponent>();
+			entry.IsTransparent = mc.Color.a < 0.99f;
+			entry.IsStatic = !entry.IsInteractableOrDynamic && !entry.IsSkinned;
+
+			Ref<Mesh> mesh = mc.MeshAsset;
+			Ref<Model> model = mc.Model;
+			if (!mesh && !model && static_cast<uint64_t>(mc.MeshHandle) != 0)
+				assets.ResolveSharedMeshResource(mc.MeshHandle, mesh, model, true);
+			if (!mesh && !model && mc.PrimitiveType > 0)
+			{
+				mesh = Mesh::GetSharedPrimitive(static_cast<MeshPrimitive>(mc.PrimitiveType));
+				if (static_cast<uint64_t>(entry.MeshHandle) == 0)
+					entry.MeshHandle = AssetHandle(0xFFFF000000000000ULL | static_cast<uint64_t>(mc.PrimitiveType));
+			}
+
+			glm::vec3 bMin(1e30f), bMax(-1e30f);
+			bool hasVerts = false;
+			const glm::mat3 normMat = glm::mat3(glm::transpose(glm::inverse(entry.WorldTransform)));
+			auto appendMesh = [&](const Mesh& m) {
+				const auto& verts = m.GetVertices();
+				const auto& inds = m.GetTriangleIndices();
+				if (!verts || verts->empty() || inds.size() < 3) return;
+				const uint32_t base = static_cast<uint32_t>(entry.WorldVertices.size());
+				entry.WorldVertices.reserve(entry.WorldVertices.size() + verts->size());
+				for (const auto& v : *verts)
+				{
+					Vertex wv = v;
+					wv.Position = glm::vec3(entry.WorldTransform * glm::vec4(v.Position, 1.0f));
+					const glm::vec3 n = normMat * v.Normal;
+					wv.Normal = glm::dot(n, n) > 1e-8f ? glm::normalize(n) : glm::vec3(0.0f, 1.0f, 0.0f);
+					bMin = glm::min(bMin, wv.Position);
+					bMax = glm::max(bMax, wv.Position);
+					hasVerts = true;
+					entry.WorldVertices.push_back(wv);
+				}
+				entry.Indices.reserve(entry.Indices.size() + inds.size());
+				for (uint32_t idx : inds)
+					entry.Indices.push_back(base + idx);
+			};
+
+			if (model)
+			{
+				if (!model->GetSkeleton().Bones.empty()) entry.IsSkinned = true;
+				for (const auto& part : model->GetSubmeshes())
+					if (part.Mesh) appendMesh(*part.Mesh);
+			}
+			else if (mesh)
+			{
+				appendMesh(*mesh);
+			}
+
+			if (!hasVerts || entry.Indices.size() < 3)
+				continue;
+			entry.BoundsMin = bMin;
+			entry.BoundsMax = bMax;
+			entry.TriangleCount = static_cast<uint32_t>(entry.Indices.size() / 3);
+			outEntries.push_back(std::move(entry));
+			++added;
+		}
+		return added;
+	}
+
+	BatchHlodBuildReport BatchHlodBuilder::BuildAndExportProxies(
+		const std::vector<HlodSourceMeshEntry>& entries,
+		const BatchHlodBuildOptions& options,
+		const std::filesystem::path& outputDirectory,
+		const std::unordered_map<uint64_t, HlodClusterResult>* previousByClusterKey,
+		const std::function<bool()>& cancelCheck)
+	{
+		BatchHlodBuildReport report = Build(entries, options, previousByClusterKey, cancelCheck);
+		if (!report.Succeeded || report.Clusters.empty())
+			return report;
+
+		std::error_code ec;
+		std::filesystem::create_directories(outputDirectory, ec);
+		if (ec)
+		{
+			report.Succeeded = false;
+			report.Error = "Failed to create HLOD output directory: " + ec.message();
+			return report;
+		}
+
+		std::unordered_map<uint64_t, const HlodSourceMeshEntry*> byEntity;
+		byEntity.reserve(entries.size());
+		for (const auto& e : entries)
+			byEntity[static_cast<uint64_t>(e.EntityId)] = &e;
+
+		for (auto& cluster : report.Clusters)
+		{
+			const std::filesystem::path objPath = outputDirectory /
+				("hlod_" + std::to_string(cluster.CellX) + "_" + std::to_string(cluster.CellZ) + ".obj");
+			cluster.ExportedObjPath = objPath.string();
+			if (cluster.ReusedFromCache && std::filesystem::exists(objPath, ec))
+				continue;
+
+			std::vector<Vertex> mergedVerts;
+			std::vector<uint32_t> mergedIndices;
+			for (UUID id : cluster.SourceEntities)
+			{
+				auto it = byEntity.find(static_cast<uint64_t>(id));
+				if (it == byEntity.end()) continue;
+				const auto* e = it->second;
+				if (e->WorldVertices.empty() || e->Indices.size() < 3) continue;
+				const uint32_t base = static_cast<uint32_t>(mergedVerts.size());
+				mergedVerts.reserve(mergedVerts.size() + e->WorldVertices.size());
+				for (const auto& v : e->WorldVertices)
+				{
+					Vertex local = v;
+					local.Position -= cluster.ClusterOrigin;
+					mergedVerts.push_back(local);
+				}
+				mergedIndices.reserve(mergedIndices.size() + e->Indices.size());
+				for (uint32_t idx : e->Indices)
+					mergedIndices.push_back(base + idx);
+			}
+
+			if (mergedVerts.empty() || mergedIndices.size() < 3)
+			{
+				std::vector<Vertex> boxVerts;
+				std::vector<uint32_t> boxInds;
+				Mesh::GeneratePrimitive(MeshPrimitive::Cube, boxVerts, boxInds);
+				const glm::vec3 size = glm::max(cluster.BoundsMax - cluster.BoundsMin, glm::vec3(0.1f));
+				for (auto& v : boxVerts)
+					v.Position *= size;
+				mergedVerts.swap(boxVerts);
+				mergedIndices.swap(boxInds);
+			}
+			else
+			{
+				const size_t targetIdx = std::max<size_t>(12u, size_t(options.TargetTrianglesPerCluster) * 3u);
+				if (mergedIndices.size() > targetIdx)
+				{
+					std::vector<uint32_t> simplified(mergedIndices.size());
+					const size_t reduced = meshopt_simplify(
+						simplified.data(), mergedIndices.data(), mergedIndices.size(),
+						&mergedVerts[0].Position.x, mergedVerts.size(), sizeof(Vertex),
+						targetIdx, 0.15f);
+					if (reduced >= 12 && reduced <= targetIdx * 2)
+					{
+						simplified.resize(reduced);
+						mergedIndices.swap(simplified);
+					}
+				}
+			}
+
+			cluster.ProxyTriangleCount = static_cast<uint32_t>(mergedIndices.size() / 3);
+
+			std::ostringstream out;
+			out.imbue(std::locale::classic());
+			out << std::setprecision(7);
+			out << "# TomCat HLOD Cell (" << cluster.CellX << ", " << cluster.CellZ << ")\n";
+			for (const auto& v : mergedVerts)
+			{
+				out << "v " << v.Position.x << ' ' << v.Position.y << ' ' << v.Position.z << '\n'
+					<< "vn " << v.Normal.x << ' ' << v.Normal.y << ' ' << v.Normal.z << '\n'
+					<< "vt " << v.TexCoord.x << ' ' << v.TexCoord.y << '\n';
+			}
+			for (size_t i = 0; i + 2 < mergedIndices.size(); i += 3)
+			{
+				const uint32_t a = mergedIndices[i + 0] + 1;
+				const uint32_t b = mergedIndices[i + 1] + 1;
+				const uint32_t c = mergedIndices[i + 2] + 1;
+				out << "f " << a << '/' << a << '/' << a << ' '
+					<< b << '/' << b << '/' << b << ' '
+					<< c << '/' << c << '/' << c << '\n';
+			}
+
+			std::ofstream ofs(objPath, std::ios::binary | std::ios::trunc);
+			const std::string text = out.str();
+			ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
+			if (!ofs.good())
+			{
+				report.Succeeded = false;
+				report.Error = "Failed to write HLOD proxy OBJ: " + objPath.string();
+				return report;
+			}
+		}
+
+		return report;
 	}
 
 	HlodSwapDecision BatchHlodBuilder::EvaluateSwap(

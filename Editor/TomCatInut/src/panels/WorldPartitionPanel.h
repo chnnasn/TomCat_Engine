@@ -2,11 +2,15 @@
 
 #include "TomCat/Scene/OpenWorldToolchain.h"
 
+#include <glm/glm.hpp>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace TomCat {
+
+	class Scene;
 
 	class WorldPartitionPanel
 	{
@@ -14,19 +18,21 @@ namespace TomCat {
 		WorldPartitionPanel();
 
 		void SetProjectRoot(const std::filesystem::path& projectRoot);
-		void OnImGuiRender(bool* open, bool isPlayMode);
+		void OnImGuiRender(bool* open, Scene* scene, const glm::vec3& cameraWorldPos, bool isPlayMode);
 
 		WorldManifest& GetManifest() { return m_Manifest; }
 		WorldPartitionSnapshot& GetSnapshot() { return m_Snapshot; }
 
 	private:
-		void SyncSnapshotFromManifest();
+		void SyncSnapshotFromManifest(Scene* scene = nullptr, const glm::vec3* cameraWorldPos = nullptr);
 
 		std::filesystem::path m_ProjectRoot;
 		WorldManifest m_Manifest;
 		WorldPartitionSnapshot m_Snapshot;
 		BatchHlodBuildReport m_LastHlodReport;
+		std::unordered_map<uint64_t, HlodClusterResult> m_HlodCache;
 
+		bool m_AutoFollowCamera = true;
 		bool m_FilterFailedOnly = false;
 		glm::vec2 m_PanOffset{ 0.0f, 0.0f };
 		float m_Zoom = 44.0f; // pixels per cell

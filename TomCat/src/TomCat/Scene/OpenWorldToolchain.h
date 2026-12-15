@@ -279,6 +279,7 @@ namespace TomCat {
 		int32_t Z = 0;
 		WorldCellStreamState State = WorldCellStreamState::Unloaded;
 		uint64_t EstimatedResidencyBytes = 0;
+		uint32_t EntityCount = 0;
 		double LastActivationMs = 0.0;
 		bool HlodProxyUpToDate = true;
 		std::string WaitReason;
@@ -310,6 +311,9 @@ namespace TomCat {
 		bool IsSkinned = false;
 		bool IsTransparent = false;
 		bool IsInteractableOrDynamic = false;
+		int32_t PrimitiveType = 0;
+		std::vector<Vertex> WorldVertices;
+		std::vector<uint32_t> Indices;
 	};
 
 	struct HlodClusterResult
@@ -325,6 +329,7 @@ namespace TomCat {
 		glm::vec3 BoundsMax{ 0.0f };
 		uint32_t SourceTriangleCount = 0;
 		uint32_t ProxyTriangleCount = 0;
+		std::string ExportedObjPath;
 		std::vector<UUID> SourceEntities;
 	};
 
@@ -361,6 +366,17 @@ namespace TomCat {
 		static BatchHlodBuildReport Build(
 			const std::vector<HlodSourceMeshEntry>& entries,
 			const BatchHlodBuildOptions& options,
+			const std::unordered_map<uint64_t, HlodClusterResult>* previousByClusterKey = nullptr,
+			const std::function<bool()>& cancelCheck = nullptr);
+
+		// Extracts real static mesh geometry (AssetManager meshes + primitives) from a Scene.
+		static uint32_t CollectEntriesFromScene(Scene& scene, std::vector<HlodSourceMeshEntry>& outEntries);
+
+		// Builds HLOD clusters AND writes simplified proxy .obj meshes per cell using meshoptimizer.
+		static BatchHlodBuildReport BuildAndExportProxies(
+			const std::vector<HlodSourceMeshEntry>& entries,
+			const BatchHlodBuildOptions& options,
+			const std::filesystem::path& outputDirectory,
 			const std::unordered_map<uint64_t, HlodClusterResult>* previousByClusterKey = nullptr,
 			const std::function<bool()>& cancelCheck = nullptr);
 
