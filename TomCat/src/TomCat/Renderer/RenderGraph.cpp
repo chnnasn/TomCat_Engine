@@ -87,13 +87,24 @@ namespace TomCat {
 		{
 			if (!entry.InUse && entry.Desc.PoolCompatible(desc))
 			{
+				if (allowGpuCreate && !entry.Target && desc.Width > 0 && desc.Height > 0)
+				{
+					FramebufferSpecification spec;
+					spec.Width = desc.Width;
+					spec.Height = desc.Height;
+					spec.Samples = std::max<uint32_t>(1, desc.Samples);
+					spec.Attachments = { desc.Format };
+					entry.Target = Framebuffer::Create(spec);
+				}
 				entry.InUse = true;
+				entry.LastUsedFrame = m_FrameIndex;
 				return entry.Target;
 			}
 		}
 		Entry entry;
 		entry.Desc = desc;
 		entry.InUse = true;
+		entry.LastUsedFrame = m_FrameIndex;
 		if (allowGpuCreate && desc.Width > 0 && desc.Height > 0)
 		{
 			FramebufferSpecification spec;
@@ -109,13 +120,32 @@ namespace TomCat {
 
 	void RGTransientPool::ResetFrame()
 	{
+		++m_FrameIndex;
 		for (auto& entry : m_Entries)
 			entry.InUse = false;
+		// Evict stale resolution/format targets unused for > 60 frames to prevent resize bloat.
+		if (m_FrameIndex > 60)
+		{
+			m_Entries.erase(
+				std::remove_if(m_Entries.begin(), m_Entries.end(), [this](const Entry& e) {
+					return !e.InUse && (m_FrameIndex - e.LastUsedFrame) > 60;
+				}),
+				m_Entries.end());
+		}
 	}
 
 	void RGTransientPool::Clear()
 	{
 		m_Entries.clear();
+		m_FrameIndex = 0;
+	}
+
+	uint32_t RGTransientPool::GetLiveGpuFramebufferCount() const
+	{
+		uint32_t count = 0;
+		for (const auto& e : m_Entries)
+			if (e.Target) ++count;
+		return count;
 	}
 
 	void RenderGraph::Reset()
@@ -487,6 +517,7 @@ namespace TomCat {
 
 		// Allocate physical targets per physical slot (aliased transients share the same Ref<Framebuffer>).
 		std::unordered_map<int32_t, Ref<Framebuffer>> slotTargets;
+		uint32_t realFbos = 0;
 		for (auto& res : m_Resources)
 		{
 			if (res.Imported)
@@ -500,6 +531,7 @@ namespace TomCat {
 				if (it == slotTargets.end())
 				{
 					Ref<Framebuffer> fb = activePool.Acquire(res.Desc, allowGpuAlloc);
+					if (fb) ++realFbos;
 					slotTargets[res.PhysicalSlot] = fb;
 					res.ResolvedTarget = fb;
 				}
@@ -509,6 +541,8 @@ namespace TomCat {
 				}
 			}
 		}
+		m_Report.UsedGpuPool = (pool != nullptr) && allowGpuAlloc;
+		m_Report.RealGpuFramebuffers = realFbos;
 
 		for (uint32_t passIndex : m_ExecutionOrder)
 		{

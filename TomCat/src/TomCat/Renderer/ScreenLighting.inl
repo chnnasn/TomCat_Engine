@@ -422,38 +422,64 @@ void main(){
         }
     }
 
-    void Composite(const Ref<Framebuffer>& opaqueMRT, RenderState& target,
-                   bool ultra, int debugView, float aoStrength, float ambientIntensity,
-                   const Ref<Framebuffer>& prefilter, const Ref<Texture2D>& whiteTexture,
-                   float realtimeGIIntensity = 0.0f)
+    void RunTargetPass(int i, const Ref<Framebuffer>& dst, bool ultra)
+    {
+        if (!dst) throw std::runtime_error("RenderGraph transient target unavailable");
+        dst->Bind();
+        EnsureProgram(i, ultra);
+        Programs[i]->Bind();
+        RenderCommand::GetRendererAPI().DrawFullscreenColorPass();
+    }
+
+    void CompositeTargets(const Ref<Framebuffer>& opaqueMRT, RenderState& target,
+                          const Ref<Framebuffer>& normalsTarget,
+                          const Ref<Framebuffer>& depthDebugTarget,
+                          const Ref<Framebuffer>& aoRawTarget,
+                          const Ref<Framebuffer>& aoFilteredTarget,
+                          const Ref<Framebuffer>& reflTarget,
+                          const Ref<Framebuffer>& ssgiFilteredTarget,
+                          bool ultra, int debugView, float aoStrength, float ambientIntensity,
+                          const Ref<Framebuffer>& prefilter, const Ref<Texture2D>& whiteTexture,
+                          float realtimeGIIntensity = 0.0f)
     {
         RenderCommand::ScopedGpuPass gpuPass("GPU ScreenComposite");
         if (!CompositeUBO)
             CompositeUBO = UniformBuffer::Create(sizeof(glm::vec4), 3);
-        const float giWeight = (SSGIFiltered && realtimeGIIntensity > 0.0f) ? realtimeGIIntensity : 0.0f;
+        const float giWeight = (ssgiFilteredTarget && realtimeGIIntensity > 0.0f) ? realtimeGIIntensity : 0.0f;
         const glm::vec4 params{ float(debugView), std::max(0.0f, aoStrength), std::max(0.0f, ambientIntensity), giWeight };
         CompositeUBO->SetData(&params, sizeof(params));
 
         target.RestoreTarget();
         opaqueMRT->BindColorAttachmentIndex(0, 0);
         opaqueMRT->BindDepthAttachment(1);
-        Normals->BindColorAttachment(2);
+        normalsTarget->BindColorAttachment(2);
         opaqueMRT->BindColorAttachmentIndex(8, 3);
         opaqueMRT->BindColorAttachmentIndex(9, 2);
-        auto aoTarget = debugView == 2 ? Normals
-                      : debugView == 3 ? Depth[std::min(2, DepthLevels - 1)]
-                      : debugView == 4 ? Raw
-                      : Filtered;
+        auto aoTarget = debugView == 2 ? normalsTarget
+                      : debugView == 3 ? depthDebugTarget
+                      : debugView == 4 ? aoRawTarget
+                      : aoFilteredTarget;
         if (aoTarget) aoTarget->BindColorAttachment(10);
         else whiteTexture->Bind(10);
-        Reflection->BindColorAttachment(11);
+        reflTarget->BindColorAttachment(11);
         if (prefilter) prefilter->BindColorAttachment(12);
         else whiteTexture->Bind(12);
-        if (SSGIFiltered && giWeight > 0.0f) SSGIFiltered->BindColorAttachment(13);
+        if (ssgiFilteredTarget && giWeight > 0.0f) ssgiFilteredTarget->BindColorAttachment(13);
         else whiteTexture->Bind(13);
 
         EnsureProgram(5, ultra);
         Programs[5]->Bind();
         RenderCommand::DrawFullscreenColorPass();
+    }
+
+    void Composite(const Ref<Framebuffer>& opaqueMRT, RenderState& target,
+                   bool ultra, int debugView, float aoStrength, float ambientIntensity,
+                   const Ref<Framebuffer>& prefilter, const Ref<Texture2D>& whiteTexture,
+                   float realtimeGIIntensity = 0.0f)
+    {
+        CompositeTargets(opaqueMRT, target, Normals, Depth[std::min(2, DepthLevels - 1)],
+                         Raw, Filtered, Reflection, SSGIFiltered,
+                         ultra, debugView, aoStrength, ambientIntensity,
+                         prefilter, whiteTexture, realtimeGIIntensity);
     }
 };

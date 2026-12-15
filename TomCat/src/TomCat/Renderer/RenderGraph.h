@@ -106,6 +106,8 @@ namespace TomCat {
 		uint32_t PhysicalAllocations = 0;
 		uint64_t PeakTransientBytes = 0;
 		uint32_t BarrierCount = 0;
+		bool UsedGpuPool = false;
+		uint32_t RealGpuFramebuffers = 0;
 		std::vector<RGPassReport> Passes;
 		std::vector<RGResourceLifetimeReport> Resources;
 		std::vector<RGBarrier> Barriers;
@@ -150,6 +152,7 @@ namespace TomCat {
 		void ResetFrame();
 		void Clear();
 		uint32_t GetAllocatedPhysicalCount() const { return static_cast<uint32_t>(m_Entries.size()); }
+		uint32_t GetLiveGpuFramebufferCount() const;
 
 	private:
 		struct Entry
@@ -157,8 +160,10 @@ namespace TomCat {
 			RGResourceDesc Desc;
 			Ref<Framebuffer> Target;
 			bool InUse = false;
+			uint64_t LastUsedFrame = 0;
 		};
 		std::vector<Entry> m_Entries;
+		uint64_t m_FrameIndex = 0;
 	};
 
 	class RenderGraph
