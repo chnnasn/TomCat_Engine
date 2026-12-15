@@ -1,8 +1,12 @@
 #include "panels/ShaderGraphPanel.h"
 
+#include "TomCat/Scene/Components.h"
+#include "TomCat/Scene/Scene.h"
+
 #include <imgui.h>
 
 #include <algorithm>
+#include <cstring>
 
 namespace TomCat {
 
@@ -19,38 +23,92 @@ namespace TomCat {
 			m_LastGood = m_LastCompile;
 	}
 
-	void ShaderGraphPanel::OnImGuiRender(bool* open)
+	void ShaderGraphPanel::OnImGuiRender(bool* open, Scene* scene, Entity selectedEntity)
 	{
 		if (!open || !*open)
 			return;
-		ImGui::SetNextWindowSize(ImVec2(880.0f, 540.0f), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSize(ImVec2(920.0f, 560.0f), ImGuiCond_FirstUseEver);
 		if (!ImGui::Begin("Shader Graph", open))
 		{
 			ImGui::End();
 			return;
 		}
 
-		if (ImGui::Button("Compile Graph")) Recompile();
-		ImGui::SameLine();
-		if (ImGui::Button("+ Add Multiply"))
-		{
+		auto addNode = [&](ShaderNodeKind kind, const char* prefix, glm::vec4 defaultVal = { 1, 1, 1, 1 }) {
 			uint32_t nextId = 1;
 			for (const auto& n : m_Graph.Nodes) nextId = std::max(nextId, n.Id + 1);
-			m_Graph.Nodes.push_back({ nextId, ShaderNodeKind::Multiply, "Mul_" + std::to_string(nextId), { 320.0f, 320.0f } });
+			m_Graph.Nodes.push_back({ nextId, kind, std::string(prefix) + "_" + std::to_string(nextId), { 260.0f, 300.0f }, defaultVal, "", 0 });
+			m_SelectedNodeIndex = static_cast<int>(m_Graph.Nodes.size()) - 1;
+			Recompile();
+		};
+
+		if (ImGui::Button("Compile")) Recompile();
+		ImGui::SameLine();
+		if (ImGui::Button("+ Color")) addNode(ShaderNodeKind::ConstantColor, "Color", { 0.8f, 0.3f, 0.2f, 1.0f });
+		ImGui::SameLine();
+		if (ImGui::Button("+ Float")) addNode(ShaderNodeKind::ConstantFloat, "Float", { 0.5f, 0, 0, 0 });
+		ImGui::SameLine();
+		if (ImGui::Button("+ Mul")) addNode(ShaderNodeKind::Multiply, "Mul");
+		ImGui::SameLine();
+		if (ImGui::Button("+ Fresnel")) addNode(ShaderNodeKind::Fresnel, "Fresnel", { 3.0f, 0, 0, 0 });
+		ImGui::SameLine();
+		if (ImGui::Button("Export .tcmat"))
+		{
+			const std::filesystem::path outDir = !m_ProjectRoot.empty()
+				? (m_ProjectRoot / "Assets" / "Materials")
+				: (std::filesystem::temp_directory_path() / "TomCatShaderGraphs");
+			const auto exp = ShaderGraphCompiler::ExportMaterialAssets(m_Graph, outDir, !m_ProjectRoot.empty());
+			if (exp.Succeeded)
+			{
+				m_Status = "Exported " + exp.MaterialPath.filename().string() + " + " + exp.ShaderPath.filename().string();
+				if (scene && selectedEntity && selectedEntity.HasComponent<MeshComponent>() && static_cast<uint64_t>(exp.MaterialHandle) != 0)
+				{
+					auto& mc = selectedEntity.GetComponent<MeshComponent>();
+					if (mc.MaterialSlots.empty()) mc.MaterialSlots.push_back(exp.MaterialHandle);
+					else mc.MaterialSlots[0] = exp.MaterialHandle;
+					scene->MarkRender3DMaterialDirty();
+				}
+			}
+			else
+			{
+				m_Status = "Export failed: " + exp.Error;
+			}
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Reset 100%")) { m_Zoom = 1.0f; m_Pan = { 0.0f, 0.0f }; }
+		const bool canApplyLive = scene && selectedEntity && selectedEntity.HasComponent<MeshComponent>() && m_LastCompile.Succeeded;
+		ImGui::BeginDisabled(!canApplyLive);
+		if (ImGui::Button("Apply Live To Selected"))
+		{
+			std::string err;
+			auto mat = ShaderGraphCompiler::BuildRuntimeMaterial(m_Graph, &err);
+			if (mat)
+			{
+				auto& mc = selectedEntity.GetComponent<MeshComponent>();
+				if (mc.InstanceMaterials.empty()) mc.InstanceMaterials.resize(1);
+				mc.InstanceMaterials[0] = std::move(mat);
+				scene->MarkRender3DMaterialDirty();
+				m_Status = "Applied compiled ShaderGraph material live to selected entity.";
+			}
+			else
+			{
+				m_Status = "Live apply failed: " + err;
+			}
+		}
+		ImGui::EndDisabled();
 		ImGui::SameLine();
+		if (ImGui::Button("Reset 100%")) { m_Zoom = 1.0f; m_Pan = { 0.0f, 0.0f }; }
+
 		if (m_LastCompile.Succeeded)
-			ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "Compiled OK (Samplers: %u/%u)",
-				m_LastCompile.SamplerCount, ShaderGraphCompiler::MaxSamplerLimit);
+			ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "Compiled OK (Samplers: %u/%u)%s%s",
+				m_LastCompile.SamplerCount, ShaderGraphCompiler::MaxSamplerLimit,
+				m_Status.empty() ? "" : "  |  ", m_Status.c_str());
 		else
 			ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), "Compile Error [Node %u]: %s (keeping last good)",
 				m_LastCompile.ErrorNodeId, m_LastCompile.Error.c_str());
 		ImGui::Separator();
 
 		const float totalW = ImGui::GetContentRegionAvail().x;
-		const float inspectorW = std::max(240.0f, totalW * 0.30f);
+		const float inspectorW = std::max(260.0f, totalW * 0.32f);
 		const float canvasW = std::max(280.0f, totalW - inspectorW - 8.0f);
 
 		// Node Canvas
@@ -76,8 +134,8 @@ namespace TomCat {
 			return ImVec2(origin.x + m_Pan.x + n.EditorPos.x * m_Zoom,
 				origin.y + m_Pan.y + n.EditorPos.y * m_Zoom);
 		};
-		const float nodeW = 140.0f * m_Zoom;
-		const float nodeH = 54.0f * m_Zoom;
+		const float nodeW = 148.0f * m_Zoom;
+		const float nodeH = 56.0f * m_Zoom;
 
 		// Draw Links
 		for (const auto& l : m_Graph.Links)
@@ -101,7 +159,7 @@ namespace TomCat {
 		// Draw Nodes
 		for (int i = 0; i < static_cast<int>(m_Graph.Nodes.size()); ++i)
 		{
-			const auto& n = m_Graph.Nodes[static_cast<size_t>(i)];
+			auto& n = m_Graph.Nodes[static_cast<size_t>(i)];
 			const ImVec2 p0 = nodeScreenPos(n);
 			const ImVec2 p1(p0.x + nodeW, p0.y + nodeH);
 			const bool isErr = (!m_LastCompile.Succeeded && m_LastCompile.ErrorNodeId == n.Id);
@@ -116,29 +174,69 @@ namespace TomCat {
 				if (mp.x >= p0.x && mp.x <= p1.x && mp.y >= p0.y && mp.y <= p1.y)
 					m_SelectedNodeIndex = i;
 			}
+			if (isSel && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+			{
+				n.EditorPos.x += ImGui::GetIO().MouseDelta.x / m_Zoom;
+				n.EditorPos.y += ImGui::GetIO().MouseDelta.y / m_Zoom;
+			}
 		}
 		ImGui::EndChild();
 
 		ImGui::SameLine();
 
-		// Node Inspector & Generated GLSL Preview
+		// Node Inspector & Wiring Controls
 		ImGui::BeginChild("##ShaderGraphInspector", ImVec2(0.0f, 0.0f), true);
-		ImGui::TextUnformatted("Node Properties");
+		char nameBuf[128]{};
+		std::strncpy(nameBuf, m_Graph.Name.c_str(), sizeof(nameBuf) - 1);
+		if (ImGui::InputText("Graph Name", nameBuf, sizeof(nameBuf)))
+			m_Graph.Name = nameBuf;
 		ImGui::Separator();
+		ImGui::TextUnformatted("Selected Node");
 		if (m_SelectedNodeIndex >= 0 && m_SelectedNodeIndex < static_cast<int>(m_Graph.Nodes.size()))
 		{
 			auto& n = m_Graph.Nodes[static_cast<size_t>(m_SelectedNodeIndex)];
 			ImGui::Text("ID: %u (%s)", n.Id, ShaderNodeKindToString(n.Kind));
-			if (n.Kind == ShaderNodeKind::ConstantFloat)
-				ImGui::DragFloat("Value", &n.ConstValue.x, 0.02f);
+			bool edited = false;
+			if (n.Kind == ShaderNodeKind::ConstantFloat || n.Kind == ShaderNodeKind::Fresnel)
+				edited |= ImGui::DragFloat("Value", &n.ConstValue.x, 0.02f);
 			else if (n.Kind == ShaderNodeKind::ConstantColor)
-				ImGui::ColorEdit4("Color", &n.ConstValue.x);
+				edited |= ImGui::ColorEdit4("Color", &n.ConstValue.x);
 			ImGui::DragFloat2("Pos", &n.EditorPos.x, 2.0f);
+			if (edited) Recompile();
+
+			ImGui::Separator();
+			ImGui::TextUnformatted("Connect Output -> Target");
+			ImGui::InputInt("To Node ID", &m_LinkToNodeId);
+			ImGui::InputInt("To Port (0=Alb/A,1=Rough/B,2=Met,3=Emis)", &m_LinkToPort);
+			if (ImGui::Button("Connect Link"))
+			{
+				const uint32_t toId = static_cast<uint32_t>(std::max(1, m_LinkToNodeId));
+				const uint32_t toPort = static_cast<uint32_t>(std::max(0, m_LinkToPort));
+				m_Graph.Links.erase(std::remove_if(m_Graph.Links.begin(), m_Graph.Links.end(), [&](const ShaderGraphLink& l) {
+					return l.ToNode == toId && l.ToPort == toPort;
+				}), m_Graph.Links.end());
+				m_Graph.Links.push_back({ n.Id, 0u, toId, toPort });
+				Recompile();
+			}
+			if (n.Kind != ShaderNodeKind::PbrMasterOutput && n.Kind != ShaderNodeKind::UnlitMasterOutput)
+			{
+				ImGui::SameLine();
+				if (ImGui::Button("Delete Node"))
+				{
+					const uint32_t delId = n.Id;
+					m_Graph.Links.erase(std::remove_if(m_Graph.Links.begin(), m_Graph.Links.end(), [&](const ShaderGraphLink& l) {
+						return l.FromNode == delId || l.ToNode == delId;
+					}), m_Graph.Links.end());
+					m_Graph.Nodes.erase(m_Graph.Nodes.begin() + m_SelectedNodeIndex);
+					m_SelectedNodeIndex = std::max(0, m_SelectedNodeIndex - 1);
+					Recompile();
+				}
+			}
 		}
 		ImGui::Separator();
 		ImGui::Text("Reflection Bindings: %zu", m_LastGood.Reflection.size());
 		for (const auto& r : m_LastGood.Reflection)
-			ImGui::BulletText("binding(%u) %s", r.Binding, r.Name.c_str());
+			ImGui::BulletText("binding(%u) %s", 2u + r.Binding, r.Name.c_str());
 		ImGui::EndChild();
 
 		ImGui::End();

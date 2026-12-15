@@ -2,10 +2,13 @@
 
 #include "TomCat/Core/Base.h"
 #include "TomCat/Core/UUID.h"
+#include "TomCat/Asset/Asset.h"
+#include "TomCat/Renderer/MaterialCache.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -87,7 +90,23 @@ namespace TomCat {
 		std::string FragmentGlslOpenGL;
 		std::string VertexGlslVulkan;
 		std::string FragmentGlslVulkan;
+		std::string CombinedGlslSource; // #type vertex / #type fragment for .glsl Shader asset
+		glm::vec4 DefaultBaseColor{ 1.0f };
+		float DefaultRoughness = 0.5f;
+		float DefaultMetallic = 0.0f;
+		glm::vec3 DefaultEmission{ 0.0f };
 		std::vector<ShaderGraphReflectionBinding> Reflection;
+	};
+
+	struct ShaderGraphExportResult
+	{
+		bool Succeeded = false;
+		std::filesystem::path GraphPath;
+		std::filesystem::path ShaderPath;
+		std::filesystem::path MaterialPath;
+		AssetHandle ShaderHandle{ 0 };
+		AssetHandle MaterialHandle{ 0 };
+		std::string Error;
 	};
 
 	class ShaderGraphCompiler
@@ -96,8 +115,17 @@ namespace TomCat {
 		static constexpr uint32_t MaxSamplerLimit = 16;
 
 		// Compiles typed ShaderGraph into shared IR -> dual-backend OpenGL/Vulkan GLSL + reflection.
-		// Rejects cycles, invalid links, missing master node, and sampler limit overflow.
+		// Emits Renderer3D-compatible instanced vertex/fragment shaders (location 0 color + location 1 entity ID).
 		static ShaderGraphCompileResult Compile(const ShaderGraphAsset& graph);
+
+		// Compiles the graph and constructs a real GPU-ready PBRMaterial3D with CustomShader attached.
+		static Ref<PBRMaterial3D> BuildRuntimeMaterial(const ShaderGraphAsset& graph, std::string* outError = nullptr);
+
+		// Exports .tcshadergraph + .glsl + .tcmat assets into outputDir and imports them into AssetManager if active.
+		static ShaderGraphExportResult ExportMaterialAssets(
+			const ShaderGraphAsset& graph,
+			const std::filesystem::path& outputDir,
+			bool importIntoAssetManager = true);
 	};
 
 	const char* ShaderNodeKindToString(ShaderNodeKind kind);

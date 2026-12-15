@@ -1,9 +1,14 @@
 #include "tcpch.h"
 #include "TomCat/Renderer/ShaderGraph.h"
+#include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Asset/MaterialArtifact.h"
+#include "TomCat/Renderer/Shader.h"
 
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <fstream>
+#include <locale>
 #include <queue>
 #include <sstream>
 #include <unordered_map>
@@ -254,9 +259,41 @@ namespace TomCat {
 		std::ostringstream samplerDecls;
 		for (const auto& b : res.Reflection)
 			if (b.Type == ShaderValueType::Texture2D)
-				samplerDecls << "layout(binding = " << b.Binding << ") uniform sampler2D " << b.Name << ";\n";
+				samplerDecls << "layout(binding = " << (2u + b.Binding) << ") uniform sampler2D " << b.Name << ";\n";
+
+		// Extract constant default PBR parameters for material asset serialization
+		auto resolveConstNode = [&](uint32_t nodeId, uint32_t port, glm::vec4 fallback) -> glm::vec4 {
+			auto it = inputPortSource.find((static_cast<uint64_t>(nodeId) << 16) | port);
+			if (it == inputPortSource.end()) return fallback;
+			auto nit = nodeById.find(it->second);
+			if (nit == nodeById.end()) return fallback;
+			const auto* src = nit->second;
+			if (src->Kind == ShaderNodeKind::ConstantColor || src->Kind == ShaderNodeKind::ConstantFloat)
+				return src->ConstValue;
+			if (src->Kind == ShaderNodeKind::Multiply || src->Kind == ShaderNodeKind::Add) {
+				auto itA = inputPortSource.find((static_cast<uint64_t>(src->Id) << 16) | 0u);
+				auto itB = inputPortSource.find((static_cast<uint64_t>(src->Id) << 16) | 1u);
+				if (itB != inputPortSource.end() && nodeById.count(itB->second) && nodeById[itB->second]->Kind == ShaderNodeKind::ConstantColor)
+					return nodeById[itB->second]->ConstValue;
+				if (itA != inputPortSource.end() && nodeById.count(itA->second) && nodeById[itA->second]->Kind == ShaderNodeKind::ConstantColor)
+					return nodeById[itA->second]->ConstValue;
+			}
+			return fallback;
+		};
+		if (masterNode->Kind == ShaderNodeKind::PbrMasterOutput)
+		{
+			res.DefaultBaseColor = resolveConstNode(masterNode->Id, 0, glm::vec4(1.0f));
+			res.DefaultRoughness = std::clamp(resolveConstNode(masterNode->Id, 1, glm::vec4(0.5f)).x, 0.04f, 1.0f);
+			res.DefaultMetallic = std::clamp(resolveConstNode(masterNode->Id, 2, glm::vec4(0.0f)).x, 0.0f, 1.0f);
+			res.DefaultEmission = glm::vec3(resolveConstNode(masterNode->Id, 3, glm::vec4(0.0f)));
+		}
+		else
+		{
+			res.DefaultBaseColor = resolveConstNode(masterNode->Id, 0, glm::vec4(1.0f));
+		}
 
 		std::ostringstream body;
+		body.imbue(std::locale::classic());
 		for (uint32_t nid : order)
 		{
 			const auto* n = nodeById[nid];
@@ -306,41 +343,69 @@ namespace TomCat {
 					const std::string rough = inputOr(nid, 1, "vec4(0.5)");
 					const std::string metal = inputOr(nid, 2, "vec4(0.0)");
 					const std::string emissive = inputOr(nid, 3, "vec4(0.0)");
-					body << "    vec3 sg_Albedo = " << albedo << ".rgb;\n"
+					body << "    vec3 sg_Albedo = " << albedo << ".rgb * v_Color.rgb;\n"
 						 << "    float sg_Roughness = clamp(" << rough << ".x, 0.04, 1.0);\n"
 						 << "    float sg_Metallic = clamp(" << metal << ".x, 0.0, 1.0);\n"
 						 << "    vec3 sg_Emissive = " << emissive << ".rgb;\n"
-						 << "    float ndl = max(dot(normalize(v_Normal), normalize(vec3(0.4, 0.8, 0.3))), 0.15);\n"
-						 << "    o_Color = vec4(sg_Albedo * ndl * (1.0 - sg_Metallic * 0.5) + sg_Emissive, " << albedo << ".a);\n";
+						 << "    vec3 sg_N = normalize(v_Normal);\n"
+						 << "    vec3 sg_V = normalize(v_ViewDir);\n"
+						 << "    vec3 sg_L = u_Counts.x > 0 ? normalize(-u_Lights[0].directionRange.xyz) : normalize(vec3(0.4, 0.8, 0.3));\n"
+						 << "    vec3 sg_LCol = u_Counts.x > 0 ? (u_Lights[0].colorIntensity.rgb * u_Lights[0].colorIntensity.a) : vec3(1.5);\n"
+						 << "    float sg_NdL = max(dot(sg_N, sg_L), 0.0);\n"
+						 << "    vec3 sg_H = normalize(sg_V + sg_L);\n"
+						 << "    float sg_Spec = pow(max(dot(sg_N, sg_H), 0.0), mix(128.0, 4.0, sg_Roughness)) * (0.2 + 0.8 * sg_Metallic);\n"
+						 << "    vec3 sg_Amb = mix(u_Ground.rgb, u_Sky.rgb, sg_N.y * 0.5 + 0.5) * u_Ground.a;\n"
+						 << "    vec3 sg_Lit = sg_Albedo * (sg_Amb + sg_LCol * sg_NdL * (1.0 - sg_Metallic * 0.6)) + sg_LCol * sg_Spec + sg_Emissive;\n"
+						 << "    o_Color = vec4(sg_Lit, " << albedo << ".a * v_Color.a);\n"
+						 << "    o_Entity = v_Entity;\n";
 					break;
 				}
 				case ShaderNodeKind::UnlitMasterOutput:
-					body << "    o_Color = " << inputOr(nid, 0, "vec4(1.0)") << ";\n";
+					body << "    vec4 sg_Unlit = " << inputOr(nid, 0, "vec4(1.0)") << ";\n"
+						 << "    o_Color = vec4(sg_Unlit.rgb * v_Color.rgb, sg_Unlit.a * v_Color.a);\n"
+						 << "    o_Entity = v_Entity;\n";
 					break;
 			}
 		}
 
+		// Matches Renderer3D instanced vertex layout (a_Model @ loc 4..7, a_Color @ loc 8, a_Entity @ loc 11)
 		const std::string vertCommon = R"(#version 450 core
 layout(location = 0) in vec3 a_Position;
 layout(location = 1) in vec3 a_Normal;
 layout(location = 2) in vec2 a_UV;
+layout(location = 4) in mat4 a_Model;
+layout(location = 8) in vec4 a_Color;
+layout(location = 11) in ivec4 a_Entity;
 layout(std140, binding = 0) uniform Camera { mat4 u_VP; mat4 u_InvVP; vec4 u_Eye; };
 layout(location = 0) out vec2 v_UV;
 layout(location = 1) out vec3 v_Normal;
 layout(location = 2) out vec3 v_ViewDir;
+layout(location = 3) out vec4 v_Color;
+layout(location = 4) flat out int v_Entity;
 void main() {
+    vec4 worldPos = a_Model * vec4(a_Position, 1.0);
     v_UV = a_UV;
-    v_Normal = a_Normal;
-    v_ViewDir = normalize(u_Eye.xyz - a_Position);
-    gl_Position = u_VP * vec4(a_Position, 1.0);
+    v_Normal = normalize(mat3(a_Model) * a_Normal);
+    v_ViewDir = normalize(u_Eye.xyz - worldPos.xyz);
+    v_Color = a_Color;
+    v_Entity = a_Entity.x;
+    gl_Position = u_VP * worldPos;
 }
 )";
 		const std::string fragCommon =
 			"#version 450 core\n"
+			"struct Light { vec4 positionType; vec4 directionRange; vec4 colorIntensity; vec4 cone; };\n"
+			"layout(std140, binding = 2) uniform Lighting {\n"
+			"    mat4 u_ShadowVP; vec4 u_Sky; vec4 u_Ground; vec4 u_Environment; vec4 u_Shadow;\n"
+			"    ivec4 u_Counts; Light u_Lights[16]; mat4 u_Cascades[4], u_Spots[2]; vec4 u_Splits, u_ViewDepth; ivec4 u_SpotIndices;\n"
+			"};\n"
 			"layout(location = 0) in vec2 v_UV;\n"
 			"layout(location = 1) in vec3 v_Normal;\n"
 			"layout(location = 2) in vec3 v_ViewDir;\n"
+			"layout(location = 3) in vec4 v_Color;\n"
+			"layout(location = 4) flat in int v_Entity;\n"
 			"layout(location = 0) out vec4 o_Color;\n"
+			"layout(location = 1) out int o_Entity;\n"
 			+ samplerDecls.str()
 			+ "void main() {\n" + body.str() + "}\n";
 
@@ -348,9 +413,129 @@ void main() {
 		res.FragmentGlslOpenGL = fragCommon;
 		res.VertexGlslVulkan = vertCommon;
 		res.FragmentGlslVulkan = fragCommon;
+		res.CombinedGlslSource = "#type vertex\n" + vertCommon + "\n#type fragment\n" + fragCommon;
 		res.SamplerCount = samplerCount;
 		res.Succeeded = true;
 		return res;
+	}
+
+	Ref<PBRMaterial3D> ShaderGraphCompiler::BuildRuntimeMaterial(const ShaderGraphAsset& graph, std::string* outError)
+	{
+		const auto compiled = Compile(graph);
+		if (!compiled.Succeeded)
+		{
+			if (outError) *outError = compiled.Error;
+			return nullptr;
+		}
+		try
+		{
+			auto shader = Shader::Create("TomCat.ShaderGraph." + graph.Name,
+				compiled.VertexGlslOpenGL, compiled.FragmentGlslOpenGL);
+			if (!shader)
+			{
+				if (outError) *outError = "GPU Shader::Create returned null for ShaderGraph.";
+				return nullptr;
+			}
+			auto mat = CreateRef<PBRMaterial3D>();
+			mat->BaseColor = glm::vec4(1.0f); // Graph evaluates BaseTint directly; avoid double-multiplying
+			mat->Roughness = compiled.DefaultRoughness;
+			mat->Metallic = compiled.DefaultMetallic;
+			mat->Emission = compiled.DefaultEmission;
+			mat->CustomShader = shader;
+			return mat;
+		}
+		catch (const std::exception& ex)
+		{
+			if (outError) *outError = ex.what();
+			return nullptr;
+		}
+	}
+
+	ShaderGraphExportResult ShaderGraphCompiler::ExportMaterialAssets(
+		const ShaderGraphAsset& graph,
+		const std::filesystem::path& outputDir,
+		bool importIntoAssetManager)
+	{
+		ShaderGraphExportResult out;
+		const auto compiled = Compile(graph);
+		if (!compiled.Succeeded)
+		{
+			out.Error = compiled.Error;
+			return out;
+		}
+
+		std::error_code ec;
+		std::filesystem::create_directories(outputDir, ec);
+		if (ec)
+		{
+			out.Error = "Failed to create output directory: " + ec.message();
+			return out;
+		}
+
+		std::string safeName = graph.Name.empty() ? "ShaderGraphMaterial" : graph.Name;
+		for (char& ch : safeName)
+			if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '-')) ch = '_';
+
+		out.GraphPath = outputDir / (safeName + ".tcshadergraph");
+		out.ShaderPath = outputDir / (safeName + ".glsl");
+		out.MaterialPath = outputDir / (safeName + ".tcmat");
+
+		auto writeText = [&](const std::filesystem::path& p, const std::string& content) -> bool {
+			std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
+			ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
+			if (!ofs.good())
+			{
+				out.Error = "Failed to write file: " + p.string();
+				return false;
+			}
+			return true;
+		};
+
+		if (!writeText(out.GraphPath, graph.SerializeToYaml())) return out;
+		if (!writeText(out.ShaderPath, compiled.CombinedGlslSource)) return out;
+
+		AssetHandle shaderHandle(BuiltinPBR3DShader);
+		if (importIntoAssetManager)
+		{
+			const AssetHandle imported = AssetManager::Get().ImportAsset(out.ShaderPath);
+			if (static_cast<uint64_t>(imported) != 0)
+			{
+				shaderHandle = imported;
+				out.ShaderHandle = imported;
+			}
+		}
+
+		YAML::Emitter matYaml;
+		matYaml << YAML::BeginMap;
+		matYaml << YAML::Key << "SchemaVersion" << YAML::Value << 1;
+		if (static_cast<uint64_t>(out.ShaderHandle) != 0)
+			matYaml << YAML::Key << "Shader" << YAML::Value << static_cast<uint64_t>(out.ShaderHandle);
+		else
+			matYaml << YAML::Key << "Shader" << YAML::Value << "BuiltinPBR3D";
+		matYaml << YAML::Key << "Parameters" << YAML::Value << YAML::BeginMap;
+		matYaml << YAML::Key << "BaseColor" << YAML::Value << YAML::BeginMap
+			<< YAML::Key << "Type" << YAML::Value << "Float4"
+			<< YAML::Key << "Value" << YAML::Value << YAML::Flow << YAML::BeginSeq
+			<< compiled.DefaultBaseColor.r << compiled.DefaultBaseColor.g
+			<< compiled.DefaultBaseColor.b << compiled.DefaultBaseColor.a << YAML::EndSeq
+			<< YAML::EndMap;
+		matYaml << YAML::Key << "Roughness" << YAML::Value << YAML::BeginMap
+			<< YAML::Key << "Type" << YAML::Value << "Float"
+			<< YAML::Key << "Value" << YAML::Value << compiled.DefaultRoughness
+			<< YAML::EndMap;
+		matYaml << YAML::Key << "Metallic" << YAML::Value << YAML::BeginMap
+			<< YAML::Key << "Type" << YAML::Value << "Float"
+			<< YAML::Key << "Value" << YAML::Value << compiled.DefaultMetallic
+			<< YAML::EndMap;
+		matYaml << YAML::EndMap;
+		matYaml << YAML::EndMap;
+
+		if (!writeText(out.MaterialPath, matYaml.c_str())) return out;
+		if (importIntoAssetManager)
+			out.MaterialHandle = AssetManager::Get().ImportAsset(out.MaterialPath);
+
+		out.Succeeded = true;
+		return out;
 	}
 
 } // namespace TomCat

@@ -545,7 +545,7 @@ namespace TomCat {
 		}
         m_Surface.Sync(m_SceneHierarchyPanel.GetSelectedEntity(),
             m_CurrentProject && m_ActiveScene && !m_Is2DMode && m_SceneState==SceneState::Edit);
-        const bool sculpting=m_TerrainPanel.Voxel.Active() || m_Surface.Active();
+        const bool sculpting=m_TerrainPanel.Voxel.Active() || m_Surface.Active() || (m_ShowFoliagePanel && m_FoliagePanel.Active());
 		if (m_SceneHierarchyPanel.ConsumeAnimatorGraphOpenRequest())
 			FocusEditorPanel("Animator", m_ShowAnimatorPanel);
 		if (m_SceneHierarchyPanel.ConsumeAnimationOpenRequest())
@@ -594,10 +594,14 @@ namespace TomCat {
         {
             if (m_CurrentProject)
                 m_WorldPartitionPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());
-            m_WorldPartitionPanel.OnImGuiRender(&m_ShowWorldPartitionPanel, m_SceneState == SceneState::Play);
+            m_WorldPartitionPanel.OnImGuiRender(&m_ShowWorldPartitionPanel, m_ActiveScene.get(), m_EditorCamera.GetPosition(), m_SceneState == SceneState::Play);
         }
         if (m_ShowShaderGraphPanel)
-            m_ShaderGraphPanel.OnImGuiRender(&m_ShowShaderGraphPanel);
+        {
+            if (m_CurrentProject)
+                m_ShaderGraphPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());
+            m_ShaderGraphPanel.OnImGuiRender(&m_ShowShaderGraphPanel, m_ActiveScene.get(), m_SceneHierarchyPanel.GetSelectedEntity());
+        }
         if (m_ShowHumanoidAvatarPanel)
             m_HumanoidAvatarPanel.OnImGuiRender(&m_ShowHumanoidAvatarPanel);
         if (m_ShowLightingPanel)
@@ -1082,6 +1086,11 @@ namespace TomCat {
             m_TerrainPanel.Voxel.Canvas(m_Viewport,sceneVisible && m_ViewportCanvasHovered
                 && !IsSceneOrientationGizmoPointerInside() && !m_ViewportCameraDragOwned
                 && !ImGui::GetDragDropPayload());
+        if(m_ShowFoliagePanel && m_FoliagePanel.Active() && m_SceneState == SceneState::Edit)
+            m_FoliagePanel.Canvas(m_Viewport, m_ActiveScene.get(),
+                m_Surface.GetActiveTerrainV2(), &m_Surface.GetActiveTerrainWorld(),
+                sceneVisible && m_ViewportCanvasHovered && !IsSceneOrientationGizmoPointerInside()
+                && !m_ViewportCameraDragOwned && !ImGui::GetDragDropPayload());
 		// ImGui receives wheel input for both the main window and detached Scene
 		// windows. Route it after this frame's hover/overlay state is established.
 		const float sceneWheel = ImGui::GetIO().MouseWheel;

@@ -2,6 +2,7 @@
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Scene/TerrainSurfaceData.h"
 #include "TomCat/Scene/TerrainSurfaceV2.h"
+#include "TomCat/Scene/OpenWorldToolchain.h"
 #include "TomCat/Physics3D/Physics3DAdvanced.h"
 #include "TomCat/Asset/MeshArtifact.h"
 #include "TomCat/Renderer/Model.h"
@@ -2234,6 +2235,180 @@ static void TestMorphImportAndRuntimeAdvancedPhysicsScene()
 		<< "m, speed=" << vcAfter.CurrentSpeed << "m/s)\n";
 }
 
+static void TestRoadmapV2PhysicsAndOpenWorldE2E()
+{
+	// 1. TerrainSurfaceV2 full production round-trip: PBR paint + holes + LOD mesh + OBJ export + Composite PNG
+	{
+		TerrainSurfaceV2 t2;
+		t2.Initialize(2, 2, 16, 2.0f);
+		t2.BeginStroke();
+		t2.StampStroke(TerrainSurfaceData::Brush::RaiseLower, { 32.0f, 32.0f }, 8.0f, 1.0f, 4.0f, 0, false);
+		t2.EndStroke();
+		t2.BeginStroke();
+		t2.StampStroke(TerrainSurfaceData::Brush::Paint, { 32.0f, 32.0f }, 10.0f, 0.85f, 0.0f, 2, false);
+		t2.EndStroke();
+		t2.SetHoleCell(16, 16, true);
+		Check(t2.CountHoleCells() == 1, "TerrainSurfaceV2 hole cell count mismatch");
+
+		const auto tmpDir = std::filesystem::temp_directory_path() / ("tomcat_t2_e2e_" + std::to_string(uint64_t(UUID())));
+		std::string err;
+		Check(t2.SaveToDirectory(tmpDir, &err), "TerrainSurfaceV2::SaveToDirectory failed: " + err);
+		TerrainSurfaceV2 loaded;
+		Check(loaded.LoadFromDirectory(tmpDir, &err), "TerrainSurfaceV2::LoadFromDirectory failed: " + err);
+		Check(loaded.CountHoleCells() == 1 && loaded.ComputeStateHash() == t2.ComputeStateHash(),
+			"TerrainSurfaceV2 round-trip lost height/splat/hole state");
+
+		std::vector<Vertex> lodVerts;
+		std::vector<uint32_t> lodIdx;
+		loaded.BuildStitchedLodMesh({ 0, 1, 1, 2 }, lodVerts, lodIdx);
+		Check(!lodVerts.empty() && !lodIdx.empty(), "TerrainSurfaceV2::BuildStitchedLodMesh produced empty mesh");
+
+		const std::string objText = loaded.ExportObj();
+		Check(objText.size() > 256 && objText.find("v ") != std::string::npos && objText.find("f ") != std::string::npos,
+			"TerrainSurfaceV2::ExportObj produced invalid OBJ");
+		const auto pngBytes = loaded.BuildCompositeAlbedoPng();
+		Check(pngBytes.size() > 64 && pngBytes[0] == 0x89 && pngBytes[1] == 'P' && pngBytes[2] == 'N' && pngBytes[3] == 'G',
+			"TerrainSurfaceV2::BuildCompositeAlbedoPng produced invalid PNG");
+
+		std::error_code ec;
+		std::filesystem::remove_all(tmpDir, ec);
+	}
+
+	// 2. BatchHlodBuilder::CollectEntriesFromScene + BuildAndExportProxies real simplified .obj export
+	{
+		Scene scene;
+		for (int i = 0; i < 4; ++i) {
+			auto e = scene.CreateEntity("StaticBuilding" + std::to_string(i));
+			SetPose(e, { 10.0f + i * 6.0f, 1.0f, 10.0f });
+			auto& mc = e.AddComponent<MeshComponent>();
+			mc.PrimitiveType = (i % 2 == 0) ? 1 : 2;
+		}
+		auto dyn = scene.CreateEntity("DynamicCrate");
+		SetPose(dyn, { 12.0f, 1.0f, 12.0f });
+		dyn.AddComponent<MeshComponent>().PrimitiveType = 1;
+		dyn.AddComponent<Rigidbody3D>().Type = Rigidbody3D::BodyType::Dynamic;
+
+		std::vector<HlodSourceMeshEntry> entries;
+		BatchHlodBuilder::CollectEntriesFromScene(scene, entries);
+		Check(entries.size() == 5, "CollectEntriesFromScene count mismatch");
+
+		const auto hlodDir = std::filesystem::temp_directory_path() / ("tomcat_hlod_e2e_" + std::to_string(uint64_t(UUID())));
+		BatchHlodBuildOptions opts;
+		opts.CellSize = 256.0;
+		opts.TargetTrianglesPerCluster = 128;
+		const auto report = BatchHlodBuilder::BuildAndExportProxies(entries, opts, hlodDir);
+		Check(report.Succeeded && report.ClustersRebuilt == 1 && report.ExcludedEntities == 1
+			&& !report.Clusters.empty() && !report.Clusters[0].ExportedObjPath.empty()
+			&& std::filesystem::exists(report.Clusters[0].ExportedObjPath)
+			&& std::filesystem::file_size(report.Clusters[0].ExportedObjPath) > 64,
+			"BatchHlodBuilder::BuildAndExportProxies did not export real simplified OBJ proxy: " + report.Error);
+		std::error_code ec;
+		std::filesystem::remove_all(hlodDir, ec);
+	}
+
+	// 3. Full-Skeleton Arbitrary Ragdoll Auto-Fit + Per-Bone Skinning Drive + Smooth Recovery + Live Cloth/SoftBody Meshes
+	{
+		SkeletonArtifact rig;
+		const struct { const char* Name; int Parent; glm::vec3 Pos; } boneDefs[8] = {
+			{ "Hips",         -1, {  0.0f, 1.0f, 0.0f } },
+			{ "Spine",         0, {  0.0f, 0.3f, 0.0f } },
+			{ "Chest",         1, {  0.0f, 0.3f, 0.0f } },
+			{ "Head",          2, {  0.0f, 0.25f, 0.0f } },
+			{ "LeftUpperArm",  2, { -0.25f, 0.0f, 0.0f } },
+			{ "LeftForeArm",   4, { -0.3f, 0.0f, 0.0f } },
+			{ "LeftThigh",     0, { -0.15f, -0.35f, 0.0f } },
+			{ "LeftShin",      6, {  0.0f, -0.4f, 0.0f } }
+		};
+		for (int i = 0; i < 8; ++i) {
+			SkeletonBone b;
+			b.Name = boneDefs[i].Name;
+			b.Parent = boneDefs[i].Parent;
+			b.Rest.Translation = boneDefs[i].Pos;
+			rig.Bones.push_back(b);
+		}
+		std::vector<BonePose> rest;
+		rig.Sample(-1, 0.0f, rest);
+		std::vector<glm::mat4> restGlobals, dummySkin;
+		rig.Matrices(rest, restGlobals, dummySkin);
+		for (size_t i = 0; i < rig.Bones.size(); ++i)
+			rig.Bones[i].InverseBind = glm::inverse(restGlobals[i]);
+
+		auto scene = CreateRef<Scene>();
+		auto floor = scene->CreateEntity("Ground");
+		SetPose(floor, { 0.0f, -0.5f, 0.0f });
+		floor.AddComponent<BoxCollider3D>().Size = { 50.0f, 0.5f, 50.0f };
+
+		auto hero = scene->CreateEntity("SkinnedHero");
+		SetPose(hero, { 0.0f, 2.2f, 0.0f });
+		auto& sk = hero.AddComponent<SkinnedMeshComponent>();
+		sk.Model = Model::CreateSkeletonOnly(rig);
+		auto& rc = hero.AddComponent<RagdollComponent>();
+		rc.StartPhysical = true;
+		rc.TotalMass = 75.0f;
+		rc.RecoverBlendDuration = 0.25f;
+
+		// Cloth + SoftBody with dynamic mesh updates and a heavy ball colliding through them
+		auto flag = scene->CreateEntity("LiveCloth");
+		SetPose(flag, { 4.0f, 2.0f, 0.0f });
+		auto& cc = flag.AddComponent<ClothComponent>();
+		cc.Columns = 6; cc.Rows = 5; cc.UpdateMesh = true;
+
+		auto clothBall = scene->CreateEntity("ClothImpactBall");
+		SetPose(clothBall, { 4.5f, 1.5f, -0.9f });
+		auto& cbRb = clothBall.AddComponent<Rigidbody3D>();
+		cbRb.Type = Rigidbody3D::BodyType::Dynamic;
+		cbRb.Mass = 4.0f;
+		cbRb.GravityScale = 0.0f;
+		clothBall.AddComponent<SphereCollider3D>().Radius = 0.6f;
+
+		auto jelly = scene->CreateEntity("LiveSoftBody");
+		SetPose(jelly, { -4.0f, 2.0f, 0.0f });
+		auto& sc = jelly.AddComponent<SoftBodyComponent>();
+		sc.UpdateMesh = true;
+
+		Check(scene->OnRuntimeStart(), "Failed to start V2 physics E2E scene");
+		scene->GetPhysics3DWorld()->SetLinearVelocity(clothBall.GetUUID(), { 0.0f, 0.0f, 6.0f });
+		StepFrames(*scene, 45);
+
+		// Verify full 8-bone arbitrary skeleton ragdoll drove SkinnedMeshComponent::Bones & Palette
+		Check(rc.ActiveBoneCount == 8 && sk.Bones.size() == 8 && sk.Palette && sk.Palette->size() == 8,
+			"Full-skeleton Ragdoll did not drive all 8 skinning bones (active=" + std::to_string(rc.ActiveBoneCount)
+			+ ", bones=" + std::to_string(sk.Bones.size()) + ")");
+		Check(rc.RuntimeState == 1 && hero.GetComponent<Transform>()._Translation.y < 1.8f,
+			"Full-skeleton Ragdoll did not simulate physically (y="
+			+ std::to_string(hero.GetComponent<Transform>()._Translation.y) + ")");
+
+		// Verify Cloth & SoftBody updated live renderable MeshComponent::MeshAsset vertices
+		Check(flag.HasComponent<MeshComponent>() && flag.GetComponent<MeshComponent>().MeshAsset
+			&& flag.GetComponent<MeshComponent>().MeshAsset->GetVertices()
+			&& flag.GetComponent<MeshComponent>().MeshAsset->GetVertices()->size() == 30,
+			"Cloth did not generate live renderable dynamic mesh");
+		Check(jelly.HasComponent<MeshComponent>() && jelly.GetComponent<MeshComponent>().MeshAsset
+			&& jelly.GetComponent<MeshComponent>().MeshAsset->GetVertices()
+			&& !jelly.GetComponent<MeshComponent>().MeshAsset->GetVertices()->empty(),
+			"SoftBody did not generate live renderable dynamic mesh");
+
+		const glm::vec3 clothVertSnap = (*flag.GetComponent<MeshComponent>().MeshAsset->GetVertices())[25].Position;
+		// Transition Ragdoll Physical -> Recovering -> Animated smoothly
+		rc.StartPhysical = false;
+		StepFrames(*scene, 5);
+		Check(rc.RuntimeState == 2 && rc.BlendWeight > 0.0f && rc.BlendWeight < 1.0f,
+			"Ragdoll did not enter smooth Recovering blend state (state=" + std::to_string(rc.RuntimeState)
+			+ ", blend=" + std::to_string(rc.BlendWeight) + ")");
+		StepFrames(*scene, 25);
+		Check(rc.RuntimeState == 0 && rc.BlendWeight <= 0.01f,
+			"Ragdoll did not complete smooth transition back to Animated");
+
+		const glm::vec3 clothVertLater = (*flag.GetComponent<MeshComponent>().MeshAsset->GetVertices())[25].Position;
+		Check(glm::length(clothVertLater - clothVertSnap) > 1e-4f,
+			"Cloth dynamic mesh vertices did not deform over simulation steps");
+
+		scene->OnRuntimeStop();
+	}
+
+	std::cout << "PASS TestRoadmapV2PhysicsAndOpenWorldE2E (TerrainV2 + HLOD OBJ + 8-bone Ragdoll + Live Cloth/SoftBody)\n";
+}
+
 int main(int argc, char** argv)
 {
 	Log::Init();
@@ -2340,6 +2515,7 @@ int main(int argc, char** argv)
     run("TestTerrainV2SplatmapLodAndHoles",TestTerrainV2SplatmapLodAndHoles);
     run("TestPhysicsDebugRagdollVehicleClothSoftBody",TestPhysicsDebugRagdollVehicleClothSoftBody);
     run("TestMorphImportAndRuntimeAdvancedPhysicsScene",TestMorphImportAndRuntimeAdvancedPhysicsScene);
+    run("TestRoadmapV2PhysicsAndOpenWorldE2E",TestRoadmapV2PhysicsAndOpenWorldE2E);
 	run("TestCompoundAndImplicitStatic", TestCompoundAndImplicitStatic);
 	run("TestFreezeDOFsAndForceModes", TestFreezeDOFsAndForceModes);
 	run("TestCollisionTriggerAndLayerFiltering", TestCollisionTriggerAndLayerFiltering);

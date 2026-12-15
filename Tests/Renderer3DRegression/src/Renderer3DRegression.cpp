@@ -2722,6 +2722,418 @@ static void TestLightmapAndOpenWorldGPU(const Ref<Framebuffer>& hdrBuffer)
     Check(!dp.ActiveInLastFrame, "DistantProxy did not restore detailed meshes on close approach");
 }
 
+static void TestRoadmapV2GpuEndToEnd(const Ref<Framebuffer>& hdrBuffer)
+{
+    auto renderFrame = [&](Scene& scene, const glm::vec3& camPos, const glm::vec3& camRot,
+                           std::vector<uint8_t>& outPixels, Renderer3D::Statistics& outStats) {
+        scene.OnViewportResize(128, 128);
+        Entity cam = scene.GetPrimaryCameraEntity();
+        if (!cam) {
+            cam = scene.CreateEntity("TestCam");
+            auto& cc = cam.AddComponent<C_Camera>();
+            cc._Camera.SetPerspective(glm::radians(60.0f), 0.1f, 150.0f);
+        }
+        cam.GetComponent<Transform>()._Translation = camPos;
+        cam.GetComponent<Transform>()._Rotation = camRot;
+        hdrBuffer->Bind();
+        RenderCommand::SetClearColor({ 0.0f, 0.0f, 0.0f, 1.0f });
+        RenderCommand::Clear();
+        hdrBuffer->ClearAttachment(1, -1);
+        Renderer3D::ResetStats();
+        scene.OnRenderRuntime();
+        outStats = Renderer3D::GetStatsBlocking();
+        Check(hdrBuffer->ReadColorAttachment(0, outPixels), "TestRoadmapV2GpuEndToEnd: ReadColorAttachment failed");
+    };
+    auto pxAt = [](const std::vector<uint8_t>& px, int x, int y) {
+        const size_t i = (static_cast<size_t>(y) * 128 + static_cast<size_t>(x)) * 4;
+        return glm::ivec4(px[i], px[i + 1], px[i + 2], px[i + 3]);
+    };
+
+    // 1. RenderGraph real GPU RGTransientPool execution + 4-light 24-face point shadow atlas + 128->64 culled decals
+    {
+        Renderer3D::SetUseRenderGraph(true);
+        Scene scene;
+        auto env = scene.CreateEntity("Env");
+        auto& e3d = env.AddComponent<Environment3D>();
+        e3d.ShowSky = false;
+        e3d.AmbientIntensity = 0.25f;
+        e3d.RenderQuality = 2; // High -> enables ScreenLighting GTAO/SSR via RenderGraph GPU pool
+        e3d.RealtimeGIEnabled = true;
+
+        auto floor = scene.CreateEntity("Floor");
+        floor.GetComponent<Transform>()._Translation = { 0.0f, -1.5f, 5.0f };
+        floor.GetComponent<Transform>()._Scale = { 16.0f, 0.4f, 16.0f };
+        auto& fm = floor.AddComponent<MeshComponent>();
+        fm.PrimitiveType = 1;
+        fm.Color = { 0.75f, 0.75f, 0.75f, 1.0f };
+
+        auto box = scene.CreateEntity("CenterBox");
+        box.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 5.0f };
+        box.GetComponent<Transform>()._Scale = { 1.6f, 1.6f, 1.6f };
+        auto& bm = box.AddComponent<MeshComponent>();
+        bm.PrimitiveType = 1;
+        bm.Color = { 0.9f, 0.85f, 0.8f, 1.0f };
+
+        // 4 simultaneous shadow-casting point lights -> 24 shadow faces
+        const glm::vec3 lightPositions[4] = {
+            { -2.5f, 1.8f, 3.0f }, { 2.5f, 1.8f, 3.0f },
+            { -2.5f, 1.8f, 7.0f }, { 2.5f, 1.8f, 7.0f }
+        };
+        for (int i = 0; i < 4; ++i) {
+            auto pt = scene.CreateEntity("PtLight" + std::to_string(i));
+            pt.GetComponent<Transform>()._Translation = lightPositions[i];
+            auto& l = pt.AddComponent<Light3D>();
+            l.Type = 1; l.Intensity = 12.0f; l.Range = 14.0f; l.CastShadows = true;
+        }
+
+        // 48 decals in front of camera (+Z) + 80 decals behind camera (-Z) = 128 submitted -> spatial frustum culling
+        for (int i = 0; i < 48; ++i) {
+            auto d = scene.CreateEntity("FrontDecal" + std::to_string(i));
+            d.GetComponent<Transform>()._Translation = { -4.0f + (i % 8) * 1.1f, -1.2f, 3.0f + (i / 8) * 1.0f };
+            auto& dc = d.AddComponent<DecalComponent>();
+            dc.BoxSize = { 0.5f, 0.5f, 0.5f };
+            dc.Color = { 0.8f, 0.2f, 0.2f, 0.7f };
+        }
+        for (int i = 0; i < 80; ++i) {
+            auto d = scene.CreateEntity("BackDecal" + std::to_string(i));
+            d.GetComponent<Transform>()._Translation = { -6.0f + (i % 10) * 1.2f, 0.0f, -25.0f - (i / 10) * 2.0f };
+            auto& dc = d.AddComponent<DecalComponent>();
+            dc.BoxSize = { 1.0f, 1.0f, 1.0f };
+            dc.Color = { 0.2f, 0.2f, 0.8f, 0.7f };
+        }
+
+        std::vector<uint8_t> pixels;
+        Renderer3D::Statistics stats;
+        renderFrame(scene, { 0.0f, 0.8f, 0.0f }, { glm::radians(8.0f), 0.0f, 0.0f }, pixels, stats);
+
+        const RGCompileReport rg = Renderer3D::GetLastRenderGraphReport();
+        Check(rg.UsedGpuPool && rg.RealGpuFramebuffers > 0 && rg.ExecutedPasses >= 4
+            && rg.PhysicalAllocations > 0 && rg.PhysicalAllocations <= rg.VirtualTransients,
+            "RenderGraph did not execute with real GPU RGTransientPool (usedPool=" + std::to_string(rg.UsedGpuPool)
+            + ", realFBO=" + std::to_string(rg.RealGpuFramebuffers)
+            + ", passes=" + std::to_string(rg.ExecutedPasses) + ")");
+        Check(stats.ActivePointShadowLights == 4 && stats.PointShadowFacesRedrawn == 24,
+            "4-light point shadow atlas mismatch (lights=" + std::to_string(stats.ActivePointShadowLights)
+            + ", faces=" + std::to_string(stats.PointShadowFacesRedrawn) + ")");
+        Check(stats.SubmittedDecals == 128 && stats.ActiveDecals <= 64 && stats.ActiveDecals >= 24 && stats.CulledDecals >= 64,
+            "Decal frustum culling mismatch (submitted=" + std::to_string(stats.SubmittedDecals)
+            + ", active=" + std::to_string(stats.ActiveDecals)
+            + ", culled=" + std::to_string(stats.CulledDecals) + ")");
+    }
+
+    // 2. Real 6-face Local ReflectionProbe Capture Atlas (Red room vs Blue room reflection proof)
+    {
+        Renderer3D::InvalidateReflectionProbes();
+        Scene scene;
+        auto env = scene.CreateEntity("Env");
+        auto& e3d = env.AddComponent<Environment3D>();
+        e3d.ShowSky = false;
+        e3d.SkyColor = { 0.05f, 0.05f, 0.05f, 1.0f };
+        e3d.GroundColor = { 0.05f, 0.05f, 0.05f, 1.0f };
+        e3d.AmbientIntensity = 1.6f;
+        e3d.RenderQuality = 0;
+
+        auto roomLight = scene.CreateEntity("RoomLight");
+        roomLight.GetComponent<Transform>()._Translation = { 0.0f, 2.5f, 4.0f };
+        auto& rl = roomLight.AddComponent<Light3D>();
+        rl.Type = 1; rl.Intensity = 30.0f; rl.Range = 20.0f; rl.CastShadows = false;
+
+        std::vector<Entity> walls;
+        const struct { glm::vec3 Pos; glm::vec3 Scale; } wallSpecs[6] = {
+            { {  0.0f,  0.0f,  9.0f }, { 12.0f, 12.0f, 0.5f } },
+            { {  0.0f,  0.0f, -1.0f }, { 12.0f, 12.0f, 0.5f } },
+            { {  5.5f,  0.0f,  4.0f }, {  0.5f, 12.0f, 12.0f } },
+            { { -5.5f,  0.0f,  4.0f }, {  0.5f, 12.0f, 12.0f } },
+            { {  0.0f,  5.5f,  4.0f }, { 12.0f,  0.5f, 12.0f } },
+            { {  0.0f, -5.5f,  4.0f }, { 12.0f,  0.5f, 12.0f } },
+        };
+        for (int i = 0; i < 6; ++i) {
+            auto w = scene.CreateEntity("Wall" + std::to_string(i));
+            w.GetComponent<Transform>()._Translation = wallSpecs[i].Pos;
+            w.GetComponent<Transform>()._Scale = wallSpecs[i].Scale;
+            auto& wm = w.AddComponent<MeshComponent>();
+            wm.PrimitiveType = 1;
+            wm.Color = { 1.0f, 0.05f, 0.05f, 1.0f };
+            wm.Roughness = 0.9f;
+            walls.push_back(w);
+        }
+
+        auto sphere = scene.CreateEntity("MirrorSphere");
+        sphere.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 4.0f };
+        sphere.GetComponent<Transform>()._Scale = { 2.0f, 2.0f, 2.0f };
+        auto& sm = sphere.AddComponent<MeshComponent>();
+        sm.PrimitiveType = 2; // Sphere
+        sm.Color = { 1.0f, 1.0f, 1.0f, 1.0f };
+        sm.Metallic = 1.0f;
+        sm.Roughness = 0.05f;
+
+        auto probe = scene.CreateEntity("LocalProbe");
+        probe.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 4.0f };
+        auto& rp = probe.AddComponent<ReflectionProbeComponent>();
+        rp.InfluenceBoxSize = { 14.0f, 14.0f, 14.0f };
+        rp.Intensity = 2.0f;
+        rp.UpdateMode = ReflectionProbeUpdateMode::Realtime;
+        rp.NeedsCapture = true;
+
+        std::vector<uint8_t> redPx, bluePx;
+        Renderer3D::Statistics stats;
+        renderFrame(scene, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f }, redPx, stats);
+        Check(stats.CapturedReflectionProbes >= 1 && stats.ActiveReflectionProbes >= 1,
+            "Local 6-face ReflectionProbe capture did not trigger (captured=" + std::to_string(stats.CapturedReflectionProbes) + ")");
+        const glm::ivec4 redCenter = pxAt(redPx, 64, 64);
+
+        for (auto& w : walls)
+            w.GetComponent<MeshComponent>().Color = { 0.05f, 0.1f, 1.0f, 1.0f };
+        Renderer3D::InvalidateReflectionProbes();
+        rp.NeedsCapture = true;
+        renderFrame(scene, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f }, bluePx, stats);
+        Check(stats.CapturedReflectionProbes >= 1, "Re-capture of local ReflectionProbe did not trigger");
+        const glm::ivec4 blueCenter = pxAt(bluePx, 64, 64);
+
+        Check(redCenter.r > redCenter.b + 20 && blueCenter.b > blueCenter.r + 20,
+            "6-face ReflectionProbe atlas did not reflect local room color (redRoom="
+            + std::to_string(redCenter.r) + "," + std::to_string(redCenter.g) + "," + std::to_string(redCenter.b)
+            + "; blueRoom=" + std::to_string(blueCenter.r) + "," + std::to_string(blueCenter.g) + "," + std::to_string(blueCenter.b) + ")");
+    }
+
+    // 3. Temporal Volumetric Fog + TAA & TSR (Halton jitter + reprojection + multi-frame stability)
+    {
+        const glm::vec2 j0 = Renderer3D::ComputeHaltonJitter(0, { 128, 128 });
+        const glm::vec2 j1 = Renderer3D::ComputeHaltonJitter(1, { 128, 128 });
+        Check(glm::length(j0 - j1) > 1e-5f, "Halton(2,3) TAA jitter sequence was static");
+
+        Renderer3D::InvalidateTemporalHistory();
+        Scene scene;
+        auto env = scene.CreateEntity("Env");
+        auto& e3d = env.AddComponent<Environment3D>();
+        e3d.ShowSky = true;
+        e3d.RenderQuality = 1;
+        e3d.AntiAliasingMode = 1; // TAA
+        e3d.TemporalBlend = 0.88f;
+
+        auto fog = scene.CreateEntity("VolFog");
+        auto& vf = fog.AddComponent<VolumetricFogComponent>();
+        vf.Density = 0.07f; vf.Anisotropy = 0.5f; vf.Albedo = { 0.7f, 0.8f, 0.95f };
+
+        auto cube = scene.CreateEntity("FogCube");
+        cube.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 5.0f };
+        cube.AddComponent<MeshComponent>().PrimitiveType = 1;
+
+        std::vector<uint8_t> px;
+        Renderer3D::Statistics stats;
+        for (int f = 0; f < 5; ++f)
+            renderFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, px, stats);
+        Check(stats.TemporalVolumetricFogActive && stats.ActiveAntiAliasingMode == 1,
+            "Temporal Volumetric Fog or TAA did not activate");
+
+        e3d.AntiAliasingMode = 2; // TSR
+        e3d.Sharpness = 0.45f;
+        for (int f = 0; f < 5; ++f)
+            renderFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, px, stats);
+        Check(stats.ActiveAntiAliasingMode == 2, "TSR mode did not activate");
+    }
+
+    // 4. Morph Target main-pipeline GPU vertex deformation proof
+    {
+        std::vector<uint8_t> bin;
+        auto pushF = [&](float v) {
+            uint32_t u = 0; std::memcpy(&u, &v, 4);
+            for (int i = 0; i < 4; ++i) bin.push_back(static_cast<uint8_t>(u >> (i * 8)));
+        };
+        auto pushU16 = [&](uint16_t v) {
+            bin.push_back(static_cast<uint8_t>(v & 0xFF));
+            bin.push_back(static_cast<uint8_t>(v >> 8));
+        };
+        // Quad facing -Z covering [-1.5, 1.5] on X/Y at Z=0
+        pushF(-1.5f); pushF(-1.5f); pushF(0.0f);
+        pushF( 1.5f); pushF(-1.5f); pushF(0.0f);
+        pushF( 1.5f); pushF( 1.5f); pushF(0.0f);
+        pushF(-1.5f); pushF( 1.5f); pushF(0.0f);
+        // Morph delta: shift all 4 vertices +6.0m on Y (completely out of center camera ray)
+        for (int i = 0; i < 4; ++i) { pushF(0.0f); pushF(6.0f); pushF(0.0f); }
+        // Both front and back faces so ray hits regardless of winding
+        pushU16(0); pushU16(2); pushU16(1);
+        pushU16(0); pushU16(3); pushU16(2);
+        pushU16(0); pushU16(1); pushU16(2);
+        pushU16(0); pushU16(2); pushU16(3);
+
+        static const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string b64;
+        for (size_t i = 0; i < bin.size(); i += 3) {
+            uint32_t v = static_cast<uint32_t>(bin[i]) << 16;
+            if (i + 1 < bin.size()) v |= static_cast<uint32_t>(bin[i + 1]) << 8;
+            if (i + 2 < bin.size()) v |= static_cast<uint32_t>(bin[i + 2]);
+            b64.push_back(kB64[(v >> 18) & 63]);
+            b64.push_back(kB64[(v >> 12) & 63]);
+            b64.push_back(i + 1 < bin.size() ? kB64[(v >> 6) & 63] : '=');
+            b64.push_back(i + 2 < bin.size() ? kB64[v & 63] : '=');
+        }
+        const std::string gltf =
+            "{\"asset\":{\"version\":\"2.0\"},"
+            "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64," + b64 + "\",\"byteLength\":120}],"
+            "\"bufferViews\":["
+            "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
+            "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
+            "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":24}],"
+            "\"accessors\":["
+            "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[-1.5,-1.5,0],\"max\":[1.5,1.5,0]},"
+            "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[0,6,0],\"max\":[0,6,0]},"
+            "{\"bufferView\":2,\"componentType\":5123,\"count\":12,\"type\":\"SCALAR\"}],"
+            "\"meshes\":[{\"name\":\"MorphQuad\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":2,\"targets\":[{\"POSITION\":1}]}],\"extras\":{\"targetNames\":[\"LiftUp\"]}}],"
+            "\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+
+        std::vector<uint8_t> artifactBytes;
+        std::string err;
+        Check(BuildMeshArtifact(
+            std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(gltf.data()), gltf.size()),
+            "morph_quad.gltf", artifactBytes, err), "Morph quad BuildMeshArtifact failed: " + err);
+        MeshArtifact decoded;
+        Check(DecodeMeshArtifact(std::move(artifactBytes), decoded, err), "Morph quad DecodeMeshArtifact failed: " + err);
+        auto model = Model::FromArtifact(decoded);
+        Check(model && !model->GetMorphTargets().empty(), "Model::FromArtifact lost morph targets");
+
+        Scene scene;
+        auto env = scene.CreateEntity("Env");
+        env.AddComponent<Environment3D>().ShowSky = false;
+        auto quad = scene.CreateEntity("MorphedQuad");
+        quad.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 4.0f };
+        auto& mc = quad.AddComponent<MeshComponent>();
+        mc.Model = model;
+        mc.MorphWeights = { 0.0f };
+
+        std::vector<uint8_t> px;
+        Renderer3D::Statistics stats;
+        renderFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, px, stats);
+        const int quadId = static_cast<int>(static_cast<uint32_t>(quad));
+        const int idAtZero = hdrBuffer->ReadPixel(1, 64, 64);
+        Check(idAtZero == quadId, "Unmorphed quad was not visible at center pixel (got " + std::to_string(idAtZero) + ")");
+
+        mc.MorphWeights = { 1.0f };
+        renderFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, px, stats);
+        const int idAtOne = hdrBuffer->ReadPixel(1, 64, 64);
+        Check(mc.ActiveMorphTargets == 1 && idAtOne != quadId,
+            "Morph target weight=1.0 did not deform rendered vertices away from center (active="
+            + std::to_string(mc.ActiveMorphTargets) + ", centerId=" + std::to_string(idAtOne) + ")");
+    }
+
+    // 5. ShaderGraph -> Real GPU PBRMaterial3D (BuildRuntimeMaterial) + ExportMaterialAssets (.tcshadergraph/.glsl/.tcmat)
+    {
+        ShaderGraphAsset graph;
+        graph.Name = "GreenGlowGraph";
+        ShaderGraphNode colorNode;
+        colorNode.Id = 1; colorNode.Kind = ShaderNodeKind::ConstantColor; colorNode.Name = "Green";
+        colorNode.ConstValue = { 0.1f, 0.95f, 0.2f, 1.0f };
+        ShaderGraphNode master;
+        master.Id = 2; master.Kind = ShaderNodeKind::PbrMasterOutput; master.Name = "Master";
+        graph.Nodes = { colorNode, master };
+        graph.Links = { { 1, 0, 2, 0 } }; // BaseColor
+
+        std::string err;
+        auto runtimeMat = ShaderGraphCompiler::BuildRuntimeMaterial(graph, &err);
+        Check(runtimeMat && runtimeMat->CustomShader, "ShaderGraphCompiler::BuildRuntimeMaterial failed: " + err);
+
+        const auto tmpDir = std::filesystem::temp_directory_path() / ("tomcat_sg_export_" + std::to_string(uint64_t(UUID())));
+        const auto exp = ShaderGraphCompiler::ExportMaterialAssets(graph, tmpDir, false);
+        Check(exp.Succeeded
+            && std::filesystem::exists(exp.GraphPath)
+            && std::filesystem::exists(exp.ShaderPath)
+            && std::filesystem::exists(exp.MaterialPath),
+            "ShaderGraphCompiler::ExportMaterialAssets failed: " + exp.Error);
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+
+        Scene scene;
+        auto env = scene.CreateEntity("Env");
+        auto& e3d = env.AddComponent<Environment3D>();
+        e3d.ShowSky = false;
+        e3d.AmbientIntensity = 0.8f;
+        e3d.RenderQuality = 0;
+
+        auto sun = scene.CreateEntity("Sun");
+        sun.GetComponent<Transform>()._Rotation = { glm::radians(30.0f), 0.0f, 0.0f };
+        auto& dl = sun.AddComponent<Light3D>();
+        dl.Type = 0; dl.Intensity = 2.0f; dl.CastShadows = false;
+
+        auto cube = scene.CreateEntity("ShaderGraphCube");
+        cube.GetComponent<Transform>()._Translation = { 0.0f, 0.0f, 3.5f };
+        cube.GetComponent<Transform>()._Scale = { 2.0f, 2.0f, 2.0f };
+        auto& mc = cube.AddComponent<MeshComponent>();
+        mc.PrimitiveType = 1;
+        mc.InstanceMaterials = { runtimeMat };
+
+        std::vector<uint8_t> px;
+        Renderer3D::Statistics stats;
+        renderFrame(scene, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, px, stats);
+        const glm::ivec4 center = pxAt(px, 64, 64);
+        const int picked = hdrBuffer->ReadPixel(1, 64, 64);
+        Check(picked == static_cast<int>(static_cast<uint32_t>(cube))
+            && center.g > center.r + 40 && center.g > center.b + 40,
+            "ShaderGraph CustomShader material did not render green lit pixels + entity ID (rgb="
+            + std::to_string(center.r) + "," + std::to_string(center.g) + "," + std::to_string(center.b)
+            + ", pick=" + std::to_string(picked) + ")");
+    }
+
+    // 6. Large-Scale GPU Performance & 120-Frame Stability Soak (no FBO leaks, bounded submit time)
+    {
+        Renderer3D::SetUseRenderGraph(true);
+        Renderer3D::InvalidateTemporalHistory();
+        Renderer3D::InvalidateReflectionProbes();
+        Scene scene;
+        auto env = scene.CreateEntity("Env");
+        auto& e3d = env.AddComponent<Environment3D>();
+        e3d.ShowSky = true;
+        e3d.RenderQuality = 2; // RenderGraph real GPU pool
+        e3d.AntiAliasingMode = 2; // TSR
+
+        auto fog = scene.CreateEntity("Fog");
+        fog.AddComponent<VolumetricFogComponent>().Density = 0.02f;
+
+        for (int i = 0; i < 4; ++i) {
+            auto pt = scene.CreateEntity("SoakPt" + std::to_string(i));
+            pt.GetComponent<Transform>()._Translation = { (i % 2 ? 6.0f : -6.0f), 3.0f, 4.0f + (i / 2) * 8.0f };
+            auto& l = pt.AddComponent<Light3D>();
+            l.Type = 1; l.Intensity = 10.0f; l.Range = 18.0f; l.CastShadows = true;
+        }
+        for (int i = 0; i < 120; ++i) {
+            auto e = scene.CreateEntity("SoakProp" + std::to_string(i));
+            e.GetComponent<Transform>()._Translation = { -12.0f + (i % 12) * 2.2f, 0.0f, 3.0f + (i / 12) * 2.2f };
+            auto& mc = e.AddComponent<MeshComponent>();
+            mc.PrimitiveType = (i % 2 == 0) ? 1 : 2;
+            mc.Color = { 0.4f + 0.05f * (i % 10), 0.5f, 0.6f, 1.0f };
+        }
+        for (int i = 0; i < 72; ++i) {
+            auto d = scene.CreateEntity("SoakDecal" + std::to_string(i));
+            d.GetComponent<Transform>()._Translation = { -8.0f + (i % 9) * 2.0f, 0.0f, 3.0f + (i / 9) * 2.0f };
+            d.AddComponent<DecalComponent>().BoxSize = { 0.8f, 0.8f, 0.8f };
+        }
+        auto probe = scene.CreateEntity("SoakProbe");
+        probe.GetComponent<Transform>()._Translation = { 0.0f, 2.0f, 8.0f };
+        auto& rp = probe.AddComponent<ReflectionProbeComponent>();
+        rp.InfluenceBoxSize = { 30.0f, 20.0f, 30.0f };
+        rp.NeedsCapture = true;
+
+        std::vector<float> submitMs;
+        submitMs.reserve(120);
+        uint32_t maxRealFbos = 0;
+        std::vector<uint8_t> px;
+        Renderer3D::Statistics stats;
+        for (int f = 0; f < 120; ++f) {
+            const float angle = static_cast<float>(f) * 0.03f;
+            renderFrame(scene, { std::sin(angle) * 4.0f, 2.5f, -3.0f }, { glm::radians(12.0f), -angle * 0.25f, 0.0f }, px, stats);
+            submitMs.push_back(stats.CpuSubmitMs);
+            maxRealFbos = std::max(maxRealFbos, Renderer3D::GetLastRenderGraphReport().RealGpuFramebuffers);
+        }
+        std::sort(submitMs.begin(), submitMs.end());
+        const float medianSubmitMs = submitMs[submitMs.size() / 2];
+        Check(maxRealFbos > 0 && maxRealFbos <= 16,
+            "RenderGraph GPU pool leaked framebuffers across 120-frame soak (maxRealFbos=" + std::to_string(maxRealFbos) + ")");
+        Check(medianSubmitMs < 35.0f,
+            "Large-scale 120-frame soak exceeded CPU submit budget (median=" + std::to_string(medianSubmitMs) + " ms)");
+        std::cout << "RoadmapV2 GPU E2E + 120-frame soak passed (medianSubmit=" << medianSubmitMs
+            << " ms, maxRgPoolFbos=" << maxRealFbos << ")\n";
+    }
+}
+
 static void TestRendering(const std::filesystem::path& demoPath = {}, bool primitives = false,
     const std::string& expectedBackend = {})
 {
@@ -2944,6 +3356,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         hdrSpec.Attachments = { FramebufferTextureFormat::RGBA16F, FramebufferTextureFormat::RED_INTEGER, FramebufferTextureFormat::Depth };
         auto hdrBuffer = Framebuffer::Create(hdrSpec);
         TestLightmapAndOpenWorldGPU(hdrBuffer);
+        TestRoadmapV2GpuEndToEnd(hdrBuffer);
         hdrBuffer->Unbind();
     }
     if (!demoPath.empty()) WriteDemo(demoPath, primitives);

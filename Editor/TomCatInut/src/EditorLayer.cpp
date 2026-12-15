@@ -978,10 +978,12 @@ namespace TomCat {
 			case EditorShortcutAction::Undo:
                 if((m_ViewportFocused || m_SceneHierarchyPanel.IsInspectorFocused()) && m_Surface.Active()) {m_Surface.History(false);return true;}
                 if(m_ViewportFocused && m_TerrainPanel.Voxel.Active()) { m_TerrainPanel.Voxel.History(false); return true; }
+                if(m_ViewportFocused && m_ShowFoliagePanel && m_FoliagePanel.Active()) { m_FoliagePanel.History(m_ActiveScene.get(), false); return true; }
 				return UndoScene();
 			case EditorShortcutAction::Redo:
                 if((m_ViewportFocused || m_SceneHierarchyPanel.IsInspectorFocused()) && m_Surface.Active()) {m_Surface.History(true);return true;}
                 if(m_ViewportFocused && m_TerrainPanel.Voxel.Active()) { m_TerrainPanel.Voxel.History(true); return true; }
+                if(m_ViewportFocused && m_ShowFoliagePanel && m_FoliagePanel.Active()) { m_FoliagePanel.History(m_ActiveScene.get(), true); return true; }
 				return RedoScene();
 			case EditorShortcutAction::NextWindow:
 				CycleEditorPanel(1);
@@ -1064,7 +1066,7 @@ namespace TomCat {
 
 		if (e.GetMouseButton() == Mouse::ButtonLeft)
 		{
-            if(m_ViewportCanvasHovered && m_SceneState==SceneState::Edit && (m_TerrainPanel.Voxel.Active() || m_Surface.Active())) return true;
+            if(m_ViewportCanvasHovered && m_SceneState==SceneState::Edit && (m_TerrainPanel.Voxel.Active() || m_Surface.Active() || (m_ShowFoliagePanel && m_FoliagePanel.Active()))) return true;
 			if (m_ViewportState.UIRectHandleHovered || m_ViewportState.UIRectDragActive)
 				return true;
 			if (m_ViewportState.ColliderHandleHovered || m_ViewportState.ActiveColliderHandle != ColliderEditHandle::None)
