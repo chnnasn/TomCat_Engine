@@ -603,7 +603,9 @@ namespace TomCat {
             m_ShaderGraphPanel.OnImGuiRender(&m_ShowShaderGraphPanel, m_ActiveScene.get(), m_SceneHierarchyPanel.GetSelectedEntity());
         }
         if (m_ShowHumanoidAvatarPanel)
-            m_HumanoidAvatarPanel.OnImGuiRender(&m_ShowHumanoidAvatarPanel);
+            if (m_HumanoidAvatarPanel.OnImGuiRender(&m_ShowHumanoidAvatarPanel,
+                m_SceneHierarchyPanel.GetSelectedEntity(),m_SceneState==SceneState::Edit))
+                CommitImmediateSceneTransaction("Edit character animation");
         if (m_ShowLightingPanel)
         {
             PrepareEditorToolWindow(ImVec2(420, 520));
@@ -1003,7 +1005,10 @@ namespace TomCat {
 			m_EditorCamera.GetRightHandedToolMatrices(cameraView,
 				cameraProjection);
 
-			if (selectedEntity.HasComponent<Transform>())
+			if (m_ShowHumanoidAvatarPanel && m_SceneState==SceneState::Edit
+				&& m_HumanoidAvatarPanel.DrawGoal(selectedEntity,cameraView,cameraProjection,m_GizmoDragActive,m_GizmoHandleHovered))
+				submittedWorldGizmo=true;
+			else if (selectedEntity.HasComponent<Transform>())
 			{
 				auto& tc = selectedEntity.GetComponent<Transform>();
 				const glm::mat4 originalTransform = tc.GetTransform();

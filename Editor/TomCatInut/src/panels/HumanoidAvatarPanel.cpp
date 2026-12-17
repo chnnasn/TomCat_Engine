@@ -1,72 +1,204 @@
 #include "panels/HumanoidAvatarPanel.h"
-
-#include <imgui.h>
+#include "TomCat/Editor/EditorControls.h"
+#include "TomCat/Renderer/Model.h"
+#include "TomCat/Scene/AvatarBinding.h"
+#include "TomCat/Scene/Entity.h"
+#include <glm/gtc/type_ptr.hpp>
+#include "ImGuizmo.h"
 
 namespace TomCat {
 
-	HumanoidAvatarPanel::HumanoidAvatarPanel()
-	{
-		m_Avatar = HumanoidAvatarAsset::AutoGuessFromSkeleton(
-			"DefaultHumanoid",
-			{ "Hips", "Spine", "Chest", "Neck", "Head",
-			  "LeftUpperArm", "LeftLowerArm", "LeftHand",
-			  "RightUpperArm", "RightLowerArm", "RightHand",
-			  "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
-			  "RightUpperLeg", "RightLowerLeg", "RightFoot" },
-			0.95f, 0.90f);
-		m_Validation = m_Avatar.Validate();
-	}
+    bool HumanoidAvatarPanel::OnImGuiRender(bool* open, Entity entity, bool edit)
+    {
+        ImGui::SetNextWindowSize({490,600},ImGuiCond_FirstUseEver);
+        bool changed=false;
+        if (ImGui::Begin("Humanoid Avatar",open)) changed=Draw(entity,edit);
+        ImGui::End();
+        return changed;
+    }
 
-	void HumanoidAvatarPanel::OnImGuiRender(bool* open)
-	{
-		if (!open || !*open)
-			return;
-		ImGui::SetNextWindowSize(ImVec2(480.0f, 520.0f), ImGuiCond_FirstUseEver);
-		if (!ImGui::Begin("Humanoid Avatar", open))
-		{
-			ImGui::End();
-			return;
-		}
-		if (ImGui::Button("Validate Mapping"))
-			m_Validation = m_Avatar.Validate();
-		ImGui::SameLine();
-		if (m_Validation.Valid)
-			ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "Avatar Valid");
-		else
-			ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), "Invalid (%zu error(s))", m_Validation.Errors.size());
+    bool HumanoidAvatarPanel::Draw(Entity e,bool edit)
+    {
+        if (!e || !e.HasComponent<SkinnedMeshComponent>() || !e.HasComponent<Animator3DComponent>()) {
+            ImGui::TextWrapped("Select an entity with Skinned Mesh and Animator 3D.");
+            return false;
+        }
+        auto& mesh=e.GetComponent<SkinnedMeshComponent>();
+        auto& animator=e.GetComponent<Animator3DComponent>();
+        if (!mesh.Model || mesh.Model->GetSkeleton().Bones.empty()) {
+            ImGui::TextWrapped("Assign a skinned model and wait for its skeleton to load.");
+            return false;
+        }
+        if (e.HasComponent<AnimatorComponent>() && e.ReadComponent<AnimatorComponent>().Enabled) {
+            ImGui::TextWrapped("The unified Animator owns this pose. Disable it to edit Animator 3D controls.");
+            return false;
+        }
+        if (edit && m_Scene!=e.GetScene()) { m_Scene=e.GetScene(); m_Drafts.clear(); }
+        const auto& rig=mesh.Model->GetSkeleton();
+        const auto& shapes=mesh.Model->GetMorphTargets();
+        ImGui::Text("%s    /    %zu bones    /    %zu shapes",e.GetName().c_str(),rig.Bones.size(),shapes.size());
+        if (!edit) {
+            ImGui::TextDisabled("Runtime    %.2f s    %u active shapes",animator.Runtime.Time,mesh.ActiveMorphTargets);
+            return false;
+        }
+        auto& draft=m_Drafts[uint64_t(e.GetUUID())];
+        auto& avatar=draft.Avatar;
+        if (!draft.Initialized || draft.Mesh!=uint64_t(mesh.MeshHandle) || draft.Saved!=animator.AvatarMapping
+            || draft.WasRetarget!=animator.EnableHumanoidRetargeting || draft.SavedWeights!=mesh.MorphWeights) {
+            draft=Draft{};
+            draft.Initialized=true;
+            draft.Saved=animator.AvatarMapping;
+            draft.Mesh=uint64_t(mesh.MeshHandle);
+            draft.Retarget=draft.WasRetarget=animator.EnableHumanoidRetargeting;
+            draft.Weights=draft.SavedWeights=mesh.MorphWeights;
+            draft.Weights.resize(std::min<size_t>(256,shapes.size()));
+            if (draft.Saved.empty() || !avatar.DeserializeFromYaml(draft.Saved,&draft.Error))
+                avatar=GuessAvatar(rig);
+        }
+        auto report=BindAvatar(avatar,rig);
+        if (ImGui::Button("Auto map")) {
+            avatar.Mappings=GuessAvatar(rig).Mappings;
+            draft.Error.clear();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Revert")) { draft.Initialized=false; return false; }
+        ImGui::SameLine();
+        if (ImGui::Button("Copy YAML")) ImGui::SetClipboardText(avatar.SerializeToYaml().c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Paste YAML")) {
+            const char* text=ImGui::GetClipboardText();
+            draft.Error.clear();
+            if (!text || std::strlen(text)>131072) draft.Error="Missing or oversized avatar";
+            else avatar.DeserializeFromYaml(text,&draft.Error);
+        }
+        EditorUI::Checkbox("Retarget external clips",&draft.Retarget);
+        if (ImGui::BeginTabBar("##AvatarTools")) {
+            if (ImGui::BeginTabItem("Skeleton")) {
+                EditorUI::DragFloat("Hip height",&avatar.HipHeight,.01f,.1f,5.f,"%.2f m");
+                EditorUI::DragFloat("Leg length",&avatar.LegLength,.01f,.1f,5.f,"%.2f m");
+                for (size_t i=0;i<avatar.Mappings.size();++i) {
+                    auto& m=avatar.Mappings[i];
+                    auto bone=HumanoidBone(i);
+                    std::string label=HumanoidAvatarAsset::BoneToString(bone);
+                    if (HumanoidAvatarAsset::IsRequiredBone(bone)) label+=" *";
+                    if (EditorUI::BeginCombo(label.c_str(),m.SourceBoneName.empty() ? "Unmapped" : m.SourceBoneName.c_str())) {
+                        if (ImGui::Selectable("Unmapped",m.SourceBoneIndex<0)) m={};
+                        for (size_t j=0;j<rig.Bones.size();++j) {
+                            const auto& b=rig.Bones[j];
+                            ImGui::PushID(int(j));
+                            if (ImGui::Selectable(b.Name.c_str(),m.SourceBoneIndex==int(j)))
+                                m={b.Name,int(j),b.Rest.Rotation,glm::length(b.Rest.Translation)};
+                            ImGui::PopID();
+                        }
+                        ImGui::EndCombo();
+                    }
+                }
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Hand & foot IK")) {
+                const char* limbs[]={"Left hand","Right hand","Left foot","Right foot"};
+                EditorUI::Combo("Limb",&draft.Limb,limbs,4);
+                auto& goal=avatar.Goals[draft.Limb];
+                EditorUI::SliderFloat("Influence",&goal.Weight,0.f,1.f);
+                EditorUI::DragFloat3("Local goal",&goal.Target.x,.01f,-1000.f,1000.f);
+                EditorUI::DragFloat3("Pole",&goal.Pole.x,.01f,-1000.f,1000.f);
+                EditorUI::Checkbox("Scene handle",&draft.MoveGoal);
+                if (draft.MoveGoal) EditorUI::Checkbox("Move pole",&draft.EditPole);
+                PoseSolver::Pose pose;
+                for (const auto& bone:rig.Bones) pose.push_back(bone.Rest);
+                const int tip=avatar.Mappings[size_t(HumanoidBone::LeftHand)+3*draft.Limb].SourceBoneIndex;
+                if (tip>=0 && ImGui::Button("Use rest position"))
+                    goal.Target=PoseSolver::Global(rig,pose,tip).Translation;
+                ImGui::TextDisabled("Rest pose residual   %.1f mm",1000.f*SolveAvatarGoals(avatar,rig,pose));
+                ImGui::TextWrapped("Use the move tool in Scene. Escape cancels a drag. Apply saves all draft changes together.");
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Expressions")) {
+                if (draft.Weights.empty()) ImGui::TextDisabled("No morph targets in this model.");
+                EditorUI::DragFloat("Duration",&avatar.ExpressionDuration,.01f,.01f,3600.f,"%.2f s");
+                EditorUI::SliderFloat("Sample time",&draft.Time,0.f,avatar.ExpressionDuration,"%.3f s");
+                for (size_t i=0;i<draft.Weights.size();++i) {
+                    const auto& name=shapes[i].Name;
+                    ImGui::PushID(int(i));
+                    EditorUI::SliderFloat(name.c_str(),&draft.Weights[i],0.f,1.f);
+                    auto& curves=avatar.Expressions;
+                    auto curve=std::find_if(curves.begin(),curves.end(),[&](auto& c){return c.Target==name;});
+                    if (ImGui::SmallButton("Set key")) {
+                        if (curve==curves.end()) { curves.push_back({name,{}}); curve=std::prev(curves.end()); }
+                        auto& keys=curve->Keys;
+                        auto it=std::lower_bound(keys.begin(),keys.end(),draft.Time,
+                            [](glm::vec2 k,float t){return k.x<t;});
+                        if (it!=keys.end() && it->x==draft.Time) it->y=draft.Weights[i];
+                        else keys.insert(it,{draft.Time,draft.Weights[i]});
+                    }
+                    if (curve!=curves.end()) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("Sample %.3f",curve->Sample(draft.Time));
+                        for (auto it=curve->Keys.begin();it!=curve->Keys.end();++it) {
+                            ImGui::PushID(int(it-curve->Keys.begin()));
+                            if (ImGui::SmallButton("Load")) { draft.Time=it->x; draft.Weights[i]=it->y; }
+                            ImGui::SameLine();
+                            ImGui::Text("%.3f s    %.3f",it->x,it->y);
+                            ImGui::SameLine();
+                            bool remove=ImGui::SmallButton("Remove");
+                            ImGui::PopID();
+                            if (remove) { curve->Keys.erase(it); break; }
+                        }
+                        if (curve->Keys.empty()) curves.erase(curve);
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+        report=BindAvatar(avatar,rig);
+        for (auto& message:report.Errors) ImGui::TextWrapped("%s",message.c_str());
+        if (!report.Warnings.empty() && ImGui::TreeNode("Optional bones")) {
+            for (auto& message:report.Warnings) ImGui::TextWrapped("%s",message.c_str());
+            ImGui::TreePop();
+        }
+        if (!draft.Error.empty()) ImGui::TextWrapped("%s",draft.Error.c_str());
+        const bool needsRig=draft.Retarget || std::any_of(avatar.Goals.begin(),avatar.Goals.end(),
+            [](const LimbGoal& goal){return goal.Weight>0;});
+        ImGui::BeginDisabled(needsRig && !report.Valid);
+        bool apply=ImGui::Button("Apply to Animator 3D");
+        ImGui::EndDisabled();
+        if (!apply) return false;
+        const auto yaml=avatar.SerializeToYaml();
+        HumanoidAvatarAsset check;
+        if (yaml.size()>131072) { draft.Error="Mapping exceeds 128 KiB"; return false; }
+        if (!check.DeserializeFromYaml(yaml,&draft.Error)) return false;
+        animator.AvatarMapping=yaml;
+        animator.EnableHumanoidRetargeting=draft.Retarget;
+        ++animator.Runtime.PoseRevision;
+        mesh.MorphWeights=draft.Weights;
+        draft.Initialized=false;
+        return true;
+    }
 
-		ImGui::DragFloat("Hip Height (m)", &m_Avatar.HipHeight, 0.01f, 0.2f, 3.0f);
-		ImGui::DragFloat("Leg Length (m)", &m_Avatar.LegLength, 0.01f, 0.2f, 3.0f);
-		ImGui::Separator();
-
-		if (ImGui::BeginTable("##HumanoidTable", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 320.0f)))
-		{
-			ImGui::TableSetupColumn("Humanoid Bone");
-			ImGui::TableSetupColumn("Source Bone");
-			ImGui::TableSetupColumn("Index");
-			ImGui::TableHeadersRow();
-			for (size_t i = 0; i < static_cast<size_t>(HumanoidBone::Count); ++i)
-			{
-				auto& m = m_Avatar.Mappings[i];
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(0);
-				ImGui::Text("%s%s", HumanoidAvatarAsset::BoneToString(static_cast<HumanoidBone>(i)),
-					HumanoidAvatarAsset::IsRequiredBone(static_cast<HumanoidBone>(i)) ? " *" : "");
-				ImGui::TableSetColumnIndex(1);
-				ImGui::TextUnformatted(m.SourceBoneIndex >= 0 ? m.SourceBoneName.c_str() : "(Unmapped)");
-				ImGui::TableSetColumnIndex(2);
-				ImGui::PushID(static_cast<int>(i));
-				ImGui::SetNextItemWidth(-1.0f);
-				ImGui::InputInt("##idx", &m.SourceBoneIndex);
-				ImGui::PopID();
-			}
-			ImGui::EndTable();
-		}
-		for (const auto& err : m_Validation.Errors)
-			ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), "! %s", err.c_str());
-		for (const auto& warn : m_Validation.Warnings)
-			ImGui::TextDisabled("i %s", warn.c_str());
-		ImGui::End();
-	}
+    bool HumanoidAvatarPanel::DrawGoal(Entity e,const glm::mat4& view,const glm::mat4& projection,
+                                        bool& dragging,bool& hovered)
+    {
+        if (!e || e.GetScene()!=m_Scene || !e.HasComponent<SkinnedMeshComponent>()) return false;
+        auto it=m_Drafts.find(uint64_t(e.GetUUID()));
+        if (it==m_Drafts.end() || !it->second.MoveGoal) return false;
+        auto& draft=it->second;
+        auto& goal=draft.Avatar.Goals[draft.Limb];
+        auto& point=draft.EditPole ? goal.Pole : goal.Target;
+        auto world=e.ReadComponent<Transform>().GetTransform();
+        if (!(std::abs(glm::determinant(world))>1e-7f)) return true;
+        glm::mat4 handle(1);
+        handle[3]=world*glm::vec4(point,1);
+        ImGuizmo::Manipulate(glm::value_ptr(view),glm::value_ptr(projection),ImGuizmo::TRANSLATE,
+            ImGuizmo::WORLD,glm::value_ptr(handle));
+        dragging=ImGuizmo::IsUsing();
+        hovered=ImGuizmo::IsOver(ImGuizmo::TRANSLATE);
+        if (dragging && !draft.Dragging) { draft.DragStart=point; draft.Cancelled=false; }
+        if (dragging && ImGui::IsKeyPressed(ImGuiKey_Escape)) draft.Cancelled=true;
+        if (dragging) point=draft.Cancelled ? draft.DragStart : glm::vec3(glm::inverse(world)*handle[3]);
+        draft.Dragging=dragging;
+        return true;
+    }
 
 } // namespace TomCat

@@ -10,6 +10,7 @@
 #include "TomCat/Scene/StaticVisibility.h"
 #include "TomCat/Lighting/GpuLightmapper.h"
 #include "TomCat/Scene/CharacterAnimationAdvanced.h"
+#include "TomCat/Scene/AvatarBinding.h"
 #include "TomCat/Renderer/ShaderGraph.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/Framebuffer.h"
@@ -3852,6 +3853,29 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             auto srcAvatar = HumanoidAvatarAsset::AutoGuessFromSkeleton("Medium", bones, 0.95f, 0.90f);
             auto tallAvatar = HumanoidAvatarAsset::AutoGuessFromSkeleton("Tall", bones, 1.25f, 1.20f);
             Check(srcAvatar.Validate().Valid && tallAvatar.Validate().Valid, "Humanoid auto-guess validation failed");
+
+            auto authored = srcAvatar;
+            authored.Goals[0] = {1.f,{1,1,0},{0,0,1}};
+            authored.Expressions.push_back({"Smile",{{0,0},{.5f,1},{1,0}}});
+            authored.Mappings[0].ReferenceLocalRotation=glm::angleAxis(.37f,glm::vec3(0,1,0));
+            HumanoidAvatarAsset loaded;
+            Check(loaded.DeserializeFromYaml(authored.SerializeToYaml()) && loaded.Expressions.size()==1
+                && std::abs(loaded.Expressions[0].Sample(.75f)-.5f)<.001f
+                && glm::dot(loaded.Mappings[0].ReferenceLocalRotation,authored.Mappings[0].ReferenceLocalRotation)>.999f,
+                "Avatar expression or rest rotation round trip failed");
+            SkeletonArtifact rig;
+            for (const auto& name:bones) rig.Bones.emplace_back().Name=name;
+            rig.Bones[1].Parent=0;
+            rig.Bones[6].Parent=5;
+            rig.Bones[7].Parent=6;
+            loaded.Mappings[7].SourceBoneIndex=777;
+            Check(BindAvatar(loaded,rig).Valid && loaded.Mappings[7].SourceBoneIndex==7,"Avatar name rebinding failed");
+            PoseSolver::Pose pose(bones.size());
+            pose[6].Translation=pose[7].Translation={1,0,0};
+            Check(SolveAvatarGoals(loaded,rig,pose)<.001f,"Authored hand IK missed target");
+            authored.Expressions[0].Keys[1].x=0;
+            Check(!loaded.DeserializeFromYaml(authored.SerializeToYaml()) && loaded.Expressions.size()==1,
+                "Invalid expression replaced a working avatar");
 
             // Missing required bone disables mapping cleanly.
             auto broken = srcAvatar;

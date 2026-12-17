@@ -2,6 +2,7 @@
 #include "Scene.h"
 #include "Entity.h"
 #include "PoseSolver.h"
+#include "AvatarBinding.h"
 #include "TomCat/Scripting/ScriptEngine.h"
 #include "TomCat/Asset/TimelineAsset.h"
 #include "TomCat/Asset/BoneSampling.h"
@@ -21,7 +22,50 @@
 #include <unordered_set>
 
 namespace TomCat {
+	struct AvatarRuntimeCache {
+		const Model* ModelKey = nullptr;
+		Ref<const SkeletonArtifact> Motion;
+		uint64_t ImportRevision = 0, ClipRevision = 0;
+		std::string Mapping;
+		HumanoidAvatarAsset Source, Target;
+		std::vector<std::pair<size_t,size_t>> Channels;
+		std::vector<float> Weights;
+		bool Valid = false;
+	};
+
 	namespace {
+		AvatarRuntimeCache& BindControls(Animator3DComponent& a, const SkinnedMeshComponent& mesh)
+		{
+			auto& cache=a.AvatarCache;
+			const auto& state=a.Runtime;
+			if (cache && cache->ModelKey==mesh.Model.get() && cache->Motion==state.ExternalSkeleton
+				&& cache->ImportRevision==mesh.ImportRevision && cache->ClipRevision==state.ClipRevision
+				&& cache->Mapping==a.AvatarMapping) return *cache;
+			cache=std::make_shared<AvatarRuntimeCache>();
+			cache->ModelKey=mesh.Model.get();
+			cache->ImportRevision=mesh.ImportRevision;
+			cache->ClipRevision=state.ClipRevision;
+			cache->Motion=state.ExternalSkeleton;
+			cache->Mapping=a.AvatarMapping;
+			if (cache->Motion) cache->Source=GuessAvatar(*cache->Motion);
+			const auto& rig=mesh.Model->GetSkeleton();
+			if (cache->Mapping.empty()) cache->Target=GuessAvatar(rig);
+			else if (!cache->Target.DeserializeFromYaml(cache->Mapping)) {
+				TC_Core_Warn("Invalid avatar mapping, using skeleton fallback");
+				return *cache;
+			}
+			cache->Valid=BindAvatar(cache->Target,rig).Valid;
+			if (!cache->Valid && !cache->Mapping.empty()) TC_Core_Warn("Avatar no longer matches the target skeleton");
+			const auto& shapes=mesh.Model->GetMorphTargets();
+			for (size_t i=0;i<cache->Target.Expressions.size();++i)
+				for (size_t j=0;j<shapes.size() && j<256;++j)
+					if (shapes[j].Name==cache->Target.Expressions[i].Target) {
+						cache->Channels.emplace_back(i,j);
+						break;
+					}
+			return *cache;
+		}
+
 
 #ifndef TC_PLATFORM_WEB
 		// Low-latency persistent worker pool for parallel skeletal pose evaluation.
@@ -429,6 +473,7 @@ namespace TomCat {
 			if (a && a->Enabled)
 			{
 				auto& state = a->Runtime;
+				auto* controls = (a->EnableHumanoidRetargeting || !a->AvatarMapping.empty()) ? &BindControls(*a,mesh) : nullptr;
 				auto& scratch = state.Scratch;
 				const bool useGraph = (state.Graph.Graph != nullptr
 					&& state.Graph.Graph->TargetKind == AnimatorTargetKind::Skeletal
@@ -485,15 +530,10 @@ namespace TomCat {
 					if (useExternal)
 					{
 						bool retargeted = false;
-						if (a->EnableHumanoidRetargeting && !activeRig.Bones.empty() && !rig.Bones.empty())
+						if (a->EnableHumanoidRetargeting && controls && controls->Valid && !activeRig.Bones.empty() && !rig.Bones.empty())
 						{
-							std::vector<std::string> srcNames, dstNames;
-							srcNames.reserve(activeRig.Bones.size());
-							dstNames.reserve(rig.Bones.size());
-							for (const auto& b : activeRig.Bones) srcNames.push_back(b.Name);
-							for (const auto& b : rig.Bones) dstNames.push_back(b.Name);
-							const HumanoidAvatarAsset srcAv = HumanoidAvatarAsset::AutoGuessFromSkeleton("Source", srcNames);
-							const HumanoidAvatarAsset dstAv = HumanoidAvatarAsset::AutoGuessFromSkeleton("Target", dstNames);
+							const auto& srcAv=controls->Source;
+							const auto& dstAv=controls->Target;
 							std::vector<BonePose> srcPose;
 							activeRig.Sample(state.Current, ClipTime(activeRig, state.Current, state.Time, a->Loop), srcPose);
 							HumanoidPoseFrame srcFrame;
@@ -600,6 +640,8 @@ namespace TomCat {
 					pose[boneIdx].Rotation = glm::normalize(glm::slerp(pose[boneIdx].Rotation, targetRot, w));
 				}
 
+				if (controls && controls->Valid && state.CurrentLODTier!=AnimationLODTier::Distant10Hz)
+					SolveAvatarGoals(controls->Target,rig,pose);
 				state.EvaluatedPoseRevision = state.PoseRevision;
 				++state.PoseEvaluations;
 			}
@@ -2295,11 +2337,30 @@ namespace TomCat {
 			}
 
 			// Evaluate Blend Shapes / Morph Targets on skinned character submeshes (preserves GPU skin weights)
-			if (!mesh.Model->GetMorphTargets().empty() && !mesh.MorphWeights.empty())
+			const auto* weights=&mesh.MorphWeights;
+			if (a && a->Enabled && !a->AvatarMapping.empty()) {
+				auto& controls=BindControls(*a,mesh);
+				if (!controls.Channels.empty()) {
+					controls.Weights=mesh.MorphWeights;
+					const float duration=controls.Target.ExpressionDuration;
+					const float t=a->Loop ? std::fmod(a->Runtime.Time,duration) : std::min(a->Runtime.Time,duration);
+					for (auto [curve,index]:controls.Channels) {
+						if (controls.Weights.size()<=index) controls.Weights.resize(index+1);
+						controls.Weights[index]=controls.Target.Expressions[curve].Sample(t);
+					}
+					weights=&controls.Weights;
+				}
+			}
+			if (weights->empty()) {
+				mesh.MorphedSubmeshes.clear();
+				mesh.ActiveMorphTargets=0;
+				mesh.AppliedMorphModel=nullptr;
+			}
+			if (!mesh.Model->GetMorphTargets().empty() && !weights->empty())
 			{
 				uint64_t wh = 14695981039346656037ULL;
 				bool anyWeight = false;
-				for (float w : mesh.MorphWeights) {
+				for (float w : *weights) {
 					if (std::abs(w) > 1e-5f) anyWeight = true;
 					uint32_t bits = 0; std::memcpy(&bits, &w, sizeof(uint32_t));
 					wh ^= bits; wh *= 1099511628211ULL;
@@ -2350,7 +2411,7 @@ namespace TomCat {
 								chunk.Targets.push_back(std::move(def));
 							}
 							std::vector<Vertex> deformed;
-							const MorphEvalReport rep = MorphTargetEvaluator::Evaluate(baseVerts, chunk, mesh.MorphWeights, deformed);
+							const MorphEvalReport rep = MorphTargetEvaluator::Evaluate(baseVerts, chunk, *weights, deformed);
 							maxActive = std::max(maxActive, rep.ActiveTargetCount);
 							if (!rep.BypassedZeroWeight && !deformed.empty()) {
 								auto dm = Mesh::Create(deformed, part.Mesh->GetTriangleIndices());

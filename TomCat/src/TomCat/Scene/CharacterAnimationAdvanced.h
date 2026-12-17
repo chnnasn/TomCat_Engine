@@ -161,6 +161,19 @@ namespace TomCat {
 		std::vector<std::string> Warnings;
 	};
 
+	struct LimbGoal
+	{
+		float Weight = 0;
+		glm::vec3 Target{0}, Pole{0,0,1};
+	};
+
+	struct ExpressionCurve
+	{
+		std::string Target;
+		std::vector<glm::vec2> Keys; // seconds, normalized weight
+		float Sample(float time) const;
+	};
+
 	struct HumanoidAvatarAsset
 	{
 		uint32_t SchemaVersion = 1;
@@ -168,6 +181,10 @@ namespace TomCat {
 		float HipHeight = 0.95f;
 		float LegLength = 0.90f;
 		std::array<HumanoidBoneMapping, static_cast<size_t>(HumanoidBone::Count)> Mappings;
+
+		std::array<LimbGoal,4> Goals{}; // left hand, right hand, left foot, right foot
+		std::vector<ExpressionCurve> Expressions;
+		float ExpressionDuration = 1.0f;
 
 		static bool IsRequiredBone(HumanoidBone bone);
 		static const char* BoneToString(HumanoidBone bone);

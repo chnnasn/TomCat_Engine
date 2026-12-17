@@ -265,10 +265,25 @@ namespace TomCat {
 		return asset;
 	}
 
+	float ExpressionCurve::Sample(float time) const
+	{
+		if (Keys.empty() || !std::isfinite(time)) return 0;
+		const auto b = std::lower_bound(Keys.begin(), Keys.end(), time,
+			[](glm::vec2 key,float t) { return key.x < t; });
+		if (b == Keys.begin()) return b->y;
+		if (b == Keys.end()) return Keys.back().y;
+		const auto& a = *std::prev(b);
+		return glm::mix(a.y,b->y,(time-a.x)/(b->x-a.x));
+	}
+
 	HumanoidValidationReport HumanoidAvatarAsset::Validate(const std::vector<int32_t>& boneParents) const
 	{
 		HumanoidValidationReport rep;
 		rep.Valid = true;
+		if (!(HipHeight > 0 && LegLength > 0 && std::isfinite(HipHeight+LegLength))) {
+			rep.Valid = false;
+			rep.Errors.push_back("Invalid hip or leg dimensions");
+		}
 		std::unordered_set<int32_t> usedIndices;
 
 		for (size_t i = 0; i < static_cast<size_t>(HumanoidBone::Count); ++i)
@@ -287,6 +302,10 @@ namespace TomCat {
 					rep.Warnings.push_back(std::string("Optional bone unmapped (degraded): ") + BoneToString(hb));
 				}
 				continue;
+			}
+			if (!boneParents.empty() && size_t(m.SourceBoneIndex) >= boneParents.size()) {
+				rep.Valid=false;
+				rep.Errors.push_back(std::string("Bone index outside skeleton: ")+BoneToString(hb));
 			}
 			if (!usedIndices.insert(m.SourceBoneIndex).second)
 			{
@@ -338,10 +357,26 @@ namespace TomCat {
 			out << YAML::Key << "sourceName" << YAML::Value << m.SourceBoneName;
 			out << YAML::Key << "sourceIndex" << YAML::Value << m.SourceBoneIndex;
 			out << YAML::Key << "boneLength" << YAML::Value << m.BoneLength;
+			const auto& q = m.ReferenceLocalRotation;
+			out << YAML::Key << "rest" << YAML::Value << YAML::Flow << YAML::BeginSeq
+				<< q.w << q.x << q.y << q.z << YAML::EndSeq;
 			out << YAML::EndMap;
 		}
 		out << YAML::EndSeq;
-		out << YAML::EndMap;
+		out << YAML::Key << "goals" << YAML::Value << YAML::BeginSeq;
+		for (const auto& g:Goals)
+			out << YAML::Flow << YAML::BeginSeq << g.Weight << g.Target.x << g.Target.y << g.Target.z
+				<< g.Pole.x << g.Pole.y << g.Pole.z << YAML::EndSeq;
+		out << YAML::EndSeq << YAML::Key << "duration" << YAML::Value << ExpressionDuration;
+		out << YAML::Key << "expressions" << YAML::Value << YAML::BeginSeq;
+		for (const auto& curve:Expressions) {
+			out << YAML::BeginMap << YAML::Key << "target" << YAML::Value << curve.Target
+				<< YAML::Key << "keys" << YAML::Value << YAML::BeginSeq;
+			for (auto key:curve.Keys)
+				out << YAML::Flow << YAML::BeginSeq << key.x << key.y << YAML::EndSeq;
+			out << YAML::EndSeq << YAML::EndMap;
+		}
+		out << YAML::EndSeq << YAML::EndMap;
 		return out.c_str();
 	}
 
@@ -357,6 +392,37 @@ namespace TomCat {
 			}
 			HumanoidAvatarAsset loaded;
 			if (root["schema"]) loaded.SchemaVersion = root["schema"].as<uint32_t>();
+			if (loaded.SchemaVersion != 1) throw std::runtime_error("Unsupported avatar schema");
+			if (auto goals=root["goals"]) {
+				if (!goals.IsSequence() || goals.size()!=4) throw std::runtime_error("Invalid limb goals");
+				for (size_t i=0;i<4;++i) {
+					auto a=goals[i].as<std::vector<float>>();
+					if (a.size()!=7 || a[0]<0 || a[0]>1 || std::any_of(a.begin(),a.end(),
+						[](float f){return !std::isfinite(f) || std::abs(f)>10000;}))
+						throw std::runtime_error("Invalid limb goal");
+					loaded.Goals[i]={a[0],{a[1],a[2],a[3]},{a[4],a[5],a[6]}};
+				}
+			}
+			if (root["duration"]) loaded.ExpressionDuration=root["duration"].as<float>();
+			if (!(loaded.ExpressionDuration>0 && loaded.ExpressionDuration<=3600))
+				throw std::runtime_error("Invalid expression duration");
+			if (auto expressions=root["expressions"]) {
+				std::unordered_set<std::string> names;
+				if (!expressions.IsSequence() || expressions.size()>256) throw std::runtime_error("Invalid expressions");
+				for (auto item:expressions) {
+					auto& curve=loaded.Expressions.emplace_back();
+					curve.Target=item["target"].as<std::string>();
+					if (curve.Target.empty() || !names.insert(curve.Target).second || !item["keys"].IsSequence())
+						throw std::runtime_error("Invalid expression target");
+					for (auto key:item["keys"]) {
+						float time=key[0].as<float>(), value=key[1].as<float>();
+						if (!(time>=0 && time<=loaded.ExpressionDuration && value>=0 && value<=1)
+							|| (!curve.Keys.empty() && time<=curve.Keys.back().x))
+							throw std::runtime_error("Invalid expression key value or order");
+						curve.Keys.emplace_back(time,value);
+					}
+				}
+			}
 			if (root["name"]) loaded.Name = root["name"].as<std::string>();
 			if (root["hipHeight"]) loaded.HipHeight = root["hipHeight"].as<float>();
 			if (root["legLength"]) loaded.LegLength = root["legLength"].as<float>();
@@ -369,6 +435,13 @@ namespace TomCat {
 					{
 						if (hbName == BoneToString(static_cast<HumanoidBone>(i)))
 						{
+							if (loaded.Mappings[i].SourceBoneIndex >= 0) throw std::runtime_error("Duplicate avatar slot");
+							if (auto q=mn["rest"]) {
+								glm::quat rot(q[0].as<float>(),q[1].as<float>(),q[2].as<float>(),q[3].as<float>());
+								if (!(glm::dot(rot,rot)>1e-8f && std::isfinite(glm::dot(rot,rot))))
+									throw std::runtime_error("Invalid avatar rotation");
+								loaded.Mappings[i].ReferenceLocalRotation=glm::normalize(rot);
+							}
 							loaded.Mappings[i].SourceBoneName = mn["sourceName"].as<std::string>();
 							loaded.Mappings[i].SourceBoneIndex = mn["sourceIndex"].as<int32_t>();
 							if (mn["boneLength"]) loaded.Mappings[i].BoneLength = mn["boneLength"].as<float>();
