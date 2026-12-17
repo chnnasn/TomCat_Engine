@@ -6,6 +6,7 @@
 #include <yaml-cpp/yaml.h>
 #include <iomanip>
 #include <locale>
+#include <set>
 #include <sstream>
 
 #include <algorithm>
@@ -56,15 +57,9 @@ namespace TomCat {
 			if (ec)
 			{
 				std::error_code rmEc;
-				std::filesystem::remove(path, rmEc);
-				ec.clear();
-				std::filesystem::rename(tmp, path, ec);
-				if (ec)
-				{
-					std::filesystem::remove(tmp, rmEc);
-					if (outError) *outError = "Atomic replace failed: " + ec.message();
-					return false;
-				}
+				std::filesystem::remove(tmp, rmEc);
+				if (outError) *outError = "Atomic replace failed: " + ec.message();
+				return false;
 			}
 			return true;
 		}
@@ -144,12 +139,14 @@ namespace TomCat {
 
 	TerrainSurfaceV2::TerrainSurfaceV2()
 	{
-		Layers[0] = { "Grass", {}, {}, {}, 8.0f, { 0.38f, 0.55f, 0.28f }, 0.85f };
-		Layers[1] = { "Earth", {}, {}, {}, 8.0f, { 0.65f, 0.47f, 0.33f }, 0.90f };
-		Layers[2] = { "Rock",  {}, {}, {}, 6.0f, { 0.46f, 0.48f, 0.51f }, 0.78f };
-		Layers[3] = { "Snow",  {}, {}, {}, 8.0f, { 0.88f, 0.91f, 0.94f }, 0.65f };
+		// AssetHandle{} generates a new UUID. Unassigned texture slots must stay null.
+		const AssetHandle none(0);
+		Layers[0] = { "Grass", none, none, none, 8.0f, { 0.38f, 0.55f, 0.28f }, 0.85f };
+		Layers[1] = { "Earth", none, none, none, 8.0f, { 0.65f, 0.47f, 0.33f }, 0.90f };
+		Layers[2] = { "Rock",  none, none, none, 6.0f, { 0.46f, 0.48f, 0.51f }, 0.78f };
+		Layers[3] = { "Snow",  none, none, none, 8.0f, { 0.88f, 0.91f, 0.94f }, 0.65f };
 		for (uint32_t i = 4; i < MaxLayers; ++i)
-			Layers[i] = { "Layer " + std::to_string(i), {}, {}, {}, 8.0f, { 0.5f, 0.5f, 0.5f }, 0.8f };
+			Layers[i] = { "Layer " + std::to_string(i), none, none, none, 8.0f, { 0.5f, 0.5f, 0.5f }, 0.8f };
 		Initialize(2, 2, 64, 4.0f);
 	}
 
@@ -721,17 +718,62 @@ namespace TomCat {
 		return true;
 	}
 
+	std::vector<TerrainSurfaceV2::ChunkMetrics> TerrainSurfaceV2::BuildChunkMetrics() const
+	{
+		std::vector<ChunkMetrics> result;
+		result.reserve(Chunks.size());
+		for (const auto& chunk : Chunks)
+		{
+			auto& metrics = result.emplace_back();
+			const auto [lo, hi] = std::minmax_element(chunk.HeightsCm.begin(), chunk.HeightsCm.end());
+			const float width = ChunkCells * Spacing;
+			metrics.Min = LocalOrigin + glm::vec3(chunk.ChunkX * width, *lo * .01f, chunk.ChunkZ * width);
+			metrics.Max = LocalOrigin + glm::vec3((chunk.ChunkX + 1) * width, *hi * .01f, (chunk.ChunkZ + 1) * width);
+			if (chunk.HasAnyHole()) continue;
+			auto height = [&](uint32_t x, uint32_t z) { return float(chunk.HeightsCm[z * chunk.Side + x]); };
+			for (uint32_t level = 1; level <= MaxLodLevel; ++level)
+			{
+				const uint32_t step = 1u << level;
+				if (ChunkCells % step) break;
+				metrics.MaxLevel = level;
+				float worst = 0;
+				for (uint32_t z = 0; z <= ChunkCells; ++z)
+				for (uint32_t x = 0; x <= ChunkCells; ++x)
+				{
+					const uint32_t i = std::min(x / step * step, ChunkCells - step);
+					const uint32_t j = std::min(z / step * step, ChunkCells - step);
+					const float u = float(x - i) / step, v = float(z - j) / step;
+					// Same anti-diagonal as BuildChunkMeshLOD, not a bilinear patch.
+					const float a = height(i, j), b = height(i, j + step);
+					const float c = height(i + step, j), d = height(i + step, j + step);
+					const float y = u + v <= 1 ? a + u * (c - a) + v * (b - a)
+						: d + (1 - u) * (b - d) + (1 - v) * (c - d);
+					worst = std::max(worst, std::abs(y - height(x, z)));
+				}
+				metrics.ErrorsMeters[level - 1] = worst * .01f;
+			}
+		}
+		return result;
+	}
+
+	uint32_t TerrainSurfaceV2::SelectChunkLOD(const ChunkMetrics& chunk, float pixelsPerMeter, uint32_t currentLod)
+	{
+		if (!std::isfinite(pixelsPerMeter) || pixelsPerMeter <= 0) return 0;
+		const uint32_t limit = std::min(chunk.MaxLevel, MaxLodLevel);
+		uint32_t lod = std::min(currentLod, limit);
+		while (lod && chunk.ErrorsMeters[lod - 1] * pixelsPerMeter > 2.f) --lod;
+		while (lod < limit && chunk.ErrorsMeters[lod] * pixelsPerMeter < 1.4f) ++lod;
+		return lod;
+	}
+
 	uint32_t TerrainSurfaceV2::SelectChunkLOD(float screenErrorPx, uint32_t currentLod,
 		const std::array<float, MaxLodLevel>& enterThresholds,
 		const std::array<float, MaxLodLevel>& exitThresholds)
 	{
 		uint32_t lod = std::min(currentLod, MaxLodLevel);
-		// Coarsen if screen error drops below enter threshold (hysteresis prevents popping).
-		while (lod < MaxLodLevel && screenErrorPx < enterThresholds[lod])
-			lod++;
-		// Refine if screen error exceeds exit threshold.
-		while (lod > 0 && screenErrorPx > exitThresholds[lod - 1])
-			lod--;
+		if (!std::isfinite(screenErrorPx) || screenErrorPx < 0) return 0;
+		if (lod > 0 && screenErrorPx > exitThresholds[lod - 1]) return lod - 1;
+		if (lod < MaxLodLevel && screenErrorPx < enterThresholds[lod]) return lod + 1;
 		return lod;
 	}
 
@@ -786,7 +828,8 @@ namespace TomCat {
 			return; // Never produce empty/degenerate geometry for an all-hole chunk.
 
 		// Hole-containing chunks stay at full LOD 0 to preserve exact hole borders.
-		const uint32_t lod = chunk.HasAnyHole() ? 0u : std::min(requestedLod, MaxLodLevel);
+		uint32_t lod = chunk.HasAnyHole() ? 0u : std::min(requestedLod, MaxLodLevel);
+		while (lod && ChunkCells % (1u << lod)) --lod;
 		const uint32_t step = 1u << lod;
 		const uint32_t baseGx = chunkX * ChunkCells;
 		const uint32_t baseGz = chunkZ * ChunkCells;
@@ -1112,6 +1155,28 @@ namespace TomCat {
 	{
 		std::error_code ec;
 		std::filesystem::create_directories(dir, ec);
+		const auto manifest = dir / "manifest.tcs2";
+		if (std::filesystem::exists(manifest, ec))
+		{
+			try
+			{
+				if (YAML::LoadFile(manifest.string())["manifestVersion"].as<uint32_t>() != ManifestVersion)
+				{
+					if (outError) *outError = "Terrain version changed on disk. Reload before saving.";
+					return false;
+				}
+			}
+			catch (const YAML::Exception& e)
+			{
+				if (outError) *outError = e.what();
+				return false;
+			}
+		}
+		if (ec || ManifestVersion == UINT32_MAX)
+		{
+			if (outError) *outError = ec ? ec.message() : "Terrain version exhausted.";
+			return false;
+		}
 		const uint32_t nextVersion = ManifestVersion + 1;
 		const std::filesystem::path versionDir = dir / ("v" + std::to_string(nextVersion));
 		std::filesystem::create_directories(versionDir, ec);
@@ -1204,6 +1269,24 @@ namespace TomCat {
 			const uint32_t czCount = root["chunksZ"].as<uint32_t>();
 			const uint32_t cCells = root["chunkCells"].as<uint32_t>();
 			const float sp = root["spacing"].as<float>();
+			const auto records = root["chunks"];
+			if (root["schema"].as<uint32_t>() != SchemaVersion || !cxCount || !czCount || cCells < 8
+				|| !std::isfinite(sp) || sp < .25f || !records.IsSequence()
+				|| records.size() != uint64_t(cxCount) * czCount)
+				throw std::runtime_error("Invalid TCS2 schema, dimensions or chunk count.");
+			const auto versionDir = dir / ("v" + std::to_string(manVer));
+			std::set<std::pair<uint32_t, uint32_t>> seen;
+			for (const auto& cn : records)
+			{
+				const auto x = cn["x"].as<uint32_t>(), z = cn["z"].as<uint32_t>();
+				if (x >= cxCount || z >= czCount || !seen.emplace(x, z).second)
+					throw std::runtime_error("Invalid or duplicate TCS2 chunk coordinate.");
+				const auto file = versionDir / ("chunk_" + std::to_string(x) + "_" + std::to_string(z) + ".tcc2");
+				const uint64_t side = uint64_t(cCells) + 1;
+				if (side > UINT32_MAX / side || std::filesystem::file_size(file) !=
+					20 + side * side * 11 + (uint64_t(cCells) * cCells + 7) / 8)
+					throw std::runtime_error("Invalid TCS2 chunk size: " + file.string());
+			}
 
 			TerrainSurfaceV2 loaded;
 			loaded.Initialize(cxCount, czCount, cCells, sp);
@@ -1231,8 +1314,7 @@ namespace TomCat {
 				}
 			}
 
-			const std::filesystem::path versionDir = dir / ("v" + std::to_string(manVer));
-			for (const auto& cn : root["chunks"])
+			for (const auto& cn : records)
 			{
 				const int32_t x = cn["x"].as<int32_t>();
 				const int32_t z = cn["z"].as<int32_t>();
@@ -1261,6 +1343,8 @@ namespace TomCat {
 				read(&fileCells, 4);
 				read(&chunk.Version, 4);
 				read(&fileChecksum, 8);
+				if (fileCells != cCells || chunk.Version != cn["version"].as<uint32_t>())
+					throw std::runtime_error("TCS2 chunk metadata mismatch: " + chunkPath.string());
 				read(chunk.HeightsCm.data(), sampleCount * 2);
 				read(chunk.Weights0.data(), sampleCount * 4);
 				read(chunk.Weights1.data(), sampleCount * 4);

@@ -172,9 +172,18 @@ namespace TomCat {
 		static bool StitchNeighborEdge(TerrainSurfaceV2& owner, TerrainSurfaceV2& neighbor, int edgeFromOwner);
 
 		// GeoMipMap LOD selection with hysteresis, max-1 neighbor constraint, and 4-edge stitched mesh.
+		struct ChunkMetrics
+		{
+			glm::vec3 Min, Max;
+			std::array<float, MaxLodLevel> ErrorsMeters{}; // LOD 1..3 against the full-resolution triangles
+			uint32_t MaxLevel = 0;
+		};
+		std::vector<ChunkMetrics> BuildChunkMetrics() const;
+		static uint32_t SelectChunkLOD(const ChunkMetrics& chunk, float pixelsPerMeter, uint32_t currentLod);
+		// Compatibility path: a single measurement can justify only one transition.
 		static uint32_t SelectChunkLOD(float screenErrorPx, uint32_t currentLod,
-			const std::array<float, MaxLodLevel>& enterThresholds = { 2.0f, 5.0f, 12.0f },
-			const std::array<float, MaxLodLevel>& exitThresholds = { 1.4f, 3.8f, 9.5f });
+			const std::array<float, MaxLodLevel>& enterThresholds = { 1.4f, 1.4f, 1.4f },
+			const std::array<float, MaxLodLevel>& exitThresholds = { 2.0f, 2.0f, 2.0f });
 		void EnforceNeighborLodDelta(std::vector<uint32_t>& chunkLods) const;
 		void BuildChunkMeshLOD(uint32_t chunkX, uint32_t chunkZ, uint32_t requestedLod,
 			uint8_t stitchMask, std::vector<Vertex>& outVertices, std::vector<uint32_t>& outIndices) const;

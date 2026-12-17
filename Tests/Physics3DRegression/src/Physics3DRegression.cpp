@@ -247,6 +247,23 @@ static void TestTerrainCollider()
 
 static void TestTerrainV2SplatmapLodAndHoles()
 {
+    Check(TerrainSurfaceV2::SelectChunkLOD(1.8f, 0) == 0 && TerrainSurfaceV2::SelectChunkLOD(1.8f, 1) == 1,
+        "1.8 px must stay in the hysteresis band");
+    Check(TerrainSurfaceV2::SelectChunkLOD(.2f, 0) == 1, "one sample crossed several LOD boundaries");
+    TerrainSurfaceV2 ridge;
+    Check(ridge.CollectReferencedAssets().empty(), "new terrain invented texture references");
+    ridge.Layers[2].Normal = AssetHandle(123);
+    Check(ridge.CollectReferencedAssets() == std::vector<AssetHandle>{AssetHandle(123)}, "lost layer normal");
+    ridge.SetHeightCm(2, 2, 300);
+    ridge.SetHeightCm(1, 1, 100);
+    ridge.SetHoleCell(65, 65, true);
+    const auto metrics = ridge.BuildChunkMetrics();
+    Check(metrics.size() == 4 && metrics[0].Max.y == 3.f && metrics[3].Min.x == 256.f
+        && metrics[0].ErrorsMeters[1] == 3.f && metrics[3].MaxLevel == 0, "invalid chunk bounds/error");
+    Check(TerrainSurfaceV2::SelectChunkLOD(metrics[0], .6f, 0) == 1
+        && TerrainSurfaceV2::SelectChunkLOD(metrics[0], .2f, 0) == 3
+        && TerrainSurfaceV2::SelectChunkLOD(metrics[0], 4.f, 3) == 0
+        && TerrainSurfaceV2::SelectChunkLOD(metrics[3], .01f, 3) == 0, "per-candidate LOD selection failed");
     // 1. Lossless TCS1 -> TCS2 upgrade verifying all 16,641 heights & triangle count.
     TerrainSurfaceData tcs1;
     tcs1.Flatten(20.0f);
@@ -298,6 +315,12 @@ static void TestTerrainV2SplatmapLodAndHoles()
     Check(reloaded.GetHeightCm(64, 64) == v2.GetHeightCm(64, 64)
         && reloaded.IsHoleCell(64, 64) == v2.IsHoleCell(64, 64),
         "TCS2 reloaded junction height/hole mismatch");
+    reloaded.SetHeightCm(1, 1, 777);
+    Check(reloaded.SaveToDirectory(dir, &ioErr) && !v2.SaveToDirectory(dir, &ioErr), "stale terrain overwrite");
+    TerrainSurfaceV2 fresh;
+    Check(fresh.LoadFromDirectory(dir, &ioErr) && fresh.GetHeightCm(1, 1) == 777, "conflict lost newer terrain");
+    std::ofstream(dir / "v3" / "chunk_0_0.tcc2", std::ios::binary) << "truncated";
+    Check(!fresh.LoadFromDirectory(dir, &ioErr) && fresh.GetHeightCm(1, 1) == 777, "partial terrain accepted");
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 

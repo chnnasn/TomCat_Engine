@@ -7,6 +7,7 @@
 #include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Scene/CharacterAnimationAdvanced.h"
+#include "TerrainRenderState.h"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -1224,6 +1225,7 @@ namespace TomCat {
             if(!t.Enabled || !uint64_t(t.Data) ||
                !(editor?scene.IsVisibleInEditorScene(entity):scene.IsActiveInHierarchy(entity))) {
                 t.MeshLease.reset(); t.TextureLease.reset();
+                t.RenderState.reset();
                 continue;
             }
             if(t.LeasedData!=t.Data || !t.MeshLease) {
@@ -1251,8 +1253,18 @@ namespace TomCat {
                 surface.Lightmap = t.LightmapTexture;
                 surface.LightmapScaleOffset = t.LightmapScaleOffset;
             }
+            const auto world = scene.GetRuntimeRenderTransform(entity.GetUUID());
+            if (!selected && (t.DynamicLOD || uint64_t(t.LayerColors))) {
+                if (!t.RenderState || t.RenderState->Source != geometry || t.RenderState.use_count() > 1) {
+                    t.RenderState = std::make_shared<TerrainRenderState>();
+                    t.RenderState->Source = geometry;
+                }
+                surface.Material = t.RenderState->ResolveLayers(t);
+                Renderer3D::SetSurface(surface);
+                if (t.DynamicLOD && t.RenderState->Submit(world,editor,scene.GetViewportHeight(),color,int(raw))) continue;
+            } else if (!selected) t.RenderState.reset();
             Renderer3D::SetSurface(surface);
-            Renderer3D::DrawMesh(geometry,scene.GetRuntimeRenderTransform(entity.GetUUID()),
+            Renderer3D::DrawMesh(geometry,world,
                 color,glm::vec4(1),bool(color),static_cast<int>(raw));
         }
         const MeshComponent* target=nullptr;

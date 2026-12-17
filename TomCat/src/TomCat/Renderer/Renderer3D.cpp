@@ -969,6 +969,45 @@ void main() {
  // Double-sided instances share a draw even when their model transforms have opposite parity.
  float faceSign=u_Emission.w!=0.0 && (gl_FrontFacing!=(u_Emission.w>0.0)) ? -1.0 : 1.0;
  n*=faceSign;
+ // Packed terrain material: atlas RGB is sRGB, normal XY and roughness B are linear.
+ // Weights use the authored UV; tiling uses a stable world-space phase.
+ bool terrain=u_MaterialParams.w<0.0;
+ vec4 mr=vec4(1);
+ float ao=u_Params.z;
+ vec3 emissive=u_Emission.rgb;
+ if(terrain){
+  int count=int(-u_MaterialParams.w);
+  vec4 low=sampleAlbedo(u_Maps.z,v_UV,uvDx,uvDy);
+  vec4 high=count==8?sampleAlbedo(u_Maps.w,v_UV,uvDx,uvDy):vec4(0);
+  float total=dot(low+high,vec4(1));
+  vec2 tiles=vec2(4.0,float(count/4));
+  vec2 coord=v_Position.xz;
+  vec2 dx=dFdx(coord)/tiles, dy=dFdy(coord)/tiles;
+  if(total>0.001){
+   vec3 rgb=vec3(0), local=vec3(0);
+   float roughness=0.0;
+   for(int i=0;i<count;++i){
+    float w=(i<4?low[i]:high[i-4])/total;
+    if(w<=0.0) continue;
+    vec2 tile=vec2(i%4,i/4);
+    float periodCode=sampleAlbedo(u_Maps.y,(tile+0.5)/tiles,vec2(0),vec2(0)).a*255.0;
+    float period=periodCode<0.5 ? 8.0 : exp2((periodCode-1.0)/31.75-1.0);
+    vec2 uv=(tile+mix(vec2(0.015625),vec2(0.984375),fract(coord/period)))/tiles;
+    rgb+=w*sampleAlbedo(u_Maps.x,uv,dx/period,dy/period).rgb;
+    vec3 detail=sampleAlbedo(u_Maps.y,uv,dx/period,dy/period).rgb;
+    vec2 xy=detail.rg*2.0-1.0;
+    local+=w*vec3(xy,sqrt(max(0.0,1.0-dot(xy,xy))));
+    roughness+=w*detail.b;
+   }
+   vec3 t=vec3(1,0,0)-n*n.x;
+   if(dot(t,t)>1e-8 && dot(local,local)>1e-8){
+    t=normalize(t);
+    n=normalize(mat3(t,cross(t,n),n)*local);
+   }
+   base.rgb=rgb;
+   mr.g=roughness;
+  }
+ } else {
  if(u_Maps.x>=0){
   vec3 t=v_Tangent.xyz-n*dot(n,v_Tangent.xyz);
   if(dot(t,t)>1e-10){
@@ -977,9 +1016,10 @@ void main() {
    local.xy*=u_MaterialParams.x; n=normalize(mat3(t*faceSign,b,n)*local);
   }
  }
- vec4 mr=u_Maps.y>=0?sampleAlbedo(u_Maps.y,v_UV,uvDx,uvDy):vec4(1);
- float ao=u_Params.z*(u_Maps.z>=0?sampleAlbedo(u_Maps.z,v_UV,uvDx,uvDy).r:1.0);
- vec3 emissive=u_Emission.rgb*(u_Maps.w>=0?sampleAlbedo(u_Maps.w,v_UV,uvDx,uvDy).rgb:vec3(1));
+ if(u_Maps.y>=0) mr=sampleAlbedo(u_Maps.y,v_UV,uvDx,uvDy);
+ if(u_Maps.z>=0) ao*=sampleAlbedo(u_Maps.z,v_UV,uvDx,uvDy).r;
+ if(u_Maps.w>=0) emissive*=sampleAlbedo(u_Maps.w,v_UV,uvDx,uvDy).rgb;
+ }
  float nv=max(dot(n,v),0.001), metal=clamp(u_Params.x*mr.b,0.0,1.0), rough=clamp(u_Params.y*mr.g,0.045,1.0);
  for(int di=0;di<u_EffectsCounts.y;++di){
   vec3 dlp=(u_Decals[di].invModel*vec4(v_Position,1.0)).xyz;
@@ -1578,7 +1618,7 @@ void main() {
                 GpuMaterialData matData{};
                 if (material) {
                     matData.UV = material->UVScaleOffset;
-                    matData.Params = {material->NormalScale, material->AlphaCutoff, float(material->Mode), 0.f};
+                    matData.Params = {material->NormalScale, material->AlphaCutoff, float(material->Mode), -float(material->TerrainLayers)};
                     matData.Stylized = {material->RimColor.r, material->RimColor.g, material->RimColor.b, material->RimPower};
                     matData.Maps = {
                         findOrAddTex(material->Normal.get()),
@@ -1921,7 +1961,7 @@ void main() {
                 GpuMaterialData data{};
                 if(auto material=first->Material) {
                     data.UV=material->UVScaleOffset;
-                    data.Params={material->NormalScale,material->AlphaCutoff,float(material->Mode),picking?1.f:0.f};
+                    data.Params={material->NormalScale,material->AlphaCutoff,float(material->Mode),picking?1.f:-float(material->TerrainLayers)};
                     data.Stylized={material->RimColor.r,material->RimColor.g,material->RimColor.b,material->RimPower};
                     if(!shadow) {
                         const Ref<Texture2D> maps[]={material->Normal,material->MetallicRoughness,material->Occlusion,material->Emissive};

@@ -1,6 +1,8 @@
 #include "TerrainSurfaceTool.h"
 #include "../EditorViewportHandles.h"
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Asset/TextureArtifact.h"
+#include "TomCat/Scene/TerrainLayerBake.h"
 #include "TomCat/Editor/EditorControls.h"
 #include "TomCat/Utils/FileSystemUtils.h"
 #include "TomCat/Utils/PathUtils.h"
@@ -26,6 +28,88 @@ namespace TomCat {
             if (std::filesystem::file_size(file, ec) != TerrainSurfaceData::Bytes || ec) return {};
             std::ifstream input(file, std::ios::binary);
             return { std::istreambuf_iterator<char>(input), {} };
+        }
+
+        bool BakeLayers(const TerrainSurfaceV2& surface, const std::filesystem::path& path,
+                        Terrain& t, std::string& error) {
+            auto& assets=AssetManager::Get();
+            struct Tile { std::array<glm::vec3,64*64> RGB; };
+            std::unordered_map<uint64_t,Tile> tiles;
+            auto load=[&](AssetHandle handle) {
+                if (!uint64_t(handle) || tiles.contains(uint64_t(handle))) return true;
+                auto src=assets.GetRegistry().GetFileSystemPath(handle);
+                std::ifstream input(src,std::ios::binary|std::ios::ate);
+                if (!input || input.tellg()<=0 || input.tellg()>256*1024*1024) {
+                    error="Missing or oversized layer texture";
+                    return false;
+                }
+                std::vector<uint8_t> bytes(static_cast<size_t>(input.tellg())), artifact;
+                input.seekg(0);
+                TextureArtifactView view;
+                if (!input.read(reinterpret_cast<char*>(bytes.data()),bytes.size())
+                    || !BuildTextureArtifact(bytes,{{"compression","RGBA8"},{"generateMipmaps","false"}},
+                                             "editor",artifact,error)
+                    || !ParseTextureArtifact(artifact,view,error) || view.Format!=TextureArtifactFormat::RGBA8)
+                    return false;
+                auto& tile=tiles[uint64_t(handle)];
+                auto pixels=view.Mips.front().Bytes;
+                for (unsigned y=0;y<64;++y)
+                for (unsigned x=0;x<64;++x) {
+                    unsigned px=(2*x+1)*view.Width/128, py=(127-2*y)*view.Height/128;
+                    size_t i=4*(size_t(py)*view.Width+px);
+                    tile.RGB[y*64+x]=glm::vec3(pixels[i],pixels[i+1],pixels[i+2])/255.f;
+                }
+                return true;
+            };
+            for (int i=0;i<(surface.EightLayerMode?8:4);++i) {
+                const auto& layer=surface.Layers[i];
+                if (!load(layer.Albedo) || !load(layer.Normal) || !load(layer.Roughness)) return false;
+            }
+            TerrainLayerMaps maps;
+            if (!maps.Bake(surface,[&](const TerrainPbrLayerRef& l,int x,int y,glm::vec3& color,glm::vec3& detail) {
+                int i=y*64+x;
+                if (uint64_t(l.Albedo)) color=tiles.at(uint64_t(l.Albedo)).RGB[i];
+                if (uint64_t(l.Normal)) {
+                    auto n=tiles.at(uint64_t(l.Normal)).RGB[i];
+                    detail.x=n.x;
+                    detail.y=n.y;
+                }
+                if (uint64_t(l.Roughness)) detail.z=tiles.at(uint64_t(l.Roughness)).RGB[i].r;
+                return true;
+            })) { error="Layer texture bake failed"; return false; }
+
+            // Immutable output names keep earlier scene snapshots valid after undo.
+            std::array<AssetHandle,4> handles{AssetHandle(0),AssetHandle(0),AssetHandle(0),AssetHandle(0)};
+            for (int i=0;i<(surface.EightLayerMode?4:3);++i) {
+                const auto& bytes=maps.Png[i];
+                uint64_t hash=14695981039346656037ULL;
+                for (auto byte:bytes) hash=(hash^byte)*1099511628211ULL;
+                auto output=path.parent_path()/path.stem();
+                output+="."+std::string(TerrainLayerMaps::Names[i])+"."+std::to_string(hash)+".png";
+                std::error_code ec;
+                if (!std::filesystem::exists(output,ec)) {
+                    if (ec || !FileSystem::WriteFileAtomically(output,
+                        {reinterpret_cast<const char*>(bytes.data()),bytes.size()},error)) return false;
+                } else {
+                    std::ifstream prior(output,std::ios::binary);
+                    if (!prior || !std::equal(bytes.begin(),bytes.end(),std::istreambuf_iterator<char>(prior),
+                        std::istreambuf_iterator<char>(),[](uint8_t a,char b){return a==uint8_t(b);})){
+                        error="Generated layer image changed on disk";
+                        return false;
+                    }
+                }
+                handles[i]=assets.ImportAsset(output);
+                if (!uint64_t(handles[i]) || !assets.SetImportSettings(handles[i],TerrainLayerMaps::Settings(i))) {
+                    error="Layer texture import failed";
+                    return false;
+                }
+            }
+            t.LayerColors=handles[0];
+            t.LayerNormalsRoughness=handles[1];
+            t.Weights0=handles[2];
+            t.Weights1=handles[3];
+            error.clear();
+            return true;
         }
 
         constexpr const char* names[] = { "Raise / Lower", "Set Height", "Smooth", "PBR Paint", "Holes", "Settings" };
@@ -351,6 +435,21 @@ namespace TomCat {
             }
 
             auto& t = e.GetComponent<Terrain>();
+            const bool canonical=data->ChunksX==2 && data->ChunksZ==2 && data->ChunkCells==64
+                && data->Spacing==4.f && data->LocalOrigin==glm::vec3(0);
+            ImGui::BeginDisabled(!canonical);
+            modified |= EditorUI::Checkbox("Runtime dynamic LOD",&t.DynamicLOD);
+            ImGui::EndDisabled();
+            if (!canonical) ImGui::TextWrapped("Runtime LOD requires a 129 x 129 grid at 4 m spacing, origin zero.");
+            if (ImGui::Button("Save and bake GPU layers") && Save())
+                modified |= BakeLayers(*data,path,t,error);
+            if (uint64_t(t.LayerColors)) {
+                ImGui::TextDisabled("%d GPU layers. Bake again after painting.",uint64_t(t.Weights1)?8:4);
+                if (ImGui::Button("Use composite albedo")) {
+                    t.LayerColors=t.LayerNormalsRoughness=t.Weights0=t.Weights1=AssetHandle(0);
+                    modified=true;
+                }
+            }
             modified |= EditorUI::Checkbox("Cast Shadows", &t.CastShadows);
             modified |= EditorUI::Checkbox("Receive Shadows", &t.ReceiveShadows);
         } else {

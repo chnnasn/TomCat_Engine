@@ -17,6 +17,9 @@ namespace TomCat {
         int ToonSteps = 3;
         bool DoubleSided=false;
         bool Additive=false;
+        // Terrain packs layer albedo and normal/roughness atlases into the first
+        // two auxiliary slots and linear RGBA weights into the remaining slots.
+        int TerrainLayers=0;
         RenderMode3D Mode=RenderMode3D::Opaque;
         ShadingModel3D Shading=ShadingModel3D::PBR;
         Ref<Texture2D> Albedo, Normal, MetallicRoughness, Occlusion, Emissive;
