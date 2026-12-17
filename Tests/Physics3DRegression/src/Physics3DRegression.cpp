@@ -2464,9 +2464,16 @@ static void TestRoadmapV2PhysicsAndOpenWorldE2E()
 	std::cout << "PASS TestRoadmapV2PhysicsAndOpenWorldE2E (TerrainV2 + HLOD OBJ + 8-bone Ragdoll + Live Cloth/SoftBody)\n";
 }
 
+#include "../../../Samples/BeaconValley/Generate.h"
+
 int main(int argc, char** argv)
 {
 	Log::Init();
+	if (argc == 3 && (std::string_view(argv[1]) == "--write-beacon" || std::string_view(argv[1]) == "--write-beacon-world"))
+	{
+		try { WriteBeaconValley(argv[2], std::string_view(argv[1]) == "--write-beacon-world"); return 0; }
+		catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+	}
 	if (argc == 3 && std::string_view(argv[1]) == "--write-e2e-scene")
 	{
 		auto scene = CreateRef<Scene>();
