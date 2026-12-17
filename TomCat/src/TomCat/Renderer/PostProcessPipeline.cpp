@@ -1,6 +1,8 @@
 #include "tcpch.h"
 #include "TomCat/Renderer/PostProcessPipeline.h"
 #include "TomCat/Renderer/RenderCommand.h"
+#include "TomCat/Renderer/RenderGraph.h"
+#include "TomCat/Renderer/Renderer3D.h"
 
 #include <algorithm>
 #include <array>
@@ -460,33 +462,59 @@ void main(){
             m_HDRShaders[i]->Bind();
             m_RendererAPI.DrawFullscreenColorPass();
         };
+        // Persistent history and resized attachments are owned by this pipeline.
+        // Capture input refs by value because graph execution follows setup.
+        RenderGraph graph;
+        std::unordered_map<Framebuffer*,RGResourceHandle> handles;
+        const bool deferred = Renderer3D::IsUsingRenderGraph();
+        const auto hdr = graph.ImportTexture("HDRSource",nullptr,{size.x,size.y});
+        auto pass = [&](int index, Ref<Framebuffer> dest, bool needsHDR,
+                        std::initializer_list<Ref<Framebuffer>> inputs, auto bind) {
+            auto run = [&,bind,dest,index] { bind(); draw(index,dest); };
+            if (!deferred) { run(); return; }
+            graph.AddPass(names[index],[&](RGPassBuilder& builder) {
+                if (needsHDR) builder.Read(hdr);
+                for (const auto& src:inputs) {
+                    if (!src) continue;
+                    auto& h = handles[src.get()];
+                    if (!h.IsValid()) h = graph.ImportTexture("PreviousHistory",src,{0,0,FramebufferTextureFormat::RGBA16F,1,true});
+                    builder.Read(h);
+                }
+                auto& out = handles[dest.get()];
+                if (!out.IsValid()) out = graph.ImportTexture(dest ? names[index] : "Display",dest);
+                out = builder.Write(out);
+                builder.SetExecute([run](const RGPassContext&) { run(); });
+            });
+        };
         if (useAO) {
             resize(m_AO, half, FramebufferTextureFormat::RG16F);
             resize(m_FilteredAO, half, FramebufferTextureFormat::RG16F);
-            target.BindHdrSource(0,1);
-            draw(0,m_AO);
-            m_AO->BindColorAttachment(0);
-            draw(1,m_FilteredAO);
+            pass(0,m_AO,true,{},[&]{ target.BindHdrSource(0,1); });
+            pass(1,m_FilteredAO,false,{m_AO},[&]{ m_AO->BindColorAttachment(0); });
         }
         if (useBloom) {
             auto extent = half;
             for (size_t i=0; i<m_BloomDown.size(); ++i) {
                 resize(m_BloomDown[i], extent, FramebufferTextureFormat::RGBA16F);
-                if (i<m_BloomUp.size())
-                    resize(m_BloomUp[i], extent, FramebufferTextureFormat::RGBA16F);
+                if (i<m_BloomUp.size()) resize(m_BloomUp[i], extent, FramebufferTextureFormat::RGBA16F);
                 extent=glm::max(glm::uvec2(1),(extent+1u)/2u);
             }
-            target.BindHdrSource(0,1);
-            params.Settings.z=-1.f; m_HDRParameters->SetData(&params,sizeof(params));
-            draw(2,m_BloomDown.front());
-            params.Settings.z=bloomStrength; m_HDRParameters->SetData(&params,sizeof(params));
+            pass(2,m_BloomDown.front(),true,{},[&]{
+                target.BindHdrSource(0,1);
+                params.Settings.z=-1.f; m_HDRParameters->SetData(&params,sizeof(params));
+            });
             for(size_t i=1;i<m_BloomDown.size();++i) {
-                m_BloomDown[i-1]->BindColorAttachment(0);draw(2,m_BloomDown[i]);
+                pass(2,m_BloomDown[i],false,{m_BloomDown[i-1]},[&,i]{
+                    if (i==1) { params.Settings.z=bloomStrength; m_HDRParameters->SetData(&params,sizeof(params)); }
+                    m_BloomDown[i-1]->BindColorAttachment(0);
+                });
             }
             auto lower=m_BloomDown.back();
             for(size_t i=m_BloomUp.size();i-- > 0;) {
-                m_BloomDown[i]->BindColorAttachment(0);lower->BindColorAttachment(1);
-                draw(3,m_BloomUp[i]);lower=m_BloomUp[i];
+                pass(3,m_BloomUp[i],false,{m_BloomDown[i],lower},[&,i,lower]{
+                    m_BloomDown[i]->BindColorAttachment(0); lower->BindColorAttachment(1);
+                });
+                lower=m_BloomUp[i];
             }
         }
         auto bindSolid = [](Ref<Texture2D>& texture, uint32_t rgba, uint32_t slot) {
@@ -496,12 +524,13 @@ void main(){
             }
             texture->Bind(slot);
         };
-        target.BindHdrSource(0,1);
-        if (useBloom) m_BloomUp.front()->BindColorAttachment(1);
-        else bindSolid(m_BlackBloom, 0xff000000u, 1);
-        if (useAO) m_FilteredAO->BindColorAttachment(2);
-        else bindSolid(m_WhiteAO, 0xffffffffu, 2);
-        draw(4,m_Tone);
+        pass(4,m_Tone,true,{useBloom ? m_BloomUp.front() : nullptr,useAO ? m_FilteredAO : nullptr},[&]{
+            target.BindHdrSource(0,1);
+            if (useBloom) m_BloomUp.front()->BindColorAttachment(1);
+            else bindSolid(m_BlackBloom, 0xff000000u, 1);
+            if (useAO) m_FilteredAO->BindColorAttachment(2);
+            else bindSolid(m_WhiteAO, 0xffffffffu, 2);
+        });
         Ref<Framebuffer> currentSource = m_Tone;
         const uint32_t currIdx = m_HistoryPingPong & 1u;
         const uint32_t prevIdx = 1u - currIdx;
@@ -509,41 +538,43 @@ void main(){
             resize(m_VolFogHistory[0], half, FramebufferTextureFormat::RGBA16F);
             resize(m_VolFogHistory[1], half, FramebufferTextureFormat::RGBA16F);
             resize(m_VolFogComposite, size, FramebufferTextureFormat::RGBA8);
-            target.BindHdrSource(0, 1);
-            if (m_HasVolFogHistory) m_VolFogHistory[prevIdx]->BindColorAttachment(0);
-            else bindSolid(m_BlackBloom, 0xffffffffu, 0);
-            draw(7, m_VolFogHistory[currIdx]);
-            currentSource->BindColorAttachment(0);
-            m_VolFogHistory[currIdx]->BindColorAttachment(1);
-            draw(8, m_VolFogComposite);
+            pass(7,m_VolFogHistory[currIdx],true,{m_HasVolFogHistory ? m_VolFogHistory[prevIdx] : nullptr},[&]{
+                target.BindHdrSource(0, 1);
+                if (m_HasVolFogHistory) m_VolFogHistory[prevIdx]->BindColorAttachment(0);
+                else bindSolid(m_BlackBloom, 0xffffffffu, 0);
+            });
+            pass(8,m_VolFogComposite,false,{currentSource,m_VolFogHistory[currIdx]},[&,currentSource]{
+                currentSource->BindColorAttachment(0);
+                m_VolFogHistory[currIdx]->BindColorAttachment(1);
+            });
             currentSource = m_VolFogComposite;
-            m_HasVolFogHistory = true;
-        } else {
-            m_HasVolFogHistory = false;
         }
         if (useStylized) {
             resize(m_Stylized, size, FramebufferTextureFormat::RGBA8);
-            target.BindHdrSource(0, 1);
-            currentSource->BindColorAttachment(0);
-            draw(6, m_Stylized);
+            pass(6,m_Stylized,true,{currentSource},[&,currentSource]{
+                target.BindHdrSource(0, 1);
+                currentSource->BindColorAttachment(0);
+            });
             currentSource = m_Stylized;
         }
         if (useTAA) {
             resize(m_TemporalHistory[0], size, FramebufferTextureFormat::RGBA8);
             resize(m_TemporalHistory[1], size, FramebufferTextureFormat::RGBA8);
-            target.BindHdrSource(0, 2);
-            currentSource->BindColorAttachment(0);
-            if (m_HasTemporalHistory) m_TemporalHistory[prevIdx]->BindColorAttachment(1);
-            else currentSource->BindColorAttachment(1);
-            draw(9, m_TemporalHistory[currIdx]);
-            m_TemporalHistory[currIdx]->BindColorAttachment(0);
-            draw(5, nullptr);
-            m_HasTemporalHistory = true;
-        } else {
-            currentSource->BindColorAttachment(0);
-            draw(5, nullptr);
-            m_HasTemporalHistory = false;
+            pass(9,m_TemporalHistory[currIdx],true,{currentSource,m_HasTemporalHistory ? m_TemporalHistory[prevIdx] : nullptr},[&,currentSource]{
+                target.BindHdrSource(0, 2);
+                currentSource->BindColorAttachment(0);
+                (m_HasTemporalHistory ? m_TemporalHistory[prevIdx] : currentSource)->BindColorAttachment(1);
+            });
+            currentSource=m_TemporalHistory[currIdx];
         }
+        pass(5,nullptr,false,{currentSource},[currentSource]{ currentSource->BindColorAttachment(0); });
+        if (deferred) {
+            std::string reason;
+            if (!graph.Compile(&reason) || !graph.Execute())
+                throw std::runtime_error("HDR graph failed: "+reason);
+        }
+        m_HasVolFogHistory = useVolFog;
+        m_HasTemporalHistory = useTAA;
         m_PrevVP = vp;
         m_HistoryPingPong = prevIdx;
     }

@@ -137,11 +137,13 @@ namespace TomCat
             ScreenLighting Effects[2];
             bool UseRenderGraph = true;
             RGTransientPool TransientPool;
-            RGCompileReport LastRenderGraphReport;
+            RGCompileReport LastRenderGraphReport, LastFrameGraphReport;
             uint32_t GridSlot = 0, GridRows = 0, GridUploadRows = 0;
             uint32_t PointShadowSlot = 0;
             uint32_t ProbeAtlasSlot = 0;
             uint32_t TemporalFrameIndex = 0;
+            glm::vec3 LastHistoryPosition{0};
+            uint64_t LastHistoryScene = 0;
             struct CapturedProbeSlot {
                 uint64_t ProbeId = 0;
                 glm::vec3 Position{ 0.0f };
@@ -2634,6 +2636,14 @@ void main(){
         const glm::mat4 unjitteredVP = s.Camera.VP;
         const glm::mat4 unjitteredInvVP = s.Camera.InverseVP;
         const auto viewportSize = RenderCommand::GetRendererAPI().GetViewportSize();
+        const auto historyScene=s.ShadowScopeActive ? s.ShadowSceneToken : 0;
+        const auto cameraPosition=glm::vec3(s.Camera.Position);
+        if (historyScene!=s.LastHistoryScene || glm::distance(cameraPosition,s.LastHistoryPosition)>32.f) {
+            PostProcessPipeline::Get().ResetTemporalHistory();
+            s.TemporalFrameIndex=0;
+        }
+        s.LastHistoryScene=historyScene;
+        s.LastHistoryPosition=cameraPosition;
         if (b.Counts.y && (env.AntiAliasingMode == 1 || env.AntiAliasingMode == 2) && viewportSize.x > 0 && viewportSize.y > 0) {
             const glm::vec2 jitter = Renderer3D::ComputeHaltonJitter(s.TemporalFrameIndex, viewportSize);
             glm::mat4 jMat(1.0f);
@@ -2779,8 +2789,10 @@ void main(){
         }
         if (hasGeometry)
             PrepareBonePaletteForFlush();
-        if ((shadow >= 0 || spotCount || pointShadowCount > 0) && hasGeometry)
-        {
+        const bool drawShadows = (shadow >= 0 || spotCount || pointShadowCount > 0) && hasGeometry;
+        const bool captureProbes = !probesToCapture.empty() && s.ProbeAtlasTarget && s.LitColorOnly && hasGeometry;
+        const bool drawWater = !s.WaterSurfaces.empty() && s.Water && s.WaterQuad && s.WaterUBO;
+        auto shadowPass = [&] {
             RenderCommand::ScopedGpuPass gpuPass("GPU ShadowMap");
             auto drawAtlas=[&](const Ref<Framebuffer>& target, const glm::mat4* matrices, int count,
                                ShadowTileCacheEntry* cacheEntries, uint64_t& atlasOwner, const uint64_t* lightIDs) {
@@ -2874,9 +2886,8 @@ void main(){
                     }
                 }
             }
-        }
-        // Capture dirty / realtime local ReflectionProbes across 6 cubemap faces into ProbeAtlasTarget
-        if (!probesToCapture.empty() && s.ProbeAtlasTarget && s.LitColorOnly && hasGeometry) {
+        };
+        auto probePass = [&] {
             RenderCommand::ScopedGpuPass gpuPass("GPU ReflectionProbeCapture");
             const CameraData savedCam = s.Camera;
             const int savedProbeCount = s.SceneEffects.Counts.x;
@@ -2931,9 +2942,9 @@ void main(){
             s.SceneEffectsUBO->SetData(&s.SceneEffects, sizeof(s.SceneEffects));
             b.Counts.y = savedHdrFlag;
             s.LightingUBO->SetData(&b, sizeof(b));
-        }
-        state->RestoreTarget();
-        {
+        };
+        auto opaquePass = [&] {
+            state->RestoreTarget();
             auto bindMain = [&](bool mrt) {
                 const Ref<Shader>& primary = (mrt && s.LitMRT) ? s.LitMRT : s.Lit;
                 primary->Bind();
@@ -3177,11 +3188,6 @@ void main(){
                                     ultra, env.DebugView, env.AOStrength, env.AmbientIntensity,
                                     s.IBL.Prefilter, s.WhiteTexture,
                                     wantsRealtimeGI ? env.RealtimeGIIntensity : 0.0f);
-                                TomCatModule::RenderPassContextV1 hookCtx{};
-                                hookCtx.Width = size.x;
-                                hookCtx.Height = size.y;
-                                hookCtx.Hook = TomCatModule::RenderPassHookPoint::AfterOpaque;
-                                ModuleSystem::Get().ExecuteRenderPasses(TomCatModule::RenderPassHookPoint::AfterOpaque, hookCtx);
                             });
                         });
 
@@ -3255,7 +3261,8 @@ void main(){
                     }
                 }
             }
-            if(s.HasTransparent) {
+        };
+        auto transparentPass = [&] {
                 RenderCommand::ScopedGpuPass gpuPass("GPU Transparent");
                 RenderCommand::SetDepthWrite(false);RenderCommand::SetBlending(true);
                 state->SelectOutputs(true,false);
@@ -3263,8 +3270,8 @@ void main(){
                 state->SelectOutputs(false,true);
                 RenderCommand::SetBlending(false);
                 DrawPass(s.Camera.VP,false,true,true);
-            }
-            if (!s.WaterSurfaces.empty() && s.Water && s.WaterQuad && s.WaterUBO) {
+        };
+        auto waterPass = [&] {
                 RenderCommand::ScopedGpuPass gpuPass("GPU Water");
                 RenderCommand::SetDepthTest(true);
                 RenderCommand::SetDepthWrite(false);
@@ -3288,9 +3295,8 @@ void main(){
                 }
                 RenderCommand::SetBlending(false);
                 RenderCommand::SetDepthWrite(true);
-            }
-        }
-        if(b.Counts.y) {
+        };
+        auto postPass = [&] {
             RenderCommand::ScopedGpuPass gpuPass("GPU PostProcess");
             state->RestoreTarget();
             PostProcessPipeline::Stylized3DSettings stylized{};
@@ -3320,6 +3326,83 @@ void main(){
             stylized.Sharpness = env.Sharpness;
             stylized.FrameIndex = s.TemporalFrameIndex;
             PostProcessPipeline::Get().Apply3D(*state, unjitteredVP, unjitteredInvVP, env.Exposure, env.Saturation, env.BloomStrength, s.Stats.EffectiveQuality >= 2 ? 0.f : env.AOStrength, stylized);
+        };
+        using Hook = TomCatModule::RenderPassHookPoint;
+        const bool plugins = !ModuleSystem::Get().GetRenderPasses().empty();
+        auto invoke = [&](Hook point) {
+            if (!plugins) return;
+            auto guard = RenderCommand::CaptureState();
+            TomCatModule::RenderPassContextV1 context{};
+            context.Width=viewportSize.x;
+            context.Height=viewportSize.y;
+            context.Hook=point;
+            ModuleSystem::Get().ExecuteRenderPasses(point,context);
+        };
+        s.LastFrameGraphReport = {};
+        s.LastRenderGraphReport = {};
+        if (s.UseRenderGraph) {
+            RenderGraph frame;
+            using Format = FramebufferTextureFormat;
+            auto depth = [&](const char* name, const Ref<Framebuffer>& fb) {
+                return frame.ImportTexture(name,fb,{0,0,Format::DEPTH32F});
+            };
+            auto sun = depth("Cascades",s.ShadowTarget);
+            auto spots = depth("SpotAtlas",s.SpotTarget);
+            auto points = depth("PointAtlas",s.PointTarget);
+            auto probes = frame.ImportTexture("ProbeAtlas",s.ProbeAtlasTarget);
+            // The captured RenderState owns the external framebuffer including picking and depth.
+            auto camera = frame.ImportTexture("CameraMRT",nullptr,{viewportSize.x,viewportSize.y});
+            auto readLights = [&](RGPassBuilder& pass) {
+                pass.Read(sun);
+                if (s.SpotTarget) pass.Read(spots);
+                if (s.PointTarget) pass.Read(points);
+            };
+            if (drawShadows) frame.AddPass("ShadowMaps",[&](RGPassBuilder& pass) {
+                if (shadow >= 0) sun = pass.Write(sun,RGUsage::DepthWrite,RGLoadOp::Load);
+                if (spotCount) spots = pass.Write(spots,RGUsage::DepthWrite,RGLoadOp::Load);
+                if (pointShadowCount) points = pass.Write(points,RGUsage::DepthWrite,RGLoadOp::Load);
+                pass.SetExecute([&](const RGPassContext&) { shadowPass(); });
+            });
+            if (captureProbes) frame.AddPass("ReflectionProbes",[&](RGPassBuilder& pass) {
+                readLights(pass);
+                probes = pass.Write(probes,RGUsage::ColorWrite,RGLoadOp::Load);
+                pass.SetExecute([&](const RGPassContext&) { probePass(); });
+            });
+            auto cameraPass = [&](const char* name, bool lights, auto execute) {
+                frame.AddPass(name,[&](RGPassBuilder& pass) {
+                    if (lights) {
+                        readLights(pass);
+                        if (s.ProbeAtlasTarget) pass.Read(probes);
+                    }
+                    camera = pass.Write(camera,RGUsage::ColorWrite,RGLoadOp::Load);
+                    pass.SetExecute([execute](const RGPassContext&) { execute(); });
+                });
+            };
+            cameraPass("OpaqueSkyAndScreenLighting",true,opaquePass);
+            if (plugins) {
+                cameraPass("AfterOpaque",false,[&]{ invoke(Hook::AfterOpaque); });
+                cameraPass("BeforeTransparent",false,[&]{ invoke(Hook::BeforeTransparent); });
+            }
+            if (s.HasTransparent) cameraPass("TransparentPicking",true,transparentPass);
+            if (drawWater) cameraPass("Water",false,waterPass);
+            if (plugins) cameraPass("BeforeTonemap",false,[&]{ invoke(Hook::BeforeTonemap); });
+            if (b.Counts.y) cameraPass("PostProcess",false,postPass);
+            if (plugins) cameraPass("AfterTonemap",false,[&]{ invoke(Hook::AfterTonemap); });
+            std::string error;
+            if (!frame.Compile(&error) || !frame.Execute())
+                throw std::runtime_error("Frame graph failed: "+error);
+            s.LastFrameGraphReport = frame.GetReport();
+        } else {
+            if (drawShadows) shadowPass();
+            if (captureProbes) probePass();
+            opaquePass();
+            invoke(Hook::AfterOpaque);
+            invoke(Hook::BeforeTransparent);
+            if (s.HasTransparent) transparentPass();
+            if (drawWater) waterPass();
+            invoke(Hook::BeforeTonemap);
+            if (b.Counts.y) postPass();
+            invoke(Hook::AfterTonemap);
         }
         state.reset();
         s.Stats.CpuFlushMs += std::chrono::duration<float, std::milli>(Clock::now() - flushStarted).count();
@@ -3467,6 +3550,10 @@ void main(){
     bool Renderer3D::IsUsingRenderGraph()
     {
         return s.UseRenderGraph;
+    }
+    RGCompileReport Renderer3D::GetLastFrameGraphReport()
+    {
+        return s.LastFrameGraphReport;
     }
     RGCompileReport Renderer3D::GetLastRenderGraphReport()
     {

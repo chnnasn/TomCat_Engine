@@ -46,16 +46,19 @@ namespace TomCat {
 
 	RGResourceHandle RGPassBuilder::Read(RGResourceHandle handle, RGUsage usage)
 	{
-		if (!m_Graph || !handle.IsValid() || handle.Index >= m_Graph->m_Resources.size())
-			return {};
+		if (!m_Graph) return {};
+		// Preserve invalid accesses for Compile() diagnostics instead of silently dropping a dependency.
 		m_Graph->m_Passes[m_PassIndex].Accesses.push_back({ handle, usage, RGLoadOp::Load, false });
 		return handle;
 	}
 
 	RGResourceHandle RGPassBuilder::Write(RGResourceHandle handle, RGUsage usage, RGLoadOp loadOp)
 	{
-		if (!m_Graph || !handle.IsValid() || handle.Index >= m_Graph->m_Resources.size())
+		if (!m_Graph) return {};
+		if (!handle.IsValid() || handle.Index >= m_Graph->m_Resources.size()) {
+			m_Graph->m_Passes[m_PassIndex].Accesses.push_back({ handle, usage, loadOp, true });
 			return {};
+		}
 		auto& res = m_Graph->m_Resources[handle.Index];
 		res.CurrentVersion++;
 		RGResourceHandle next{ handle.Index, res.CurrentVersion };
@@ -260,7 +263,10 @@ namespace TomCat {
 				{
 					if (readsInPass.count(acc.Handle.Index))
 						return fail("Pass '" + pass.Name + "' reads and writes resource '" + m_Resources[acc.Handle.Index].Name + "' simultaneously.");
-					writesInPass.insert(acc.Handle.Index);
+					if (acc.LoadOp == RGLoadOp::Load && acc.Handle.Version==1 && !m_Resources[acc.Handle.Index].Imported)
+						return fail("Pass '" + pass.Name + "' loads uninitialized transient contents.");
+					if (!writesInPass.insert(acc.Handle.Index).second)
+						return fail("Pass '" + pass.Name + "' writes the same attachment twice.");
 					versionProducer[{ acc.Handle.Index, acc.Handle.Version }] = pi;
 					everWritten[acc.Handle.Index] = true;
 				}
@@ -268,6 +274,9 @@ namespace TomCat {
 				{
 					if (writesInPass.count(acc.Handle.Index))
 						return fail("Pass '" + pass.Name + "' reads and writes resource '" + m_Resources[acc.Handle.Index].Name + "' simultaneously.");
+					if (acc.Handle.Version > m_Resources[acc.Handle.Index].CurrentVersion
+						|| (m_Resources[acc.Handle.Index].Imported && !acc.Handle.Version))
+						return fail("Pass '" + pass.Name + "' reads invalid resource version.");
 					readsInPass.insert(acc.Handle.Index);
 				}
 			}
@@ -284,6 +293,13 @@ namespace TomCat {
 				{
 					if (!m_Resources[acc.Handle.Index].Imported && acc.Handle.Version == 0)
 						return fail("Pass '" + pass.Name + "' reads uninitialized transient resource '" + m_Resources[acc.Handle.Index].Name + "'.");
+					// All versions of one attachment share physical storage. A delayed
+					// reader of version N must finish before version N+1 overwrites it.
+					auto next = versionProducer.find({ acc.Handle.Index, acc.Handle.Version+1 });
+					if (next!=versionProducer.end() && edgeSet[pi].insert(next->second).second) {
+						adj[pi].push_back(next->second);
+						++indegree[next->second];
+					}
 					auto it = versionProducer.find({ acc.Handle.Index, acc.Handle.Version });
 					if (it != versionProducer.end())
 					{

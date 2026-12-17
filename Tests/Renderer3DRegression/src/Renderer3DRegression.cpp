@@ -11,6 +11,7 @@
 #include "TomCat/Lighting/GpuLightmapper.h"
 #include "TomCat/Scene/CharacterAnimationAdvanced.h"
 #include "TomCat/Scene/AvatarBinding.h"
+#include "TomCat/Module/ModuleSystem.h"
 #include "TomCat/Renderer/ShaderGraph.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/Framebuffer.h"
@@ -2805,8 +2806,24 @@ static void TestRoadmapV2GpuEndToEnd(const Ref<Framebuffer>& hdrBuffer)
 
         std::vector<uint8_t> pixels;
         Renderer3D::Statistics stats;
+        static std::vector<int> hookOrder;
+        hookOrder.clear();
+        auto& modules=ModuleSystem::Get();
+        for (int i=0;i<4;++i) {
+            Check(modules.RegisterRenderPass(std::to_string(i).c_str(),TomCatModule::RenderPassHookPoint(i),
+                [](const TomCatModule::RenderPassContextV1* ctx)->int32_t {
+                    if (ctx->Width && ctx->Height) hookOrder.push_back(int(ctx->Hook));
+                    return 0;
+                },"FrameGraphTest")==0,"Register frame graph hook");
+        }
         renderFrame(scene, { 0.0f, 0.8f, 0.0f }, { glm::radians(8.0f), 0.0f, 0.0f }, pixels, stats);
+        modules.UnregisterRenderPassesForOwner("FrameGraphTest");
+        Check(hookOrder==std::vector<int>({0,1,2,3}),"Frame hook order or duplicate callback");
 
+        const auto frame = Renderer3D::GetLastFrameGraphReport();
+        Check(frame.Valid && frame.ExecutedPasses >= 3 && frame.BarrierCount > 0
+            && frame.Passes.front().Name == "ShadowMaps" && frame.Passes.back().Name == "AfterTonemap" && frame.Passes[frame.Passes.size()-2].Name == "PostProcess",
+            "3D frame graph missing shadow, camera or post-processing dependencies");
         const RGCompileReport rg = Renderer3D::GetLastRenderGraphReport();
         Check(rg.UsedGpuPool && rg.RealGpuFramebuffers > 0 && rg.ExecutedPasses >= 4
             && rg.PhysicalAllocations > 0 && rg.PhysicalAllocations <= rg.VirtualTransients,
@@ -3427,6 +3444,34 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             });
             std::string err;
             Check(!g.Compile(&err), "RenderGraph allowed reading uninitialized transient resource");
+        }
+
+        {
+            RenderGraph g;
+            auto old=g.ImportTexture("History",nullptr);
+            auto output=g.ImportTexture("Output",nullptr);
+            auto work=g.CreateTransient("Work",{32,32});
+            std::string order;
+            g.AddPass("Prepare",[&](RGPassBuilder& b){
+                work=b.Write(work);
+                b.SetExecute([&](const RGPassContext&){order+='P';});
+            });
+            g.AddPass("Overwrite",[&](RGPassBuilder& b){
+                b.Write(old);
+                b.SetExecute([&](const RGPassContext&){order+='W';});
+            });
+            g.AddPass("DelayedReader",[&](RGPassBuilder& b){
+                b.Read(work); b.Read(old); b.Write(output);
+                b.SetExecute([&](const RGPassContext&){order+='R';});
+            });
+            Check(g.Compile() && g.Execute(nullptr,false) && order=="PRW","GPU history overwritten before its last reader");
+            g.Reset();
+            work=g.CreateTransient("Empty",{32,32});
+            g.AddPass("LoadEmpty",[&](RGPassBuilder& b){ b.Write(work,RGUsage::ColorWrite,RGLoadOp::Load); });
+            Check(!g.Compile(),"Load of undefined contents passed");
+            g.Reset();
+            g.AddPass("Invalid",[&](RGPassBuilder& b){ b.Read({}); });
+            Check(!g.Compile(),"Invalid graph resource silently ignored");
         }
 
         // 3. Reject same-pass read+write aliasing on same attachment.

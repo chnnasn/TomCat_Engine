@@ -210,11 +210,12 @@ namespace TomCat {
 		// Waits for this window's GPU counts. For tests and offline captures only.
 		static Statistics GetStatsBlocking();
 
-		// RenderGraph pilot switch for ScreenLighting composite chain (default enabled;
+		// RenderGraph switch for the 3D frame, screen lighting and HDR passes (default enabled;
 		// toggleable to legacy direct path for A/B HDR parity verification).
 		static void SetUseRenderGraph(bool enabled);
 		static bool IsUsingRenderGraph();
 		static RGCompileReport GetLastRenderGraphReport();
+		static RGCompileReport GetLastFrameGraphReport();
 	};
 
 }
