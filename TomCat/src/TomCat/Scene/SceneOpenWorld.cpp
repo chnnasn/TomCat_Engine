@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "SceneOpenWorld.h"
+#include "OpenWorldToolchain.h"
 
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Lighting/LightmapBaker.h"
@@ -373,6 +374,8 @@ namespace TomCat {
 		for (auto raw : view) {
 			Entity entity(raw, &scene);
 			auto& dp = view.get<DistantProxy>(raw);
+			const bool wasProxy = dp.ActiveInLastFrame;
+			const bool linked = uint64_t(dp.SourceScene) != 0;
 			dp.ActiveInLastFrame = false;
 			if (!dp.Enabled) continue;
 			if (!(editor ? scene.IsVisibleInEditorScene(entity) : scene.IsActiveInHierarchy(entity)))
@@ -381,20 +384,44 @@ namespace TomCat {
 			const glm::mat4 world = scene.GetRuntimeRenderTransform(entity.GetUUID());
 			const glm::vec3 worldPos = glm::vec3(world[3]);
 			const float dist = glm::length(cameraPos - worldPos);
-			if (dist < dp.ProxyStartDistance)
+			if (!linked && dist < dp.ProxyStartDistance)
 				continue;
 
 			// Resolve proxy geometry lazily from asset handle or build on demand.
 			if (uint64_t(dp.ProxyMeshHandle) != 0
-				&& (dp.ResolvedProxyMesh != dp.ProxyMeshHandle || dp.ProxyImportRevision != importRev))
+				&& (dp.ResolvedProxyMesh != dp.ProxyMeshHandle || dp.ProxyImportRevision != importRev
+					|| (!dp.RuntimeProxyMesh && !dp.RuntimeProxyModel)))
 			{
+				if (!dp.ProxyLease || dp.ResolvedProxyMesh != dp.ProxyMeshHandle)
+					dp.ProxyLease = assets.RetainRenderAsset(dp.ProxyMeshHandle);
 				dp.RuntimeProxyMesh.reset();
 				dp.RuntimeProxyModel.reset();
 				assets.ResolveSharedMeshResource(dp.ProxyMeshHandle, dp.RuntimeProxyMesh, dp.RuntimeProxyModel, true);
 				dp.ResolvedProxyMesh = dp.ProxyMeshHandle;
 				dp.ProxyImportRevision = importRev;
 			}
-			if (!dp.RuntimeProxyMesh && !dp.RuntimeProxyModel)
+			if (linked)
+			{
+				bool ready = !dp.RuntimeSources.empty();
+				for (UUID id : dp.RuntimeSources)
+				{
+					auto e = scene.FindEntityByUUID(id);
+					if (!e || !e.HasComponent<MeshComponent>()) { ready = false; break; }
+					const auto& mc = e.ReadComponent<MeshComponent>();
+					if (!mc.MeshAsset && !mc.Model && (mc.PrimitiveType <= 0 || uint64_t(mc.MeshHandle)))
+					{ ready = false; break; }
+				}
+				const bool drawable = uint64_t(dp.ProxyMeshHandle) && (dp.RuntimeProxyMesh || dp.RuntimeProxyModel);
+				const float threshold = dp.ProxyStartDistance + (wasProxy ? -1.f : 1.f) * dp.FadeRange;
+				const auto swap = BatchHlodBuilder::EvaluateSwap(dist >= threshold, drawable, ready);
+				if (std::getenv("TC_WORLD_CSV") && (!dp.Observed || wasProxy != swap.DrawProxy))
+					TC_Core_Info("HLOD cell={0} proxy={1} detail={2}",uint64_t(dp.SourceScene),int(swap.DrawProxy),int(ready));
+				dp.Observed = true;
+				if (!swap.DrawProxy) continue;
+				for (UUID id : dp.RuntimeSources)
+					if (auto e = scene.FindEntityByUUID(id)) outSuppressed.insert(static_cast<entt::entity>(e));
+			}
+			else if (!dp.RuntimeProxyMesh && !dp.RuntimeProxyModel && !uint64_t(dp.ProxyMeshHandle))
 				BuildDistantProxyMesh(scene, entity);
 			if (!dp.RuntimeProxyMesh && !dp.RuntimeProxyModel)
 				continue;

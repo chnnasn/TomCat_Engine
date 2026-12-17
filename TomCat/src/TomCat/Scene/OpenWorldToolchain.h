@@ -370,7 +370,8 @@ namespace TomCat {
 			const std::function<bool()>& cancelCheck = nullptr);
 
 		// Extracts real static mesh geometry (AssetManager meshes + primitives) from a Scene.
-		static uint32_t CollectEntriesFromScene(Scene& scene, std::vector<HlodSourceMeshEntry>& outEntries);
+		static uint32_t CollectEntriesFromScene(Scene& scene, std::vector<HlodSourceMeshEntry>& outEntries,
+			std::string* outError = nullptr);
 
 		// Builds HLOD clusters AND writes simplified proxy .obj meshes per cell using meshoptimizer.
 		static BatchHlodBuildReport BuildAndExportProxies(

@@ -159,6 +159,23 @@ internal static unsafe partial class Program
                 [new TomCat.WorldTile(new TomCat.WorldCell(0, 0), new TomCat.SceneAsset(10))]);
             Check(partition.CellAt(new TomCat.Vector3(-0.1f, 0, 256)) == new TomCat.WorldCell(-1, 1),
                 "negative partition coordinates use floor");
+            partition.OriginOffset = new(256, 0, -256);
+            Check(partition.CellAt(new(-0.01f, 0, 255.99f)) == new TomCat.WorldCell(0, -1), "shifted grid floor");
+            partition.OriginOffset = new(-256, 0, 256);
+            Check(partition.CellAt(new(256, 0, 0)) == new TomCat.WorldCell(0, 1), "shifted grid boundary");
+            var cell = new TomCat.WorldCell(0, 0);
+            partition.ObserveActivation(cell, true);
+            var epoch = partition.Snapshot(cell).Generation;
+            var ready = new TomCat.WorldCellReadiness(true, true, true, TomCat.WorldVisualState.Ready);
+            Check(partition.ReportReadiness(cell, epoch, ready with { CollisionReady = false })
+                && !partition.Snapshot(cell).Traversable, "delayed collider allowed passage");
+            Check(partition.ReportReadiness(cell, epoch, ready with { Visual = TomCat.WorldVisualState.Waiting })
+                && !partition.Snapshot(cell).Traversable, "unpublished visuals allowed passage");
+            Check(partition.ReportReadiness(cell, epoch, ready) && partition.Snapshot(cell).Traversable, "ready cell blocked");
+            partition.ObserveActivation(cell, false);
+            partition.ObserveActivation(cell, true);
+            Check(!partition.ReportReadiness(cell, epoch, ready) && !partition.Snapshot(cell).Traversable,
+                "stale activation overwrote readiness");
             bool rejectedDuplicate = false;
             try
             {

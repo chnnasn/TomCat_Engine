@@ -657,6 +657,13 @@ namespace TomCat {
 		if (m_LoadedScenes.size() <= 1) return Fail("cannot unload the last loaded Scene; load a replacement or stop the runtime");
 		if (std::find(m_LoadedScenes.begin(), m_LoadedScenes.end(), scene) == m_LoadedScenes.end())
 			return Fail("cannot unload a Scene that is not loaded");
+		for (auto raw : m_ActiveScene->GetRegistry().view<DistantProxy>())
+		{
+			const auto& proxy = m_ActiveScene->GetRegistry().get<DistantProxy>(raw);
+			if (proxy.Enabled && proxy.SourceScene == scene && proxy.Observed
+				&& !proxy.RuntimeProxyMesh && !proxy.RuntimeProxyModel)
+				return Fail("waiting for the distant proxy to become drawable");
+		}
 		m_PendingUnloads.push_back(scene);
 		return true;
 	}
@@ -682,6 +689,11 @@ namespace TomCat {
 		for (UUID id : removed)
 			if (Entity entity = m_ActiveScene->FindEntityByUUID(id)) m_ActiveScene->DestroyEntity(entity);
 		m_Committing = wasCommitting;
+		for (auto raw : m_ActiveScene->GetRegistry().view<DistantProxy>())
+		{
+			auto& proxy = m_ActiveScene->GetRegistry().get<DistantProxy>(raw);
+			if (proxy.SourceScene == handle) proxy.RuntimeSources.clear();
+		}
 		std::erase(m_LoadedScenes, handle);
 		if (m_ActiveSceneHandle == handle && !m_LoadedScenes.empty())
 		{
@@ -847,6 +859,26 @@ namespace TomCat {
 			m_ActiveScene->SetSceneName(source->GetSceneName());
 		}
 		m_LoadedScenes.push_back(handle);
+		// Bind after startup succeeds. Additive instances have fresh entity IDs.
+		for (auto raw : world->GetRegistry().view<DistantProxy>())
+		{
+			auto& proxy = world->GetRegistry().get<DistantProxy>(raw);
+			if (proxy.SourceScene != handle) continue;
+			proxy.RuntimeSources.clear();
+			for (UUID id : created)
+			{
+				auto e = world->FindEntityByUUID(id);
+				if (!e || !e.HasComponent<MeshComponent>() || !world->IsActiveInHierarchy(e)) continue;
+				const auto& mc = e.ReadComponent<MeshComponent>();
+				if (!mc.Enabled || mc.Color.a < .99f || e.HasComponent<Animator3DComponent>()
+					|| e.HasComponent<AnimatorComponent>() || e.HasComponent<CSharpScripts>()
+					|| e.HasComponent<VehicleComponent>() || e.HasComponent<RagdollComponent>()
+					|| e.HasComponent<ClothComponent>() || e.HasComponent<SoftBodyComponent>()
+					|| (e.HasComponent<Rigidbody3D>() && e.ReadComponent<Rigidbody3D>().Type != Rigidbody3D::BodyType::Static))
+					continue;
+				proxy.RuntimeSources.push_back(id);
+			}
+		}
 		ApplyRuntimeConfiguration(m_ActiveScene);
 		m_LastError.clear();
 		return true;

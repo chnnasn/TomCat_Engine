@@ -4,11 +4,13 @@
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Scene.h"
+#include "TomCat/Utils/FileSystemUtils.h"
 
 #include <meshoptimizer.h>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -644,15 +646,10 @@ namespace TomCat {
 	{
 		std::error_code ec;
 		if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
-		if (!out.is_open())
-		{
-			if (outError) *outError = "Cannot open WorldManifest for writing: " + path.string();
-			return false;
-		}
-		const std::string text = SerializeToYaml();
-		out.write(text.data(), static_cast<std::streamsize>(text.size()));
-		return out.good();
+		std::string error;
+		if (FileSystem::WriteFileAtomically(path, SerializeToYaml(), error)) return true;
+		if (outError) *outError = error;
+		return false;
 	}
 
 	bool WorldManifest::LoadFromFile(const std::filesystem::path& path, std::string* outError)
@@ -721,7 +718,11 @@ namespace TomCat {
 				return static_cast<uint64_t>(a->EntityId) < static_cast<uint64_t>(b->EntityId);
 			});
 
-			uint64_t h = HashMix64(options.AlgorithmVersion) ^ HashMix64(options.TargetTrianglesPerCluster);
+			uint64_t h = HashMix64(options.AlgorithmVersion);
+			auto mix = [&](uint64_t value) { h = HashMix64(h ^ value); };
+			mix(options.TargetTrianglesPerCluster);
+			mix(std::bit_cast<uint64_t>(cellSize));
+			mix(MESHOPTIMIZER_VERSION);
 			glm::vec3 bMin(1e30f), bMax(-1e30f);
 			uint32_t srcTris = 0;
 			for (const auto* e : list)
@@ -729,6 +730,18 @@ namespace TomCat {
 				h = HashMix64(h ^ static_cast<uint64_t>(e->EntityId));
 				h = HashMix64(h ^ static_cast<uint64_t>(e->MeshHandle));
 				h = HashMix64(h ^ static_cast<uint64_t>(e->MaterialHandle));
+				// Hash the OBJ inputs explicitly. Vertex padding and GPU state are not stable.
+				mix(e->PrimitiveType);
+				mix(e->TriangleCount);
+				mix(e->WorldVertices.size());
+				for (const auto& v : e->WorldVertices)
+				{
+					for (int axis = 0; axis < 3; ++axis) mix(std::bit_cast<uint32_t>(v.Position[axis]));
+					for (int axis = 0; axis < 3; ++axis) mix(std::bit_cast<uint32_t>(v.Normal[axis]));
+					for (int axis = 0; axis < 2; ++axis) mix(std::bit_cast<uint32_t>(v.TexCoord[axis]));
+				}
+				mix(e->Indices.size());
+				for (auto index : e->Indices) mix(index);
 				const auto* mf = &e->WorldTransform[0][0];
 				for (int i = 0; i < 16; ++i)
 				{
@@ -743,20 +756,6 @@ namespace TomCat {
 
 			const glm::ivec2 coord = keyToCoord[key];
 			const uint64_t clusterKey = MakeClusterKey(coord.x, coord.y, 0);
-			if (options.Incremental && previousByClusterKey)
-			{
-				auto prevIt = previousByClusterKey->find(clusterKey);
-				if (prevIt != previousByClusterKey->end() && prevIt->second.InputHash == h)
-				{
-					HlodClusterResult reused = prevIt->second;
-					reused.Rebuilt = false;
-					reused.ReusedFromCache = true;
-					rep.Clusters.push_back(std::move(reused));
-					rep.ClustersReused++;
-					continue;
-				}
-			}
-
 			HlodClusterResult built;
 			built.CellX = coord.x;
 			built.CellZ = coord.y;
@@ -771,16 +770,33 @@ namespace TomCat {
 			built.ProxyTriangleCount = std::min(srcTris, std::max<uint32_t>(12, options.TargetTrianglesPerCluster));
 			for (const auto* e : list)
 				built.SourceEntities.push_back(e->EntityId);
+			// The CLI persists only the hash. Always reconstruct membership and bounds
+			// so a missing file can be regenerated from the real source geometry.
+			if (options.Incremental && previousByClusterKey)
+			{
+				auto prevIt = previousByClusterKey->find(clusterKey);
+				if (prevIt != previousByClusterKey->end() && prevIt->second.InputHash == h)
+				{
+					built.Rebuilt = false;
+					built.ReusedFromCache = true;
+					if (prevIt->second.ProxyTriangleCount)
+						built.ProxyTriangleCount = prevIt->second.ProxyTriangleCount;
+					built.ExportedObjPath = prevIt->second.ExportedObjPath;
+				}
+			}
+			if (built.Rebuilt) ++rep.ClustersRebuilt;
+			else ++rep.ClustersReused;
 			rep.Clusters.push_back(std::move(built));
-			rep.ClustersRebuilt++;
 		}
 
 		rep.Succeeded = true;
 		return rep;
 	}
 
-	uint32_t BatchHlodBuilder::CollectEntriesFromScene(Scene& scene, std::vector<HlodSourceMeshEntry>& outEntries)
+	uint32_t BatchHlodBuilder::CollectEntriesFromScene(Scene& scene, std::vector<HlodSourceMeshEntry>& outEntries,
+		std::string* outError)
 	{
+		if (outError) outError->clear();
 		uint32_t added = 0;
 		auto& registry = scene.GetRegistry();
 		auto& assets = AssetManager::Get();
@@ -799,7 +815,7 @@ namespace TomCat {
 			entry.PrimitiveType = mc.PrimitiveType;
 			entry.WorldTransform = scene.GetRuntimeRenderTransform(entry.EntityId);
 			entry.IsSkinned = entity.HasComponent<Animator3DComponent>() || entity.HasComponent<AnimatorComponent>();
-			entry.IsInteractableOrDynamic = (entity.HasComponent<Rigidbody3D>() && entity.ReadComponent<Rigidbody3D>().Type != Rigidbody3D::BodyType::Static)
+			entry.IsInteractableOrDynamic = entity.HasComponent<CSharpScripts>() || (entity.HasComponent<Rigidbody3D>() && entity.ReadComponent<Rigidbody3D>().Type != Rigidbody3D::BodyType::Static)
 				|| entity.HasComponent<VehicleComponent>()
 				|| entity.HasComponent<RagdollComponent>()
 				|| entity.HasComponent<ClothComponent>()
@@ -811,7 +827,7 @@ namespace TomCat {
 			Ref<Model> model = mc.Model;
 			if (!mesh && !model && static_cast<uint64_t>(mc.MeshHandle) != 0)
 				assets.ResolveSharedMeshResource(mc.MeshHandle, mesh, model, true);
-			if (!mesh && !model && mc.PrimitiveType > 0)
+			if (!mesh && !model && mc.PrimitiveType > 0 && uint64_t(mc.MeshHandle) == 0)
 			{
 				mesh = Mesh::GetSharedPrimitive(static_cast<MeshPrimitive>(mc.PrimitiveType));
 				if (static_cast<uint64_t>(entry.MeshHandle) == 0)
@@ -855,7 +871,12 @@ namespace TomCat {
 			}
 
 			if (!hasVerts || entry.Indices.size() < 3)
+			{
+				if (outError && IsEligibleForHlod(entry))
+					*outError = "Unresolved HLOD mesh " + std::to_string(uint64_t(entry.MeshHandle))
+						+ " for entity " + std::to_string(uint64_t(entry.EntityId));
 				continue;
+			}
 			entry.BoundsMin = bMin;
 			entry.BoundsMax = bMax;
 			entry.TriangleCount = static_cast<uint32_t>(entry.Indices.size() / 3);
@@ -888,24 +909,42 @@ namespace TomCat {
 		std::unordered_map<uint64_t, const HlodSourceMeshEntry*> byEntity;
 		byEntity.reserve(entries.size());
 		for (const auto& e : entries)
-			byEntity[static_cast<uint64_t>(e.EntityId)] = &e;
+			if (IsEligibleForHlod(e) && !byEntity.emplace(uint64_t(e.EntityId), &e).second)
+			{
+				report.Succeeded = false;
+				report.Error = "Duplicate HLOD source entity " + std::to_string(uint64_t(e.EntityId));
+				return report;
+			}
 
 		for (auto& cluster : report.Clusters)
 		{
 			const std::filesystem::path objPath = outputDirectory /
 				("hlod_" + std::to_string(cluster.CellX) + "_" + std::to_string(cluster.CellZ) + ".obj");
 			cluster.ExportedObjPath = objPath.string();
-			if (cluster.ReusedFromCache && std::filesystem::exists(objPath, ec))
-				continue;
+			if (cluster.ReusedFromCache)
+			{
+				if (std::filesystem::is_regular_file(objPath, ec) && std::filesystem::file_size(objPath, ec) > 0 && !ec)
+					continue;
+				cluster.ReusedFromCache = false;
+				cluster.Rebuilt = true;
+				--report.ClustersReused;
+				++report.ClustersRebuilt;
+			}
 
 			std::vector<Vertex> mergedVerts;
 			std::vector<uint32_t> mergedIndices;
 			for (UUID id : cluster.SourceEntities)
 			{
 				auto it = byEntity.find(static_cast<uint64_t>(id));
-				if (it == byEntity.end()) continue;
+				if (it == byEntity.end() || it->second->WorldVertices.empty() || it->second->Indices.empty()
+					|| it->second->Indices.size() % 3 || std::any_of(it->second->Indices.begin(), it->second->Indices.end(),
+						[&](uint32_t i) { return i >= it->second->WorldVertices.size(); }))
+				{
+					report.Succeeded = false;
+					report.Error = "Missing or invalid HLOD geometry for entity " + std::to_string(uint64_t(id));
+					return report;
+				}
 				const auto* e = it->second;
-				if (e->WorldVertices.empty() || e->Indices.size() < 3) continue;
 				const uint32_t base = static_cast<uint32_t>(mergedVerts.size());
 				mergedVerts.reserve(mergedVerts.size() + e->WorldVertices.size());
 				for (const auto& v : e->WorldVertices)
@@ -919,18 +958,6 @@ namespace TomCat {
 					mergedIndices.push_back(base + idx);
 			}
 
-			if (mergedVerts.empty() || mergedIndices.size() < 3)
-			{
-				std::vector<Vertex> boxVerts;
-				std::vector<uint32_t> boxInds;
-				Mesh::GeneratePrimitive(MeshPrimitive::Cube, boxVerts, boxInds);
-				const glm::vec3 size = glm::max(cluster.BoundsMax - cluster.BoundsMin, glm::vec3(0.1f));
-				for (auto& v : boxVerts)
-					v.Position *= size;
-				mergedVerts.swap(boxVerts);
-				mergedIndices.swap(boxInds);
-			}
-			else
 			{
 				const size_t targetIdx = std::max<size_t>(12u, size_t(options.TargetTrianglesPerCluster) * 3u);
 				if (mergedIndices.size() > targetIdx)
@@ -970,13 +997,11 @@ namespace TomCat {
 					<< c << '/' << c << '/' << c << '\n';
 			}
 
-			std::ofstream ofs(objPath, std::ios::binary | std::ios::trunc);
-			const std::string text = out.str();
-			ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
-			if (!ofs.good())
+			std::string error;
+			if (!FileSystem::WriteFileAtomically(objPath, out.str(), error))
 			{
 				report.Succeeded = false;
-				report.Error = "Failed to write HLOD proxy OBJ: " + objPath.string();
+				report.Error = "Failed to write HLOD proxy OBJ: " + objPath.string() + " " + error;
 				return report;
 			}
 		}

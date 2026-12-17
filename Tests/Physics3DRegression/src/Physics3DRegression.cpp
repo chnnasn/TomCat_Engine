@@ -2340,6 +2340,23 @@ static void TestRoadmapV2PhysicsAndOpenWorldE2E()
 			&& std::filesystem::exists(report.Clusters[0].ExportedObjPath)
 			&& std::filesystem::file_size(report.Clusters[0].ExportedObjPath) > 64,
 			"BatchHlodBuilder::BuildAndExportProxies did not export real simplified OBJ proxy: " + report.Error);
+		std::unordered_map<uint64_t, HlodClusterResult> cache;
+		cache[BatchHlodBuilder::MakeClusterKey(0, 0, 0)].InputHash = report.Clusters[0].InputHash;
+		auto rerun = [&] { return BatchHlodBuilder::BuildAndExportProxies(entries, opts, hlodDir, &cache); };
+		const auto same = rerun();
+		Check(same.Succeeded && same.ClustersReused == 1 && !same.ClustersRebuilt, "unchanged HLOD rebuilt");
+		const auto path = report.Clusters[0].ExportedObjPath;
+		const auto bytes = std::filesystem::file_size(path);
+		std::filesystem::remove(path);
+		const auto recovered = rerun();
+		Check(recovered.Succeeded && recovered.ClustersRebuilt == 1 && !recovered.ClustersReused
+			&& std::filesystem::file_size(path) == bytes, "missing HLOD proxy not reconstructed from sources");
+		auto& entry = *std::find_if(entries.begin(), entries.end(), BatchHlodBuilder::IsEligibleForHlod);
+		entry.WorldVertices[0].Position.y += .5f;
+		const auto changed = rerun();
+		Check(changed.Succeeded && changed.ClustersRebuilt == 1, "same-handle geometry edit reused stale proxy");
+		entry.Indices.clear();
+		Check(!rerun().Succeeded, "invalid HLOD geometry exported as success");
 		std::error_code ec;
 		std::filesystem::remove_all(hlodDir, ec);
 	}

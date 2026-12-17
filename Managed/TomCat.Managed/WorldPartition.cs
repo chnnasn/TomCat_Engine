@@ -3,6 +3,18 @@ namespace TomCat;
 /// <summary>A cell is identified by authored coordinates, never by a runtime entity id.</summary>
 public readonly record struct WorldCell(int X, int Z);
 public readonly record struct WorldTile(WorldCell Cell, SceneAsset Scene);
+public enum WorldVisualState { Waiting, Ready, Headless }
+public readonly record struct WorldCellReadiness(bool StateRestored, bool CollisionReady,
+    bool SafeLanding, WorldVisualState Visual)
+{
+    public bool Traversable => StateRestored && CollisionReady && SafeLanding
+        && Visual is WorldVisualState.Ready or WorldVisualState.Headless;
+}
+public readonly record struct WorldCellSnapshot(WorldCell Cell, ulong Generation, bool Active,
+    WorldCellReadiness Readiness)
+{
+    public bool Traversable => Active && Readiness.Traversable;
+}
 
 /// <summary>Controls additive scenes from a permanent entry scene. Call Tick once per Update.</summary>
 public sealed class WorldPartition
@@ -13,6 +25,8 @@ public sealed class WorldPartition
     private readonly HashSet<SceneAsset> loaded = new();
     private ulong[] sceneHandles = new ulong[16];
     private readonly HashSet<SceneAsset> owned = new();
+    private readonly Dictionary<WorldCell, WorldCellSnapshot> snapshots = new();
+    private ulong generation;
     private readonly string slot;
     private SaveDocument? state;
     private bool dirty;
@@ -51,6 +65,24 @@ public sealed class WorldPartition
         checked((int)Math.Floor((point.Z + (double)OriginOffset.Z) / (double)size)));
 
     public bool IsLoaded(WorldCell cell) => tiles.TryGetValue(cell, out var scene) && loaded.Contains(scene);
+    public WorldCellSnapshot Snapshot(WorldCell cell) => snapshots.TryGetValue(cell, out var current)
+        ? current : new(cell, 0, false, default);
+
+    // Main thread only. Observations belong to one activation, even if the same cell is reloaded.
+    public bool ReportReadiness(WorldCell cell, ulong activation, WorldCellReadiness readiness)
+    {
+        var current = Snapshot(cell);
+        if (!current.Active || current.Generation != activation) return false;
+        snapshots[cell] = current with { Readiness = readiness };
+        return true;
+    }
+
+    internal void ObserveActivation(WorldCell cell, bool active)
+    {
+        var current = Snapshot(cell);
+        if (current.Active == active) return;
+        snapshots[cell] = new(cell, ++generation, active, default);
+    }
     private SaveDocument State => state ??= SaveData.ReadDocument(slot) ?? new SaveDocument();
     public void SetState(ulong authorId, WorldCell cell, string value)
     {
@@ -96,8 +128,14 @@ public sealed class WorldPartition
         for (int i = 0; i < count; i++)
         {
             var scene = new SceneAsset(sceneHandles[i]);
-            if (byScene.ContainsKey(scene)) loaded.Add(scene);
+            if (byScene.TryGetValue(scene, out var cell))
+            {
+                loaded.Add(scene);
+                ObserveActivation(cell, true);
+            }
         }
+        foreach (var (cell, scene) in tiles)
+            if (!loaded.Contains(scene)) ObserveActivation(cell, false);
         if (unloading is { } old)
         {
             unloading = null;
@@ -132,7 +170,11 @@ public sealed class WorldPartition
         {
             if (!owned.Contains(scene) || time-left < GraceSeconds) continue;
             if (!Flush()) { retryAt = time + 1; return; }
-            if (SceneManager.UnloadScene(scene)) unloading = scene;
+            if (SceneManager.UnloadScene(scene))
+            {
+                unloading = scene;
+                ObserveActivation(byScene[scene], false);
+            }
             else { Error = SceneManager.LastError; retryAt = time + 1; }
             return;
         }
