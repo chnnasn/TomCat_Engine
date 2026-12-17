@@ -86,7 +86,10 @@
       "name": "ClipName",
       "propertyId": "2207",
       "kind": "String"
-    }
+    },
+    { "name": "EnableAnimationLOD", "propertyId": "2208", "kind": "Bool" },
+    { "name": "EnableHumanoidRetargeting", "propertyId": "2209", "kind": "Bool" },
+    { "name": "AvatarMapping", "propertyId": "2210", "kind": "String" }
   ]
 },
     {
@@ -128,7 +131,8 @@
       "name": "ReceiveShadows",
       "propertyId": "2105",
       "kind": "Bool"
-    }
+    },
+    { "name": "MorphWeights", "propertyId": "2107", "kind": "String" }
   ]
 },
     {
@@ -531,7 +535,10 @@
       "name": "OutlineNormalSensitivity",
       "propertyId": "1819",
       "kind": "Float"
-    }
+    },
+    { "name": "AntiAliasingMode", "propertyId": "1824", "kind": "Int32" },
+    { "name": "TemporalBlend", "propertyId": "1825", "kind": "Float" },
+    { "name": "Sharpness", "propertyId": "1826", "kind": "Float" }
   ]
 },
     {

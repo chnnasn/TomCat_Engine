@@ -1262,6 +1262,27 @@ public sealed partial class Environment3D : IEntityComponent
         set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
             0x000000000000071bUL, value);
     }
+
+    public int AntiAliasingMode
+    {
+        get => RegisteredComponentProperties.GetInt32(Entity, RegisteredTypeId, 0x0000000000000720UL);
+        set => RegisteredComponentProperties.SetInt32(Entity, RegisteredTypeId,
+            0x0000000000000720UL, value);
+    }
+
+    public float TemporalBlend
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000721UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000721UL, value);
+    }
+
+    public float Sharpness
+    {
+        get => RegisteredComponentProperties.GetFloat(Entity, RegisteredTypeId, 0x0000000000000722UL);
+        set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
+            0x0000000000000722UL, value);
+    }
 }
 
 [RegisteredComponent(0x9f00000000000019UL)]
@@ -1896,6 +1917,13 @@ public sealed partial class SkinnedMesh : IEntityComponent
         set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
             0x0000000000000839UL, value);
     }
+
+    public string MorphWeights
+    {
+        get => RegisteredComponentProperties.GetString(Entity, RegisteredTypeId, 0x000000000000083bUL);
+        set => RegisteredComponentProperties.SetString(Entity, RegisteredTypeId,
+            0x000000000000083bUL, value);
+    }
 }
 
 [RegisteredComponent(0x9f00000000000020UL)]
@@ -1960,6 +1988,27 @@ public sealed partial class Animator3D : IEntityComponent
         get => RegisteredComponentProperties.GetString(Entity, RegisteredTypeId, 0x000000000000089fUL);
         set => RegisteredComponentProperties.SetString(Entity, RegisteredTypeId,
             0x000000000000089fUL, value);
+    }
+
+    public bool EnableAnimationLOD
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000008a0UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000008a0UL, value);
+    }
+
+    public bool EnableHumanoidRetargeting
+    {
+        get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x00000000000008a1UL);
+        set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
+            0x00000000000008a1UL, value);
+    }
+
+    public string AvatarMapping
+    {
+        get => RegisteredComponentProperties.GetString(Entity, RegisteredTypeId, 0x00000000000008a2UL);
+        set => RegisteredComponentProperties.SetString(Entity, RegisteredTypeId,
+            0x00000000000008a2UL, value);
     }
 }
 

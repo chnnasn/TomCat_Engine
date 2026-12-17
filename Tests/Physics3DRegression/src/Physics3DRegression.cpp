@@ -805,6 +805,19 @@ static void TestSerializationPrefabCopyAndStress()
 {
 	auto scene = CreateRef<Scene>();
 	auto root = scene->CreateEntity("RigRoot");
+	auto& environment = root.AddComponent<Environment3D>();
+	environment.AntiAliasingMode = 2;
+	environment.TemporalBlend = .73f;
+	environment.Sharpness = .62f;
+	auto& animation = root.AddComponent<Animator3DComponent>();
+	animation.EnableAnimationLOD = animation.EnableHumanoidRetargeting = true;
+	auto checkSettings = [](Entity entity) {
+		auto& env = entity.GetComponent<Environment3D>();
+		auto& anim = entity.GetComponent<Animator3DComponent>();
+		Check(env.AntiAliasingMode == 2 && std::abs(env.TemporalBlend - .73f) < .0001f
+			&& std::abs(env.Sharpness - .62f) < .0001f, "Environment3D lost temporal settings");
+		Check(anim.EnableAnimationLOD && anim.EnableHumanoidRetargeting, "Animator3D lost LOD/retarget flags");
+	};
 	SetPose(root, { 1.0f, 2.0f, 3.0f });
 	auto& rb = root.AddComponent<Rigidbody3D>();
 	rb.Mass = 5.5f;
@@ -837,6 +850,7 @@ static void TestSerializationPrefabCopyAndStress()
 	auto restored = CreateRef<Scene>();
 	Check(SceneArchiveCodec::Decode({ doc.begin(), doc.end() }, restored, "physics3d.scene", false), "Scene decode failed");
 	auto rRoot = restored->FindEntityByUUID(root.GetUUID());
+	checkSettings(rRoot);
 	Check(rRoot && rRoot.HasComponent<Rigidbody3D>() && std::abs(rRoot.GetComponent<Rigidbody3D>().Mass - 5.5f) < 1e-4f
 		&& rRoot.GetComponent<Rigidbody3D>().FreezeRotationY, "Rigidbody3D lost fields on roundtrip");
 	auto rChild = restored->FindEntityByUUID(child.GetUUID());
@@ -852,6 +866,7 @@ static void TestSerializationPrefabCopyAndStress()
 	PrefabInstantiateOptions opts; opts.ResolveAssets = false;
 	PrefabInstantiationResult prefRes;
 	Check(PrefabArchiveCodec::Instantiate(prefab, dest, opts, prefRes, error), "Prefab instantiate failed: " + error);
+	checkSettings(prefRes.Root);
 	const auto children = dest.GetChildrenUUIDs(prefRes.Root);
 	Check(children.size() == 1, "Prefab lost child");
 	auto instChild = dest.FindEntityByUUID(children[0]);

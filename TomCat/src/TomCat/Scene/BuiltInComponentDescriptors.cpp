@@ -75,7 +75,18 @@ namespace TomCat {
 		void ResetRuntime(TimelineDirector& c) { c.Runtime = {}; }
         void ResetRuntime(ParticleSystem3D& p) {p.Runtime={};}
         void ResetRuntime(TrailRenderer3D& t) {t.Runtime={};}
-        void ResetRuntime(Animator3DComponent& component) {component.Runtime={};}
+        void ResetRuntime(Animator3DComponent& component) {component.Runtime={};component.AvatarCache.reset();}
+        void ResetRuntime(Terrain& component) {component.RenderState.reset();}
+        void ResetRuntime(DistantProxy& p) {
+            p.RuntimeSources.clear();
+            p.RuntimeProxyMesh.reset();
+            p.RuntimeProxyModel.reset();
+            p.RuntimeProxyMaterial.reset();
+            p.ProxyLease.reset();
+            p.ActiveInLastFrame=p.Observed=false;
+            p.ResolvedProxyMesh=AssetHandle(0);
+            p.ProxyImportRevision=~uint64_t(0);
+        }
         void ResetRuntime(LineRenderer& component) {component.Points.clear();}
 		void ResetRuntime(SpriteRenderer& component)
 		{
@@ -1275,7 +1286,34 @@ namespace TomCat {
 			return descriptor;
 		}
 
-		ComponentDescriptor MakeMeshDescriptor()
+		template<class C>
+        PropertyDescriptor MorphWeightsProperty(uint64_t id)
+        {
+            return Property(id, "MorphWeights", PropertyKind::String,
+                    [](Entity e) -> PropertyValue {
+                        std::ostringstream out;
+                        out.imbue(std::locale::classic());
+                        out.precision(9);
+                        for (float weight : e.ReadComponent<C>().MorphWeights) out << weight << ' ';
+                        return out.str();
+                    }, [](Entity e, const PropertyValue& value, std::string& error) {
+                        std::istringstream input(std::get<std::string>(value));
+                        input.imbue(std::locale::classic());
+                        std::vector<float> weights;
+                        while ((input >> std::ws) && !input.eof()) {
+                            float w;
+                            if (!(input >> w) || !std::isfinite(w) || w < 0 || w > 1 || weights.size() >= 256) {
+                                error = "MorphWeights requires at most 256 values in [0,1]";
+                                return false;
+                            }
+                            weights.push_back(w);
+                        }
+                        e.GetComponent<C>().MorphWeights = std::move(weights);
+                        return true;
+                    }, false, std::string{});
+        }
+
+        ComponentDescriptor MakeMeshDescriptor()
 		{
 			auto descriptor = BaseDescriptor<MeshComponent>(ComponentIds::MeshRenderer,
 				"TomCat.MeshRenderer", "Mesh Renderer");
@@ -1316,7 +1354,8 @@ namespace TomCat {
                         e.GetComponent<MeshComponent>().LightmapScaleOffset = val;
                         return true;
                     }, false, glm::vec4{ 1.0f, 1.0f, 0.0f, 0.0f }),
-                AssetProperty<MeshComponent>(1618, "LightmapAtlas", AssetType::Texture2D, &MeshComponent::LightmapAtlasHandle)
+                AssetProperty<MeshComponent>(1618, "LightmapAtlas", AssetType::Texture2D, &MeshComponent::LightmapAtlasHandle),
+                MorphWeightsProperty<MeshComponent>(1619)
 			};
             descriptor.SchemaVersion = 3;
             descriptor.AssetList=AssetListProperty{1613,"MaterialSlots",AssetType::Material,
@@ -1341,7 +1380,8 @@ namespace TomCat {
                 AssetProperty<C>(2101,"Mesh",AssetType::Mesh,&C::MeshHandle),
                 AssetProperty<C>(2102,"Skeleton",AssetType::Skeleton,&C::Skeleton),
                 FloatProperty<C>(2103,"BoundsPadding",&C::BoundsPadding,0.f,100000.f),
-                BoolProperty<C>(2104,"CastShadows",&C::CastShadows),BoolProperty<C>(2105,"ReceiveShadows",&C::ReceiveShadows)};
+                BoolProperty<C>(2104,"CastShadows",&C::CastShadows),BoolProperty<C>(2105,"ReceiveShadows",&C::ReceiveShadows),
+                MorphWeightsProperty<C>(2107)};
             d.AssetList=AssetListProperty{2106,"MaterialSlots",AssetType::Material,
                 [](Entity e)->const std::vector<AssetHandle>&{return e.ReadComponent<C>().MaterialSlots;},
                 [](Entity e,std::vector<AssetHandle> slots){e.GetComponent<C>().MaterialSlots=std::move(slots);}};
@@ -1355,7 +1395,19 @@ namespace TomCat {
                 BoolProperty<C>(2202,"Loop",&C::Loop),BoolProperty<C>(2203,"AlwaysUpdate",&C::AlwaysUpdate),
                 FloatProperty<C>(2204,"Speed",&C::Speed,0.f,100.f),FloatProperty<C>(2205,"BlendDuration",&C::BlendDuration,0.f,3600.f),
                 AssetProperty(2206,"Clip",AssetType::SkeletalClip,[](Entity e)->AssetHandle&{return e.GetComponent<C>().Clip;}),
-                BoneNameProperty<C>(2207,"ClipName",&C::ClipName)};
+                BoneNameProperty<C>(2207,"ClipName",&C::ClipName),
+                BoolProperty<C>(2208,"EnableAnimationLOD",&C::EnableAnimationLOD),
+                BoolProperty<C>(2209,"EnableHumanoidRetargeting",&C::EnableHumanoidRetargeting),
+                Property(2210, "AvatarMapping", PropertyKind::String,
+                    [](Entity e) -> PropertyValue { return e.ReadComponent<C>().AvatarMapping; },
+                    [](Entity e, const PropertyValue& v, std::string& error) {
+                        const auto& text = std::get<std::string>(v);
+                        if (text.size() > 128 * 1024) { error = "Avatar mapping exceeds limit"; return false; }
+                        auto& a=e.GetComponent<C>();
+                        a.AvatarMapping = text;
+                        ++a.Runtime.PoseRevision;
+                        return true;
+                    }, false, std::string{})};
             return d;
         }
         ComponentDescriptor MakeBoneAttachmentDescriptor() {
@@ -1457,6 +1509,13 @@ namespace TomCat {
         ComponentDescriptor MakeEnvironment3DDescriptor()
         {
             auto d = BaseDescriptor<Environment3D>(ComponentIds::Environment3D, "TomCat.Environment3D", "Environment 3D");
+            auto aa = IntProperty<Environment3D>(1824, "AntiAliasingMode", &Environment3D::AntiAliasingMode);
+            aa.Set = [](Entity entity, const PropertyValue& v, std::string& error) {
+                const auto mode = std::get<int32_t>(v);
+                if (mode < 0 || mode > 2) { error = "AntiAliasingMode must be FXAA (0), TAA (1) or TSR (2)"; return false; }
+                entity.GetComponent<Environment3D>().AntiAliasingMode = mode;
+                return true;
+            };
             d.UseGenericInspector = d.ScriptAccessible = true;
             d.Properties = {
                 BoolProperty<Environment3D>(1800, "Enabled", &Environment3D::Enabled),
@@ -1489,7 +1548,10 @@ namespace TomCat {
                         if (s.size() > 4096) { error = "LightmapDataPath exceeds path limit"; return false; }
                         e.GetComponent<Environment3D>().LightmapDataPath = s;
                         return true;
-                    }, false, std::string{})
+                    }, false, std::string{}),
+                aa,
+                FloatProperty<Environment3D>(1825, "TemporalBlend", &Environment3D::TemporalBlend, 0.f, 1.f),
+                FloatProperty<Environment3D>(1826, "Sharpness", &Environment3D::Sharpness, 0.f, 1.f)
             };
             return d;
         }
@@ -3630,6 +3692,11 @@ namespace TomCat {
                 BoolProperty<C>(5105,"ContributeGI",&C::ContributeGI),
                 BoolProperty<C>(5106,"ReceiveLightmap",&C::ReceiveLightmap),
                 IntProperty<C>(5107,"LightmapIndex",&C::LightmapIndex),
+                AssetProperty<C>(5109,"Weights0",AssetType::Texture2D,&C::Weights0),
+                AssetProperty<C>(5110,"Weights1",AssetType::Texture2D,&C::Weights1),
+                AssetProperty<C>(5111,"LayerColors",AssetType::Texture2D,&C::LayerColors),
+                AssetProperty<C>(5112,"LayerNormalsRoughness",AssetType::Texture2D,&C::LayerNormalsRoughness),
+                BoolProperty<C>(5113,"DynamicLOD",&C::DynamicLOD),
                 Property(5108, "LightmapScaleOffset", PropertyKind::Vector4,
                     [](Entity e) -> PropertyValue { return e.ReadComponent<C>().LightmapScaleOffset; },
                     [](Entity e, const PropertyValue& v, std::string& error) {
@@ -3685,7 +3752,8 @@ namespace TomCat {
                 ColorProperty<C>(5403, "ProxyColor", &C::ProxyColor),
                 FloatProperty<C>(5404, "ProxyStartDistance", &C::ProxyStartDistance, 1.0f, 100000.0f),
                 FloatProperty<C>(5405, "FadeRange", &C::FadeRange, 0.0f, 10000.0f),
-                BoolProperty<C>(5406, "HideChildrenWhenProxied", &C::HideChildrenWhenProxied)
+                BoolProperty<C>(5406, "HideChildrenWhenProxied", &C::HideChildrenWhenProxied),
+                AssetProperty<C>(5407, "SourceScene", AssetType::Scene, &C::SourceScene)
             };
             return d;
         }

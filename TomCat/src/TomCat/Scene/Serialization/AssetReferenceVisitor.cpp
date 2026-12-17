@@ -108,7 +108,7 @@ namespace TomCat {
 			const std::string& entityPath, AssetType expectedType,
 			SerializedAssetReferenceKind kind,
 			const AssetReferenceVisitor::Visitor& visitor,
-			std::string& errorMessage)
+			std::string& errorMessage, bool optional = false)
 		{
 			if (!components)
 				return true;
@@ -147,6 +147,7 @@ namespace TomCat {
 						+ ".Properties[" + std::to_string(propertyIndex) + "]",
 						expectedType, kind, false, visitor, errorMessage);
 				}
+				if (optional) return true;
 				errorMessage = componentPath + " is missing registered asset property '"
 					+ propertyName + "'";
 				return false;
@@ -434,6 +435,20 @@ namespace TomCat {
                         SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Terrain","Albedo",entityPath,AssetType::Texture2D,
                         SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Terrain","Weights0",entityPath,AssetType::Texture2D,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage,true)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Terrain","Weights1",entityPath,AssetType::Texture2D,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage,true)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Terrain","LayerColors",entityPath,AssetType::Texture2D,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage,true)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Terrain","LayerNormalsRoughness",entityPath,AssetType::Texture2D,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage,true)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.DistantProxy","ProxyMesh",entityPath,AssetType::Mesh,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.DistantProxy","ProxyMaterial",entityPath,AssetType::Material,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.DistantProxy","SourceScene",entityPath,AssetType::Scene,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage,true)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.MeshCollider3D","MeshHandle",entityPath,AssetType::Mesh,
                         SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,

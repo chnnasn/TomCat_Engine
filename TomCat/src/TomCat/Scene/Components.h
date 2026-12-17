@@ -30,11 +30,16 @@ namespace TomCat {
 	class Model;
 	struct PBRMaterial3D;
 	struct SkeletonArtifact;
+	struct TerrainRenderState;
+	struct AvatarRuntimeCache;
     // One open surface. Data is the baked grid used by rendering and collision.
     // Its editable non-negative height samples live beside the mesh in the project.
     struct Terrain {
         bool Enabled=true;
         AssetHandle Data{0}, Albedo{0};
+        AssetHandle Weights0{0}, Weights1{0}, LayerColors{0}, LayerNormalsRoughness{0};
+        bool DynamicLOD = false;
+        std::shared_ptr<TerrainRenderState> RenderState;
         bool CastShadows=true, ReceiveShadows=true;
         bool ContributeGI=true, ReceiveLightmap=false;
         int32_t LightmapIndex=-1;
@@ -197,6 +202,8 @@ namespace TomCat {
 
     struct Animator3DComponent {
         bool Enabled=true,Playing=true,Loop=true,AlwaysUpdate=false,EnableAnimationLOD=false,EnableHumanoidRetargeting=false;
+        std::string AvatarMapping;
+        std::shared_ptr<AvatarRuntimeCache> AvatarCache;
         float Speed=1,BlendDuration=0;
         AssetHandle Clip{0};
         std::string ClipName;
@@ -321,6 +328,10 @@ namespace TomCat {
 		float ProxyStartDistance = 60.0f;
 		float FadeRange = 8.0f;
 		bool HideChildrenWhenProxied = true;
+		AssetHandle SourceScene{0};
+		std::vector<UUID> RuntimeSources;
+		std::shared_ptr<void> ProxyLease;
+		bool Observed = false;
 
 		// Runtime state (non-persisted).
 		Ref<Mesh> RuntimeProxyMesh;
