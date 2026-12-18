@@ -5,7 +5,7 @@ import math
 import struct
 
 
-def write_ranger(assets, base):
+def write_ranger(assets, base, filename="Ranger", height_scale=1.0):
     binary = bytearray()
     views, accessors, nodes, joints = [], [], [], []
 
@@ -24,6 +24,7 @@ def write_ranger(assets, base):
         return len(accessors)-1
 
     def bone(name, parent, pos):
+        pos = tuple(c * height_scale for c in pos)
         relative = pos
         if parent is not None:
             nodes[parent].setdefault("children", []).append(len(nodes))
@@ -49,7 +50,7 @@ def write_ranger(assets, base):
     groups = [[] for _ in colors]
 
     def box(b, color, center, size, eye=False):
-        groups[color].append((b,center,size,eye))
+        groups[color].append((b, tuple(c * height_scale for c in center), tuple(c * height_scale for c in size), eye))
 
     box(0,1,(0,.95,0),(.5,.18,.34))
     box(1,0,(0,1.11,0),(.54,.24,.37))
@@ -124,9 +125,9 @@ def write_ranger(assets, base):
         materials=materials,animations=animations,accessors=accessors,bufferViews=views,
         buffers=[dict(byteLength=len(binary),uri="data:application/octet-stream;base64,"+
                       base64.b64encode(binary).decode("ascii"))])
-    (assets/"Ranger.gltf").write_text(json.dumps(document,separators=(",",":")),encoding="utf-8")
+    (assets/f"{filename}.gltf").write_text(json.dumps(document,separators=(",",":")),encoding="utf-8")
     children=[dict(Handle=base+i,PersistentID=key,Name=name,Type=kind) for i,key,name,kind in (
         (21,"skeleton","Skeleton","Skeleton"),(22,"clip/Idle","Idle","SkeletalClip"),
         (23,"clip/Walk","Walk","SkeletalClip"))]
     meta=dict(SchemaVersion=2,Asset=dict(Handle=base+20,Type="Mesh",ImportSettings={},SubAssets=children))
-    (assets/"Ranger.gltf.tcmeta").write_text(json.dumps(meta,indent=2),encoding="utf-8")
+    (assets/f"{filename}.gltf.tcmeta").write_text(json.dumps(meta,indent=2),encoding="utf-8")

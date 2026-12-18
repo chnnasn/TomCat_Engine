@@ -465,7 +465,8 @@ namespace TomCat {
 			}
 		}
 
-		void EvaluateSkeletalPose(SkinnedMeshComponent& mesh, Animator3DComponent* a)
+		void EvaluateSkeletalPose(SkinnedMeshComponent& mesh, Animator3DComponent* a,
+			Scene* scene = nullptr, UUID ownerId = UUID(0))
 		{
 			const auto& rig = mesh.Model->GetSkeleton();
 			thread_local std::vector<BonePose> fallbackPose;
@@ -640,8 +641,32 @@ namespace TomCat {
 					pose[boneIdx].Rotation = glm::normalize(glm::slerp(pose[boneIdx].Rotation, targetRot, w));
 				}
 
-				if (controls && controls->Valid && state.CurrentLODTier!=AnimationLODTier::Distant10Hz)
-					SolveAvatarGoals(controls->Target,rig,pose);
+				if (controls && controls->Valid && state.CurrentLODTier!=AnimationLODTier::Distant10Hz) {
+					const bool hasEntityGoal = scene && static_cast<uint64_t>(ownerId) != 0
+						&& std::any_of(controls->Target.Goals.begin(), controls->Target.Goals.end(),
+							[](const LimbGoal& g) { return g.Weight > 0.0f && g.TargetEntityId != 0; });
+					if (hasEntityGoal) {
+						HumanoidAvatarAsset resolved = controls->Target;
+						const glm::mat4 ownerWorld = scene->GetRuntimeRenderTransform(ownerId);
+						if (std::abs(glm::determinant(ownerWorld)) > 1e-7f) {
+							const glm::mat4 invOwner = glm::inverse(ownerWorld);
+							for (auto& g : resolved.Goals) {
+								if (g.Weight <= 0.0f || g.TargetEntityId == 0) continue;
+								Entity targetEnt = scene->FindEntityByUUID(UUID(g.TargetEntityId));
+								if (!targetEnt || !scene->IsActiveInHierarchy(targetEnt)) {
+									g.Weight = 0.0f; // Graceful fade/disable if target entity was unloaded.
+									continue;
+								}
+								const glm::mat4 targetWorld = scene->GetRuntimeRenderTransform(UUID(g.TargetEntityId));
+								const glm::vec3 worldPt = glm::vec3(targetWorld * glm::vec4(g.LocalOffset, 1.0f));
+								g.Target = glm::vec3(invOwner * glm::vec4(worldPt, 1.0f));
+							}
+						}
+						SolveAvatarGoals(resolved,rig,pose);
+					} else {
+						SolveAvatarGoals(controls->Target,rig,pose);
+					}
+				}
 				state.EvaluatedPoseRevision = state.PoseRevision;
 				++state.PoseEvaluations;
 			}
@@ -2327,7 +2352,7 @@ namespace TomCat {
 					if (!lodThrottled && (a->Runtime.EvaluatedPoseRevision != a->Runtime.PoseRevision
 						|| !mesh.Palette || mesh.Bones.empty()))
 					{
-						EvaluateSkeletalPose(mesh, a);
+						EvaluateSkeletalPose(mesh, a, this, entity.GetUUID());
 					}
 				}
 				else if (!mesh.Palette || mesh.Bones.empty())

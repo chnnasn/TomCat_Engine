@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -152,6 +153,8 @@ namespace TomCat {
 		int32_t SourceBoneIndex = -1;
 		glm::quat ReferenceLocalRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
 		float BoneLength = 0.3f;
+		// Full hierarchy path (e.g. "Hips/Spine/Chest") for duplicate-name & reorder resilience.
+		std::string SourceBonePath;
 	};
 
 	struct HumanoidValidationReport
@@ -165,6 +168,17 @@ namespace TomCat {
 	{
 		float Weight = 0;
 		glm::vec3 Target{0}, Pole{0,0,1};
+		// Optional persistent scene-entity target UUID (0 = use local Target directly).
+		uint64_t TargetEntityId = 0;
+		glm::vec3 LocalOffset{ 0.0f };
+		float RotationWeight = 0.0f;
+		float MaxReach = 0.0f;
+	};
+
+	struct ExpressionPreset
+	{
+		std::string Name;
+		std::unordered_map<std::string, float> Weights;
 	};
 
 	struct ExpressionCurve
@@ -184,6 +198,7 @@ namespace TomCat {
 
 		std::array<LimbGoal,4> Goals{}; // left hand, right hand, left foot, right foot
 		std::vector<ExpressionCurve> Expressions;
+		std::vector<ExpressionPreset> Presets;
 		float ExpressionDuration = 1.0f;
 
 		static bool IsRequiredBone(HumanoidBone bone);
@@ -199,7 +214,68 @@ namespace TomCat {
 		HumanoidValidationReport Validate(const std::vector<int32_t>& boneParents = {}) const;
 		std::string SerializeToYaml() const;
 		bool DeserializeFromYaml(const std::string& yaml, std::string* outError = nullptr);
+		bool SaveToFile(const std::filesystem::path& path, std::string* outError = nullptr) const;
+		bool LoadFromFile(const std::filesystem::path& path, std::string* outError = nullptr);
+
+		static std::string SerializeExpressionClipToYaml(
+			const std::vector<ExpressionCurve>& curves,
+			float duration,
+			const std::vector<ExpressionPreset>& presets = {});
+		static bool DeserializeExpressionClipFromYaml(
+			const std::string& yaml,
+			std::vector<ExpressionCurve>& outCurves,
+			float& outDuration,
+			std::vector<ExpressionPreset>& outPresets,
+			std::string* outError = nullptr);
+		static bool SaveExpressionClip(
+			const std::filesystem::path& path,
+			const std::vector<ExpressionCurve>& curves,
+			float duration,
+			const std::vector<ExpressionPreset>& presets = {},
+			std::string* outError = nullptr);
+		static bool LoadExpressionClip(
+			const std::filesystem::path& path,
+			std::vector<ExpressionCurve>& outCurves,
+			float& outDuration,
+			std::vector<ExpressionPreset>& outPresets,
+			std::string* outError = nullptr);
 	};
+
+	// ---- 5. Terrain-Aware Foot Lock IK & Graceful Missing-Collision Fade ----
+
+	struct FootGroundQueryResult
+	{
+		bool Hit = false;
+		float Height = 0.0f;
+		glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+	};
+
+	using FootGroundQueryFn = std::function<FootGroundQueryResult(float worldX, float worldZ, float refY)>;
+
+	struct FootLockState
+	{
+		bool Planted = false;
+		glm::vec3 AnchorWorld{ 0.0f };
+		float ActiveWeight = 0.0f;
+	};
+
+	struct FootLockResult
+	{
+		glm::vec3 SolvedWorldTarget{ 0.0f };
+		glm::vec3 GroundNormal{ 0.0f, 1.0f, 0.0f };
+		float EffectiveWeight = 0.0f;
+		float HorizontalSlipMeters = 0.0f;
+		bool Grounded = false;
+	};
+
+	FootLockResult SolveFootTerrainLock(
+		const glm::vec3& animatedFootWorld,
+		bool wantPlanted,
+		float footSoleOffset,
+		float maxStepHeight,
+		const FootGroundQueryFn& query,
+		FootLockState& inOutState,
+		float blendRate = 0.25f);
 
 	struct HumanoidPoseFrame
 	{

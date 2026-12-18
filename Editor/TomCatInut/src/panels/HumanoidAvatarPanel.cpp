@@ -3,7 +3,10 @@
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Scene/AvatarBinding.h"
 #include "TomCat/Scene/Entity.h"
+#include "TomCat/Utils/PlatformUtils.h"
 #include <glm/gtc/type_ptr.hpp>
+#include <array>
+#include <cstdio>
 #include "ImGuizmo.h"
 
 namespace TomCat {
@@ -71,6 +74,22 @@ namespace TomCat {
             if (!text || std::strlen(text)>131072) draft.Error="Missing or oversized avatar";
             else avatar.DeserializeFromYaml(text,&draft.Error);
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Save .tcavatar")) {
+            const auto dst = FileDialogs::SaveFile("TomCat Avatar (*.tcavatar)\0*.tcavatar\0");
+            if (!dst.empty()) {
+                draft.Error.clear();
+                avatar.SaveToFile(dst, &draft.Error);
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load .tcavatar")) {
+            const auto src = FileDialogs::OpenFile("TomCat Avatar (*.tcavatar;*.yaml)\0*.tcavatar;*.yaml\0");
+            if (!src.empty()) {
+                draft.Error.clear();
+                avatar.LoadFromFile(src, &draft.Error);
+            }
+        }
         EditorUI::Checkbox("Retarget external clips",&draft.Retarget);
         if (ImGui::BeginTabBar("##AvatarTools")) {
             if (ImGui::BeginTabItem("Skeleton")) {
@@ -87,7 +106,7 @@ namespace TomCat {
                             const auto& b=rig.Bones[j];
                             ImGui::PushID(int(j));
                             if (ImGui::Selectable(b.Name.c_str(),m.SourceBoneIndex==int(j)))
-                                m={b.Name,int(j),b.Rest.Rotation,glm::length(b.Rest.Translation)};
+                                m={b.Name,int(j),b.Rest.Rotation,glm::length(b.Rest.Translation),BuildBonePath(rig,j)};
                             ImGui::PopID();
                         }
                         ImGui::EndCombo();
@@ -102,6 +121,15 @@ namespace TomCat {
                 EditorUI::SliderFloat("Influence",&goal.Weight,0.f,1.f);
                 EditorUI::DragFloat3("Local goal",&goal.Target.x,.01f,-1000.f,1000.f);
                 EditorUI::DragFloat3("Pole",&goal.Pole.x,.01f,-1000.f,1000.f);
+                std::array<char, 32> entBuf{};
+                if (goal.TargetEntityId != 0) std::snprintf(entBuf.data(), entBuf.size(), "%llu", static_cast<unsigned long long>(goal.TargetEntityId));
+                if (EditorUI::InputText("Target Entity ID", entBuf.data(), entBuf.size(), ImGuiInputTextFlags_CharsDecimal)) {
+                    goal.TargetEntityId = entBuf[0] ? std::strtoull(entBuf.data(), nullptr, 10) : 0ULL;
+                }
+                if (goal.TargetEntityId != 0) {
+                    EditorUI::DragFloat3("Local offset",&goal.LocalOffset.x,.01f,-100.f,100.f);
+                    if (ImGui::SmallButton("Clear target entity")) goal.TargetEntityId = 0;
+                }
                 EditorUI::Checkbox("Scene handle",&draft.MoveGoal);
                 if (draft.MoveGoal) EditorUI::Checkbox("Move pole",&draft.EditPole);
                 PoseSolver::Pose pose;
@@ -115,6 +143,37 @@ namespace TomCat {
             }
             if (ImGui::BeginTabItem("Expressions")) {
                 if (draft.Weights.empty()) ImGui::TextDisabled("No morph targets in this model.");
+                if (ImGui::SmallButton("Save .tcexpr")) {
+                    const auto dst = FileDialogs::SaveFile("TomCat Expression (*.tcexpr)\0*.tcexpr\0");
+                    if (!dst.empty()) HumanoidAvatarAsset::SaveExpressionClip(dst, avatar.Expressions, avatar.ExpressionDuration, avatar.Presets, &draft.Error);
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Load .tcexpr")) {
+                    const auto src = FileDialogs::OpenFile("TomCat Expression (*.tcexpr)\0*.tcexpr\0");
+                    if (!src.empty()) HumanoidAvatarAsset::LoadExpressionClip(src, avatar.Expressions, avatar.ExpressionDuration, avatar.Presets, &draft.Error);
+                }
+                if (!avatar.Presets.empty() && ImGui::CollapsingHeader("Presets", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    for (size_t pi = 0; pi < avatar.Presets.size(); ++pi) {
+                        ImGui::PushID(int(pi));
+                        if (ImGui::SmallButton(avatar.Presets[pi].Name.c_str())) {
+                            for (size_t wi = 0; wi < draft.Weights.size() && wi < shapes.size(); ++wi) {
+                                auto it = avatar.Presets[pi].Weights.find(shapes[wi].Name);
+                                draft.Weights[wi] = it != avatar.Presets[pi].Weights.end() ? it->second : 0.0f;
+                            }
+                        }
+                        ImGui::SameLine();
+                        bool rm = ImGui::SmallButton("x");
+                        ImGui::PopID();
+                        if (rm) { avatar.Presets.erase(avatar.Presets.begin() + pi); break; }
+                    }
+                }
+                if (!draft.Weights.empty() && ImGui::SmallButton("Save as Preset")) {
+                    ExpressionPreset p;
+                    p.Name = "Preset " + std::to_string(avatar.Presets.size() + 1);
+                    for (size_t wi = 0; wi < draft.Weights.size() && wi < shapes.size(); ++wi)
+                        if (draft.Weights[wi] > 1e-4f) p.Weights[shapes[wi].Name] = draft.Weights[wi];
+                    avatar.Presets.push_back(std::move(p));
+                }
                 EditorUI::DragFloat("Duration",&avatar.ExpressionDuration,.01f,.01f,3600.f,"%.2f s");
                 EditorUI::SliderFloat("Sample time",&draft.Time,0.f,avatar.ExpressionDuration,"%.3f s");
                 for (size_t i=0;i<draft.Weights.size();++i) {

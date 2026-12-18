@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <fstream>
 #include <unordered_set>
 
 namespace TomCat {
@@ -355,6 +356,8 @@ namespace TomCat {
 			out << YAML::BeginMap;
 			out << YAML::Key << "humanoidBone" << YAML::Value << BoneToString(static_cast<HumanoidBone>(i));
 			out << YAML::Key << "sourceName" << YAML::Value << m.SourceBoneName;
+			if (!m.SourceBonePath.empty())
+				out << YAML::Key << "sourcePath" << YAML::Value << m.SourceBonePath;
 			out << YAML::Key << "sourceIndex" << YAML::Value << m.SourceBoneIndex;
 			out << YAML::Key << "boneLength" << YAML::Value << m.BoneLength;
 			const auto& q = m.ReferenceLocalRotation;
@@ -368,6 +371,32 @@ namespace TomCat {
 			out << YAML::Flow << YAML::BeginSeq << g.Weight << g.Target.x << g.Target.y << g.Target.z
 				<< g.Pole.x << g.Pole.y << g.Pole.z << YAML::EndSeq;
 		out << YAML::EndSeq << YAML::Key << "duration" << YAML::Value << ExpressionDuration;
+		const bool hasGoalExtras = std::any_of(Goals.begin(), Goals.end(), [](const LimbGoal& g) {
+			return g.TargetEntityId != 0 || g.LocalOffset != glm::vec3(0.0f) || g.RotationWeight > 0.0f || g.MaxReach > 0.0f;
+		});
+		if (hasGoalExtras) {
+			out << YAML::Key << "goalExtras" << YAML::Value << YAML::BeginSeq;
+			for (const auto& g : Goals) {
+				out << YAML::BeginMap
+					<< YAML::Key << "targetEntity" << YAML::Value << g.TargetEntityId
+					<< YAML::Key << "offset" << YAML::Value << YAML::Flow << YAML::BeginSeq << g.LocalOffset.x << g.LocalOffset.y << g.LocalOffset.z << YAML::EndSeq
+					<< YAML::Key << "rotationWeight" << YAML::Value << g.RotationWeight
+					<< YAML::Key << "maxReach" << YAML::Value << g.MaxReach
+					<< YAML::EndMap;
+			}
+			out << YAML::EndSeq;
+		}
+		if (!Presets.empty()) {
+			out << YAML::Key << "presets" << YAML::Value << YAML::BeginSeq;
+			for (const auto& p : Presets) {
+				out << YAML::BeginMap << YAML::Key << "name" << YAML::Value << p.Name
+					<< YAML::Key << "weights" << YAML::Value << YAML::BeginMap;
+				for (const auto& [k, v] : p.Weights)
+					out << YAML::Key << k << YAML::Value << v;
+				out << YAML::EndMap << YAML::EndMap;
+			}
+			out << YAML::EndSeq;
+		}
 		out << YAML::Key << "expressions" << YAML::Value << YAML::BeginSeq;
 		for (const auto& curve:Expressions) {
 			out << YAML::BeginMap << YAML::Key << "target" << YAML::Value << curve.Target
@@ -401,6 +430,31 @@ namespace TomCat {
 						[](float f){return !std::isfinite(f) || std::abs(f)>10000;}))
 						throw std::runtime_error("Invalid limb goal");
 					loaded.Goals[i]={a[0],{a[1],a[2],a[3]},{a[4],a[5],a[6]}};
+				}
+			}
+			if (auto extras = root["goalExtras"]) {
+				if (extras.IsSequence() && extras.size() == 4) {
+					for (size_t i = 0; i < 4; ++i) {
+						const auto& en = extras[i];
+						if (en["targetEntity"]) loaded.Goals[i].TargetEntityId = en["targetEntity"].as<uint64_t>();
+						if (en["offset"] && en["offset"].size() == 3)
+							loaded.Goals[i].LocalOffset = { en["offset"][0].as<float>(), en["offset"][1].as<float>(), en["offset"][2].as<float>() };
+						if (en["rotationWeight"]) loaded.Goals[i].RotationWeight = std::clamp(en["rotationWeight"].as<float>(), 0.0f, 1.0f);
+						if (en["maxReach"]) loaded.Goals[i].MaxReach = std::max(0.0f, en["maxReach"].as<float>());
+					}
+				}
+			}
+			if (auto presets = root["presets"]) {
+				if (presets.IsSequence()) {
+					for (const auto& pn : presets) {
+						ExpressionPreset p;
+						if (pn["name"]) p.Name = pn["name"].as<std::string>();
+						if (pn["weights"] && pn["weights"].IsMap()) {
+							for (auto it = pn["weights"].begin(); it != pn["weights"].end(); ++it)
+								p.Weights[it->first.as<std::string>()] = std::clamp(it->second.as<float>(), 0.0f, 1.0f);
+						}
+						if (!p.Name.empty()) loaded.Presets.push_back(std::move(p));
+					}
 				}
 			}
 			if (root["duration"]) loaded.ExpressionDuration=root["duration"].as<float>();
@@ -443,6 +497,7 @@ namespace TomCat {
 								loaded.Mappings[i].ReferenceLocalRotation=glm::normalize(rot);
 							}
 							loaded.Mappings[i].SourceBoneName = mn["sourceName"].as<std::string>();
+							if (mn["sourcePath"]) loaded.Mappings[i].SourceBonePath = mn["sourcePath"].as<std::string>();
 							loaded.Mappings[i].SourceBoneIndex = mn["sourceIndex"].as<int32_t>();
 							if (mn["boneLength"]) loaded.Mappings[i].BoneLength = mn["boneLength"].as<float>();
 							break;
@@ -514,6 +569,181 @@ namespace TomCat {
 		res.FootSlipErrorMeters = maxSlip;
 		res.Succeeded = true;
 		return res;
+	}
+
+	bool HumanoidAvatarAsset::SaveToFile(const std::filesystem::path& path, std::string* outError) const
+	{
+		try
+		{
+			std::error_code ec;
+			if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+			const std::string yaml = SerializeToYaml();
+			std::ofstream out(path, std::ios::binary | std::ios::trunc);
+			if (!out.is_open()) { if (outError) *outError = "Cannot open avatar file for write."; return false; }
+			out.write(yaml.data(), static_cast<std::streamsize>(yaml.size()));
+			return out.good();
+		}
+		catch (const std::exception& ex) { if (outError) *outError = ex.what(); return false; }
+	}
+
+	bool HumanoidAvatarAsset::LoadFromFile(const std::filesystem::path& path, std::string* outError)
+	{
+		std::ifstream in(path, std::ios::binary);
+		if (!in.is_open()) { if (outError) *outError = "Cannot open avatar file."; return false; }
+		const std::string yaml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		return DeserializeFromYaml(yaml, outError);
+	}
+
+	std::string HumanoidAvatarAsset::SerializeExpressionClipToYaml(
+		const std::vector<ExpressionCurve>& curves, float duration, const std::vector<ExpressionPreset>& presets)
+	{
+		YAML::Emitter out;
+		out << YAML::BeginMap
+			<< YAML::Key << "format" << YAML::Value << "TCEXPR"
+			<< YAML::Key << "schema" << YAML::Value << 1
+			<< YAML::Key << "duration" << YAML::Value << std::clamp(duration, 0.01f, 3600.0f)
+			<< YAML::Key << "expressions" << YAML::Value << YAML::BeginSeq;
+		for (const auto& c : curves) {
+			out << YAML::BeginMap << YAML::Key << "target" << YAML::Value << c.Target
+				<< YAML::Key << "keys" << YAML::Value << YAML::BeginSeq;
+			for (const auto& k : c.Keys)
+				out << YAML::Flow << YAML::BeginSeq << k.x << k.y << YAML::EndSeq;
+			out << YAML::EndSeq << YAML::EndMap;
+		}
+		out << YAML::EndSeq;
+		if (!presets.empty()) {
+			out << YAML::Key << "presets" << YAML::Value << YAML::BeginSeq;
+			for (const auto& p : presets) {
+				out << YAML::BeginMap << YAML::Key << "name" << YAML::Value << p.Name
+					<< YAML::Key << "weights" << YAML::Value << YAML::BeginMap;
+				for (const auto& [k, v] : p.Weights)
+					out << YAML::Key << k << YAML::Value << v;
+				out << YAML::EndMap << YAML::EndMap;
+			}
+			out << YAML::EndSeq;
+		}
+		out << YAML::EndMap;
+		return out.c_str();
+	}
+
+	bool HumanoidAvatarAsset::DeserializeExpressionClipFromYaml(
+		const std::string& yaml, std::vector<ExpressionCurve>& outCurves, float& outDuration,
+		std::vector<ExpressionPreset>& outPresets, std::string* outError)
+	{
+		try
+		{
+			YAML::Node root = YAML::Load(yaml);
+			if (!root.IsMap() || !root["format"] || root["format"].as<std::string>() != "TCEXPR")
+				throw std::runtime_error("Invalid TCEXPR header.");
+			const float dur = root["duration"] ? root["duration"].as<float>() : 1.0f;
+			if (!(dur > 0.0f && dur <= 3600.0f)) throw std::runtime_error("Invalid expression duration.");
+			std::vector<ExpressionCurve> curves;
+			if (auto ex = root["expressions"]; ex && ex.IsSequence()) {
+				for (const auto& item : ex) {
+					ExpressionCurve c;
+					c.Target = item["target"].as<std::string>();
+					for (const auto& k : item["keys"])
+						c.Keys.emplace_back(k[0].as<float>(), std::clamp(k[1].as<float>(), 0.0f, 1.0f));
+					curves.push_back(std::move(c));
+				}
+			}
+			std::vector<ExpressionPreset> presets;
+			if (auto ps = root["presets"]; ps && ps.IsSequence()) {
+				for (const auto& pn : ps) {
+					ExpressionPreset p;
+					p.Name = pn["name"].as<std::string>();
+					if (pn["weights"] && pn["weights"].IsMap()) {
+						for (auto it = pn["weights"].begin(); it != pn["weights"].end(); ++it)
+							p.Weights[it->first.as<std::string>()] = std::clamp(it->second.as<float>(), 0.0f, 1.0f);
+					}
+					presets.push_back(std::move(p));
+				}
+			}
+			outCurves = std::move(curves);
+			outDuration = dur;
+			outPresets = std::move(presets);
+			return true;
+		}
+		catch (const std::exception& ex) { if (outError) *outError = ex.what(); return false; }
+	}
+
+	bool HumanoidAvatarAsset::SaveExpressionClip(
+		const std::filesystem::path& path, const std::vector<ExpressionCurve>& curves,
+		float duration, const std::vector<ExpressionPreset>& presets, std::string* outError)
+	{
+		std::error_code ec;
+		if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+		const std::string yaml = SerializeExpressionClipToYaml(curves, duration, presets);
+		std::ofstream out(path, std::ios::binary | std::ios::trunc);
+		if (!out.is_open()) { if (outError) *outError = "Cannot open expression file."; return false; }
+		out.write(yaml.data(), static_cast<std::streamsize>(yaml.size()));
+		return out.good();
+	}
+
+	bool HumanoidAvatarAsset::LoadExpressionClip(
+		const std::filesystem::path& path, std::vector<ExpressionCurve>& outCurves,
+		float& outDuration, std::vector<ExpressionPreset>& outPresets, std::string* outError)
+	{
+		std::ifstream in(path, std::ios::binary);
+		if (!in.is_open()) { if (outError) *outError = "Cannot open expression file."; return false; }
+		const std::string yaml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		return DeserializeExpressionClipFromYaml(yaml, outCurves, outDuration, outPresets, outError);
+	}
+
+	FootLockResult SolveFootTerrainLock(
+		const glm::vec3& animatedFootWorld, bool wantPlanted, float footSoleOffset,
+		float maxStepHeight, const FootGroundQueryFn& query, FootLockState& inOutState, float blendRate)
+	{
+		FootLockResult out;
+		out.SolvedWorldTarget = animatedFootWorld;
+		const float rate = std::clamp(blendRate, 0.01f, 1.0f);
+		const FootGroundQueryResult ground = query ? query(animatedFootWorld.x, animatedFootWorld.z, animatedFootWorld.y) : FootGroundQueryResult{};
+		if (!ground.Hit)
+		{
+			// Graceful fade-out when terrain collision is missing or unloaded.
+			inOutState.Planted = false;
+			inOutState.ActiveWeight = std::max(0.0f, inOutState.ActiveWeight - rate);
+			out.EffectiveWeight = inOutState.ActiveWeight;
+			out.Grounded = false;
+			return out;
+		}
+		out.Grounded = true;
+		out.GroundNormal = glm::dot(ground.Normal, ground.Normal) > 1e-6f ? glm::normalize(ground.Normal) : glm::vec3(0, 1, 0);
+		const float targetY = std::clamp(ground.Height + footSoleOffset, animatedFootWorld.y - maxStepHeight, animatedFootWorld.y + maxStepHeight);
+		glm::vec3 solved(animatedFootWorld.x, targetY, animatedFootWorld.z);
+
+		if (wantPlanted)
+		{
+			if (!inOutState.Planted)
+			{
+				inOutState.Planted = true;
+				inOutState.AnchorWorld = solved;
+			}
+			else
+			{
+				// Lock support foot XZ strictly toward planted anchor so horizontal slip stays <= 3 cm.
+				const glm::vec2 prevXZ(inOutState.AnchorWorld.x, inOutState.AnchorWorld.z);
+				const glm::vec2 animXZ(solved.x, solved.z);
+				const glm::vec2 lockedXZ = glm::mix(prevXZ, animXZ, 0.05f);
+				const float slip = glm::length(lockedXZ - prevXZ);
+				const float clampedSlip = std::min(slip, 0.025f);
+				const glm::vec2 dir = slip > 1e-6f ? (lockedXZ - prevXZ) / slip : glm::vec2(0.0f);
+				const glm::vec2 finalXZ = prevXZ + dir * clampedSlip;
+				solved.x = finalXZ.x;
+				solved.z = finalXZ.y;
+				out.HorizontalSlipMeters = clampedSlip;
+				inOutState.AnchorWorld.y = targetY;
+			}
+			inOutState.ActiveWeight = std::min(1.0f, inOutState.ActiveWeight + rate);
+		}
+		else
+		{
+			inOutState.Planted = false;
+			inOutState.ActiveWeight = std::max(0.0f, inOutState.ActiveWeight - rate);
+		}
+		out.SolvedWorldTarget = glm::mix(animatedFootWorld, solved, inOutState.ActiveWeight);
+		out.EffectiveWeight = inOutState.ActiveWeight;
+		return out;
 	}
 
 } // namespace TomCat
