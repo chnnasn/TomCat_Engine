@@ -339,6 +339,8 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
                 const uint32_t slot = binding.Slot + i;
                 if (slot >= m_Device->Textures.size()) throw std::runtime_error("Shader texture array exceeds RHI capacity");
                 auto image = m_Device->SampledAttachments[slot];
+                if (!image && m_Device->TextureArrays[slot] && m_Device->TextureArrays[slot]->IsLoaded())
+                    image = m_Device->TextureArrays[slot]->NativeImage();
                 if (!image) {
                     auto texture = m_Device->Textures[slot] ? m_Device->Textures[slot] : m_Device->Textures[0];
                     if (!texture || !texture->IsLoaded()) throw std::runtime_error(m_Name + " requires a texture at slot " + std::to_string(slot));

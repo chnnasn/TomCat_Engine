@@ -8,7 +8,7 @@
 
 namespace TomCat {
 class VertexBuffer; class IndexBuffer; class VertexArray; class UniformBuffer;
-class Texture2D; class Shader; class Framebuffer; class RendererAPI;
+class Texture2D; class Texture2DArray; class Shader; class Framebuffer; class RendererAPI;
 struct FramebufferSpecification;
 
 namespace RHI {
@@ -49,6 +49,8 @@ public:
     virtual Ref<Texture2D> CreateTexture(uint32_t width, uint32_t height) = 0;
     virtual Ref<Texture2D> CreateTexture(const std::filesystem::path& path) = 0;
     virtual Ref<Texture2D> CreateTexture(const void* encoded, size_t size, const std::filesystem::path& path) = 0;
+    virtual Ref<Texture2DArray> CreateTextureArray(uint32_t /*width*/, uint32_t /*height*/, uint32_t /*layers*/, bool /*srgb*/ = false) { return nullptr; }
+    virtual Ref<Texture2DArray> CreateTextureArrayFromAtlas(const Ref<Texture2D>& /*atlas*/, uint32_t /*cols*/, uint32_t /*rows*/, bool /*srgb*/ = false) { return nullptr; }
     virtual Ref<Shader> CreateShader(const std::filesystem::path& path) = 0;
     virtual Ref<Shader> CreateShader(const std::string& name, const std::string& vertex, const std::string& fragment) = 0;
     virtual Ref<Shader> CreateShader(const std::string& name, std::span<const uint8_t> artifact) = 0;

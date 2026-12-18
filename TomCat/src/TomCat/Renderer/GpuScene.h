@@ -8,6 +8,7 @@
 
 namespace TomCat {
 class Texture2D;
+class Texture2DArray;
 struct alignas(16) InstanceData {
     glm::mat4 Model{1};
     glm::vec4 Color{1}, Params{0, .5f, 1, 0}, Emission{0};
@@ -58,6 +59,7 @@ struct GpuPersistentBatch {
     uint32_t First = 0, Count = 0, Slots = 0, MaterialCount = 1;
     bool Cull = false, MainCull = false, Mirrored = false, HasCutout = false;
     std::array<Texture2D *, 16> Textures{};
+    Texture2DArray *TerrainColorArray = nullptr, *TerrainDetailArray = nullptr;
     std::array<GpuMaterialData, MaxGpuBatchMaterials> Materials{};
 };
 struct GpuSolidCube {

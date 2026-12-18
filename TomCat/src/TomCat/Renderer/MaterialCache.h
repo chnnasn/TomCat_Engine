@@ -23,6 +23,7 @@ namespace TomCat {
         RenderMode3D Mode=RenderMode3D::Opaque;
         ShadingModel3D Shading=ShadingModel3D::PBR;
         Ref<Texture2D> Albedo, Normal, MetallicRoughness, Occlusion, Emissive;
+        Ref<Texture2DArray> TerrainColorArray, TerrainDetailArray;
         Ref<Shader> CustomShader;
     };
     class MaterialCache {

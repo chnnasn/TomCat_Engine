@@ -21,6 +21,7 @@ namespace TomCat {
 class VulkanFramebuffer;
 class VulkanShader;
 class VulkanTexture2D;
+class VulkanTexture2DArray;
 
 void VulkanCheck(VkResult result, const char* operation);
 
@@ -65,7 +66,7 @@ struct VulkanDescriptorCacheKey {
         bool operator==(const ResourceEntry&) const = default;
     };
     uint32_t Count = 0;
-    std::array<ResourceEntry, 28> Entries{};
+    std::array<ResourceEntry, 36> Entries{};
     bool operator==(const VulkanDescriptorCacheKey& o) const {
         if (Layout != o.Layout || Count != o.Count) return false;
         for (uint32_t i = 0; i < Count; ++i)
@@ -98,7 +99,7 @@ struct VulkanImageAllocation {
     VkDeviceSize AllocationBytes = 0;
     VkFormat Format = VK_FORMAT_UNDEFINED;
     VkImageAspectFlags Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    uint32_t Width = 0, Height = 0, Mips = 1;
+    uint32_t Width = 0, Height = 0, Mips = 1, Layers = 1;
     ~VulkanImageAllocation();
 };
 
@@ -129,6 +130,7 @@ public:
     VulkanFramebuffer* DefaultTarget = nullptr;
     const VulkanShader* Shader = nullptr;
     std::array<const VulkanTexture2D*, 32> Textures{};
+    std::array<const VulkanTexture2DArray*, 32> TextureArrays{};
     std::array<std::shared_ptr<VulkanImageAllocation>, 32> SampledAttachments{};
     std::array<std::vector<uint8_t>, 16> Uniforms;
     std::array<uint64_t, 16> UniformRevisions{ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 };
@@ -180,7 +182,8 @@ public:
     std::shared_ptr<VulkanBufferAllocation> DeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, const void* data);
     std::shared_ptr<VulkanImageAllocation> Image(uint32_t width, uint32_t height, VkFormat format,
         VkImageUsageFlags usage, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT, uint32_t mips = 1,
-        const TextureSampling& sampling = {}, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
+        const TextureSampling& sampling = {}, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
+        uint32_t arrayLayers = 1, bool arrayView = false);
     VkDescriptorSet AllocateDescriptor(VkDescriptorSetLayout layout);
     uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags flags) const;
     VkFormat DepthFormat() const;

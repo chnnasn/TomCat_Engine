@@ -300,4 +300,152 @@ namespace TomCat {
 
 		glBindTextureUnit(slot, m_RendererID);
 	}
+
+	namespace {
+		uint32_t ComputeArrayMipLevels(uint32_t width, uint32_t height)
+		{
+			uint32_t levels = 1;
+			uint32_t dim = std::max(width, height);
+			while (dim > 1) { dim >>= 1; ++levels; }
+			return levels;
+		}
+	}
+
+	bool OpenGLTexture2DArray::AllocateStorage(uint32_t width, uint32_t height, uint32_t layers, GLenum internalFormat)
+	{
+		if (width == 0 || height == 0 || layers == 0)
+			return false;
+		m_Width = width;
+		m_Height = height;
+		m_Layers = layers;
+		m_MipLevels = ComputeArrayMipLevels(width, height);
+		m_InternalFormat = internalFormat;
+#ifndef TC_PLATFORM_WEB
+		glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &m_RendererID);
+		if (!m_RendererID) return false;
+		glTextureStorage3D(m_RendererID, static_cast<GLsizei>(m_MipLevels), m_InternalFormat,
+			static_cast<GLsizei>(m_Width), static_cast<GLsizei>(m_Height), static_cast<GLsizei>(m_Layers));
+		glTextureParameteri(m_RendererID, GL_TEXTURE_MIN_FILTER, m_MipLevels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+		glTextureParameteri(m_RendererID, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTextureParameteri(m_RendererID, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTextureParameteri(m_RendererID, GL_TEXTURE_WRAP_T, GL_REPEAT);
+		glTextureParameteri(m_RendererID, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(m_MipLevels - 1));
+#else
+		glGenTextures(1, &m_RendererID);
+		if (!m_RendererID) return false;
+		GLint prev = 0;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &prev);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_RendererID);
+		glTexStorage3D(GL_TEXTURE_2D_ARRAY, static_cast<GLsizei>(m_MipLevels), m_InternalFormat,
+			static_cast<GLsizei>(m_Width), static_cast<GLsizei>(m_Height), static_cast<GLsizei>(m_Layers));
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, m_MipLevels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
+		glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(m_MipLevels - 1));
+		glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(prev));
+#endif
+		m_IsLoaded = true;
+		uint64_t bytes = 0;
+		for (uint32_t lv = 0; lv < m_MipLevels; ++lv)
+			bytes += uint64_t(std::max(1u, m_Width >> lv)) * std::max(1u, m_Height >> lv) * m_Layers * 4ULL;
+		m_ProfileBytes = bytes;
+		ProfileResourceTracker::Get().Texture(1, static_cast<int64_t>(m_ProfileBytes));
+		return true;
+	}
+
+	OpenGLTexture2DArray::OpenGLTexture2DArray(uint32_t width, uint32_t height, uint32_t layers, bool srgb)
+	{
+		TC_PROFILE_FUNCTION();
+		AllocateStorage(width, height, layers, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8);
+	}
+
+	OpenGLTexture2DArray::OpenGLTexture2DArray(const OpenGLTexture2D& atlas, uint32_t cols, uint32_t rows, bool srgb)
+	{
+		TC_PROFILE_FUNCTION();
+#ifndef TC_PLATFORM_WEB
+		if (!atlas.IsLoaded() || atlas.IsCompressed() || cols == 0 || rows == 0)
+			return;
+		if (atlas.GetWidth() % cols != 0 || atlas.GetHeight() % rows != 0)
+			return;
+		const GLenum srcFmt = atlas.GetInternalFormat();
+		const GLenum fmt = (srcFmt == GL_SRGB8_ALPHA8 || srcFmt == GL_RGBA8)
+			? srcFmt : (srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8);
+		const uint32_t tileW = atlas.GetWidth() / cols;
+		const uint32_t tileH = atlas.GetHeight() / rows;
+		const uint32_t layers = cols * rows;
+		if (!AllocateStorage(tileW, tileH, layers, fmt))
+			return;
+		for (uint32_t i = 0; i < layers; ++i)
+		{
+			const GLint sx = static_cast<GLint>((i % cols) * tileW);
+			const GLint sy = static_cast<GLint>((i / cols) * tileH);
+			glCopyImageSubData(atlas.GetRendererID(), GL_TEXTURE_2D, 0, sx, sy, 0,
+				m_RendererID, GL_TEXTURE_2D_ARRAY, 0, 0, 0, static_cast<GLint>(i),
+				static_cast<GLsizei>(tileW), static_cast<GLsizei>(tileH), 1);
+		}
+		GenerateMips();
+#else
+		(void)atlas; (void)cols; (void)rows; (void)srgb;
+#endif
+	}
+
+	OpenGLTexture2DArray::~OpenGLTexture2DArray()
+	{
+		if (m_RendererID)
+			glDeleteTextures(1, &m_RendererID);
+		if (m_ProfileBytes)
+			ProfileResourceTracker::Get().Texture(-1, -static_cast<int64_t>(m_ProfileBytes));
+	}
+
+	void OpenGLTexture2DArray::SetLayerData(uint32_t layer, const void* rgbaData, uint32_t size)
+	{
+		if (!m_IsLoaded || !m_RendererID || !rgbaData || layer >= m_Layers)
+			return;
+		const uint64_t expected = uint64_t(m_Width) * m_Height * 4ULL;
+		if (size != expected)
+			return;
+#ifndef TC_PLATFORM_WEB
+		glTextureSubImage3D(m_RendererID, 0, 0, 0, static_cast<GLint>(layer),
+			static_cast<GLsizei>(m_Width), static_cast<GLsizei>(m_Height), 1,
+			GL_RGBA, GL_UNSIGNED_BYTE, rgbaData);
+#else
+		GLint prev = 0;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &prev);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_RendererID);
+		glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, static_cast<GLint>(layer),
+			static_cast<GLsizei>(m_Width), static_cast<GLsizei>(m_Height), 1,
+			GL_RGBA, GL_UNSIGNED_BYTE, rgbaData);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(prev));
+#endif
+	}
+
+	void OpenGLTexture2DArray::GenerateMips()
+	{
+		if (!m_IsLoaded || !m_RendererID || m_MipLevels <= 1)
+			return;
+#ifndef TC_PLATFORM_WEB
+		glGenerateTextureMipmap(m_RendererID);
+#else
+		GLint prev = 0;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &prev);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_RendererID);
+		glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(prev));
+#endif
+	}
+
+	void OpenGLTexture2DArray::Bind(uint32_t slot) const
+	{
+		if (!m_RendererID) return;
+#ifndef TC_PLATFORM_WEB
+		glBindTextureUnit(slot, m_RendererID);
+#else
+		GLint old = 0;
+		glGetIntegerv(GL_ACTIVE_TEXTURE, &old);
+		glActiveTexture(GL_TEXTURE0 + slot);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, m_RendererID);
+		glActiveTexture(old);
+#endif
+	}
 }

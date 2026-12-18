@@ -49,4 +49,25 @@ namespace TomCat {
     private:
         uint64_t m_ContentRevision = 0;
 	};
+
+	// Hardware 2D texture array with independent per-layer mip chains and REPEAT wrapping.
+	class Texture2DArray
+	{
+	public:
+		virtual ~Texture2DArray() = default;
+
+		static Ref<Texture2DArray> Create(uint32_t width, uint32_t height, uint32_t layers, bool srgb = false);
+		static Ref<Texture2DArray> CreateFromAtlas(const Ref<Texture2D>& atlas, uint32_t cols, uint32_t rows, bool srgb = false);
+
+		virtual uint32_t GetWidth() const = 0;
+		virtual uint32_t GetHeight() const = 0;
+		virtual uint32_t GetLayers() const = 0;
+		virtual uint32_t GetMipLevels() const = 0;
+		virtual uint32_t GetRendererID() const = 0;
+
+		virtual void SetLayerData(uint32_t layer, const void* rgbaData, uint32_t size) = 0;
+		virtual void GenerateMips() = 0;
+		virtual void Bind(uint32_t slot = 0) const = 0;
+		virtual bool IsLoaded() const = 0;
+	};
 }

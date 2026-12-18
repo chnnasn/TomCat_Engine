@@ -109,6 +109,28 @@ private:
     uint64_t m_ProfileBytes = 0;
 };
 
+class VulkanTexture2DArray final : public Texture2DArray {
+public:
+    VulkanTexture2DArray(uint32_t width, uint32_t height, uint32_t layers, bool srgb = false);
+    VulkanTexture2DArray(const VulkanTexture2D& atlas, uint32_t cols, uint32_t rows, bool srgb = false);
+    ~VulkanTexture2DArray() override;
+    uint32_t GetWidth() const override { return m_Image ? m_Image->Width : 0; }
+    uint32_t GetHeight() const override { return m_Image ? m_Image->Height : 0; }
+    uint32_t GetLayers() const override { return m_Image ? m_Image->Layers : 0; }
+    uint32_t GetMipLevels() const override { return m_Image ? m_Image->Mips : 0; }
+    uint32_t GetRendererID() const override;
+    void SetLayerData(uint32_t layer, const void* rgbaData, uint32_t size) override;
+    void GenerateMips() override;
+    void Bind(uint32_t slot) const override;
+    bool IsLoaded() const override { return m_Image != nullptr; }
+    const std::shared_ptr<VulkanImageAllocation>& NativeImage() const { return m_Image; }
+private:
+    bool Allocate(uint32_t width, uint32_t height, uint32_t layers, VkFormat format);
+    std::shared_ptr<VulkanDevice> m_Device;
+    std::shared_ptr<VulkanImageAllocation> m_Image;
+    uint64_t m_ProfileBytes = 0;
+};
+
 class VulkanFramebuffer final : public Framebuffer {
 public:
     const VulkanPassCompatibility& Compatibility() const { return m_Compatibility; }

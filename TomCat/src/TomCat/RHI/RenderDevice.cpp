@@ -69,6 +69,16 @@ public:
     Ref<Texture2D> CreateTexture(uint32_t w, uint32_t h) override { return CreateRef<OpenGLTexture2D>(w, h); }
     Ref<Texture2D> CreateTexture(const std::filesystem::path& path) override { return CreateRef<OpenGLTexture2D>(path); }
     Ref<Texture2D> CreateTexture(const void* data, size_t size, const std::filesystem::path& path) override { return CreateRef<OpenGLTexture2D>(data, size, path); }
+    Ref<Texture2DArray> CreateTextureArray(uint32_t w, uint32_t h, uint32_t layers, bool srgb) override {
+        auto arr = CreateRef<OpenGLTexture2DArray>(w, h, layers, srgb);
+        return arr->IsLoaded() ? arr : nullptr;
+    }
+    Ref<Texture2DArray> CreateTextureArrayFromAtlas(const Ref<Texture2D>& atlas, uint32_t cols, uint32_t rows, bool srgb) override {
+        auto* glAtlas = dynamic_cast<const OpenGLTexture2D*>(atlas.get());
+        if (!glAtlas || !glAtlas->IsLoaded()) return nullptr;
+        auto arr = CreateRef<OpenGLTexture2DArray>(*glAtlas, cols, rows, srgb);
+        return arr->IsLoaded() ? arr : nullptr;
+    }
     Ref<Shader> CreateShader(const std::filesystem::path& path) override { return CreateRef<OpenGLShader>(path); }
     Ref<Shader> CreateShader(const std::string& name, const std::string& vertex, const std::string& fragment) override { return CreateRef<OpenGLShader>(name, vertex, fragment); }
     Ref<Shader> CreateShader(const std::string& name, std::span<const uint8_t> artifact) override { return CreateRef<OpenGLShader>(name, artifact); }
@@ -126,6 +136,16 @@ public:
     Ref<Texture2D> CreateTexture(uint32_t w, uint32_t h) override { return CreateRef<VulkanTexture2D>(w, h); }
     Ref<Texture2D> CreateTexture(const std::filesystem::path& path) override { return CreateRef<VulkanTexture2D>(path); }
     Ref<Texture2D> CreateTexture(const void* data, size_t size, const std::filesystem::path& path) override { return CreateRef<VulkanTexture2D>(data, size, path); }
+    Ref<Texture2DArray> CreateTextureArray(uint32_t w, uint32_t h, uint32_t layers, bool srgb) override {
+        auto arr = CreateRef<VulkanTexture2DArray>(w, h, layers, srgb);
+        return arr->IsLoaded() ? arr : nullptr;
+    }
+    Ref<Texture2DArray> CreateTextureArrayFromAtlas(const Ref<Texture2D>& atlas, uint32_t cols, uint32_t rows, bool srgb) override {
+        auto* vkAtlas = dynamic_cast<const VulkanTexture2D*>(atlas.get());
+        if (!vkAtlas || !vkAtlas->IsLoaded()) return nullptr;
+        auto arr = CreateRef<VulkanTexture2DArray>(*vkAtlas, cols, rows, srgb);
+        return arr->IsLoaded() ? arr : nullptr;
+    }
     Ref<Shader> CreateShader(const std::filesystem::path& path) override { return CreateRef<VulkanShader>(path); }
     Ref<Shader> CreateShader(const std::string& name, const std::string& vertex, const std::string& fragment) override { return CreateRef<VulkanShader>(name, vertex, fragment); }
     Ref<Shader> CreateShader(const std::string& name, std::span<const uint8_t> artifact) override { return CreateRef<VulkanShader>(name, artifact); }

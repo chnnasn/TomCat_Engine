@@ -80,7 +80,7 @@ VulkanTexture2D::VulkanTexture2D(uint32_t width, uint32_t height, bool nearest)
             VK_IMAGE_ASPECT_COLOR_BIT, 1, sampling);
     } else {
         m_Image = m_Device->Image(width, height, VK_FORMAT_R8G8B8A8_UNORM,
-            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     }
     m_ProfileBytes = uint64_t(width) * height * 4;
     ProfileResourceTracker::Get().Texture(1, static_cast<int64_t>(m_ProfileBytes));
@@ -104,7 +104,7 @@ void VulkanTexture2D::Load(const void* encoded, size_t size) {
         m_Image = m_Device->Image(artifact.Width, artifact.Height,
             artifact.Format == TextureArtifactFormat::RGBA32F ? VK_FORMAT_R32G32B32A32_SFLOAT
                 : (artifact.SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM),
-            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
             static_cast<uint32_t>(artifact.Mips.size()), artifact.Sampling);
         for (uint32_t i = 0; i < artifact.Mips.size(); ++i) {
             const auto& mip = artifact.Mips[i];
@@ -122,7 +122,7 @@ void VulkanTexture2D::Load(const void* encoded, size_t size) {
         auto pixels = std::unique_ptr<stbi_uc, decltype(&stbi_image_free)>(
             stbi_load_from_memory(bytes.data(), static_cast<int>(size), &width, &height, nullptr, STBI_rgb_alpha), stbi_image_free);
         if (!pixels || width <= 0 || height <= 0) return;
-        m_Image = m_Device->Image(width, height, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        m_Image = m_Device->Image(width, height, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         m_ProfileBytes = uint64_t(width) * height * 4;
         Upload(0, pixels.get(), static_cast<size_t>(m_ProfileBytes));
     }
@@ -180,6 +180,159 @@ void VulkanTexture2D::SetData(const void* data, uint32_t size) {
 void VulkanTexture2D::Bind(uint32_t slot) const {
     if (slot >= m_Device->Textures.size()) throw std::out_of_range("Texture slot out of range");
     m_Device->Textures[slot] = this;
+    m_Device->TextureArrays[slot] = nullptr;
+    m_Device->SampledAttachments[slot].reset();
+}
+
+namespace {
+    uint32_t ComputeVkArrayMips(uint32_t width, uint32_t height) {
+        uint32_t levels = 1, dim = std::max(width, height);
+        while (dim > 1) { dim >>= 1; ++levels; }
+        return levels;
+    }
+}
+
+bool VulkanTexture2DArray::Allocate(uint32_t width, uint32_t height, uint32_t layers, VkFormat format) {
+    if (!m_Device || !width || !height || !layers) return false;
+    uint32_t mips = ComputeVkArrayMips(width, height);
+    if (mips > 1) {
+        VkFormatProperties props{};
+        vkGetPhysicalDeviceFormatProperties(m_Device->PhysicalDevice, format, &props);
+        constexpr VkFormatFeatureFlags blitFlags = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT
+            | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if ((props.optimalTilingFeatures & blitFlags) != blitFlags)
+            mips = 1;
+    }
+    TextureSampling sampling{};
+    m_Image = m_Device->Image(width, height, format,
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT, mips, sampling, VK_SAMPLE_COUNT_1_BIT, layers, true);
+    if (!m_Image) return false;
+    uint64_t bytes = 0;
+    for (uint32_t lv = 0; lv < mips; ++lv)
+        bytes += uint64_t(std::max(1u, width >> lv)) * std::max(1u, height >> lv) * layers * 4ULL;
+    m_ProfileBytes = bytes;
+    ProfileResourceTracker::Get().Texture(1, static_cast<int64_t>(m_ProfileBytes));
+    return true;
+}
+
+VulkanTexture2DArray::VulkanTexture2DArray(uint32_t width, uint32_t height, uint32_t layers, bool srgb)
+    : m_Device(VulkanDevice::Current()) {
+    Allocate(width, height, layers, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM);
+}
+
+VulkanTexture2DArray::VulkanTexture2DArray(const VulkanTexture2D& atlas, uint32_t cols, uint32_t rows, bool srgb)
+    : m_Device(VulkanDevice::Current()) {
+    if (!atlas.IsLoaded() || !atlas.NativeImage() || !cols || !rows) return;
+    const auto& src = atlas.NativeImage();
+    if (src->Width % cols != 0 || src->Height % rows != 0) return;
+    if (src->Format != VK_FORMAT_R8G8B8A8_UNORM && src->Format != VK_FORMAT_R8G8B8A8_SRGB) return;
+    const uint32_t tileW = src->Width / cols;
+    const uint32_t tileH = src->Height / rows;
+    const uint32_t layers = cols * rows;
+    (void)srgb;
+    if (!Allocate(tileW, tileH, layers, src->Format)) return;
+    m_Device->EndGraphicsPass();
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+    std::vector<VkImageCopy> regions(layers);
+    for (uint32_t i = 0; i < layers; ++i) {
+        auto& r = regions[i];
+        r.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        r.srcOffset = { int32_t((i % cols) * tileW), int32_t((i / cols) * tileH), 0 };
+        r.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, i, 1 };
+        r.dstOffset = { 0, 0, 0 };
+        r.extent = { tileW, tileH, 1 };
+    }
+    vkCmdCopyImage(m_Device->Commands(), src->Image, VK_IMAGE_LAYOUT_GENERAL,
+        m_Image->Image, VK_IMAGE_LAYOUT_GENERAL, layers, regions.data());
+    m_Device->Keep(src);
+    m_Device->Keep(m_Image);
+    GenerateMips();
+}
+
+VulkanTexture2DArray::~VulkanTexture2DArray() {
+    if (m_Image) {
+        m_Device->DeferRelease([image = std::move(m_Image)]() mutable { image.reset(); });
+    }
+    if (m_Device) {
+        for (auto& slot : m_Device->TextureArrays)
+            if (slot == this) slot = nullptr;
+    }
+    if (m_ProfileBytes) ProfileResourceTracker::Get().Texture(-1, -static_cast<int64_t>(m_ProfileBytes));
+}
+
+uint32_t VulkanTexture2DArray::GetRendererID() const {
+    throw std::logic_error("Vulkan texture arrays have no OpenGL renderer ID");
+}
+
+void VulkanTexture2DArray::SetLayerData(uint32_t layer, const void* rgbaData, uint32_t size) {
+    if (!m_Image || !rgbaData || layer >= m_Image->Layers) return;
+    const uint64_t expected = uint64_t(m_Image->Width) * m_Image->Height * 4ULL;
+    if (size != expected) return;
+    m_Device->EndGraphicsPass();
+    auto staging = m_Device->Upload(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, rgbaData, 4);
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy copy{};
+    copy.bufferOffset = staging.Offset;
+    copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1 };
+    copy.imageExtent = { m_Image->Width, m_Image->Height, 1 };
+    vkCmdCopyBufferToImage(m_Device->Commands(), staging.Buffer, m_Image->Image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    m_Device->Keep(m_Image);
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+}
+
+void VulkanTexture2DArray::GenerateMips() {
+    if (!m_Image) return;
+    m_Device->EndGraphicsPass();
+    if (m_Image->Mips > 1) {
+        VkCommandBuffer cmd = m_Device->Commands();
+        int32_t mipW = static_cast<int32_t>(m_Image->Width);
+        int32_t mipH = static_cast<int32_t>(m_Image->Height);
+        for (uint32_t level = 1; level < m_Image->Mips; ++level) {
+            m_Device->ScopedBarrier(
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_ACCESS_TRANSFER_READ_BIT);
+            const int32_t nextW = std::max(1, mipW >> 1);
+            const int32_t nextH = std::max(1, mipH >> 1);
+            VkImageBlit blit{};
+            blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, m_Image->Layers };
+            blit.srcOffsets[0] = { 0, 0, 0 };
+            blit.srcOffsets[1] = { mipW, mipH, 1 };
+            blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, m_Image->Layers };
+            blit.dstOffsets[0] = { 0, 0, 0 };
+            blit.dstOffsets[1] = { nextW, nextH, 1 };
+            vkCmdBlitImage(cmd, m_Image->Image, VK_IMAGE_LAYOUT_GENERAL,
+                m_Image->Image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
+            mipW = nextW;
+            mipH = nextH;
+        }
+        m_Device->Keep(m_Image);
+    }
+    m_Device->ScopedBarrier(
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_ACCESS_SHADER_READ_BIT);
+}
+
+void VulkanTexture2DArray::Bind(uint32_t slot) const {
+    if (slot >= m_Device->TextureArrays.size()) throw std::out_of_range("Texture array slot out of range");
+    m_Device->TextureArrays[slot] = this;
+    m_Device->Textures[slot] = nullptr;
     m_Device->SampledAttachments[slot].reset();
 }
 

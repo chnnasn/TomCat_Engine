@@ -659,17 +659,18 @@ std::shared_ptr<VulkanBufferAllocation> VulkanDevice::DeviceBuffer(VkDeviceSize 
 }
 std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint32_t height, VkFormat format,
     VkImageUsageFlags usage, VkImageAspectFlags aspect, uint32_t mips, const TextureSampling& sampling,
-    VkSampleCountFlagBits samples) {
+    VkSampleCountFlagBits samples, uint32_t arrayLayers, bool arrayView) {
     EndGraphicsPass(); // transfer commands are invalid inside a render pass
-    if (!width || !height || width > Properties.limits.maxImageDimension2D || height > Properties.limits.maxImageDimension2D)
+    if (!width || !height || !arrayLayers || width > Properties.limits.maxImageDimension2D
+        || height > Properties.limits.maxImageDimension2D || arrayLayers > Properties.limits.maxImageArrayLayers)
         throw std::invalid_argument("Invalid Vulkan image dimensions");
     if (samples != VK_SAMPLE_COUNT_1_BIT && mips != 1)
         throw std::invalid_argument("Multisampled Vulkan images cannot have mip chains");
     auto image = std::make_shared<VulkanImageAllocation>();
-    image->Device = Device; image->Width = width; image->Height = height; image->Format = format; image->Aspect = aspect; image->Mips = mips;
+    image->Device = Device; image->Width = width; image->Height = height; image->Format = format; image->Aspect = aspect; image->Mips = mips; image->Layers = arrayLayers;
     VkImageCreateInfo create{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     create.imageType = VK_IMAGE_TYPE_2D; create.format = format; create.extent = {width, height, 1};
-    create.mipLevels = mips; create.arrayLayers = 1; create.samples = samples;
+    create.mipLevels = mips; create.arrayLayers = arrayLayers; create.samples = samples;
     create.tiling = VK_IMAGE_TILING_OPTIMAL; create.usage = usage; create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VulkanCheck(vkCreateImage(Device, &create, nullptr, &image->Image), "Create image");
     VkMemoryRequirements requirements{}; vkGetImageMemoryRequirements(Device, image->Image, &requirements);
@@ -678,9 +679,10 @@ std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint3
     VulkanCheck(vkAllocateMemory(Device, &memory, nullptr, &image->Memory), "Allocate image memory");
     image->AllocationBytes = requirements.size;
     VulkanCheck(vkBindImageMemory(Device, image->Image, image->Memory, 0), "Bind image memory");
+    const bool isArrayView = arrayView || arrayLayers > 1;
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    view.image = image->Image; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = format;
-    view.subresourceRange = {aspect, 0, mips, 0, 1};
+    view.image = image->Image; view.viewType = isArrayView ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D; view.format = format;
+    view.subresourceRange = {aspect, 0, mips, 0, arrayLayers};
     VulkanCheck(vkCreateImageView(Device, &view, nullptr, &image->View), "Create image view");
     if (usage & VK_IMAGE_USAGE_SAMPLED_BIT) {
         if ((aspect&VK_IMAGE_ASPECT_DEPTH_BIT) && (aspect&VK_IMAGE_ASPECT_STENCIL_BIT)) {
@@ -703,7 +705,7 @@ std::shared_ptr<VulkanImageAllocation> VulkanDevice::Image(uint32_t width, uint3
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = image->Image; barrier.subresourceRange = {aspect, 0, mips, 0, 1};
+    barrier.image = image->Image; barrier.subresourceRange = {aspect, 0, mips, 0, arrayLayers};
     barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     vkCmdPipelineBarrier(Commands(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
         0, 0, nullptr, 0, nullptr, 1, &barrier);
