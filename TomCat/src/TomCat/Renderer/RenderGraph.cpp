@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "TomCat/Renderer/RenderGraph.h"
+#include "TomCat/Renderer/RenderCommand.h"
 #include "TomCat/Core/Log.h"
 
 #include <algorithm>
@@ -124,22 +125,33 @@ namespace TomCat {
 	void RGTransientPool::ResetFrame()
 	{
 		++m_FrameIndex;
+		// Release retired GPU targets only after FramesInFlightRetire frames have completed.
+		m_Retired.erase(
+			std::remove_if(m_Retired.begin(), m_Retired.end(), [this](const RetiredEntry& r) {
+				return m_FrameIndex >= r.RetireFrame + FramesInFlightRetire;
+			}),
+			m_Retired.end());
 		for (auto& entry : m_Entries)
 			entry.InUse = false;
-		// Evict stale resolution/format targets unused for > 60 frames to prevent resize bloat.
+		// Evict stale resolution/format targets unused for > 60 frames into deferred retirement queue.
 		if (m_FrameIndex > 60)
 		{
-			m_Entries.erase(
-				std::remove_if(m_Entries.begin(), m_Entries.end(), [this](const Entry& e) {
-					return !e.InUse && (m_FrameIndex - e.LastUsedFrame) > 60;
-				}),
-				m_Entries.end());
+			auto it = std::remove_if(m_Entries.begin(), m_Entries.end(), [this](Entry& e) {
+				if (!e.InUse && (m_FrameIndex - e.LastUsedFrame) > 60)
+				{
+					if (e.Target) m_Retired.push_back({ std::move(e.Target), m_FrameIndex });
+					return true;
+				}
+				return false;
+			});
+			m_Entries.erase(it, m_Entries.end());
 		}
 	}
 
 	void RGTransientPool::Clear()
 	{
 		m_Entries.clear();
+		m_Retired.clear();
 		m_FrameIndex = 0;
 	}
 
@@ -437,11 +449,35 @@ namespace TomCat {
 					if (res.FirstWritePass < 0) res.FirstWritePass = orderIdx;
 					res.LastReadPass = std::max(res.LastReadPass, orderIdx);
 				}
-				// Synthesize barrier when usage transitions across passes.
+				// Synthesize barrier when usage transitions across passes (skipping pure read->read no-ops).
+				const auto isReadOnly = [](RGUsage u) {
+					return u == RGUsage::SampledRead || u == RGUsage::DepthRead || u == RGUsage::StorageRead || u == RGUsage::Present;
+				};
 				if (res.LastUsage != RGUsage::None && res.LastUsage != acc.Usage)
 				{
-					m_Report.Barriers.push_back({ static_cast<uint32_t>(orderIdx), acc.Handle.Index,
-						res.Name, res.LastUsage, acc.Usage });
+					if (isReadOnly(res.LastUsage) && isReadOnly(acc.Usage))
+					{
+						++m_Report.SkippedRedundantBarriers;
+					}
+					else
+					{
+						const bool isDepth = (res.Desc.Format == FramebufferTextureFormat::DEPTH24STENCIL8
+							|| res.Desc.Format == FramebufferTextureFormat::DEPTH32F
+							|| acc.Usage == RGUsage::DepthRead || acc.Usage == RGUsage::DepthWrite);
+						RGBarrier barrier;
+						barrier.PassIndex = static_cast<uint32_t>(orderIdx);
+						barrier.ResourceIndex = acc.Handle.Index;
+						barrier.ResourceName = res.Name;
+						barrier.FromUsage = res.LastUsage;
+						barrier.ToUsage = acc.Usage;
+						barrier.BaseMip = 0;
+						barrier.MipCount = std::max<uint32_t>(1, res.Desc.MipLevels);
+						barrier.BaseLayer = 0;
+						barrier.LayerCount = std::max<uint32_t>(1, res.Desc.ArrayLayers);
+						barrier.IsDepth = isDepth;
+						barrier.Executed = false;
+						m_Report.Barriers.push_back(std::move(barrier));
+					}
 				}
 				res.LastUsage = acc.Usage;
 			}
@@ -462,7 +498,7 @@ namespace TomCat {
 				continue;
 			virtualTransients++;
 			int32_t assigned = -1;
-			if (!res.Desc.IsHistory)
+			if (res.Desc.CanAlias())
 			{
 				for (int32_t si = 0; si < static_cast<int32_t>(physicalSlots.size()); ++si)
 				{
@@ -522,7 +558,7 @@ namespace TomCat {
 		return true;
 	}
 
-	bool RenderGraph::Execute(RGTransientPool* pool, bool allowGpuAlloc)
+	bool RenderGraph::Execute(RGTransientPool* pool, bool allowGpuAlloc, bool emitBarriers)
 	{
 		if (!m_Compiled && !Compile())
 			return false;
@@ -560,8 +596,24 @@ namespace TomCat {
 		m_Report.UsedGpuPool = (pool != nullptr) && allowGpuAlloc;
 		m_Report.RealGpuFramebuffers = realFbos;
 
-		for (uint32_t passIndex : m_ExecutionOrder)
+		m_Report.ExecutedBarrierCount = 0;
+		size_t barrierCursor = 0;
+		for (size_t orderIdx = 0; orderIdx < m_ExecutionOrder.size(); ++orderIdx)
 		{
+			while (barrierCursor < m_Report.Barriers.size() && m_Report.Barriers[barrierCursor].PassIndex < orderIdx)
+				++barrierCursor;
+			while (barrierCursor < m_Report.Barriers.size() && m_Report.Barriers[barrierCursor].PassIndex == orderIdx)
+			{
+				auto& b = m_Report.Barriers[barrierCursor++];
+				if (emitBarriers && allowGpuAlloc)
+				{
+					RenderCommand::EmitResourceBarrier(static_cast<uint8_t>(b.FromUsage),
+						static_cast<uint8_t>(b.ToUsage), b.IsDepth);
+					b.Executed = true;
+					++m_Report.ExecutedBarrierCount;
+				}
+			}
+			const uint32_t passIndex = m_ExecutionOrder[orderIdx];
 			auto& pass = m_Passes[passIndex];
 			if (!pass.Execute)
 				continue;

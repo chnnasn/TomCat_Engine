@@ -200,6 +200,7 @@ namespace TomCat {
 		// Halton(2, 3) sub-pixel NDC jitter for TAA/TSR projection matrices.
 		static glm::vec2 ComputeHaltonJitter(uint32_t frameIndex, glm::uvec2 viewportSize);
 		static void InvalidateTemporalHistory();
+		static void SetActiveHistoryKey(uint64_t cameraKey);
 		static void InvalidateReflectionProbes();
 
 		// Starts a new stats window. `view` keys completed GPU counts so a delayed

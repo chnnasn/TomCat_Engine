@@ -54,15 +54,26 @@ namespace TomCat {
 		uint32_t Samples = 1;
 		bool IsHistory = false;
 		std::string DebugName;
+		uint32_t MipLevels = 1;
+		uint32_t ArrayLayers = 1;
+		bool IsReadback = false;
+		bool IsSwapchain = false;
+		uint64_t HistoryKey = 0;
 
 		uint64_t EstimatedBytes() const;
+		bool CanAlias() const
+		{
+			return !IsHistory && !IsReadback && !IsSwapchain;
+		}
 		bool PoolCompatible(const RGResourceDesc& other) const
 		{
-			return !IsHistory && !other.IsHistory
+			return CanAlias() && other.CanAlias()
 				&& Width == other.Width
 				&& Height == other.Height
 				&& Format == other.Format
-				&& Samples == other.Samples;
+				&& Samples == other.Samples
+				&& MipLevels == other.MipLevels
+				&& ArrayLayers == other.ArrayLayers;
 		}
 	};
 
@@ -73,6 +84,12 @@ namespace TomCat {
 		std::string ResourceName;
 		RGUsage FromUsage = RGUsage::None;
 		RGUsage ToUsage = RGUsage::None;
+		uint32_t BaseMip = 0;
+		uint32_t MipCount = 1;
+		uint32_t BaseLayer = 0;
+		uint32_t LayerCount = 1;
+		bool IsDepth = false;
+		bool Executed = false;
 	};
 
 	struct RGPassReport
@@ -106,6 +123,8 @@ namespace TomCat {
 		uint32_t PhysicalAllocations = 0;
 		uint64_t PeakTransientBytes = 0;
 		uint32_t BarrierCount = 0;
+		uint32_t ExecutedBarrierCount = 0;
+		uint32_t SkippedRedundantBarriers = 0;
 		bool UsedGpuPool = false;
 		uint32_t RealGpuFramebuffers = 0;
 		std::vector<RGPassReport> Passes;
@@ -155,6 +174,13 @@ namespace TomCat {
 		uint32_t GetLiveGpuFramebufferCount() const;
 
 	private:
+		// Persistent pool entry deferred-retirement count (keeps retired targets alive until GPU frames finish).
+		static constexpr uint64_t FramesInFlightRetire = 3;
+		struct RetiredEntry
+		{
+			Ref<Framebuffer> Target;
+			uint64_t RetireFrame = 0;
+		};
 		struct Entry
 		{
 			RGResourceDesc Desc;
@@ -163,6 +189,7 @@ namespace TomCat {
 			uint64_t LastUsedFrame = 0;
 		};
 		std::vector<Entry> m_Entries;
+		std::vector<RetiredEntry> m_Retired;
 		uint64_t m_FrameIndex = 0;
 	};
 
@@ -182,8 +209,9 @@ namespace TomCat {
 		// computes resource lifetimes, aliases non-overlapping transients, and emits barriers.
 		bool Compile(std::string* outError = nullptr);
 
-		// Executes compiled live passes. Pass allowGpuAlloc=false for pure headless/CPU verification.
-		bool Execute(RGTransientPool* pool = nullptr, bool allowGpuAlloc = true);
+		// Executes compiled live passes and emits compiled barriers via RenderCommand when allowGpuAlloc is true.
+		// Pass allowGpuAlloc=false for pure headless/CPU verification.
+		bool Execute(RGTransientPool* pool = nullptr, bool allowGpuAlloc = true, bool emitBarriers = true);
 
 		// Invalidates all history resources (e.g. camera switch, resize, MSAA change, floating origin shift).
 		void InvalidateHistory();

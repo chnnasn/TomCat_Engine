@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <array>
+#include <unordered_map>
 #include "TomCat/Renderer/Framebuffer.h"
 
 namespace TomCat {
@@ -74,9 +75,12 @@ namespace TomCat {
 			float TemporalBlend = 0.90f;
 			float Sharpness = 0.35f;
 			uint32_t FrameIndex = 0;
+			uint64_t CameraHistoryKey = 0;
 		};
 
 		void ResetTemporalHistory();
+		void ResetTemporalHistory(uint64_t cameraKey);
+		size_t GetTemporalHistorySlotCount() const { return m_HistorySlots.size(); }
 
 		// Built-in fullscreen post-process effects. Neutral or non-finite
 		// parameters early-out without touching GPU resources.
@@ -125,14 +129,22 @@ namespace TomCat {
         std::array<Ref<Shader>,10> m_HDRShaders;
         Ref<UniformBuffer> m_HDRParameters;
         Ref<Framebuffer> m_AO,m_FilteredAO,m_Tone,m_Stylized;
-        std::array<Ref<Framebuffer>,2> m_VolFogHistory;
-        std::array<Ref<Framebuffer>,2> m_TemporalHistory;
+        struct TemporalHistorySlot
+        {
+            std::array<Ref<Framebuffer>, 2> VolFogHistory;
+            std::array<Ref<Framebuffer>, 2> TemporalHistory;
+            glm::mat4 PrevVP{ 1.0f };
+            glm::uvec2 Extent{ 0, 0 };
+            int32_t AntiAliasingMode = 0;
+            uint32_t PingPong = 0;
+            bool HasTemporal = false;
+            bool HasVolFog = false;
+            uint64_t LastUsedTick = 0;
+        };
+        static constexpr size_t kMaxHistorySlots = 8;
+        std::unordered_map<uint64_t, TemporalHistorySlot> m_HistorySlots;
+        uint64_t m_HistoryTick = 0;
         Ref<Framebuffer> m_VolFogComposite;
-        glm::mat4 m_PrevVP{ 1.0f };
-        glm::uvec2 m_HistoryExtent{ 0, 0 };
-        uint32_t m_HistoryPingPong = 0;
-        bool m_HasTemporalHistory = false;
-        bool m_HasVolFogHistory = false;
         std::array<Ref<Framebuffer>,5> m_BloomDown;
         std::array<Ref<Framebuffer>,4> m_BloomUp;
         Ref<Texture2D> m_WhiteAO, m_BlackBloom;

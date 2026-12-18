@@ -81,6 +81,9 @@ namespace TomCat {
         virtual void EndDrawGroup() {}
         virtual void BeginGpuPass(const char* name) { (void)name; }
         virtual void EndGpuPass() {}
+        // Backend-neutral scoped resource transition barrier emitted by RenderGraph.
+        // Usage values match TomCat::RGUsage (0=None,1=SampledRead,2=ColorWrite,3=DepthRead,4=DepthWrite,5=StorageRead,6=StorageWrite,7=Present).
+        virtual void EmitResourceBarrier(uint8_t fromUsage, uint8_t toUsage, bool isDepth) { (void)fromUsage; (void)toUsage; (void)isDepth; }
 
 		virtual void DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t indexCount = 0) = 0;
 		virtual void DrawIndexedInstanced(const Ref<VertexArray>& array, uint32_t indexCount,

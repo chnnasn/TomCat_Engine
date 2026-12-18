@@ -208,6 +208,34 @@ public:
     void EndDrawGroup() override { m_Device->GroupDraws(false); }
     void BeginGpuPass(const char* name) override { m_Device->BeginGpuPass(name); }
     void EndGpuPass() override { m_Device->EndGpuPass(); }
+    void EmitResourceBarrier(uint8_t fromUsage, uint8_t toUsage, bool isDepth) override {
+        if (!m_Device || fromUsage == 0 || toUsage == 0) return;
+        auto isReadOnly = [](uint8_t u) { return u == 1 || u == 3 || u == 5 || u == 7; };
+        if (isReadOnly(fromUsage) && isReadOnly(toUsage)) return;
+        auto mapStageAccess = [&](uint8_t u, VkPipelineStageFlags& stage, VkAccessFlags& access) {
+            switch (u) {
+                case 1: stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT; access = VK_ACCESS_SHADER_READ_BIT; break;
+                case 2: stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; access = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT; break;
+                case 3: stage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT; access = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT; break;
+                case 4: stage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT; access = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT; break;
+                case 5: stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT; access = VK_ACCESS_SHADER_READ_BIT; break;
+                case 6: stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT; access = VK_ACCESS_SHADER_WRITE_BIT; break;
+                case 7: stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT; access = 0; break;
+                default: stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT; access = 0; break;
+            }
+            if (isDepth && u == 2) {
+                stage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                access = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+            }
+        };
+        VkPipelineStageFlags srcStage = 0, dstStage = 0;
+        VkAccessFlags srcAccess = 0, dstAccess = 0;
+        mapStageAccess(fromUsage, srcStage, srcAccess);
+        mapStageAccess(toUsage, dstStage, dstAccess);
+        if (srcStage == 0) srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        if (dstStage == 0) dstStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        m_Device->ScopedBarrier(srcStage, dstStage, srcAccess, dstAccess);
+    }
     void DrawFullscreenColorPass() override {
         if (!m_Device->Shader) throw std::logic_error("DrawFullscreenColorPass requires a bound shader");
         if (!m_FullscreenArray) {

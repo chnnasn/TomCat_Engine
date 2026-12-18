@@ -2821,9 +2821,9 @@ static void TestRoadmapV2GpuEndToEnd(const Ref<Framebuffer>& hdrBuffer)
         Check(hookOrder==std::vector<int>({0,1,2,3}),"Frame hook order or duplicate callback");
 
         const auto frame = Renderer3D::GetLastFrameGraphReport();
-        Check(frame.Valid && frame.ExecutedPasses >= 3 && frame.BarrierCount > 0
+        Check(frame.Valid && frame.ExecutedPasses >= 3 && frame.BarrierCount > 0 && frame.ExecutedBarrierCount > 0
             && frame.Passes.front().Name == "ShadowMaps" && frame.Passes.back().Name == "AfterTonemap" && frame.Passes[frame.Passes.size()-2].Name == "PostProcess",
-            "3D frame graph missing shadow, camera or post-processing dependencies");
+            "3D frame graph missing shadow, camera, executed barrier, or post-processing dependencies");
         const RGCompileReport rg = Renderer3D::GetLastRenderGraphReport();
         Check(rg.UsedGpuPool && rg.RealGpuFramebuffers > 0 && rg.ExecutedPasses >= 4
             && rg.PhysicalAllocations > 0 && rg.PhysicalAllocations <= rg.VirtualTransients,
@@ -3141,6 +3141,14 @@ static void TestRoadmapV2GpuEndToEnd(const Ref<Framebuffer>& hdrBuffer)
             submitMs.push_back(stats.CpuSubmitMs);
             maxRealFbos = std::max(maxRealFbos, Renderer3D::GetLastRenderGraphReport().RealGpuFramebuffers);
         }
+        // Verify per-camera temporal history isolation across alternating views.
+        Renderer3D::SetActiveHistoryKey(101);
+        renderFrame(scene, { 0.0f, 2.5f, -3.0f }, { glm::radians(12.0f), 0.0f, 0.0f }, px, stats);
+        Renderer3D::SetActiveHistoryKey(202);
+        renderFrame(scene, { 3.0f, 2.5f, -3.0f }, { glm::radians(12.0f), -0.4f, 0.0f }, px, stats);
+        Check(PostProcessPipeline::Get().GetTemporalHistorySlotCount() >= 2,
+            "PostProcessPipeline did not isolate temporal history per camera key");
+        Renderer3D::SetActiveHistoryKey(0);
         std::sort(submitMs.begin(), submitMs.end());
         const float medianSubmitMs = submitMs[submitMs.size() / 2];
         Check(maxRealFbos > 0 && maxRealFbos <= 16,
@@ -3378,6 +3386,34 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         hdrBuffer->Unbind();
     }
     if (!demoPath.empty()) WriteDemo(demoPath, primitives);
+    {
+        auto directArr = Texture2DArray::Create(64, 64, 8, true);
+        Check(directArr && directArr->IsLoaded() && directArr->GetWidth() == 64 && directArr->GetHeight() == 64
+            && directArr->GetLayers() == 8 && directArr->GetMipLevels() == 7,
+            "Texture2DArray::Create failed to allocate 64x64x8 mip chain");
+        std::vector<uint8_t> tile(64 * 64 * 4, 255);
+        for (uint32_t layer = 0; layer < 8; ++layer) {
+            for (size_t p = 0; p < tile.size(); p += 4) {
+                tile[p + 0] = static_cast<uint8_t>(20 + layer * 28);
+                tile[p + 1] = static_cast<uint8_t>(220 - layer * 20);
+                tile[p + 2] = static_cast<uint8_t>(80 + layer * 16);
+                tile[p + 3] = 255;
+            }
+            directArr->SetLayerData(layer, tile.data(), static_cast<uint32_t>(tile.size()));
+        }
+        directArr->GenerateMips();
+
+        auto atlas = Texture2D::Create(256, 128);
+        std::vector<uint8_t> atlasPx(256 * 128 * 4, 128);
+        atlas->SetData(atlasPx.data(), static_cast<uint32_t>(atlasPx.size()));
+        auto fromAtlas = Texture2DArray::CreateFromAtlas(atlas, 4, 2, false);
+        Check(fromAtlas && fromAtlas->IsLoaded() && fromAtlas->GetWidth() == 64 && fromAtlas->GetHeight() == 64
+            && fromAtlas->GetLayers() == 8 && fromAtlas->GetMipLevels() == 7,
+            "Texture2DArray::CreateFromAtlas failed to unpack 256x128 4x2 atlas");
+        // Verify rejected non-divisible atlas dimensions return nullptr safely.
+        Check(!Texture2DArray::CreateFromAtlas(atlas, 3, 2, false),
+            "Texture2DArray::CreateFromAtlas should reject non-divisible atlas grid");
+    }
     RHI::RenderDevice::Get().WaitIdle();
     Check(RHI::RenderDevice::Get().ValidationErrors() == 0, "3D rendering produced Vulkan validation errors");
 }
@@ -3484,6 +3520,28 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
             });
             std::string err;
             Check(!g.Compile(&err), "RenderGraph allowed simultaneous read+write on same resource");
+        }
+
+        // 4. Non-aliasing for readback/swapchain/history & redundant read->read barrier skipping.
+        {
+            RenderGraph g;
+            RGResourceDesc baseDesc{ 128, 128, FramebufferTextureFormat::RGBA8, 1, false, "A" };
+            RGResourceDesc rbDesc = baseDesc; rbDesc.IsReadback = true; rbDesc.DebugName = "Readback";
+            RGResourceDesc swDesc = baseDesc; swDesc.IsSwapchain = true; swDesc.DebugName = "Swap";
+            auto hOut = g.ImportTexture("Out", nullptr, baseDesc);
+            auto hA = g.CreateTransient("A", baseDesc);
+            auto hRB = g.CreateTransient("Readback", rbDesc);
+            auto hSW = g.CreateTransient("Swap", swDesc);
+            g.AddPass("WriteA", [&](RGPassBuilder& b) { hA = b.Write(hA, RGUsage::ColorWrite); });
+            g.AddPass("ReadA1", [&](RGPassBuilder& b) { b.Read(hA, RGUsage::SampledRead); hRB = b.Write(hRB, RGUsage::ColorWrite); });
+            g.AddPass("ReadA2", [&](RGPassBuilder& b) { b.Read(hA, RGUsage::StorageRead); b.Read(hRB, RGUsage::SampledRead); hSW = b.Write(hSW, RGUsage::ColorWrite); });
+            g.AddPass("Final", [&](RGPassBuilder& b) { b.Read(hSW, RGUsage::SampledRead); b.Write(hOut, RGUsage::ColorWrite); });
+            std::string err;
+            Check(g.Compile(&err), "Non-alias RenderGraph compile failed: " + err);
+            const auto& r = g.GetReport();
+            Check(r.PhysicalAllocations == 3, "Readback/Swapchain transients must not alias with ordinary transients");
+            Check(r.SkippedRedundantBarriers >= 1, "Read->Read transition should be skipped as redundant");
+            Check(g.Execute(nullptr, false), "Non-alias RenderGraph execute failed");
         }
     }
 

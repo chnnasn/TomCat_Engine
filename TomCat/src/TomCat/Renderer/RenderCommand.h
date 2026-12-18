@@ -71,6 +71,11 @@ namespace TomCat {
 			s_RendererAPI->SetLineWidth(width);
 		}
 
+		static void EmitResourceBarrier(uint8_t fromUsage, uint8_t toUsage, bool isDepth)
+		{
+			if (s_RendererAPI) s_RendererAPI->EmitResourceBarrier(fromUsage, toUsage, isDepth);
+		}
+
 		struct ScopedGpuPass
 		{
 			explicit ScopedGpuPass(const char* name) : Active(s_RendererAPI != nullptr && name != nullptr)

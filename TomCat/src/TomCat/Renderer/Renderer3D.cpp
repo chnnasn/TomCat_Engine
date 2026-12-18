@@ -136,11 +136,16 @@ namespace TomCat
             Ref<Texture2D> LightGrid;
             ScreenLighting Effects[2];
             bool UseRenderGraph = true;
+            uint64_t ActiveHistoryKey = 0;
             RGTransientPool TransientPool;
             RGCompileReport LastRenderGraphReport, LastFrameGraphReport;
             uint32_t GridSlot = 0, GridRows = 0, GridUploadRows = 0;
             uint32_t PointShadowSlot = 0;
             uint32_t ProbeAtlasSlot = 0;
+            uint32_t TerrainColorArraySlot = 0;
+            uint32_t TerrainDetailArraySlot = 0;
+            bool TerrainArrays = false;
+            Ref<Texture2DArray> FallbackTerrainColorArray, FallbackTerrainDetailArray;
             uint32_t TemporalFrameIndex = 0;
             glm::vec3 LastHistoryPosition{0};
             uint64_t LastHistoryScene = 0;
@@ -984,22 +989,50 @@ void main() {
   float total=dot(low+high,vec4(1));
   vec2 tiles=vec2(4.0,float(count/4));
   vec2 coord=v_Position.xz;
-  vec2 dx=dFdx(coord)/tiles, dy=dFdy(coord)/tiles;
   if(total>0.001){
    vec3 rgb=vec3(0), local=vec3(0);
    float roughness=0.0;
-   for(int i=0;i<count;++i){
-    float w=(i<4?low[i]:high[i-4])/total;
-    if(w<=0.0) continue;
-    vec2 tile=vec2(i%4,i/4);
-    float periodCode=sampleAlbedo(u_Maps.y,(tile+0.5)/tiles,vec2(0),vec2(0)).a*255.0;
-    float period=periodCode<0.5 ? 8.0 : exp2((periodCode-1.0)/31.75-1.0);
-    vec2 uv=(tile+mix(vec2(0.015625),vec2(0.984375),fract(coord/period)))/tiles;
-    rgb+=w*sampleAlbedo(u_Maps.x,uv,dx/period,dy/period).rgb;
-    vec3 detail=sampleAlbedo(u_Maps.y,uv,dx/period,dy/period).rgb;
-    vec2 xy=detail.rg*2.0-1.0;
-    local+=w*vec3(xy,sqrt(max(0.0,1.0-dot(xy,xy))));
-    roughness+=w*detail.b;
+#ifdef TC_TERRAIN_ARRAY
+   if(u_Maps.x==-2 && u_Maps.y==-2){
+    vec2 dx=dFdx(coord), dy=dFdy(coord);
+    for(int i=0;i<count;++i){
+     float w=(i<4?low[i]:high[i-4])/total;
+     if(w<=0.0) continue;
+     float periodCode=texelFetch(u_TerrainDetails,ivec3(0,0,i),0).a*255.0;
+     float period=periodCode<0.5 ? 8.0 : exp2((periodCode-1.0)/31.75-1.0);
+     vec2 uv=coord/period;
+     vec2 gx=dx/period, gy=dy/period;
+     rgb+=w*textureGrad(u_TerrainColors,vec3(uv,float(i)),gx,gy).rgb;
+     vec3 detail=textureGrad(u_TerrainDetails,vec3(uv,float(i)),gx,gy).rgb;
+     vec2 xy=detail.rg*2.0-1.0;
+     local+=w*vec3(xy,sqrt(max(0.0,1.0-dot(xy,xy))));
+     roughness+=w*detail.b;
+    }
+   } else
+#endif
+   {
+    vec2 dx=dFdx(coord)/tiles, dy=dFdy(coord)/tiles;
+    for(int i=0;i<count;++i){
+     float w=(i<4?low[i]:high[i-4])/total;
+     if(w<=0.0) continue;
+     vec2 tile=vec2(i%4,i/4);
+     float periodCode=sampleAlbedo(u_Maps.y,(tile+0.5)/tiles,vec2(0),vec2(0)).a*255.0;
+     float period=periodCode<0.5 ? 8.0 : exp2((periodCode-1.0)/31.75-1.0);
+     // Fallback 2D atlas path for devices without Texture2DArray slots.
+     vec2 gx=dx/period, gy=dy/period;
+     vec2 atlasSize=tiles*64.0;
+     float footprint=max(length(gx*atlasSize),length(gy*atlasSize));
+     float clampedFp=min(footprint,64.0);
+     float gradScale=footprint>64.0 ? (64.0/footprint) : 1.0;
+     float mipCeil=ceil(log2(max(clampedFp,1.0)));
+     float inset=clamp(0.5*exp2(mipCeil)/64.0,0.5/64.0,0.5);
+     vec2 uv=(tile+mix(vec2(inset),vec2(1.0-inset),fract(coord/period)))/tiles;
+     rgb+=w*sampleAlbedo(u_Maps.x,uv,gx*gradScale,gy*gradScale).rgb;
+     vec3 detail=sampleAlbedo(u_Maps.y,uv,gx*gradScale,gy*gradScale).rgb;
+     vec2 xy=detail.rg*2.0-1.0;
+     local+=w*vec3(xy,sqrt(max(0.0,1.0-dot(xy,xy))));
+     roughness+=w*detail.b;
+    }
    }
    vec3 t=vec3(1,0,0)-n*n.x;
    if(dot(t,t)>1e-8 && dot(local,local)>1e-8){
@@ -1579,17 +1612,25 @@ void main() {
                     for (uint32_t k = 0; k < neededCount; ++k) if (needed[k] == tex) return;
                     needed[neededCount++] = tex;
                 };
+                const bool useTerrainArr = s.TerrainArrays && material && material->TerrainLayers > 0
+                    && material->TerrainColorArray && material->TerrainColorArray->IsLoaded()
+                    && material->TerrainDetailArray && material->TerrainDetailArray->IsLoaded();
+                Texture2DArray *tca = useTerrainArr ? material->TerrainColorArray.get() : nullptr;
+                Texture2DArray *tda = useTerrainArr ? material->TerrainDetailArray.get() : nullptr;
                 pushNeeded(item.Texture.get());
                 if (material) {
-                    pushNeeded(material->Normal.get());
-                    pushNeeded(material->MetallicRoughness.get());
+                    if (!useTerrainArr) {
+                        pushNeeded(material->Normal.get());
+                        pushNeeded(material->MetallicRoughness.get());
+                    }
                     pushNeeded(material->Occlusion.get());
                     pushNeeded(material->Emissive.get());
                 }
 
                 auto *batch = s.GpuBatches.empty() ? nullptr : &s.GpuBatches.back();
                 auto fitsBatch = [&](const GpuPersistentBatch &b) -> bool {
-                    if (b.Cull != item.Cull || b.MainCull != item.MainCull || b.Mirrored != item.Mirrored)
+                    if (b.Cull != item.Cull || b.MainCull != item.MainCull || b.Mirrored != item.Mirrored
+                        || b.TerrainColorArray != tca || b.TerrainDetailArray != tda)
                         return false;
                     uint32_t extra = 0;
                     for (uint32_t k = 0; k < neededCount; ++k) {
@@ -1605,6 +1646,8 @@ void main() {
                     batch->Cull = item.Cull;
                     batch->MainCull = item.MainCull;
                     batch->Mirrored = item.Mirrored;
+                    batch->TerrainColorArray = tca;
+                    batch->TerrainDetailArray = tda;
                     batch->MaterialCount = 0;
                 }
                 auto findOrAddTex = [&](Texture2D *tex) -> int {
@@ -1623,8 +1666,8 @@ void main() {
                     matData.Params = {material->NormalScale, material->AlphaCutoff, float(material->Mode), -float(material->TerrainLayers)};
                     matData.Stylized = {material->RimColor.r, material->RimColor.g, material->RimColor.b, material->RimPower};
                     matData.Maps = {
-                        findOrAddTex(material->Normal.get()),
-                        findOrAddTex(material->MetallicRoughness.get()),
+                        useTerrainArr ? -2 : findOrAddTex(material->Normal.get()),
+                        useTerrainArr ? -2 : findOrAddTex(material->MetallicRoughness.get()),
                         findOrAddTex(material->Occlusion.get()),
                         findOrAddTex(material->Emissive.get())
                     };
@@ -1774,6 +1817,10 @@ void main() {
                 if (!shadow || batch.HasCutout)
                     for (unsigned i = 0; i < batch.Slots; ++i)
                         batch.Textures[i]->Bind(i + 2);
+                if (!shadow && s.TerrainArrays) {
+                    (batch.TerrainColorArray ? batch.TerrainColorArray : s.FallbackTerrainColorArray.get())->Bind(s.TerrainColorArraySlot);
+                    (batch.TerrainDetailArray ? batch.TerrainDetailArray : s.FallbackTerrainDetailArray.get())->Bind(s.TerrainDetailArraySlot);
+                }
                 uint32_t calls = 0;
                 auto drawRange = [&](uint32_t first, uint32_t end, bool cull) {
                     if (first >= end) return;
@@ -1961,12 +2008,25 @@ void main() {
                     fallbackShader->Bind();
                 }
                 GpuMaterialData data{};
+                bool useTerrainArr = false;
                 if(auto material=first->Material) {
                     data.UV=material->UVScaleOffset;
                     data.Params={material->NormalScale,material->AlphaCutoff,float(material->Mode),picking?1.f:-float(material->TerrainLayers)};
                     data.Stylized={material->RimColor.r,material->RimColor.g,material->RimColor.b,material->RimPower};
                     if(!shadow) {
-                        const Ref<Texture2D> maps[]={material->Normal,material->MetallicRoughness,material->Occlusion,material->Emissive};
+                        useTerrainArr = s.TerrainArrays && material->TerrainLayers > 0
+                            && material->TerrainColorArray && material->TerrainColorArray->IsLoaded()
+                            && material->TerrainDetailArray && material->TerrainDetailArray->IsLoaded();
+                        const Ref<Texture2D> maps[]={
+                            useTerrainArr ? Ref<Texture2D>{} : material->Normal,
+                            useTerrainArr ? Ref<Texture2D>{} : material->MetallicRoughness,
+                            material->Occlusion,
+                            material->Emissive
+                        };
+                        if (useTerrainArr) {
+                            data.Maps[0] = -2;
+                            data.Maps[1] = -2;
+                        }
                         for(int j=0;j<4;++j) if(maps[j]) {
                             auto it=std::find(textures.begin(),textures.begin()+used,maps[j].get());
                             const auto slot=uint32_t(it-textures.begin());
@@ -2028,6 +2088,12 @@ void main() {
                 {
                     for (uint32_t i = 0; i < used; ++i)
                         textures[i]->Bind(i + 2);
+                    if (!shadow && s.TerrainArrays) {
+                        auto* colorArr = (useTerrainArr && first->Material) ? first->Material->TerrainColorArray.get() : s.FallbackTerrainColorArray.get();
+                        auto* detailArr = (useTerrainArr && first->Material) ? first->Material->TerrainDetailArray.get() : s.FallbackTerrainDetailArray.get();
+                        if (colorArr) colorArr->Bind(s.TerrainColorArraySlot);
+                        if (detailArr) detailArr->Bind(s.TerrainDetailArraySlot);
+                    }
                 }
                 if(transparent && !picking) RenderCommand::GetRendererAPI().SetAdditive(first->Additive);
                 UploadInstances();
@@ -2093,7 +2159,23 @@ void main() {
 #endif
         const bool pointShadows = bakedIBL && maxTextureSlots >= 12;
         const bool grid = bakedIBL && maxTextureSlots >= 15;
-        s.AlbedoSlots = std::min(16u, maxTextureSlots - (grid ? 12u : pointShadows ? 10u : bakedIBL ? 7u : reservedTextureSlots));
+        const uint32_t baseOverhead = grid ? 12u : pointShadows ? 10u : bakedIBL ? 7u : reservedTextureSlots;
+        bool terrainArrays = false;
+        if (maxTextureSlots >= baseOverhead + 4u) {
+            auto fbColor = Texture2DArray::Create(1, 1, 1, true);
+            auto fbDetail = Texture2DArray::Create(1, 1, 1, false);
+            if (fbColor && fbColor->IsLoaded() && fbDetail && fbDetail->IsLoaded()) {
+                const uint8_t white[4] = { 255, 255, 255, 255 };
+                const uint8_t flatDetail[4] = { 128, 128, 255, 0 };
+                fbColor->SetLayerData(0, white, sizeof(white));
+                fbDetail->SetLayerData(0, flatDetail, sizeof(flatDetail));
+                s.FallbackTerrainColorArray = std::move(fbColor);
+                s.FallbackTerrainDetailArray = std::move(fbDetail);
+                terrainArrays = true;
+            }
+        }
+        s.TerrainArrays = terrainArrays;
+        s.AlbedoSlots = std::min(16u, maxTextureSlots - (baseOverhead + (terrainArrays ? 2u : 0u)));
         s.PointShadowSlot = pointShadows ? (s.AlbedoSlots + 6u) : 0u;
         s.ProbeAtlasSlot = pointShadows ? (s.AlbedoSlots + 7u) : 0u;
         s.BoneTexSlot = s.AlbedoSlots + (pointShadows ? 8u : bakedIBL ? 6u : 2u);
@@ -2119,6 +2201,15 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
         if (grid) {
             s.GridSlot = s.BoneTexSlot + 1;
             iblBindings += "#define TC_LIGHT_GRID\nlayout(binding=" + std::to_string(s.GridSlot) + ") uniform sampler2D u_LightGrid;\n";
+        }
+        if (terrainArrays) {
+            s.TerrainColorArraySlot = (grid ? s.GridSlot : s.BoneTexSlot) + 1u;
+            s.TerrainDetailArraySlot = s.TerrainColorArraySlot + 1u;
+            iblBindings += "#define TC_TERRAIN_ARRAY\nlayout(binding=" + std::to_string(s.TerrainColorArraySlot)
+                + ") uniform sampler2DArray u_TerrainColors;\nlayout(binding=" + std::to_string(s.TerrainDetailArraySlot)
+                + ") uniform sampler2DArray u_TerrainDetails;\n";
+            s.FallbackTerrainColorArray->Bind(s.TerrainColorArraySlot);
+            s.FallbackTerrainDetailArray->Bind(s.TerrainDetailArraySlot);
         }
         const std::string skinFunctions = SkinFunctions(s.BoneTexSlot);
         const std::string meshFragment=header+Blocks+MaterialBlock+GIBlock+EnvironmentFunctions+SceneEffectsBlock+iblBindings+AlbedoSampler(s.AlbedoSlots)+LitFragment;
@@ -2214,6 +2305,10 @@ void main(){ uv=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2)); gl_P
             litShader->SetInt("u_ShadowMap", 0);
             if (grid) {
                 litShader->SetInt("u_LightGrid", s.GridSlot);
+            }
+            if (terrainArrays) {
+                litShader->SetInt("u_TerrainColors", static_cast<int>(s.TerrainColorArraySlot));
+                litShader->SetInt("u_TerrainDetails", static_cast<int>(s.TerrainDetailArraySlot));
             }
             litShader->SetIntArray("u_Albedos", initSlots.data(), s.AlbedoSlots);
             if (bakedIBL) {
@@ -3325,6 +3420,7 @@ void main(){
             stylized.TemporalBlend = env.TemporalBlend;
             stylized.Sharpness = env.Sharpness;
             stylized.FrameIndex = s.TemporalFrameIndex;
+            stylized.CameraHistoryKey = s.ActiveHistoryKey;
             PostProcessPipeline::Get().Apply3D(*state, unjitteredVP, unjitteredInvVP, env.Exposure, env.Saturation, env.BloomStrength, s.Stats.EffectiveQuality >= 2 ? 0.f : env.AOStrength, stylized);
         };
         using Hook = TomCatModule::RenderPassHookPoint;
@@ -3336,7 +3432,13 @@ void main(){
             context.Width=viewportSize.x;
             context.Height=viewportSize.y;
             context.Hook=point;
-            ModuleSystem::Get().ExecuteRenderPasses(point,context);
+            try {
+                ModuleSystem::Get().ExecuteRenderPasses(point,context);
+            } catch (const std::exception& ex) {
+                TC_Core_Error("Plugin render pass threw exception at hook {0}: {1}", static_cast<int>(point), ex.what());
+            } catch (...) {
+                TC_Core_Error("Plugin render pass threw unknown exception at hook {0}", static_cast<int>(point));
+            }
         };
         s.LastFrameGraphReport = {};
         s.LastRenderGraphReport = {};
@@ -3546,6 +3648,10 @@ void main(){
     void Renderer3D::SetUseRenderGraph(bool enabled)
     {
         s.UseRenderGraph = enabled;
+    }
+    void Renderer3D::SetActiveHistoryKey(uint64_t cameraKey)
+    {
+        s.ActiveHistoryKey = cameraKey;
     }
     bool Renderer3D::IsUsingRenderGraph()
     {

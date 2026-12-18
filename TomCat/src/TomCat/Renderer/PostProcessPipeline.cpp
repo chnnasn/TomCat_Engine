@@ -109,17 +109,31 @@ void main(){
 
 	void PostProcessPipeline::ResetTemporalHistory()
 	{
-		m_HasTemporalHistory = false;
-		m_HasVolFogHistory = false;
-		m_HistoryPingPong = 0;
-		m_HistoryExtent = { 0, 0 };
+		for (auto& [key, slot] : m_HistorySlots)
+		{
+			slot.HasTemporal = false;
+			slot.HasVolFog = false;
+			slot.PingPong = 0;
+			slot.Extent = { 0, 0 };
+		}
+	}
+
+	void PostProcessPipeline::ResetTemporalHistory(uint64_t cameraKey)
+	{
+		auto it = m_HistorySlots.find(cameraKey);
+		if (it != m_HistorySlots.end())
+		{
+			it->second.HasTemporal = false;
+			it->second.HasVolFog = false;
+			it->second.PingPong = 0;
+			it->second.Extent = { 0, 0 };
+		}
 	}
 
 	void PostProcessPipeline::Release()
 	{
         m_HDRShaders={}; m_HDRParameters.reset(); m_AO.reset(); m_FilteredAO.reset(); m_Tone.reset(); m_Stylized.reset();
-        m_VolFogHistory={}; m_TemporalHistory={}; m_VolFogComposite.reset();
-        ResetTemporalHistory();
+        m_HistorySlots.clear(); m_HistoryTick = 0; m_VolFogComposite.reset();
         m_BloomDown={}; m_BloomUp={}; m_WhiteAO.reset(); m_BlackBloom.reset();
 		m_ColorGrade.Reset();
 		m_PaletteSwap.Reset();
@@ -178,16 +192,26 @@ void main(){
         TC_PROFILE_SCOPE("HDR 3D post-processing");
         const auto size=m_RendererAPI.GetViewportSize();
         if(!size.x || !size.y) return;
-        // Descriptors are rebound for each pass; the only draw to the scene target
-        // samples a separate display-space image and writes to color zero.
-        if (m_HistoryExtent != size) {
-            ResetTemporalHistory();
-            m_HistoryExtent = size;
+        // Per-camera/viewport isolated temporal history slot (evicts least-recently-used beyond kMaxHistorySlots).
+        ++m_HistoryTick;
+        if (!m_HistorySlots.contains(stylized.CameraHistoryKey) && m_HistorySlots.size() >= kMaxHistorySlots) {
+            auto oldest = std::min_element(m_HistorySlots.begin(), m_HistorySlots.end(),
+                [](const auto& a, const auto& b) { return a.second.LastUsedTick < b.second.LastUsedTick; });
+            if (oldest != m_HistorySlots.end()) m_HistorySlots.erase(oldest);
+        }
+        auto& hist = m_HistorySlots[stylized.CameraHistoryKey];
+        hist.LastUsedTick = m_HistoryTick;
+        if (hist.Extent != size || hist.AntiAliasingMode != stylized.AntiAliasingMode) {
+            hist.HasTemporal = false;
+            hist.HasVolFog = false;
+            hist.PingPong = 0;
+            hist.Extent = size;
+            hist.AntiAliasingMode = stylized.AntiAliasingMode;
         }
         const bool useVolFog = stylized.VolumetricFogEnabled && stylized.VolFogDensity > 0.0f;
         const bool useTAA = stylized.AntiAliasingMode == 1 || stylized.AntiAliasingMode == 2;
         const bool useTSR = stylized.AntiAliasingMode == 2;
-        const glm::mat4 prevVP = (m_HasTemporalHistory || m_HasVolFogHistory) ? m_PrevVP : vp;
+        const glm::mat4 prevVP = (hist.HasTemporal || hist.HasVolFog) ? hist.PrevVP : vp;
 
         struct Params {
             glm::mat4 VP, InverseVP, PrevVP;
@@ -210,10 +234,10 @@ void main(){
             { stylized.CameraPosition.x, stylized.CameraPosition.y, stylized.CameraPosition.z, 1.0f },
             { stylized.VolFogAlbedo.r, stylized.VolFogAlbedo.g, stylized.VolFogAlbedo.b, std::max(0.0f, stylized.VolFogDensity) },
             { std::clamp(stylized.VolFogAnisotropy, -0.9f, 0.9f), std::max(0.1f, stylized.VolFogMaxDistance),
-              std::clamp(stylized.VolFogTemporalBlend, 0.0f, 0.97f), m_HasVolFogHistory ? 1.0f : 0.0f },
+              std::clamp(stylized.VolFogTemporalBlend, 0.0f, 0.97f), hist.HasVolFog ? 1.0f : 0.0f },
             { stylized.PrimaryLightDir.x, stylized.PrimaryLightDir.y, stylized.PrimaryLightDir.z, static_cast<float>(stylized.FrameIndex & 255u) },
             { stylized.PrimaryLightColor.r, stylized.PrimaryLightColor.g, stylized.PrimaryLightColor.b, std::clamp(stylized.TemporalBlend, 0.0f, 0.97f) },
-            { m_HasTemporalHistory ? 1.0f : 0.0f, useTSR ? std::clamp(stylized.Sharpness, 0.0f, 1.0f) : 0.0f, static_cast<float>(stylized.AntiAliasingMode), 0.0f }
+            { hist.HasTemporal ? 1.0f : 0.0f, useTSR ? std::clamp(stylized.Sharpness, 0.0f, 1.0f) : 0.0f, static_cast<float>(stylized.AntiAliasingMode), 0.0f }
         };
         if(!m_HDRParameters) m_HDRParameters=UniformBuffer::Create(sizeof(params),2);
         m_HDRParameters->SetData(&params,sizeof(params));
@@ -532,20 +556,20 @@ void main(){
             else bindSolid(m_WhiteAO, 0xffffffffu, 2);
         });
         Ref<Framebuffer> currentSource = m_Tone;
-        const uint32_t currIdx = m_HistoryPingPong & 1u;
+        const uint32_t currIdx = hist.PingPong & 1u;
         const uint32_t prevIdx = 1u - currIdx;
         if (useVolFog) {
-            resize(m_VolFogHistory[0], half, FramebufferTextureFormat::RGBA16F);
-            resize(m_VolFogHistory[1], half, FramebufferTextureFormat::RGBA16F);
+            resize(hist.VolFogHistory[0], half, FramebufferTextureFormat::RGBA16F);
+            resize(hist.VolFogHistory[1], half, FramebufferTextureFormat::RGBA16F);
             resize(m_VolFogComposite, size, FramebufferTextureFormat::RGBA8);
-            pass(7,m_VolFogHistory[currIdx],true,{m_HasVolFogHistory ? m_VolFogHistory[prevIdx] : nullptr},[&]{
+            pass(7,hist.VolFogHistory[currIdx],true,{hist.HasVolFog ? hist.VolFogHistory[prevIdx] : nullptr},[&]{
                 target.BindHdrSource(0, 1);
-                if (m_HasVolFogHistory) m_VolFogHistory[prevIdx]->BindColorAttachment(0);
+                if (hist.HasVolFog) hist.VolFogHistory[prevIdx]->BindColorAttachment(0);
                 else bindSolid(m_BlackBloom, 0xffffffffu, 0);
             });
-            pass(8,m_VolFogComposite,false,{currentSource,m_VolFogHistory[currIdx]},[&,currentSource]{
+            pass(8,m_VolFogComposite,false,{currentSource,hist.VolFogHistory[currIdx]},[&,currentSource]{
                 currentSource->BindColorAttachment(0);
-                m_VolFogHistory[currIdx]->BindColorAttachment(1);
+                hist.VolFogHistory[currIdx]->BindColorAttachment(1);
             });
             currentSource = m_VolFogComposite;
         }
@@ -558,14 +582,14 @@ void main(){
             currentSource = m_Stylized;
         }
         if (useTAA) {
-            resize(m_TemporalHistory[0], size, FramebufferTextureFormat::RGBA8);
-            resize(m_TemporalHistory[1], size, FramebufferTextureFormat::RGBA8);
-            pass(9,m_TemporalHistory[currIdx],true,{currentSource,m_HasTemporalHistory ? m_TemporalHistory[prevIdx] : nullptr},[&,currentSource]{
+            resize(hist.TemporalHistory[0], size, FramebufferTextureFormat::RGBA8);
+            resize(hist.TemporalHistory[1], size, FramebufferTextureFormat::RGBA8);
+            pass(9,hist.TemporalHistory[currIdx],true,{currentSource,hist.HasTemporal ? hist.TemporalHistory[prevIdx] : nullptr},[&,currentSource]{
                 target.BindHdrSource(0, 2);
                 currentSource->BindColorAttachment(0);
-                (m_HasTemporalHistory ? m_TemporalHistory[prevIdx] : currentSource)->BindColorAttachment(1);
+                (hist.HasTemporal ? hist.TemporalHistory[prevIdx] : currentSource)->BindColorAttachment(1);
             });
-            currentSource=m_TemporalHistory[currIdx];
+            currentSource=hist.TemporalHistory[currIdx];
         }
         pass(5,nullptr,false,{currentSource},[currentSource]{ currentSource->BindColorAttachment(0); });
         if (deferred) {
@@ -573,10 +597,10 @@ void main(){
             if (!graph.Compile(&reason) || !graph.Execute())
                 throw std::runtime_error("HDR graph failed: "+reason);
         }
-        m_HasVolFogHistory = useVolFog;
-        m_HasTemporalHistory = useTAA;
-        m_PrevVP = vp;
-        m_HistoryPingPong = prevIdx;
+        hist.HasVolFog = useVolFog;
+        hist.HasTemporal = useTAA;
+        hist.PrevVP = vp;
+        hist.PingPong = prevIdx;
     }
 
 	void PostProcessPipeline::ApplyColorGrade(float exposure, float saturation, float vignette)

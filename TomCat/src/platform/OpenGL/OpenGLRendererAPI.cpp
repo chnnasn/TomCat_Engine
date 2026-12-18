@@ -371,6 +371,23 @@ namespace TomCat {
     }
     void OpenGLRendererAPI::BeginGpuPass(const char* name) { OpenGLProfiler::BeginPass(name); }
     void OpenGLRendererAPI::EndGpuPass() { OpenGLProfiler::EndPass(); }
+    void OpenGLRendererAPI::EmitResourceBarrier(uint8_t fromUsage, uint8_t toUsage, bool) {
+#ifndef TC_PLATFORM_WEB
+        // Ordinary FBO attachment writes -> texture reads are coherent in OpenGL 4.6;
+        // emit targeted memory barriers only when coherent shader-image/storage/framebuffer hazards exist.
+        if (fromUsage == 6) {
+            GLbitfield bits = 0;
+            if (toUsage == 1 || toUsage == 3) bits |= GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT;
+            if (toUsage == 2 || toUsage == 4) bits |= GL_FRAMEBUFFER_BARRIER_BIT;
+            if (toUsage == 5 || toUsage == 6) bits |= GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT;
+            if (bits) glMemoryBarrier(bits);
+        } else if ((fromUsage == 2 || fromUsage == 4) && (toUsage == 5 || toUsage == 6)) {
+            glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        }
+#else
+        (void)fromUsage; (void)toUsage;
+#endif
+    }
     void OpenGLRendererAPI::SetDepthWrite(bool enabled) { glDepthMask(enabled ? GL_TRUE : GL_FALSE); }
     void OpenGLRendererAPI::SetDepthLessEqual(bool enabled) { glDepthFunc(enabled ? GL_LEQUAL : GL_LESS); }
     void OpenGLRendererAPI::SetAdditive(bool enabled) {
