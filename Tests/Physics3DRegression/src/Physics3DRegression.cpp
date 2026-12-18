@@ -2,6 +2,10 @@
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Scene/TerrainSurfaceData.h"
 #include "TomCat/Scene/TerrainSurfaceV2.h"
+#include "TomCat/Scene/TerrainHeightmapIO.h"
+#include "TomCat/Scene/CharacterAnimationAdvanced.h"
+#include "TomCat/Scene/AvatarBinding.h"
+#include "TomCat/Utils/PngWriter.h"
 #include "TomCat/Scene/OpenWorldToolchain.h"
 #include "TomCat/Physics3D/Physics3DAdvanced.h"
 #include "TomCat/Asset/MeshArtifact.h"
@@ -2273,6 +2277,241 @@ static void TestMorphImportAndRuntimeAdvancedPhysicsScene()
 		<< "m, speed=" << vcAfter.CurrentSpeed << "m/s)\n";
 }
 
+static void TestSingleTerrainSparseExpansionAndHeightmapIO()
+{
+	// 1. Start from single tile (0,0), check unique cardinal '+' slots, expand to negative 4-tile, L-shape, and 7x7.
+	TerrainSurfaceV2 t;
+	t.InitializeSingleTile(0, 0, 64, 4.0f);
+	Check(t.GetChunkCount() == 1 && !t.IsSparse() && std::abs(t.TileSizeMeters() - 256.0f) < 1e-4f,
+		"Single-tile terrain init mismatch");
+	const auto slots1 = t.GetExpandableSlots();
+	Check(slots1.size() == 4, "Single tile must expose exactly 4 cardinal expandable slots");
+
+	// Sculpt a ridge inside (0,0) and touch its west/north border before expanding into negative coords.
+	t.BeginStroke();
+	Check(t.StampStroke(TerrainSurfaceData::Brush::RaiseLower, { 4.0f, 4.0f }, 40.0f, 0.8f, 0.0f, 0, false),
+		"Initial sculpt on (0,0) failed");
+	Check(t.EndStroke(false), "Sculpt stroke commit failed");
+	const uint16_t originHeightBefore = t.GetHeightCm(0, 0);
+	const uint16_t interiorHeightBefore = t.GetHeightCm(32, 32);
+	Check(originHeightBefore > 0, "Expected elevated height at (0,0)");
+
+	// Reject non-adjacent diagonal island when requireAdjacent=true.
+	Check(!t.AddChunk(-1, -1, TerrainTileInitMode::ContinueBoundary, 0.0f, true, true),
+		"Diagonal island chunk must be rejected");
+
+	// Expand west (-1,0), north (0,-1), then corner (-1,-1) -> 4-tile terrain spanning [-256..256]^2.
+	Check(t.AddChunk(-1, 0, TerrainTileInitMode::ContinueBoundary), "AddChunk(-1,0) failed");
+	Check(t.AddChunk(0, -1, TerrainTileInitMode::ContinueBoundary), "AddChunk(0,-1) failed");
+	Check(t.AddChunk(-1, -1, TerrainTileInitMode::ContinueBoundary), "AddChunk(-1,-1) failed");
+	Check(t.GetChunkCount() == 4 && !t.IsSparse() && t.LocalOrigin == glm::vec3(0.0f),
+		"4-tile negative expansion layout or origin shifted unexpectedly");
+	Check(t.GetHeightCm(0, 0) == originHeightBefore && t.GetHeightCm(32, 32) == interiorHeightBefore,
+		"Adding adjacent tiles must not alter existing tile interior or shared origin height");
+
+	// Cross-seam stroke centered right on the 4-way corner (0,0) must synchronize all 4 chunks atomically.
+	const uint64_t hashBefore4Way = t.ComputeStateHash();
+	t.BeginStroke();
+	Check(t.StampStroke(TerrainSurfaceData::Brush::RaiseLower, { 0.0f, 0.0f }, 28.0f, 0.7f, 0.0f, 0, false),
+		"4-way corner stroke failed");
+	Check(t.EndStroke(false), "4-way corner stroke commit failed");
+	const uint16_t cornerH = t.GetHeightCm(0, 0);
+	for (const auto& c : t.Chunks)
+	{
+		const uint32_t lx = (c.ChunkX < 0) ? c.Cells : 0u;
+		const uint32_t lz = (c.ChunkZ < 0) ? c.Cells : 0u;
+		Check(c.HeightsCm[static_cast<size_t>(lz) * c.Side + lx] == cornerH,
+			"Shared 4-way corner height diverged across touching chunks");
+	}
+	Check(t.Undo() && t.ComputeStateHash() == hashBefore4Way, "4-way corner Undo failed");
+	Check(t.Redo() && t.GetHeightCm(0, 0) == cornerH, "4-way corner Redo failed");
+
+	// Raycast on negative coordinates must hit exact terrain height.
+	const auto hitNeg = t.Raycast({ -120.0f, 200.0f, -120.0f }, { 0.0f, -1.0f, 0.0f }, 500.0f, false);
+	Check(hitNeg.Hit && hitNeg.ChunkX == -1 && hitNeg.ChunkZ == -1
+		&& std::abs(hitNeg.Point.y - t.SampleHeightBilinear(-120.0f, -120.0f)) < 0.02f,
+		"Raycast on negative tile (-1,-1) failed");
+
+	// Remove (-1,-1) -> L-shaped sparse 3-tile terrain; collision mesh must skip missing quadrant.
+	std::string rmErr;
+	Check(t.RemoveChunk(-1, -1, &rmErr, true) && t.GetChunkCount() == 3 && t.IsSparse(),
+		"L-shape sparse removal failed: " + rmErr);
+	const auto missSparse = t.Raycast({ -120.0f, 200.0f, -120.0f }, { 0.0f, -1.0f, 0.0f }, 500.0f, false);
+	Check(!missSparse.Hit, "Raycast must not hit missing sparse tile quadrant");
+	std::vector<Vertex> colVerts;
+	std::vector<uint32_t> colIdx;
+	t.BuildFullCollisionMesh(colVerts, colIdx);
+	Check(colIdx.size() == 3u * 64u * 64u * 6u, "Sparse collision mesh triangle count mismatch");
+
+	// Verify watertight LOD stitching across all 16 masks (including South|East corner fix).
+	for (uint8_t mask = 0; mask < 16; ++mask)
+	{
+		std::vector<Vertex> v;
+		std::vector<uint32_t> idx;
+		t.BuildChunkMeshLOD(0, 0, 0, mask, v, idx);
+		Check(!v.empty() && !idx.empty() && idx.size() % 3 == 0, "Stitched LOD mesh invalid");
+		for (size_t i = 0; i < idx.size(); i += 3)
+		{
+			const glm::vec3 p0 = v[idx[i]].Position;
+			const glm::vec3 p1 = v[idx[i + 1]].Position;
+			const glm::vec3 p2 = v[idx[i + 2]].Position;
+			const float area2 = glm::length(glm::cross(p1 - p0, p2 - p0));
+			Check(area2 > 1e-4f, "Degenerate/collinear triangle in stitched LOD mask " + std::to_string(mask));
+		}
+	}
+
+	// Batch expand from L-shape (3 tiles) to 7x7 (-3..3, -3..3) in one atomic undoable step.
+	const auto preview49 = t.PreviewBatchExpand(-3, -3, 3, 3);
+	Check(preview49.Added == 46 && preview49.Kept == 3, "7x7 batch expand preview counts wrong");
+	const auto batch49 = t.BatchExpand(-3, -3, 3, 3, TerrainTileInitMode::ContinueBoundary, 0.0f, true);
+	Check(batch49.Added == 46 && t.GetChunkCount() == 49 && !t.IsSparse()
+		&& std::abs(t.TotalWidthX() - 1792.0f) < 1e-3f && std::abs(t.TotalWidthZ() - 1792.0f) < 1e-3f,
+		"7x7 batch expand result mismatch");
+
+	// Save & reload 49-tile signed sparse terrain directory.
+	const auto tmp49 = std::filesystem::temp_directory_path() / ("tomcat_t49_" + std::to_string(uint64_t(UUID())));
+	std::string ioErr;
+	Check(t.SaveToDirectory(tmp49, &ioErr), "49-tile SaveToDirectory failed: " + ioErr);
+	TerrainSurfaceV2 loaded49;
+	Check(loaded49.LoadFromDirectory(tmp49, &ioErr), "49-tile LoadFromDirectory failed: " + ioErr);
+	Check(loaded49.GetChunkCount() == 49 && loaded49.MinChunkX == -3 && loaded49.MaxChunkX == 3
+		&& loaded49.ComputeStateHash() == t.ComputeStateHash(),
+		"49-tile signed terrain round-trip mismatch");
+	std::error_code ec;
+	std::filesystem::remove_all(tmp49, ec);
+
+	// Undo 7x7 batch expand back to 3 tiles in one step.
+	Check(t.Undo() && t.GetChunkCount() == 3 && t.IsSparse(), "Undo 7x7 batch expand failed");
+	// Restore (-1,-1) so we have a clean 4-tile terrain for heightmap & layer tests.
+	Check(t.Undo() && t.GetChunkCount() == 4 && !t.IsSparse(), "Undo tile removal failed");
+
+	// Cannot remove last tile.
+	TerrainSurfaceV2 single;
+	single.InitializeSingleTile(0, 0, 64, 4.0f);
+	Check(!single.RemoveChunk(0, 0, &rmErr, true), "Removing last terrain tile must fail");
+
+	// 2. 16-bit PNG heightmap import/export round-trip (<= 1 cm error) + mid-gray semantic check + RAW LE/BE + corrupt rejection.
+	{
+		const uint32_t w = t.TotalSamplesX(), h = t.TotalSamplesZ(); // 129 x 129 across 2x2 tiles (-1..0)
+		std::vector<uint16_t> grad16(static_cast<size_t>(w) * h);
+		for (uint32_t z = 0; z < h; ++z)
+			for (uint32_t x = 0; x < w; ++x)
+				grad16[static_cast<size_t>(z) * w + x] = static_cast<uint16_t>(std::lround((static_cast<double>(x) / (w - 1)) * 65535.0));
+		// Put exact mid-gray 32768 at center (64,64 -> global 0,0) -> must map to 300.00 m (30000 cm) at 600 m max.
+		grad16[static_cast<size_t>(64) * w + 64] = 32768u;
+		const auto png16 = EncodePngGray16(w, h, grad16);
+		Check(!png16.empty(), "EncodePngGray16 failed");
+
+		TerrainHeightmapImage decoded;
+		TerrainHeightmapDecodeOptions decOpt;
+		Check(TerrainHeightmapIO::DecodeHeightmapBytes(png16, ".png", decOpt, decoded, ioErr),
+			"Decode 16-bit PNG failed: " + ioErr);
+		Check(decoded.SourceBitDepth == 16 && decoded.Width == w && decoded.Height == h && decoded.Samples[64 * w + 64] == 32768u,
+			"16-bit PNG bit-depth or value truncated");
+
+		TerrainHeightmapImportOptions impOpt;
+		impOpt.Scope = TerrainHeightmapScope::WholeTerrain;
+		impOpt.MinHeightMeters = 0.0f;
+		impOpt.MaxHeightMeters = 600.0f;
+		TerrainHeightmapImportReport rep;
+		Check(TerrainHeightmapIO::ApplyHeightmapToTerrain(t, decoded, impOpt, rep, ioErr, true),
+			"Apply 16-bit PNG heightmap failed: " + ioErr);
+		Check(rep.AffectedChunks == 4 && std::abs(int(t.GetHeightCm(0, 0)) - 30000) <= 1,
+			"Mid-gray 32768 height mapping mismatch (got " + std::to_string(t.GetHeightCm(0, 0)) + " cm)");
+
+		// Export back to 16-bit PNG and verify <= 1 cm round-trip error everywhere.
+		std::vector<uint8_t> reExportPng;
+		Check(TerrainHeightmapIO::ExportTerrainHeightmapPng16(t, 0.0f, 600.0f, reExportPng, ioErr),
+			"ExportTerrainHeightmapPng16 failed: " + ioErr);
+		TerrainHeightmapImage reDecoded;
+		Check(TerrainHeightmapIO::DecodeHeightmapBytes(reExportPng, ".png", decOpt, reDecoded, ioErr),
+			"Re-decode exported 16-bit PNG failed: " + ioErr);
+		TerrainSurfaceV2 tCopy = t;
+		Check(TerrainHeightmapIO::ApplyHeightmapToTerrain(tCopy, reDecoded, impOpt, rep, ioErr, false),
+			"Re-apply exported 16-bit PNG failed");
+		for (int32_t gz = t.MinSampleZ(); gz <= t.MaxSampleZ(); ++gz)
+			for (int32_t gx = t.MinSampleX(); gx <= t.MaxSampleX(); ++gx)
+				Check(std::abs(int(t.GetHeightCm(gx, gz)) - int(tCopy.GetHeightCm(gx, gz))) <= 1,
+					"16-bit PNG round-trip exceeded 1 cm tolerance");
+
+		// Invert test: 0 -> 600m, 65535 -> 0m.
+		TerrainHeightmapImportOptions invOpt = impOpt;
+		invOpt.Invert = true;
+		Check(TerrainHeightmapIO::ApplyHeightmapToTerrain(tCopy, decoded, invOpt, rep, ioErr, false),
+			"Inverted heightmap import failed");
+		Check(tCopy.GetHeightCm(tCopy.MinSampleX(), tCopy.MinSampleZ()) == 60000
+			&& tCopy.GetHeightCm(tCopy.MaxSampleX(), tCopy.MinSampleZ()) == 0,
+			"Inverted heightmap endpoints wrong");
+
+		// R16 Little-Endian & Big-Endian export/import round-trip.
+		for (bool bigEndian : { false, true })
+		{
+			std::vector<uint8_t> rawBytes;
+			uint32_t rw = 0, rh = 0;
+			Check(TerrainHeightmapIO::ExportTerrainHeightmapR16(t, 0.0f, 600.0f, bigEndian, rawBytes, rw, rh, ioErr),
+				"ExportTerrainHeightmapR16 failed");
+			TerrainHeightmapDecodeOptions rawOpt;
+			rawOpt.RawWidth = rw;
+			rawOpt.RawHeight = rh;
+			rawOpt.RawBigEndian = bigEndian;
+			TerrainHeightmapImage rawImg;
+			Check(TerrainHeightmapIO::DecodeHeightmapBytes(rawBytes, ".r16", rawOpt, rawImg, ioErr),
+				"Decode R16 failed: " + ioErr);
+			Check(rawImg.IsRaw && rawImg.Width == rw && rawImg.Height == rh, "R16 metadata mismatch");
+		}
+
+		// Corrupt & wrong-size file rejection.
+		const std::vector<uint8_t> badBytes = { 0x00, 0x01, 0x02, 0x03, 0x04 };
+		TerrainHeightmapImage badImg;
+		Check(!TerrainHeightmapIO::DecodeHeightmapBytes(badBytes, ".png", decOpt, badImg, ioErr),
+			"Corrupt PNG must be rejected");
+		Check(!TerrainHeightmapIO::DecodeHeightmapBytes(badBytes, ".r16", decOpt, badImg, ioErr),
+			"Truncated R16 must be rejected");
+	}
+
+	// 3. 5th layer auto-enables 8-layer PBR, grayscale weight mask keeps sum == 255, layer removal reassigns weights.
+	{
+		Check(!t.EightLayerMode && t.GetActiveLayerCount() == 4, "Expected initial 4-layer mode");
+		TerrainPbrLayerRef moss;
+		moss.Name = "Moss";
+		moss.DefaultAlbedo = { 0.22f, 0.44f, 0.18f };
+		Check(t.AddLayer(moss, true) == 4 && t.EightLayerMode && t.GetActiveLayerCount() == 5,
+			"Adding 5th layer must auto-enable 8-layer PBR mode");
+
+		const uint32_t mw = 32, mh = 32;
+		std::vector<float> mask(mw * mh, 0.0f);
+		for (uint32_t y = 0; y < mh; ++y)
+			for (uint32_t x = 0; x < mw; ++x)
+				mask[y * mw + x] = static_cast<float>(x) / static_cast<float>(mw - 1);
+		Check(t.ApplyWeightMask(4, mask, mw, mh, t.MinChunkX, t.MinChunkZ, t.MaxChunkX, t.MaxChunkZ, true),
+			"ApplyWeightMask for layer 4 failed");
+		for (int32_t gz = t.MinSampleZ(); gz <= t.MaxSampleZ(); gz += 16)
+		{
+			for (int32_t gx = t.MinSampleX(); gx <= t.MaxSampleX(); gx += 16)
+			{
+				const auto w = t.GetLayerWeights(gx, gz);
+				int sum = 0;
+				for (uint8_t b : w) sum += b;
+				Check(sum == 255, "Layer weight sum after mask import must equal 255");
+			}
+		}
+		Check(t.RemoveLayer(4, 0, true) && !t.EightLayerMode && t.GetActiveLayerCount() == 4,
+			"Removing 5th layer failed");
+		const auto wAfter = t.GetLayerWeights(t.MaxSampleX(), t.MaxSampleZ());
+		int sumAfter = 0;
+		for (uint8_t b : wAfter) sumAfter += b;
+		Check(sumAfter == 255, "Layer weight sum after layer removal must equal 255");
+
+		// Resolution resample 65 -> 129 and undo back to 65.
+		Check(t.ResizeResolution(128, 256.0f, true) && t.ChunkCells == 128 && std::abs(t.Spacing - 2.0f) < 1e-4f,
+			"Resolution resample to 129x129 failed");
+		Check(t.Undo() && t.ChunkCells == 64 && std::abs(t.Spacing - 4.0f) < 1e-4f,
+			"Undo resolution resample failed");
+	}
+
+	std::cout << "PASS TestSingleTerrainSparseExpansionAndHeightmapIO (1->4->L->49 tiles, 16-bit PNG/R16, 8-layer mask)\n";
+}
+
 static void TestRoadmapV2PhysicsAndOpenWorldE2E()
 {
 	// 1. TerrainSurfaceV2 full production round-trip: PBR paint + holes + LOD mesh + OBJ export + Composite PNG
@@ -2464,7 +2703,205 @@ static void TestRoadmapV2PhysicsAndOpenWorldE2E()
 	std::cout << "PASS TestRoadmapV2PhysicsAndOpenWorldE2E (TerrainV2 + HLOD OBJ + 8-bone Ragdoll + Live Cloth/SoftBody)\n";
 }
 
+static SkeletonArtifact BuildProceduralHumanoidRig(float heightScale, bool duplicateHandName = false)
+{
+	SkeletonArtifact rig;
+	auto add = [&](const std::string& name, int32_t parent, glm::vec3 worldPos) {
+		SkeletonBone b;
+		b.Name = name;
+		b.Parent = parent;
+		const glm::vec3 scaled = worldPos * heightScale;
+		if (parent >= 0)
+		{
+			glm::vec3 parentWorld(0.0f);
+			for (int32_t p = parent; p >= 0; p = rig.Bones[size_t(p)].Parent)
+				parentWorld += rig.Bones[size_t(p)].Rest.Translation;
+			b.Rest.Translation = scaled - parentWorld;
+		}
+		else
+		{
+			b.Rest.Translation = scaled;
+		}
+		rig.Bones.push_back(b);
+		return int32_t(rig.Bones.size()) - 1;
+	};
+	int32_t hips = add("Hips", -1, { 0.0f, 0.95f, 0.0f });
+	int32_t spine = add("Spine", hips, { 0.0f, 1.08f, 0.0f });
+	int32_t chest = add("Chest", spine, { 0.0f, 1.28f, 0.0f });
+	int32_t neck = add("Neck", chest, { 0.0f, 1.49f, 0.0f });
+	add("Head", neck, { 0.0f, 1.64f, 0.0f });
+	int32_t lua = add("LeftUpperArm", chest, { -0.36f, 1.40f, 0.0f });
+	int32_t lla = add("LeftLowerArm", lua, { -0.43f, 1.15f, 0.0f });
+	add("LeftHand", lla, { -0.45f, 0.90f, 0.05f });
+	int32_t rua = add("RightUpperArm", chest, { 0.36f, 1.40f, 0.0f });
+	int32_t rla = add("RightLowerArm", rua, { 0.43f, 1.15f, 0.0f });
+	add(duplicateHandName ? "LeftHand" : "RightHand", rla, { 0.45f, 0.90f, 0.05f });
+	int32_t lul = add("LeftUpperLeg", hips, { -0.16f, 0.91f, 0.0f });
+	int32_t lll = add("LeftLowerLeg", lul, { -0.16f, 0.54f, 0.03f });
+	add("LeftFoot", lll, { -0.16f, 0.14f, 0.0f });
+	int32_t rul = add("RightUpperLeg", hips, { 0.16f, 0.91f, 0.0f });
+	int32_t rll = add("RightLowerLeg", rul, { 0.16f, 0.54f, 0.03f });
+	add("RightFoot", rll, { 0.16f, 0.14f, 0.0f });
+	return rig;
+}
+
+static void TestCharacterAnimationWorkflowP1()
+{
+	// 1. 3-height procedural retargeting (short 0.78x, medium 1.0x, tall 1.28x).
+	auto makeAvatar = [](float scale) {
+		auto rig = BuildProceduralHumanoidRig(scale);
+		auto av = GuessAvatar(rig);
+		av.HipHeight = 0.95f * scale;
+		av.LegLength = 0.90f * scale;
+		Check(BindAvatar(av, rig).Valid, "Expected valid procedural humanoid avatar");
+		return std::pair{ rig, av };
+	};
+	auto [shortRig, shortAv] = makeAvatar(0.78f);
+	auto [medRig, medAv] = makeAvatar(1.00f);
+	auto [tallRig, tallAv] = makeAvatar(1.28f);
+
+	HumanoidPoseFrame srcFrame;
+	srcFrame.RootTranslation = { 0.0f, 0.95f, 1.0f };
+	srcFrame.LocalRotations[size_t(HumanoidBone::Spine)] = glm::angleAxis(0.25f, glm::vec3(1, 0, 0));
+	srcFrame.LeftFootWorld = { -0.16f, 0.0f, 0.8f };
+	srcFrame.RightFootWorld = { 0.16f, 0.05f, 1.1f };
+	srcFrame.LeftFootPlanted = true;
+	const glm::vec3 prevShortFoot = { -0.16f * 0.78f, 0.0f, 0.8f * 0.78f };
+	const glm::vec3 prevTallFoot = { -0.16f * 1.28f, 0.0f, 0.8f * 1.28f };
+
+	const auto toShort = HumanoidRetargeter::RetargetFrame(medAv, shortAv, srcFrame, &prevShortFoot, nullptr);
+	const auto toTall = HumanoidRetargeter::RetargetFrame(medAv, tallAv, srcFrame, &prevTallFoot, nullptr);
+	Check(toShort.Succeeded && toTall.Succeeded, "3-height retargeting failed");
+	Check(toShort.Pose.RootTranslation.y < srcFrame.RootTranslation.y
+		&& toTall.Pose.RootTranslation.y > srcFrame.RootTranslation.y,
+		"Retargeted root translation did not scale with hip height");
+	Check(toShort.FootSlipErrorMeters < 0.03f && toTall.FootSlipErrorMeters < 0.03f,
+		"Retargeted planted foot slip exceeded 3 cm");
+
+	// 2. Duplicate bone name ambiguity rejection + full SourceBonePath disambiguation.
+	auto dupRig = BuildProceduralHumanoidRig(1.0f, true);
+	HumanoidAvatarAsset dupAv = medAv;
+	dupAv.Mappings[size_t(HumanoidBone::LeftHand)].SourceBonePath.clear();
+	dupAv.Mappings[size_t(HumanoidBone::LeftHand)].SourceBoneName = "LeftHand";
+	const auto dupReport = BindAvatar(dupAv, dupRig);
+	Check(!dupReport.Valid, "Duplicate bone name without path must be rejected");
+	bool foundAmbiguous = false;
+	for (const auto& err : dupReport.Errors)
+		if (err.find("Ambiguous") != std::string::npos) foundAmbiguous = true;
+	Check(foundAmbiguous, "Expected explicit ambiguity diagnostic for duplicate bone name");
+
+	dupAv.Mappings[size_t(HumanoidBone::LeftHand)].SourceBonePath = "Hips/Spine/Chest/LeftUpperArm/LeftLowerArm/LeftHand";
+	dupAv.Mappings[size_t(HumanoidBone::RightHand)].SourceBonePath = "Hips/Spine/Chest/RightUpperArm/RightLowerArm/LeftHand";
+	Check(BindAvatar(dupAv, dupRig).Valid, "Full SourceBonePath should disambiguate duplicate bone names");
+	Check(dupAv.Mappings[size_t(HumanoidBone::LeftHand)].SourceBoneIndex != dupAv.Mappings[size_t(HumanoidBone::RightHand)].SourceBoneIndex,
+		"Disambiguated duplicate bones mapped to the same index");
+
+	// 3. .tcavatar & .tcexpr save/load round-trip including goalExtras and presets.
+	const auto tmpDir = std::filesystem::temp_directory_path() / "tomcat_p1_anim_test";
+	std::filesystem::remove_all(tmpDir);
+	std::filesystem::create_directories(tmpDir);
+	medAv.Goals[0].Weight = 0.85f;
+	medAv.Goals[0].Target = { -0.4f, 1.1f, 0.35f };
+	medAv.Goals[0].TargetEntityId = 9876543210ULL;
+	medAv.Goals[0].LocalOffset = { 0.05f, -0.02f, 0.1f };
+	medAv.Goals[0].RotationWeight = 0.5f;
+	medAv.Goals[0].MaxReach = 0.65f;
+	medAv.Expressions.push_back({ "Blink", { { 0.0f, 0.0f }, { 0.5f, 1.0f }, { 1.0f, 0.0f } } });
+	ExpressionPreset smile;
+	smile.Name = "Happy";
+	smile.Weights["Smile"] = 0.9f;
+	smile.Weights["Blink"] = 0.15f;
+	medAv.Presets.push_back(smile);
+
+	const auto avatarPath = tmpDir / "ranger.tcavatar";
+	std::string ioErr;
+	Check(medAv.SaveToFile(avatarPath, &ioErr), "Failed to save .tcavatar: " + ioErr);
+	HumanoidAvatarAsset loadedAv;
+	Check(loadedAv.LoadFromFile(avatarPath, &ioErr), "Failed to load .tcavatar: " + ioErr);
+	Check(loadedAv.Goals[0].TargetEntityId == 9876543210ULL, "goalExtras TargetEntityId lost on round-trip");
+	Check(glm::length(loadedAv.Goals[0].LocalOffset - glm::vec3(0.05f, -0.02f, 0.1f)) < 1e-4f, "goalExtras LocalOffset lost");
+	Check(loadedAv.Presets.size() == 1 && loadedAv.Presets[0].Name == "Happy", "ExpressionPreset lost on .tcavatar round-trip");
+	Check(!loadedAv.Mappings[size_t(HumanoidBone::LeftHand)].SourceBonePath.empty(), "SourceBonePath lost on round-trip");
+
+	const auto exprPath = tmpDir / "blink.tcexpr";
+	Check(HumanoidAvatarAsset::SaveExpressionClip(exprPath, medAv.Expressions, 1.5f, medAv.Presets, &ioErr),
+		"Failed to save .tcexpr: " + ioErr);
+	std::vector<ExpressionCurve> loadedCurves;
+	std::vector<ExpressionPreset> loadedPresets;
+	float loadedDur = 0.0f;
+	Check(HumanoidAvatarAsset::LoadExpressionClip(exprPath, loadedCurves, loadedDur, loadedPresets, &ioErr),
+		"Failed to load .tcexpr: " + ioErr);
+	Check(std::abs(loadedDur - 1.5f) < 1e-4f && loadedCurves.size() == 1 && loadedPresets.size() == 1,
+		".tcexpr round-trip mismatch");
+
+	// 4. SolveFootTerrainLock: planted XZ slip <= 3 cm and graceful fade on missing collision.
+	FootLockState footState;
+	auto flatGround = [](float, float, float) -> FootGroundQueryResult { return { true, 20.0f, { 0, 1, 0 } }; };
+	const auto lock0 = SolveFootTerrainLock({ 10.0f, 20.1f, 5.0f }, true, 0.08f, 0.5f, flatGround, footState, 1.0f);
+	const auto lock1 = SolveFootTerrainLock({ 10.06f, 20.1f, 5.02f }, true, 0.08f, 0.5f, flatGround, footState, 1.0f);
+	Check(lock0.Grounded && lock1.Grounded, "Foot lock should be grounded on flat hit");
+	Check(lock1.HorizontalSlipMeters <= 0.03f, "Planted foot horizontal slip exceeded 3 cm");
+	Check(std::abs(lock1.SolvedWorldTarget.y - 20.08f) < 0.02f, "Planted foot did not snap to ground + sole offset");
+	auto noGround = [](float, float, float) -> FootGroundQueryResult { return { false, 0.0f, { 0, 1, 0 } }; };
+	float lastW = lock1.EffectiveWeight;
+	for (int i = 0; i < 8; ++i)
+		lastW = SolveFootTerrainLock({ 10.06f, 20.1f, 5.02f }, true, 0.08f, 0.5f, noGround, footState, 0.35f).EffectiveWeight;
+	Check(lastW < 0.01f, "Foot lock weight did not gracefully fade to 0 on missing collision");
+
+	// 5. BoneWriteMask protects physics/ragdoll-owned bones from IK overwrite.
+	PoseSolver::Pose pose(medRig.Bones.size());
+	for (size_t i = 0; i < medRig.Bones.size(); ++i) pose[i] = medRig.Bones[i].Rest;
+	const auto origArmRot = pose[size_t(medAv.Mappings[size_t(HumanoidBone::LeftUpperArm)].SourceBoneIndex)].Rotation;
+	BoneWriteMask mask;
+	mask.PhysicsOwned.assign(medRig.Bones.size(), false);
+	mask.PhysicsOwned[size_t(medAv.Mappings[size_t(HumanoidBone::LeftUpperArm)].SourceBoneIndex)] = true;
+	medAv.Goals[0].Weight = 1.0f;
+	medAv.Goals[0].Target = { -0.2f, 1.35f, 0.45f };
+	SolveAvatarGoals(medAv, medRig, pose, &mask);
+	const auto maskedArmRot = pose[size_t(medAv.Mappings[size_t(HumanoidBone::LeftUpperArm)].SourceBoneIndex)].Rotation;
+	Check(std::abs(glm::dot(origArmRot, maskedArmRot)) > 0.9999f, "IK overwrote physics-owned bone despite BoneWriteMask");
+
+	std::filesystem::remove_all(tmpDir);
+	std::cout << "PASS TestCharacterAnimationWorkflowP1 (3-height retarget + path disambig + .tcavatar/.tcexpr + foot lock + mask)\n";
+}
+
 #include "../../../Samples/BeaconValley/Generate.h"
+
+static void TestBeaconValleySingleTerrainMigration()
+{
+	const auto tmpDir = std::filesystem::temp_directory_path() / "tomcat_p1_beacon_migrate_test";
+	std::filesystem::remove_all(tmpDir);
+	const auto legacyAssets = tmpDir / "Legacy" / "Assets";
+	const auto outAssets = tmpDir / "Migrated" / "Assets";
+	WriteBeaconValley(legacyAssets, false);
+
+	TerrainSurfaceV2 legacySurface;
+	std::string err;
+	Check(legacySurface.LoadFromDirectory(legacyAssets / "Terrain" / "Pass.tcterrain2", &err), err);
+	const int legacyHoles = legacySurface.CountHoleCells();
+
+	MigrateBeaconValleyTerrain(legacyAssets, outAssets);
+
+	TerrainSurfaceV2 migrated;
+	Check(migrated.LoadFromDirectory(outAssets / "Terrain" / "Pass.tcterrain2", &err), err);
+	Check(migrated.GetChunkCount() == 49, "Expected 49 chunks after migration");
+	Check(migrated.CountHoleCells() == legacyHoles, "Hole cell count changed during migration");
+	// Verify center 4 tiles (0..128) match exactly and outer tile center (-128, -128) is 20.0 m (2000 cm).
+	for (int z = 0; z <= 128; z += 4)
+	for (int x = 0; x <= 128; x += 4)
+		Check(migrated.GetHeightCm(x, z) == legacySurface.GetHeightCm(x, z), "Center valley height drift during migration");
+	Check(migrated.GetHeightCm(-128, -128) == 2000, "Outer migrated tile height mismatch (expected 2000 cm)");
+	Check(std::filesystem::exists(outAssets / "Terrain" / "Weights1.png"), "Missing Weights1.png after migration");
+	// Verify TerrainLayerMaps::Bake is deterministic and emits all 4 PNG layers for 8-layer periodic grain.
+	TerrainLayerMaps bakeA, bakeB;
+	auto passthrough = [](const auto&, int, int, auto&, auto&) { return true; };
+	Check(bakeA.Bake(migrated, passthrough) && bakeB.Bake(migrated, passthrough), "TerrainLayerMaps::Bake failed");
+	for (int i = 0; i < 4; ++i)
+		Check(!bakeA.Png[i].empty() && bakeA.Png[i] == bakeB.Png[i], "TerrainLayerMaps::Bake output not deterministic");
+
+	std::filesystem::remove_all(tmpDir);
+	std::cout << "PASS TestBeaconValleySingleTerrainMigration (4 -> 49 tiles, exact center & holes preserved)\n";
+}
 
 int main(int argc, char** argv)
 {
@@ -2472,6 +2909,16 @@ int main(int argc, char** argv)
 	if (argc == 3 && (std::string_view(argv[1]) == "--write-beacon" || std::string_view(argv[1]) == "--write-beacon-world"))
 	{
 		try { WriteBeaconValley(argv[2], std::string_view(argv[1]) == "--write-beacon-world"); return 0; }
+		catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+	}
+	if (argc == 3 && std::string_view(argv[1]) == "--write-beacon-single")
+	{
+		try { WriteBeaconValleySingleTerrain(argv[2]); return 0; }
+		catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+	}
+	if (argc == 4 && std::string_view(argv[1]) == "--migrate-beacon")
+	{
+		try { MigrateBeaconValleyTerrain(argv[2], argv[3]); return 0; }
 		catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 	}
 	if (argc == 3 && std::string_view(argv[1]) == "--write-e2e-scene")
@@ -2575,6 +3022,9 @@ int main(int argc, char** argv)
 	run("TestMeshColliderNoGhostBounce", TestMeshColliderNoGhostBounce);
     run("TestTerrainCollider",TestTerrainCollider);
     run("TestTerrainV2SplatmapLodAndHoles",TestTerrainV2SplatmapLodAndHoles);
+    run("TestSingleTerrainSparseExpansionAndHeightmapIO",TestSingleTerrainSparseExpansionAndHeightmapIO);
+    run("TestCharacterAnimationWorkflowP1",TestCharacterAnimationWorkflowP1);
+    run("TestBeaconValleySingleTerrainMigration",TestBeaconValleySingleTerrainMigration);
     run("TestPhysicsDebugRagdollVehicleClothSoftBody",TestPhysicsDebugRagdollVehicleClothSoftBody);
     run("TestMorphImportAndRuntimeAdvancedPhysicsScene",TestMorphImportAndRuntimeAdvancedPhysicsScene);
     run("TestRoadmapV2PhysicsAndOpenWorldE2E",TestRoadmapV2PhysicsAndOpenWorldE2E);

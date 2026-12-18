@@ -22,7 +22,7 @@ def percentile(hist, p):
     raise ValueError("no timing samples")
 
 
-def analyze(out, seconds, backend):
+def analyze(out, seconds, backend, single_terrain=False):
     arrivals, samples, errors = [], {}, []
     lod, high, low = set(), set(), set()
     complete = gpu = renderer = False
@@ -55,7 +55,8 @@ def analyze(out, seconds, backend):
     expected = [f"{x}/{z}" for z in range(-3,4) for x in (range(-3,4) if z % 2 else range(3,-4,-1))]
     if len(arrivals) < 49 or any(a != expected[i % 49] for i,a in enumerate(arrivals)):
         errors.append("incomplete or incorrect tour")
-    if not (gpu and renderer and complete and len(lod) >= 2 and len(low & high) >= 49):
+    hlod_ok = True if single_terrain else len(low & high) >= 49
+    if not (gpu and renderer and complete and len(lod) >= 2 and hlod_ok):
         errors.append("missing backend, completion, terrain or HLOD transitions")
     if detail_missing:
         errors.append(f"{len(detail_missing)} cells reported neither proxy nor detail after becoming visible")
@@ -106,6 +107,7 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--backend", choices=["vulkan","opengl"], default="vulkan")
     parser.add_argument("--seconds", type=int, default=1800, help="1800, 7200, 28800 or custom wall time")
+    parser.add_argument("--single-terrain", action="store_true", help="Single 49-tile Terrain mode (no HLOD handoff requirement)")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("positive seconds required")
@@ -123,16 +125,19 @@ if __name__ == "__main__":
                 hashes[name] = digest.hexdigest()
         env = os.environ.copy()
         env.pop("TOMCAT_E2E_PLAYER_HEADLESS", None)
+        cmd = [args.player.resolve()/"TomCatPlayer.exe", "--headless", "--fixed-delta",
+               "0.016666667", "--test-arg", "tour", "--test-arg", f"soak={args.seconds}"]
+        if args.single_terrain:
+            cmd += ["--test-arg", "single-terrain"]
         with (out / "player.log").open("wb") as log:
             result = subprocess.run(
-                [args.player.resolve()/"TomCatPlayer.exe", "--headless", "--fixed-delta",
-                 "0.016666667", "--test-arg", "tour", "--test-arg", f"soak={args.seconds}"],
+                cmd,
                 cwd=args.player, timeout=args.seconds+180, stdout=log, stderr=subprocess.STDOUT,
                 env=dict(env, TC_RENDERER=args.backend, TC_WORLD_CSV=str(out/"world.csv"),
                          TC_PLAYER_FRAME_CSV=str(out/"frame.csv")))
         exit_code = result.returncode
         elapsed = time.monotonic()-start
-        report = analyze(out, args.seconds, args.backend)
+        report = analyze(out, args.seconds, args.backend, single_terrain=args.single_terrain)
         if elapsed < args.seconds or exit_code:
             report["errors"].append("Player exited early or failed")
     except (OSError, ValueError, KeyError, TypeError, csv.Error, subprocess.TimeoutExpired) as error:

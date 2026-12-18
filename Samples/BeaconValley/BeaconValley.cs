@@ -16,7 +16,9 @@ public sealed class BeaconValley : MonoBehaviour
         "Start patrol", "Cross the muddy pass", "Open the vault gate", "Take the battery",
         "Climb the ramp", "Follow the ridge", "Power the beacon", "Return to camp"
     };
-    private WorldPartition grid = null!;
+    private WorldPartition? grid;
+    private SaveDocument? singleSave;
+    private string singleSlot = "";
     private Transform ranger = null!, helmet = null!, pack = null!, guide = null!, camera = null!;
     private Transform brim = null!, stripe = null!, leftBoot = null!, rightBoot = null!;
     private Transform leftSleeve = null!, rightSleeve = null!;
@@ -29,7 +31,7 @@ public sealed class BeaconValley : MonoBehaviour
     private int step;
     private bool replay, headless, started, waitingSave, pauseInVault;
     private float elapsed, wait, retry, gait, collisionDelay;
-    private bool fullWorld, touring;
+    private bool fullWorld, singleTerrain, touring;
     private int arrivals, soakSeconds;
     private readonly System.Diagnostics.Stopwatch clock = new();
     private string status = "";
@@ -47,33 +49,46 @@ public sealed class BeaconValley : MonoBehaviour
                     Log.Info($"[Schema] {c.TypeId}|{c.StableName}|{c.SchemaVersion}|{c.IsInspectorVisible}|{p.PropertyId}|{p.StableName}|{p.Kind}|{p.IsAssetReference}");
         }
         if (mode == "new") SaveData.Delete(TestSlot);
-        fullWorld = World.Find("HLOD 0") != null;
+        singleTerrain = World.Find("HLOD 0") == null && (Application.HasTestArgument("single-terrain") || World.Find("Helmet") == null);
+        fullWorld = singleTerrain || World.Find("HLOD 0") != null;
         touring = fullWorld && Application.HasTestArgument("tour");
         int.TryParse(Application.GetTestArgument("soak"), out soakSeconds);
         arrivals = 0;
         clock.Restart();
-        var cells = new WorldTile[fullWorld ? 49 : 4];
-        for (int i = 0; i < 4; ++i)
-            cells[i] = new(new(i % 2, i / 2), new(840000000000000100UL + (ulong)i));
-        if (fullWorld)
-        {
-            int i = 4;
-            for (int z = -3; z <= 3; ++z)
-            for (int x = -3; x <= 3; ++x)
-            {
-                if (x is 0 or 1 && z is 0 or 1) continue;
-                cells[i] = new(new(x,z), new(840000000000000100UL + (ulong)i));
-                ++i;
-            }
-        }
-        grid = new WorldPartition(touring ? "BeaconTour" : replay ? TestSlot :
-            fullWorld ? "BeaconWorld" : "BeaconValley", cells, graceSeconds: touring ? .25f : 5);
         step = 0;
-        if (grid.GetState(Quest, out var cell, out var saved))
+        if (singleTerrain)
         {
-            if (!int.TryParse(saved, out step) || step < 1 || step > Route.Length ||
-                grid.CellAt(Route[step - 1]) != cell) throw new InvalidOperationException("Bad beacon checkpoint");
-            Log.Info($"[Beacon] restored {step}");
+            singleSlot = touring ? "BeaconTour" : replay ? TestSlot : "BeaconSingle";
+            singleSave = SaveData.ReadDocument(singleSlot) ?? new SaveDocument();
+            if (singleSave.TryGetString($"v{Quest}", out var saved) && int.TryParse(saved, out step) && step >= 1 && step <= Route.Length)
+                Log.Info($"[Beacon] restored {step}");
+            else
+                step = 0;
+        }
+        else
+        {
+            var cells = new WorldTile[fullWorld ? 49 : 4];
+            for (int i = 0; i < 4; ++i)
+                cells[i] = new(new(i % 2, i / 2), new(840000000000000100UL + (ulong)i));
+            if (fullWorld)
+            {
+                int i = 4;
+                for (int z = -3; z <= 3; ++z)
+                for (int x = -3; x <= 3; ++x)
+                {
+                    if (x is 0 or 1 && z is 0 or 1) continue;
+                    cells[i] = new(new(x,z), new(840000000000000100UL + (ulong)i));
+                    ++i;
+                }
+            }
+            grid = new WorldPartition(touring ? "BeaconTour" : replay ? TestSlot :
+                fullWorld ? "BeaconWorld" : "BeaconValley", cells, graceSeconds: touring ? .25f : 5);
+            if (grid.GetState(Quest, out var cell, out var saved))
+            {
+                if (!int.TryParse(saved, out step) || step < 1 || step > Route.Length ||
+                    grid.CellAt(Route[step - 1]) != cell) throw new InvalidOperationException("Bad beacon checkpoint");
+                Log.Info($"[Beacon] restored {step}");
+            }
         }
         feet = Route[Math.Max(0, step - 1)];
         started = waitingSave = false;
@@ -124,8 +139,6 @@ public sealed class BeaconValley : MonoBehaviour
 
     private bool CheckVault()
     {
-        var snapshot = grid.Snapshot(Vault);
-        if (!snapshot.Active) return false;
         var ramp = Physics3D.Raycast(new(264, 24, 276), Vector3.down, 14, 1);
         var floor = Ground(Route[3]);
         bool collision = ramp?.Entity.Name == "Ramp" && floor?.Entity.Name == "Vault";
@@ -135,6 +148,10 @@ public sealed class BeaconValley : MonoBehaviour
         var visual = headless ? WorldVisualState.Headless :
             collision && floor!.Value.Entity.GetComponent<MeshRenderer>().Enabled
             && ramp!.Value.Entity.GetComponent<MeshRenderer>().Enabled ? WorldVisualState.Ready : WorldVisualState.Waiting;
+        if (singleTerrain)
+            return collision && collisionDelay <= 0 && safe && visual is WorldVisualState.Ready or WorldVisualState.Headless;
+        var snapshot = grid!.Snapshot(Vault);
+        if (!snapshot.Active) return false;
         grid.ReportReadiness(Vault, snapshot.Generation, new(true, collision && collisionDelay <= 0, safe, visual));
         return grid.Snapshot(Vault).Traversable;
     }
@@ -163,30 +180,32 @@ public sealed class BeaconValley : MonoBehaviour
         int index = arrivals % 49, row = index / 7;
         int x = (row % 2 == 0 ? index % 7 : 6 - index % 7) - 3, z = row - 3;
         var dest = new Vector3(256*x+128,200,256*z+128);
-        grid.Tick(dest, dt);
+        grid?.Tick(dest, dt);
         if (soakSeconds > 0 && clock.Elapsed.TotalSeconds >= soakSeconds)
         {
             Log.Info($"[Beacon] soak complete arrivals={arrivals} seconds={clock.Elapsed.TotalSeconds:F2}");
             Application.Quit(arrivals >= 49 ? 0 : 2);
             return;
         }
-        if (!grid.Ready || grid.Error != null) return;
+        if (grid != null && (!grid.Ready || grid.Error != null)) return;
         var ground = Physics3D.Raycast(dest, Vector3.down, 220, 1);
         bool inner = x is 0 or 1 && z is 0 or 1;
-        if (ground == null || !ground.Value.Entity.Name.StartsWith(inner ? "Pass" : "Meadow", StringComparison.Ordinal)
+        string expectedName = (singleTerrain || inner) ? "Pass" : "Meadow";
+        if (ground == null || !ground.Value.Entity.Name.StartsWith(expectedName, StringComparison.Ordinal)
             || (!inner && MathF.Abs(ground.Value.Point.Y-20) > .1f))
         {
             if (Time.FrameCount % 120 == 0) Log.Info($"[Beacon] missing ground {x}/{z} hit={ground?.Entity.Name} y={ground?.Point.Y}");
             return;
         }
+        int resident = grid?.ResidentCount ?? 1;
         feet = ground.Value.Point;
         DrawRanger();
-        SetLabel($"BEACON VALLEY   /   {x}, {z}    |    {grid.ResidentCount} cells    |    Lap {arrivals/49+1}");
+        SetLabel($"BEACON VALLEY   /   {x}, {z}    |    {resident} {(singleTerrain ? "terrain" : "cells")}    |    Lap {arrivals/49+1}");
         wait += dt;
         if (wait < .25f) return;
         wait = 0;
         ++arrivals;
-        Log.Info($"[Beacon] arrival {x}/{z} resident={grid.ResidentCount} frame={Time.FrameCount}");
+        Log.Info($"[Beacon] arrival {x}/{z} resident={resident} frame={Time.FrameCount}");
         if (arrivals == 49 && soakSeconds <= 0) Application.Quit();
     }
 
@@ -195,19 +214,22 @@ public sealed class BeaconValley : MonoBehaviour
         float dt = Time.DeltaTime;
         elapsed += dt;
         if (touring) { Tour(dt); return; }
-        grid.Tick(feet, dt);
-        if (grid.Ready && collisionDelay > 0)
+        grid?.Tick(feet, dt);
+        bool gridReady = grid?.Ready ?? true;
+        string? gridError = grid?.Error;
+        var focus = grid?.Focus ?? new WorldCell((int)Math.Floor(feet.X / 256.0), (int)Math.Floor(feet.Z / 256.0));
+        if (gridReady && collisionDelay > 0)
         {
             collisionDelay -= dt;
             if (collisionDelay <= 0) Log.Info("[Beacon] collision released");
         }
-        if (!grid.Ready || (grid.Focus.X is 0 or 1 && grid.Focus.Z is 0 or 1 && !CheckVault()) || (!started && Ground(feet) == null))
+        if (!gridReady || (focus.X is 0 or 1 && focus.Z is 0 or 1 && !CheckVault()) || (!started && Ground(feet) == null))
         {
-            SetLabel(grid.Error ?? "Preparing pass and vault...");
-            wait = grid.Ready || grid.Error != null ? wait + dt : 0;
+            SetLabel(gridError ?? "Preparing pass and vault...");
+            wait = gridReady || gridError != null ? wait + dt : 0;
             if (wait > 5)
             {
-                Log.Info($"[Beacon] blocked {grid.ResidentCount} {grid.Error}");
+                Log.Info($"[Beacon] blocked {grid?.ResidentCount ?? 1} {gridError}");
                 wait = 0;
             }
             return;
@@ -215,13 +237,16 @@ public sealed class BeaconValley : MonoBehaviour
         if (!started)
         {
             started = true;
-            Log.Info($"[Beacon] ready cells={grid.ResidentCount} gate={gate.Enabled} battery={battery.Enabled} lit={signal.Enabled}");
+            Log.Info($"[Beacon] ready cells={grid?.ResidentCount ?? 1} gate={gate.Enabled} battery={battery.Enabled} lit={signal.Enabled}");
         }
         if (waitingSave)
         {
             SetLabel("Save failed. Retrying...");
             if (elapsed < retry) return;
-            if (!grid.Flush()) { retry = elapsed + 2; return; }
+            bool flushed = true;
+            if (grid != null) flushed = grid.Flush();
+            else if (singleSave != null) { try { SaveData.Write(singleSlot, singleSave); } catch { flushed = false; } }
+            if (!flushed) { retry = elapsed + 2; return; }
             waitingSave = false;
         }
         var target = Route[Math.Min(step, Route.Length - 1)];
@@ -257,10 +282,19 @@ public sealed class BeaconValley : MonoBehaviour
             {
                 ++step;
                 ApplyQuest();
-                grid.SetState(Quest, grid.CellAt(target), step.ToString());
-                waitingSave = !grid.Flush();
+                if (grid != null)
+                {
+                    grid.SetState(Quest, grid.CellAt(target), step.ToString());
+                    waitingSave = !grid.Flush();
+                }
+                else if (singleSave != null)
+                {
+                    singleSave.Set($"v{Quest}", step.ToString());
+                    try { SaveData.Write(singleSlot, singleSave); waitingSave = false; }
+                    catch { waitingSave = true; }
+                }
                 retry = elapsed + 2;
-                Log.Info($"[Beacon] checkpoint {step} ground={feet.Y:F2} cell={grid.Focus.X}/{grid.Focus.Z} time={elapsed:F3} frame={Time.FrameCount}");
+                Log.Info($"[Beacon] checkpoint {step} ground={feet.Y:F2} cell={focus.X}/{focus.Z} time={elapsed:F3} frame={Time.FrameCount}");
             }
         }
         else SetLabel("BEACON ONLINE    /    Patrol complete");

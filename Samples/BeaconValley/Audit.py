@@ -15,8 +15,11 @@ EXPECTED = {"SkinnedMesh.Mesh": "Mesh", "SkinnedMesh.Skeleton": "Skeleton", "Dis
             "MeshRenderer.Albedo": "Texture2D", "Environment3D.Panorama": "Texture2D"}
 
 
+YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def read(path):
-    return yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    return yaml.load(path.read_text(encoding="utf-8-sig"), Loader=YAML_LOADER)
 
 
 def audit(project, log):
@@ -25,7 +28,9 @@ def audit(project, log):
     assets = project / "Assets"
     manifest = json.loads((HERE.parents[1] / "Managed/TomCat.Managed/ComponentProxies.json").read_text(encoding="utf-8"))
     proxies = {c["stableName"]: c for c in manifest["components"]}
-    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+    raw_log = log.read_bytes()
+    log_enc = "utf-16" if raw_log.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+    for line in raw_log.decode(log_enc, errors="replace").splitlines():
         if "[Schema] " not in line:
             continue
         tid, name, version, visible, pid, key, kind, asset = line.split("[Schema] ", 1)[1].split("|")
@@ -65,16 +70,28 @@ def audit(project, log):
 
     build = read(project / "ProjectSettings/BuildSettings.json")
     enabled = [s["handle"] for s in build["scenes"] if s["enabled"]]
-    if len(enabled) not in (5,50) or enabled != [840000000000000001, *range(840000000000000100, 840000000000000099 + len(enabled))] or build["entrySceneHandle"] != enabled[0]:
+    single = len(enabled) == 1
+    expected_handles = [840000000000000001] if single else [840000000000000001, *range(840000000000000100, 840000000000000099 + len(enabled))]
+    if len(enabled) not in (1, 5, 50) or enabled != expected_handles or build["entrySceneHandle"] != enabled[0]:
         issues.append("Incorrect entry scene or cell build manifest")
     full = len(enabled) == 50
+    eight_layer = full or single
     linked = {}
+    meadow_boxes = 0
     for handle in enabled:
         dependency("BuildSettings", handle, "Scene")
         if handle not in metadata or not metadata[handle][0].is_file():
             continue
         path = metadata[handle][0]
         for obj in read(path)["Entities"]:
+            if single and obj.get("Tag", {}).get("Tag") == "Meadow":
+                scale = obj.get("Transform", {}).get("Scale", [0, 0, 0])
+                comp_map = {c["StableName"]: {p["StableName"]: p["Value"] for p in c["Properties"]} if isinstance(c.get("Properties"), list) else {} for c in obj["Components"]}
+                if (len(scale) == 3 and abs(scale[0] - 256) < 0.01 and abs(scale[1] - 1) < 0.01 and abs(scale[2] - 256) < 0.01
+                        and comp_map.get("TomCat.MeshRenderer", {}).get("Primitive") == 1
+                        and comp_map.get("TomCat.BoxCollider3D", {}).get("CollisionLayer") == 1
+                        and "TomCat.CSharpScripts" not in comp_map and "TomCat.Rigidbody3D" not in comp_map):
+                    meadow_boxes += 1
             for comp in obj["Components"]:
                 name = comp["StableName"]
                 where = f"{path.name}/{obj['Tag']['Tag']}#{obj['Entity']}/{name}"
@@ -117,7 +134,7 @@ def audit(project, log):
                         issues.append(f"{where}.{key} registry mismatch")
                         continue
                     item["occurrences"] += 1
-                    if item["asset"] and (value or (name == "TomCat.Terrain" and (key != "Weights1" or len(enabled)==50))):
+                    if item["asset"] and (value or (name == "TomCat.Terrain" and (key != "Weights1" or eight_layer))):
                         dependency(where + "." + key, value, EXPECTED.get(name[7:] + "." + key))
                 # This is the current generator's fixture contract. Older scene versions can omit extensions.
                 for (owner, pid), item in fields.items():
@@ -139,6 +156,13 @@ def audit(project, log):
                 issues.append(f"Wrong cell mesh for {expected}")
         if counts["TomCat.SkinnedMesh"] != 1 or counts["TomCat.Animator3D"] != 1:
             issues.append("Missing ranger animation components")
+    if single:
+        if counts["TomCat.DistantProxy"] != 0:
+            issues.append(f"Single-terrain project must not contain DistantProxy (found {counts['TomCat.DistantProxy']})")
+        if meadow_boxes != 0:
+            issues.append(f"Single-terrain project must not contain generated Meadow ground boxes (found {meadow_boxes})")
+        if counts["TomCat.SkinnedMesh"] != 1 or counts["TomCat.Animator3D"] != 1:
+            issues.append("Missing ranger animation components")
 
     for name in ("TomCat.Terrain", "TomCat.TerrainCollider", "TomCat.Environment3D"):
         if counts[name] != 1:
@@ -156,6 +180,11 @@ def audit(project, log):
             file = terrain.parent / f"v{surface['manifestVersion']}/chunk_{chunk['x']}_{chunk['z']}.tcc2"
             if not file.is_file():
                 issues.append(f"Missing terrain source {file.name}")
+        if single:
+            expected_coords = sorted((x, z) for z in range(-3, 4) for x in range(-3, 4))
+            actual_coords = sorted((c["x"], c["z"]) for c in surface["chunks"])
+            if actual_coords != expected_coords:
+                issues.append(f"Single-terrain expected 49 chunks covering -3..3 x -3..3, found {len(actual_coords)}")
     return dict(blockers=issues, registryFieldCount=len(fields),
                 fields=[v for v in fields.values() if v["component"] in FOCUS],
                 unverified=["MeshRenderer.MorphWeights", "Shader Graph generated materials",

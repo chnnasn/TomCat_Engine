@@ -11,7 +11,9 @@ BIN = HERE.parents[1] / "build/windows/bin/Release"
 BASE = 840000000000000000
 
 
-def generate(folder, tool, world=False):
+def generate(folder, tool, world=False, single_terrain=False):
+    if world and single_terrain:
+        raise ValueError("Choose either --world or --single-terrain, not both")
     folder.mkdir(parents=True, exist_ok=False)
     assets = folder / "Assets"
     settings = folder / "ProjectSettings"
@@ -21,7 +23,8 @@ def generate(folder, tool, world=False):
         text = (demo / filename).read_text(encoding="utf-8")
         (folder / filename).write_text(text.replace("Cinematics", "BeaconValley").replace(
             "Six Second Sprint", "Beacon Valley"), encoding="utf-8")
-    subprocess.run([tool.resolve(), "--write-beacon-world" if world else "--write-beacon", assets.resolve()], check=True)
+    flag = "--write-beacon-single" if single_terrain else ("--write-beacon-world" if world else "--write-beacon")
+    subprocess.run([tool.resolve(), flag, assets.resolve()], check=True)
     shutil.copyfile(HERE / "BeaconValley.cs", assets / "BeaconValley.cs")
 
     def meta(path, handle, kind, options=None):
@@ -29,34 +32,43 @@ def generate(folder, tool, world=False):
             f"SchemaVersion: 2\nAsset:\n  Handle: {handle}\n  Type: {kind}\n  ImportSettings: {json.dumps(options or {})}\n  SubAssets: []\n",
             encoding="utf-8")
 
+    eight_layer = world or single_terrain
     meta("BeaconValley.cs", BASE + 2, "CSharpScript")
     meta("Terrain/Pass.obj", BASE + 10, "Mesh")
     meta("Terrain/Pass.png", BASE + 11, "Texture2D")
-    for i, name in enumerate(["Colors", "Detail", "Weights0"] + (["Weights1"] if world else [])):
+    for i, name in enumerate(["Colors", "Detail", "Weights0"] + (["Weights1"] if eight_layer else [])):
         meta("Terrain/" + name + ".png", BASE + 12 + i, "Texture2D",
              dict(colorSpace="sRGB" if i==0 else "Linear", compression="RGBA8",
                   wrapU="Clamp", wrapV="Clamp", generateMipmaps="true" if i<2 else "false"))
-    coords = [(0,0),(1,0),(0,1),(1,1)]
-    if world:
+    if single_terrain:
         from Ranger import write_ranger
         write_ranger(assets, BASE)
-        coords += [(x,z) for z in range(-3,4) for x in range(-3,4) if (x,z) not in coords]
-    scenes = []
-    for i, name in enumerate(["Root"] + [f"Cell{i}" for i in range(len(coords))]):
-        handle = BASE + (1 if i == 0 else 99 + i)
-        meta(name + ".tomcat", handle, "Scene")
-        scenes.append(dict(handle=handle, enabled=True, pathHint=name + ".tomcat"))
-    (settings / "BuildSettings.json").write_text(json.dumps(
-        dict(schemaVersion=1, entrySceneHandle=BASE + 1, scenes=scenes), indent=2), encoding="utf-8")
-    cells = []
-    for i, (x,z) in enumerate(coords):
-        s = scenes[i+1]
-        proxy = BASE + 300 + i if world else 0
+        meta("Root.tomcat", BASE + 1, "Scene")
+        scenes = [dict(handle=BASE + 1, enabled=True, pathHint="Root.tomcat")]
+        (settings / "BuildSettings.json").write_text(json.dumps(
+            dict(schemaVersion=1, entrySceneHandle=BASE + 1, scenes=scenes), indent=2), encoding="utf-8")
+    else:
+        coords = [(0,0),(1,0),(0,1),(1,1)]
         if world:
-            meta(f"HLOD/hlod_{x}_{z}.obj", proxy, "Mesh")
-        cells.append(dict(x=x, z=z, sceneHandle=s["handle"], scenePath=s["pathHint"], hlodProxy=proxy))
-    (folder / "Pass.tcworld").write_text(json.dumps(dict(schema=1, worldName="Pass", cellSize=256,
-        activeRadius=1, retainRadius=2, cells=cells), indent=2), encoding="utf-8")
+            from Ranger import write_ranger
+            write_ranger(assets, BASE)
+            coords += [(x,z) for z in range(-3,4) for x in range(-3,4) if (x,z) not in coords]
+        scenes = []
+        for i, name in enumerate(["Root"] + [f"Cell{i}" for i in range(len(coords))]):
+            handle = BASE + (1 if i == 0 else 99 + i)
+            meta(name + ".tomcat", handle, "Scene")
+            scenes.append(dict(handle=handle, enabled=True, pathHint=name + ".tomcat"))
+        (settings / "BuildSettings.json").write_text(json.dumps(
+            dict(schemaVersion=1, entrySceneHandle=BASE + 1, scenes=scenes), indent=2), encoding="utf-8")
+        cells = []
+        for i, (x,z) in enumerate(coords):
+            s = scenes[i+1]
+            proxy = BASE + 300 + i if world else 0
+            if world:
+                meta(f"HLOD/hlod_{x}_{z}.obj", proxy, "Mesh")
+            cells.append(dict(x=x, z=z, sceneHandle=s["handle"], scenePath=s["pathHint"], hlodProxy=proxy))
+        (folder / "Pass.tcworld").write_text(json.dumps(dict(schema=1, worldName="Pass", cellSize=256,
+            activeRadius=1, retainRadius=2, cells=cells), indent=2), encoding="utf-8")
     hashes = {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in sorted(assets.rglob("*")) if p.is_file()}
     (folder / "baseline.json").write_text(json.dumps(hashes, indent=2), encoding="utf-8")
@@ -67,5 +79,6 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--tool", type=Path, default=BIN / "Physics3DRegression/Physics3DRegression.exe")
     parser.add_argument("--world", action="store_true", help="Generate all 49 cells and their HLOD proxies")
+    parser.add_argument("--single-terrain", action="store_true", help="Generate a single 49-tile Terrain in Root.tomcat")
     args = parser.parse_args()
-    generate(args.output, args.tool, args.world)
+    generate(args.output, args.tool, args.world, args.single_terrain)
