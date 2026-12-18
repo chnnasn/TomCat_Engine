@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>山口信标 · Terrain 交互示意</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#1b1d20;color:#ededed;font:15px/1.5 "Segoe UI","Microsoft Yahei",sans-serif;color-scheme:dark}
+button,input,select{font:inherit;color:inherit;border-radius:3px;border:1px solid #1d2023;background:#45484d;padding:4px 10px;min-width:0;max-width:100%}
+button,select,summary{cursor:pointer}button:hover,select:hover{background:#565b60}button:disabled{opacity:.42;cursor:default}button:focus-visible,select:focus-visible,summary:focus-visible,.tile:focus-visible{outline:2px solid #74c3ff}
+input[type=range],input[type=checkbox]{accent-color:#73b8e3;padding:0}input[type=number]{background:#292a2c}input[type=file]{font-size:13px;width:100%;background:#303236}select{background:#515151}
+header,footer,.bar,.line,.row,nav{display:flex;gap:8px;align-items:center}header,footer,.bar{padding:10px 16px;justify-content:space-between}header{min-height:56px;background:#242629}header strong{font-size:17px}em{font-size:12px;letter-spacing:1px;border:1px solid #729884;color:#b9dfc4;border-radius:3px;padding:1px 6px;font-style:normal}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,29vw,440px);min-height:calc(100vh - 56px)}
+.scene{display:flex;flex-direction:column;min-width:0}.bar{background:#313338;font-size:14px;flex-wrap:wrap}.bar button{font-size:13px}.muted,small,footer{color:#bdc1c6;font-size:13px}
+.view{min-height:420px;flex:1;position:relative;overflow:hidden;background:radial-gradient(ellipse at 55% 45%,#53585a,#32363a)}
+svg{display:block;width:100%;height:100%;position:absolute;inset:0}
+.tag,.compass,.legend{position:absolute;pointer-events:none}.tag{left:18px;top:18px;color:#dedede}.tag b{font-size:23px;font-weight:500;font-variant-numeric:tabular-nums}.compass{right:20px;top:20px;color:#c0d9cc}.legend{bottom:12px;left:18px;font-size:13px;display:flex;gap:18px;color:#d1d4d4}.legend span:before{content:'□';margin-right:5px;font-size:18px;color:#dbeccc}.legend span:first-child:before{color:#ffa74c}.legend span:nth-child(2):before{content:'■';color:#a1ae9d}
+.tile{cursor:pointer;outline:none}.tile polygon{vector-effect:non-scaling-stroke;stroke:#b4c6b2;stroke-width:1;fill:#829283}.tile.empty polygon{fill:#ddf1d3;fill-opacity:.025;stroke:#cbdfc0;stroke-width:1.2}.tile.active polygon{fill:#9ca99b;stroke:#ff9e3e;stroke-width:3}.tile:hover polygon,.tile:focus-visible polygon{fill:#beddbd;fill-opacity:.55;stroke:#f3ffdc;stroke-width:2}.tile text{pointer-events:none;text-anchor:middle;dominant-baseline:central;font:500 16px "Segoe UI",sans-serif;fill:#16251e}.tile.empty text{font-size:29px;fill:#e1f1d8}
+footer{background:#232629;min-height:46px}aside{background:#36383b;border-left:2px solid #1e2022}aside h2{font-size:15px;line-height:32px;margin:0 0 8px;background:#414347;padding:0 12px}aside h2 span{color:#a8ca8b;margin-right:8px}
+nav{margin:12px auto;width:fit-content;gap:2px}nav button{min-width:78px;line-height:22px;background:#525458}button[aria-pressed=true]{background:#3f6786;border-color:#6e9bbe}details{border-top:1px solid #252729;padding:0 12px 8px}summary{padding:7px 0;font-weight:600}.row{display:grid;grid-template-columns:35% minmax(0,1fr);margin:5px 0;font-size:14px;min-height:28px}.row>*{min-width:0}.row input[type=checkbox]{justify-self:start}.row .line input{width:100%}.row output{min-width:43px;text-align:right;font-variant-numeric:tabular-nums}.pad{padding:0 12px 12px}.full{width:100%}p{margin:8px 0}.swatches button{width:64px;height:57px;border:2px solid #292a2c;background:var(--c);color:white;text-shadow:0 1px 3px #121212}.swatches button[aria-pressed=true]{border-color:#8ccaff}
+.preview{display:block;max-height:105px;max-width:100%;margin:6px 0;object-fit:contain}.note{margin:12px;color:#c3c7cc;font-size:13px;border-top:1px solid #505257;padding-top:10px}.note strong{color:#e1bb88} [hidden]{display:none!important}
+@media(max-width:760px){main{display:flex;flex-direction:column}.view{min-height:360px}header{flex-wrap:wrap}header .muted{display:none}.legend{gap:12px}aside{border:0}.tag b{font-size:18px}}
+</style>
+<header><div class="line"><strong>山口信标</strong><span class="muted">/　Terrain</span><em>交互示意</em></div><span class="muted">单地形 · 区块编辑</span></header>
+<main>
+<section class="scene">
+<div class="bar"><div class="line">Scene <span class="muted">/　Terrain × 1</span></div><div class="line"><button id="undo" disabled>撤销</button><button id="redo" disabled>重做</button><button id="reset">重置布局</button></div></div>
+<div class="view">
+<svg id="map" viewBox="0 0 820 550" role="group" aria-label="地形区块，点击加号扩展"></svg>
+<div class="tag"><b id="count"></b><br><span id="extent" class="muted"></span></div><div class="compass">↖ +Z　↗ +X</div>
+<div class="legend"><span>已选</span><span>已建</span><span id="legend">可扩展</span></div>
+</div>
+<footer><span id="hint" role="status"></span></footer>
+</section>
+<aside>
+<h2><span>◩</span> Terrain</h2>
+<div class="pad"><div class="row">地形数据<span>山口信标.terrain</span></div><div class="row">当前区块<span id="coord"></span></div></div>
+<nav aria-label="工具"><button data-mode="tile" aria-pressed="true">⊞ 区块</button><button data-mode="paint" aria-pressed="false">◩ 绘制</button><button data-mode="settings" aria-pressed="false">⚙ 设置</button></nav>
+<section id="tile">
+<details open><summary>新增相邻区块</summary>
+<label class="row">新块来源<select id="source"><option>延续边界</option><option>平地</option><option>导入高度图</option></select></label>
+<p class="muted">点击空位的 ＋ 新增。已有区块保持原坐标。向四周扩展时自动更新可用位置。</p>
+<button id="import" hidden>打开高度图设置</button>
+</details>
+<details><summary>批量扩展</summary><div class="row">中心区块<span>原点 (0, 0)</span></div>
+<label class="row">目标范围<select id="batch"><option value="3">3 × 3</option><option value="5">5 × 5</option><option value="7" selected>7 × 7</option></select></label>
+<p class="muted" id="estimate"></p><button id="fill" class="full">补齐空位</button></details>
+</section>
+<section id="paint" hidden>
+<div class="pad"><select class="full" id="brush" aria-label="绘制工具"><option>设置高度</option><option>平滑高度</option><option>地形印章</option><option>绘制纹理</option><option selected>抬高 / 降低</option><option>绘制洞口</option></select>
+<p id="modifier" class="muted"></p>
+<label class="row" id="level" hidden>目标高度<input type="number" value="20" min="0" max="600"></label>
+<div id="stamp" hidden><label>灰度印章<input type="file" data-img="stampImg" accept="image/png"></label><img class="preview" id="stampImg" hidden alt="印章预览"></div></div>
+<details id="layers" hidden open><summary id="layerCount">图层　3 / 8</summary>
+<div class="line swatches" style="flex-wrap:wrap"><button style="--c:#607e51" aria-pressed="true">草地</button><button style="--c:#74777a" aria-pressed="false">岩石</button><button style="--c:#8f6a49" aria-pressed="false">泥土</button><button id="addLayer" aria-label="新增纹理图层" style="--c:#44474b">＋</button></div>
+<div id="layerFields"></div>
+</details>
+<details open><summary>笔刷</summary>
+<label class="row">大小<span class="line"><input type="range" min="1" max="80" value="12"><output>12 m</output></span></label>
+<label class="row" id="power">强度<span class="line"><input type="range" min="0" max="1" step=".01" value=".6"><output>0.6</output></span></label>
+</details><details><summary>高级</summary><label class="row">形状<select><option>圆形</option><option>方形</option></select></label>
+<label class="row">衰减<span class="line"><input type="range" min="0" max="1" step=".01" value=".5"><output>0.5</output></span></label></details>
+</section>
+<section id="settings" hidden>
+<details open><summary>尺寸与精度</summary>
+<label class="row">每块宽度 (m)<input id="width" type="number" min="1" max="4096" value="256"></label>
+<div class="row">每块长度<span id="length"></span></div>
+<label class="row">最大高度 (m)<input type="number" min="1" max="655.35" value="600"></label>
+<label class="row">每块分辨率<select id="resolution"><option>65</option><option>129</option><option>257</option><option>513</option></select></label>
+<div class="row">采样间距<span id="spacing"></span></div></details>
+<details><summary>渲染</summary>
+<label class="row">动态 LOD<input type="checkbox" id="lod" checked></label>
+<label class="row" id="px">像素误差<span class="line"><input type="range" min=".5" max="8" step=".1" value="2"><output>2 px</output></span></label>
+<label class="row">投射阴影<input type="checkbox" checked></label><label class="row">接收阴影<input type="checkbox" checked></label></details>
+<details id="height"><summary>高度图与导入</summary>
+<label class="row">目标<select id="area"><option>当前区块</option><option>全地形</option></select></label><p id="samples" class="muted"></p>
+<label>灰度 PNG<input type="file" data-img="heightImg" accept="image/png"></label>
+<img id="heightImg" class="preview" hidden alt="高度图预览"><label class="row">反相<input type="checkbox" id="invert"></label>
+<p class="muted">此处仅预览本地图片。正式导入方案另含 16 位 RAW、大小端与重采样。</p>
+</details>
+</section>
+<div class="note"><strong>布局演示</strong>　可扩块、切换工具并预览本地贴图。图片留在浏览器内。这里不执行地形雕刻、烘焙或写盘，刷新即复原。</div>
+</aside></main>
+<script>
+const id=s=>document.getElementById(s), buttons=[...document.querySelectorAll('nav button')];
+let mode='tile', cells=new Set(['0,0']), current='0,0', past=[],future=[];
+const snapshot=()=>({list:[...cells],current});
+function restore(entry){cells=new Set(entry.list);current=entry.current;render()}
+function record(){past.push(snapshot());future=[]}
+function toggle(name){mode=name;buttons.forEach(b=>{const on=b.dataset.mode===mode;b.setAttribute('aria-pressed',on);id(b.dataset.mode).hidden=!on});render()}
+buttons.forEach(b=>b.onclick=()=>toggle(b.dataset.mode));
+function dims(keys){
+ const a=keys.map(k=>k.split(',').map(Number)),x=a.map(p=>p[0]),z=a.map(p=>p[1]);
+ return [Math.max(...x)-Math.min(...x)+1,Math.max(...z)-Math.min(...z)+1]
+}
+function batch(){
+ const r=(Number(id('batch').value)-1)/2,keys=[];
+ for(let z=-r;z<=r;z++)for(let x=-r;x<=r;x++)if(!cells.has(x+','+z))keys.push(x+','+z);
+ id('estimate').textContent='新增 '+keys.length+' 块，保留已有 '+cells.size+' 块';id('fill').disabled=!keys.length;return keys
+}
+function pick(k){
+ if(!cells.has(k)){
+  if(mode!=='tile')return;
+  if(id('source').selectedIndex===2){openImport();id('hint').textContent='拟新增 ('+k+')。此页只预览图片，未创建含高度的区块。';return}
+  record();cells.add(k)
+ }
+ current=k;render()
+}
+function render(){
+ const pending=new Set(),actual=[...cells], [w,h]=dims(actual),n=Number(id('resolution').value);
+ const size=Math.max(1,Math.min(4096,Number(id('width').value)||256));
+ if(mode==='tile') for(const k of cells){
+  const [x,z]=k.split(',').map(Number);
+  for(const [a,b] of [[x-1,z],[x+1,z],[x,z-1],[x,z+1]])if(!cells.has(a+','+b))pending.add(a+','+b)
+ }
+ id('legend').hidden=mode!=='tile';
+ const keys=[...pending,...actual.filter(k=>k!==current),current];
+ const points=keys.map(k=>{let [x,z]=k.split(',').map(Number);return [x-z,-(x+z)*.55]});
+ const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),u=Math.min(...xs),v=Math.min(...ys),a=Math.max(...xs),b=Math.max(...ys);
+ const scale=Math.min(735/(a-u+2),395/(b-v+1.1));
+ const map=id('map');
+ map.innerHTML=keys.map((k,i)=>{
+  const blank=pending.has(k),x=410+(points[i][0]-(u+a)/2)*scale,y=285+(points[i][1]-(v+b)/2)*scale;
+  return '<g role="button" tabindex="0" class="tile '+(blank?'empty':k===current?'active':'')+'" aria-label="'+(blank?'新增 ':'选择 ')+k+'" data-k="'+k+'" transform="translate('+x+' '+y+')"><polygon points="'+[-scale,0,0,-.55*scale,scale,0,0,.55*scale].join(' ')+'"/><text style="font-size:'+Math.min(blank?32:16,scale*.43)+'px">'+(blank?'+':k)+'</text></g>'
+ }).join('');
+ map.querySelectorAll('g').forEach(g=>{g.onclick=()=>pick(g.dataset.k);g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(g.dataset.k)}}});
+ id('count').textContent=cells.size+' 个区块';id('coord').textContent='('+current+')';
+ id('extent').textContent='包围范围　'+w*size+' × '+h*size+' m';
+ id('spacing').textContent=+(size/(n-1)).toFixed(3)+' m';id('length').textContent=size+' m · 联动';
+ id('samples').textContent='目标采样　'+(id('area').selectedIndex?((w*(n-1)+1)+' × '+(h*(n-1)+1)):n+' × '+n);
+ id('hint').textContent=mode==='tile'?'点击 ＋ 向外扩展，点击已有区块切换选择。':mode==='paint'?'选择绘制工具，查看对应的笔刷和图层参数。':'调整每块尺寸或分辨率，查看总范围和采样间距。';
+ id('undo').disabled=!past.length;id('redo').disabled=!future.length;batch()
+}
+function openImport(){toggle('settings');id('height').open=true;id('height').scrollIntoView({block:'nearest'})}
+id('import').onclick=openImport;
+id('source').onchange=()=>{id('import').hidden=id('source').selectedIndex!==2};
+id('batch').onchange=batch;
+id('fill').onclick=()=>{let keys=batch();if(keys.length){record();keys.forEach(k=>cells.add(k));render()}};
+id('reset').onclick=()=>{record();restore({list:['0,0'],current:'0,0'});toggle('tile')};
+id('undo').onclick=()=>{if(past.length){future.push(snapshot());restore(past.pop())}};
+id('redo').onclick=()=>{if(future.length){past.push(snapshot());restore(future.pop())}};
+for(const field of ['width','resolution','area'])id(field).oninput=render;
+id('lod').onchange=()=>id('px').hidden=!id('lod').checked;
+id('invert').onchange=()=>id('heightImg').style.filter=id('invert').checked?'invert(1)':'none';
+id('brush').onchange=()=>{
+ const i=id('brush').selectedIndex;
+ id('modifier').textContent=['吸取地面高度或输入米数','平滑笔刷覆盖范围','使用灰度图作为局部印章','选中图层后调整贴图','按住 Shift 降低地形','按住 Shift 填洞'][i];
+ id('level').hidden=i!==0;id('stamp').hidden=i!==2;id('layers').hidden=i!==3;id('power').hidden=i===5
+};
+const layers=[...document.querySelectorAll('.swatches button:not(#addLayer)')];
+function attachLayer(button,i){
+ const el=document.createElement('div');el.hidden=i!==0;
+ el.innerHTML=['颜色贴图','法线','粗糙度贴图'].map((name,j)=>{
+ const key='img'+i+j;return '<label class="row">'+name+'<input type="file" data-img="'+key+'" accept="image/png,image/jpeg"></label><img class="preview" id="'+key+'" hidden alt="'+name+'预览">'
+ }).join('')+'<label class="row">粗糙度<span class="line"><input type="range" min="0" max="1" step=".01" value=".8"><output>0.8</output></span></label><label class="row">平铺周期 (m)<input type="number" value="8" min=".5" max="128"></label>';
+ id('layerFields').append(el);
+ button.onclick=()=>layers.forEach((b,j)=>{b.setAttribute('aria-pressed',i===j);id('layerFields').children[j].hidden=i!==j})
+}
+layers.forEach(attachLayer);
+id('addLayer').onclick=()=>{
+ if(layers.length>=8)return;
+ const b=document.createElement('button');
+ b.style.setProperty('--c','#53696f');b.textContent='层 '+(layers.length+1);
+ id('addLayer').before(b);layers.push(b);attachLayer(b,layers.length-1);b.click();
+ id('layerCount').textContent='图层　'+layers.length+' / 8';
+ id('addLayer').hidden=layers.length>=8;
+ bindInputs(id('layerFields').lastElementChild)
+};
+function bindInputs(root){
+root.querySelectorAll('input[type=range]').forEach(input=>{
+ const out=input.nextElementSibling,suffix=out.textContent.replace(/[0-9.]+/,'');input.oninput=()=>out.textContent=input.value+suffix
+});
+root.querySelectorAll('input[type=file]').forEach(input=>input.onchange=()=>{
+ const img=id(input.dataset.img),file=input.files[0];if(img.src)URL.revokeObjectURL(img.src);
+ img.hidden=true;if(!file)return;
+ img.onload=()=>{img.hidden=false;id('hint').textContent=file.name+'　'+img.naturalWidth+' × '+img.naturalHeight+'　仅本地预览'};
+ img.onerror=()=>id('hint').textContent='图片无法解码，请更换文件。';img.src=URL.createObjectURL(file)
+});
+}
+bindInputs(document);id('brush').onchange();render();
+</script>
+</html>

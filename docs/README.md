@@ -35,6 +35,7 @@
 | 大世界、资源流式加载、稳定性、Terrain、烘焙 GI 与编辑器插件 | [实施方案与优先级（提案）](LARGE_WORLD_PLAN.zh-CN.md) | — |
 | 动作输入、渲染管线、开放世界工具、物理、动画与 UI | [分阶段实施方案与验收标准（提案）](ENGINE_FEATURE_ROADMAP.zh-CN.md) | — |
 | 地形 PBR、分区与 HLOD、序列化审查、全管线渲染、角色工具、第三人称示例与长测 | [开放世界制作与交付方案（提案）](OPEN_WORLD_DELIVERY_PLAN.zh-CN.md) | — |
+| 单 Terrain 扩块、灰度图与纹理导入、角色资产、渲染同步和长测 | [后续交付方案（提案）](TERRAIN_AUTHORING_PLAN.zh-CN.md) · [交互示意](terrain-authoring-preview.zh-CN.html) | — |
 | 山口信标四格与 7×7 示例、独立 Player、角色工具与分区巡游压力测试 | [生成、操作及首轮实测](../Samples/BeaconValley/README.zh-CN.md) | — |
 | Terrain 与 Terrain Collider、7×7 分区示例、资源诊断与插件面板 | [Set Height 笔刷、生成工程与回放测试](../Samples/LargeWorld/README.zh-CN.md) | — |
 | 纹理预加载、失败诊断与 GPU 就绪屏障 | [纹理就绪状态](TEXTURE_READINESS.zh-CN.md) | — |
