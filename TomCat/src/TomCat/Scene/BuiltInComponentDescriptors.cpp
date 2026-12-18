@@ -3697,6 +3697,7 @@ namespace TomCat {
                 AssetProperty<C>(5111,"LayerColors",AssetType::Texture2D,&C::LayerColors),
                 AssetProperty<C>(5112,"LayerNormalsRoughness",AssetType::Texture2D,&C::LayerNormalsRoughness),
                 BoolProperty<C>(5113,"DynamicLOD",&C::DynamicLOD),
+                FloatProperty<C>(5114,"PixelError",&C::PixelError,0.5f,32.0f),
                 Property(5108, "LightmapScaleOffset", PropertyKind::Vector4,
                     [](Entity e) -> PropertyValue { return e.ReadComponent<C>().LightmapScaleOffset; },
                     [](Entity e, const PropertyValue& v, std::string& error) {

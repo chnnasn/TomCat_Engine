@@ -5,16 +5,23 @@
 #include "TomCat/Renderer/MaterialCache.h"
 #include "TomCat/Renderer/Renderer3D.h"
 
+#include <filesystem>
+#include <limits>
+#include <unordered_map>
+#include <vector>
+
 namespace TomCat {
 
-// Per-entity cache of immutable mesh variants. Physics and ray picking retain the
-// imported full-resolution mesh. Only a change of LOD or stitch mask needs a new IB.
+// Per-entity cache of immutable sparse chunk mesh variants. Physics and ray picking retain the
+// full-resolution mesh. Only a change of LOD or stitch mask needs a new index buffer.
 struct TerrainRenderState
 {
     Ref<Mesh> Source;
+    AssetHandle SourceHandle{0};
     Ref<PBRMaterial3D> Layers;
     std::array<AssetHandle,4> Handles{AssetHandle(0),AssetHandle(0),AssetHandle(0),AssetHandle(0)};
     std::array<std::shared_ptr<void>,4> Leases;
+    std::array<uint64_t,2> AtlasRevisions{0,0};
     std::unique_ptr<TerrainSurfaceV2> Grid;
     std::vector<TerrainSurfaceV2::ChunkMetrics> Metrics;
     std::vector<uint32_t> Levels[2];
@@ -24,7 +31,7 @@ struct TerrainRenderState
         Ref<std::vector<glm::vec3>> Positions;
         std::unordered_map<uint32_t,Ref<Mesh>> Variants;
     };
-    std::array<Chunk,4> Chunks;
+    std::vector<Chunk> Chunks;
     bool TriedGrid = false;
 
     Ref<PBRMaterial3D> ResolveLayers(const Terrain& terrain)
@@ -47,8 +54,11 @@ struct TerrainRenderState
         }
         const int count = uint64_t(ids[3]) ? 8 : 4;
         if (!maps[0] || !maps[1] || !maps[2] || (count == 8 && !maps[3])) return {};
+        const uint64_t rev0 = maps[0]->GetContentRevision();
+        const uint64_t rev1 = maps[1]->GetContentRevision();
         if (!Layers || Layers->Normal != maps[0] || Layers->MetallicRoughness != maps[1]
-            || Layers->Occlusion != maps[2] || Layers->Emissive != maps[3])
+            || Layers->Occlusion != maps[2] || Layers->Emissive != maps[3]
+            || AtlasRevisions[0] != rev0 || AtlasRevisions[1] != rev1)
         {
             Layers = CreateRef<PBRMaterial3D>();
             Layers->TerrainLayers = count;
@@ -58,61 +68,133 @@ struct TerrainRenderState
             Layers->MetallicRoughness = maps[1];
             Layers->Occlusion = maps[2];
             Layers->Emissive = maps[3];
-            if (std::getenv("TC_WORLD_CSV")) TC_Core_Info("Terrain GPU layers ready: {0}", count);
+            const uint32_t rows = count == 8 ? 2u : 1u;
+            Layers->TerrainColorArray = Texture2DArray::CreateFromAtlas(maps[0], 4u, rows, true);
+            Layers->TerrainDetailArray = Texture2DArray::CreateFromAtlas(maps[1], 4u, rows, false);
+            AtlasRevisions = {rev0, rev1};
+            if (std::getenv("TC_WORLD_CSV")) TC_Core_Info("Terrain GPU layers ready: {0}{1}", count,
+                (Layers->TerrainColorArray && Layers->TerrainDetailArray) ? " (Texture2DArray)" : " (atlas)");
         }
         return Layers;
     }
 
-    // Recover the default 129x129 grid from cooked positions, independent of OBJ
-    // vertex reordering and UV splits. Reject arbitrary meshes instead of replacing them.
-    bool Decode()
+    // Prefer loading the authoritative sparse .tcterrain2 directory beside the mesh asset.
+    bool LoadFromV2Directory()
     {
-        auto vertices = Source->GetVertices();
-        if (!vertices || vertices->empty()) return false;
+        if (!uint64_t(SourceHandle)) return false;
+        const auto meshPath = AssetManager::Get().GetRegistry().GetFileSystemPath(SourceHandle);
+        if (meshPath.empty()) return false;
+        auto v2Dir = meshPath;
+        v2Dir.replace_extension(".tcterrain2");
+        std::error_code ec;
+        if (!std::filesystem::exists(v2Dir / "manifest.tcs2", ec) || ec)
+            return false;
         auto grid = std::make_unique<TerrainSurfaceV2>();
-        std::vector<glm::ivec2> coords;
-        std::vector<uint8_t> faces(128*128);
-        for (const auto& vertex : *vertices)
-        {
-            const auto p = vertex.Position;
-            if (!std::isfinite(p.x+p.y+p.z) || p.x < 0 || p.z < 0 || p.x > 512 || p.z > 512
-                || p.y < 0 || p.y > 600) return false;
-            const int x = int(std::round(p.x/4)), z = int(std::round(p.z/4));
-            if (std::abs(p.x-x*4) > .001f || std::abs(p.z-z*4) > .001f) return false;
-            grid->SetHeightCm(x,z,uint16_t(std::round(p.y*100)));
-            coords.emplace_back(x,z);
-        }
-        const auto& indices = Source->GetTriangleIndices();
-        if (indices.empty() || indices.size()%3) return false;
-        for (size_t i=0; i<indices.size(); i+=3)
-        {
-            auto a=coords.at(indices[i]), b=coords.at(indices[i+1]), c=coords.at(indices[i+2]);
-            const auto lo=glm::min(a,glm::min(b,c)), hi=glm::max(a,glm::max(b,c));
-            if (hi-lo != glm::ivec2(1) || a==b || b==c || a==c) return false;
-            const int mask = (a==lo || b==lo || c==lo ? 1 : 0) | (a==hi || b==hi || c==hi ? 2 : 0);
-            auto& face=faces[lo.y*128+lo.x];
-            if (mask==3 || (face&mask)) return false;
-            face |= uint8_t(mask);
-        }
-        for (int i=0; i<128*128; ++i)
-        {
-            if (!faces[i]) grid->SetHoleCell(i%128,i/128,true);
-            else if (faces[i]!=3) return false;
-        }
-        Metrics=grid->BuildChunkMetrics();
-        Grid=std::move(grid);
+        std::string err;
+        if (!grid->LoadFromDirectory(v2Dir, &err) || grid->Chunks.empty())
+            return false;
+        Metrics = grid->BuildChunkMetrics();
+        Chunks.clear();
+        Chunks.resize(grid->Chunks.size());
+        Grid = std::move(grid);
         return true;
     }
 
-    Ref<Mesh> Variant(unsigned index, unsigned lod, uint8_t stitch)
+    // Fallback: recover any sparse signed 4m-spacing 64x64-cell grid from cooked positions,
+    // independent of OBJ vertex reordering and UV splits. Reject arbitrary meshes instead of replacing them.
+    bool Decode()
     {
-        if (Grid->Chunks[index].IsAllHoles()) return {};
+        if (LoadFromV2Directory()) return true;
+        auto vertices = Source ? Source->GetVertices() : nullptr;
+        if (!vertices || vertices->empty()) return false;
+        const auto& indices = Source->GetTriangleIndices();
+        if (indices.empty() || indices.size() % 3) return false;
+        constexpr int kChunkCells = 64;
+        constexpr float kSpacing = 4.0f;
+        auto floorDiv = [](int v, int d) -> int {
+            int q = v / d, r = v % d;
+            return (r != 0 && r < 0) ? (q - 1) : q;
+        };
+        auto packChunk = [](int cx, int cz) -> int64_t {
+            return (int64_t(cx) << 32) | uint32_t(cz);
+        };
+        std::vector<glm::ivec2> coords;
+        std::vector<uint16_t> heights;
+        coords.reserve(vertices->size());
+        heights.reserve(vertices->size());
+        for (const auto& vertex : *vertices)
+        {
+            const auto p = vertex.Position;
+            if (!std::isfinite(p.x + p.y + p.z) || p.y < 0.0f || p.y > 600.0f) return false;
+            const int x = int(std::round(p.x / kSpacing)), z = int(std::round(p.z / kSpacing));
+            if (std::abs(x) > 65536 || std::abs(z) > 65536) return false;
+            if (std::abs(p.x - x * kSpacing) > .001f || std::abs(p.z - z * kSpacing) > .001f) return false;
+            coords.emplace_back(x, z);
+            heights.push_back(uint16_t(std::round(p.y * 100.0f)));
+        }
+        std::unordered_map<int64_t, std::vector<uint8_t>> chunkFaces;
+        for (size_t i = 0; i < indices.size(); i += 3)
+        {
+            if (indices[i] >= coords.size() || indices[i + 1] >= coords.size() || indices[i + 2] >= coords.size())
+                return false;
+            const auto a = coords[indices[i]], b = coords[indices[i + 1]], c = coords[indices[i + 2]];
+            const auto lo = glm::min(a, glm::min(b, c)), hi = glm::max(a, glm::max(b, c));
+            if (hi - lo != glm::ivec2(1) || a == b || b == c || a == c) return false;
+            const int mask = (a == lo || b == lo || c == lo ? 1 : 0) | (a == hi || b == hi || c == hi ? 2 : 0);
+            const int cx = floorDiv(lo.x, kChunkCells), cz = floorDiv(lo.y, kChunkCells);
+            const int lx = lo.x - cx * kChunkCells, lz = lo.y - cz * kChunkCells;
+            auto& faces = chunkFaces[packChunk(cx, cz)];
+            if (faces.empty()) faces.assign(size_t(kChunkCells * kChunkCells), uint8_t(0));
+            auto& face = faces[size_t(lz * kChunkCells + lx)];
+            if (mask == 3 || (face & mask)) return false;
+            face |= uint8_t(mask);
+        }
+        if (chunkFaces.empty()) return false;
+        std::vector<std::pair<int, int>> keys;
+        keys.reserve(chunkFaces.size());
+        for (const auto& [k, _] : chunkFaces)
+            keys.emplace_back(int(k >> 32), int(int32_t(k & 0xffffffff)));
+        std::sort(keys.begin(), keys.end(), [](const auto& u, const auto& v) {
+            return u.second != v.second ? u.second < v.second : u.first < v.first;
+        });
+        auto grid = std::make_unique<TerrainSurfaceV2>();
+        grid->Spacing = kSpacing;
+        grid->ChunkCells = uint32_t(kChunkCells);
+        grid->Chunks.clear();
+        grid->Chunks.resize(keys.size());
+        for (size_t i = 0; i < keys.size(); ++i)
+        {
+            const auto [cx, cz] = keys[i];
+            auto& chunk = grid->Chunks[i];
+            chunk.Initialize(cx, cz, uint32_t(kChunkCells));
+            const auto& faces = chunkFaces[packChunk(cx, cz)];
+            for (int lz = 0; lz < kChunkCells; ++lz)
+            for (int lx = 0; lx < kChunkCells; ++lx)
+            {
+                const uint8_t f = faces[size_t(lz * kChunkCells + lx)];
+                if (f == 0) chunk.SetHole(uint32_t(lx), uint32_t(lz), true);
+                else if (f != 3) return false;
+            }
+        }
+        grid->RebuildChunkLookup();
+        for (size_t i = 0; i < coords.size(); ++i)
+            grid->SetHeightCm(coords[i].x, coords[i].y, heights[i]);
+        Metrics = grid->BuildChunkMetrics();
+        Chunks.clear();
+        Chunks.resize(grid->Chunks.size());
+        Grid = std::move(grid);
+        return true;
+    }
+
+    Ref<Mesh> Variant(size_t index, unsigned lod, uint8_t stitch)
+    {
+        if (index >= Grid->Chunks.size() || Grid->Chunks[index].IsAllHoles()) return {};
         auto& chunk=Chunks[index];
         const unsigned key=lod*16+stitch;
         if (auto it=chunk.Variants.find(key); it!=chunk.Variants.end()) return it->second;
         std::vector<Vertex> verts;
         std::vector<uint32_t> indices;
-        Grid->BuildChunkMeshLOD(index%2,index/2,lod,stitch,verts,indices);
+        Grid->BuildChunkMeshLODByIndex(index,lod,stitch,verts,indices);
         if (indices.empty()) return {};
         if (!chunk.Full)
         {
@@ -126,21 +208,25 @@ struct TerrainRenderState
                                                 chunk.Positions,indices);
     }
 
-    bool Submit(const glm::mat4& world, bool editor, uint32_t height, const Ref<Texture2D>& color, int entity)
+    bool Submit(const glm::mat4& world, bool editor, uint32_t height, const Ref<Texture2D>& color, int entity,
+                float pixelError = 2.0f)
     {
         if (!TriedGrid)
         {
             TriedGrid=true;
             if (!Decode()) TC_Core_Warn("Terrain {0}: unsupported grid, retaining full mesh",entity);
         }
-        if (!Grid || !height) return false;
+        if (!Grid || !height || Grid->Chunks.empty()) return false;
+        const size_t count = Grid->Chunks.size();
+        if (Chunks.size() != count) Chunks.resize(count);
         const auto& vp=Renderer3D::GetViewProjection();
         const float scale=glm::length(glm::vec3(world[1]))*height*.5f*
             glm::length(glm::vec3(vp[0][1],vp[1][1],vp[2][1]));
         const auto clip=vp*world;
         auto& previous=Levels[editor?1:0];
-        std::vector<uint32_t> levels(4);
-        for (unsigned i=0;i<4;++i)
+        if (previous.size() != count) previous.assign(count, 0u);
+        std::vector<uint32_t> levels(count, 0u);
+        for (size_t i=0;i<count;++i)
         {
             float depth=std::numeric_limits<float>::max();
             for (int k=0;k<8;++k)
@@ -149,17 +235,22 @@ struct TerrainRenderState
                 auto p=clip*glm::vec4(k&1?m.Max.x:m.Min.x,k&2?m.Max.y:m.Min.y,k&4?m.Max.z:m.Min.z,1);
                 depth=std::min(depth,p.z <= -p.w ? 0.f : p.w);
             }
-            levels[i]=depth>0 ? TerrainSurfaceV2::SelectChunkLOD(Metrics[i],scale/depth,previous.empty()?0:previous[i]) : 0;
+            levels[i]=depth>0 ? TerrainSurfaceV2::SelectChunkLOD(Metrics[i],scale/depth,previous[i],pixelError) : 0;
         }
         Grid->EnforceNeighborLodDelta(levels);
         if (previous!=levels && std::getenv("TC_WORLD_CSV"))
-            TC_Core_Info("Terrain LOD {0}/{1}/{2}/{3}",levels[0],levels[1],levels[2],levels[3]);
-        previous=levels;
-        for (unsigned i=0;i<4;++i)
         {
-            uint8_t mask=0;
-            if (levels[i^1]>levels[i]) mask |= i%2?TerrainStitchWest:TerrainStitchEast;
-            if (levels[i^2]>levels[i]) mask |= i/2?TerrainStitchNorth:TerrainStitchSouth;
+            if (count == 4)
+                TC_Core_Info("Terrain LOD {0}/{1}/{2}/{3}",levels[0],levels[1],levels[2],levels[3]);
+            else
+                TC_Core_Info("Terrain LOD ({0} chunks) min={1} max={2}", count,
+                    *std::min_element(levels.begin(), levels.end()),
+                    *std::max_element(levels.begin(), levels.end()));
+        }
+        previous=levels;
+        for (size_t i=0;i<count;++i)
+        {
+            const uint8_t mask = Grid->ComputeChunkStitchMask(i, levels);
             if (auto mesh=Variant(i,levels[i],mask))
                 Renderer3D::DrawMesh(mesh,world,color,glm::vec4(1),bool(color),entity);
         }

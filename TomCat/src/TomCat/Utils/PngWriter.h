@@ -18,4 +18,8 @@ namespace TomCat {
 	[[nodiscard]] std::vector<uint8_t> EncodePngRGBABottomUp(uint32_t width,
 		uint32_t height, std::span<const uint8_t> rgba);
 
+	// Encodes tightly packed 16-bit unsigned grayscale pixels as a 16-bit PNG (rows top to bottom).
+	[[nodiscard]] std::vector<uint8_t> EncodePngGray16(uint32_t width, uint32_t height,
+		std::span<const uint16_t> samples);
+
 }

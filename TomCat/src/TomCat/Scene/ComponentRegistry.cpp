@@ -263,7 +263,7 @@ namespace TomCat {
 						return true;
 					if (typeId == ComponentIds::MeshRenderer && id >= 1614ULL && id <= 1619ULL)
 						return true;
-					if (typeId == ComponentIds::Terrain && id >= 5105ULL && id <= 5113ULL)
+					if (typeId == ComponentIds::Terrain && id >= 5105ULL && id <= 5114ULL)
 						return true;
 					if (typeId == ComponentIds::ParticleSystem3D && id >= 2025ULL && id <= 2031ULL)
 						return true;

@@ -247,10 +247,10 @@ namespace TomCat {
 			if (useTerrain)
 			{
 				const glm::vec3 localP = glm::vec3(invTerrain * glm::vec4(wx, hitWorld.y, wz, 1.0f)) - activeTerrain->LocalOrigin;
-				if (localP.x < 0.0f || localP.z < 0.0f || localP.x > activeTerrain->TotalWidthX() || localP.z > activeTerrain->TotalWidthZ())
+				if (!activeTerrain->ContainsLocalXZ(localP.x, localP.z))
 					return s;
-				const int32_t cx = std::clamp<int32_t>(static_cast<int32_t>(std::floor(localP.x / activeTerrain->Spacing)), 0, static_cast<int32_t>(activeTerrain->TotalCellsX()) - 1);
-				const int32_t cz = std::clamp<int32_t>(static_cast<int32_t>(std::floor(localP.z / activeTerrain->Spacing)), 0, static_cast<int32_t>(activeTerrain->TotalCellsZ()) - 1);
+				const int32_t cx = std::clamp<int32_t>(static_cast<int32_t>(std::floor(localP.x / activeTerrain->Spacing)), activeTerrain->MinSampleX(), activeTerrain->MaxSampleX() - 1);
+				const int32_t cz = std::clamp<int32_t>(static_cast<int32_t>(std::floor(localP.z / activeTerrain->Spacing)), activeTerrain->MinSampleZ(), activeTerrain->MaxSampleZ() - 1);
 				s.IsHole = activeTerrain->IsHoleCell(cx, cz);
 				const float ly = activeTerrain->SampleHeightBilinear(localP.x, localP.z);
 				const glm::vec3 wp = glm::vec3((*terrainWorld) * glm::vec4(activeTerrain->LocalOrigin + glm::vec3(localP.x, ly, localP.z), 1.0f));

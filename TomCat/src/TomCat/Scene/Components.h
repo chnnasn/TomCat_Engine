@@ -39,6 +39,7 @@ namespace TomCat {
         AssetHandle Data{0}, Albedo{0};
         AssetHandle Weights0{0}, Weights1{0}, LayerColors{0}, LayerNormalsRoughness{0};
         bool DynamicLOD = false;
+        float PixelError = 2.0f;
         std::shared_ptr<TerrainRenderState> RenderState;
         bool CastShadows=true, ReceiveShadows=true;
         bool ContributeGI=true, ReceiveLightmap=false;

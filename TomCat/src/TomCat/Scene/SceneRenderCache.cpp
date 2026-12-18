@@ -1255,13 +1255,14 @@ namespace TomCat {
             }
             const auto world = scene.GetRuntimeRenderTransform(entity.GetUUID());
             if (!selected && (t.DynamicLOD || uint64_t(t.LayerColors))) {
-                if (!t.RenderState || t.RenderState->Source != geometry || t.RenderState.use_count() > 1) {
+                if (!t.RenderState || t.RenderState->Source != geometry || t.RenderState->SourceHandle != t.Data || t.RenderState.use_count() > 1) {
                     t.RenderState = std::make_shared<TerrainRenderState>();
                     t.RenderState->Source = geometry;
+                    t.RenderState->SourceHandle = t.Data;
                 }
                 surface.Material = t.RenderState->ResolveLayers(t);
                 Renderer3D::SetSurface(surface);
-                if (t.DynamicLOD && t.RenderState->Submit(world,editor,scene.GetViewportHeight(),color,int(raw))) continue;
+                if (t.DynamicLOD && t.RenderState->Submit(world,editor,scene.GetViewportHeight(),color,int(raw),t.PixelError)) continue;
             } else if (!selected) t.RenderState.reset();
             Renderer3D::SetSurface(surface);
             Renderer3D::DrawMesh(geometry,world,

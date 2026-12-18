@@ -24,6 +24,7 @@ struct TerrainLayerMaps {
     {
         const int rows=surface.EightLayerMode ? 2 : 1;
         const int w=surface.TotalSamplesX(), h=surface.TotalSamplesZ();
+        const int minGx=surface.MinSampleX(), minGz=surface.MinSampleZ();
         if (w<=1 || h<=1 || int64_t(w)*h>64*1024*1024) return false;
         Png[3].clear();
         for (int row=0; row<rows; ++row) {
@@ -31,7 +32,7 @@ struct TerrainLayerMaps {
             pixels.reserve(size_t(w)*h*4);
             for (int z=0; z<h; ++z)
             for (int x=0; x<w; ++x) {
-                auto weights=surface.GetLayerWeights(x,z);
+                auto weights=surface.GetLayerWeights(minGx+x,minGz+z);
                 pixels.insert(pixels.end(),weights.begin()+row*4,weights.begin()+row*4+4);
             }
             Png[2+row]=EncodePngRGBA(w,h,pixels);
@@ -42,13 +43,16 @@ struct TerrainLayerMaps {
         for (int y=0; y<64*rows; ++y)
         for (int x=0; x<256; ++x) {
             const int i=(rows-1-y/64)*4+x/64;
+            const int lx=x%64, ly=y%64;
             const auto& layer=surface.Layers[i];
-            const float u=(x%64)*.09817477f, v=(y%64)*.09817477f;
+            const float u=lx*.09817477f, v=ly*.09817477f;
             const float a=std::sin((4+i)*u+2*std::sin(3*v)), b=std::cos(7*v+std::sin(9*u));
-            const float grain=float((x*79+y*191+x*y*47)%101)/100.f-.5f;
+            // Tile-local periodic grain so Texture2DArray REPEAT filters wrap seamlessly across 0/64.
+            const uint32_t h=(uint32_t(lx)*73856093u)^(uint32_t(ly)*19349663u)^(uint32_t(i+1)*83492791u);
+            const float grain=float(h%101u)/100.f-.5f;
             glm::vec3 rgb=layer.DefaultAlbedo*(1.f+.08f*a*b+.17f*grain);
             glm::vec3 detail(.5f+.066f*a,.5f+.066f*b,layer.DefaultRoughness+.12f*grain);
-            if (!sample(layer,x%64,y%64,rgb,detail)) return false;
+            if (!sample(layer,lx,ly,rgb,detail)) return false;
             float period=std::clamp(layer.TilingScale,.5f,128.f);
             colors.insert(colors.end(),{byte(rgb.r),byte(rgb.g),byte(rgb.b),255});
             normals.insert(normals.end(),{byte(detail.x),byte(detail.y),byte(detail.z),
