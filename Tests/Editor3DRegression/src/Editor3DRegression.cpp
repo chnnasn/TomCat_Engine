@@ -1,25 +1,336 @@
 #include "../../../Editor/TomCatInut/src/panels/ContentBrowserPanel.h"
+#include "../../../Editor/TomCatInut/src/panels/TerrainSurfaceTool.h"
+#include "../../../Editor/TomCatInut/src/EditorViewportHandles.h"
 #include "TomCat/Core/Application.h"
 #include "TomCat/Core/Log.h"
 #include <platform/Window/HighPerformanceGpu.h>
+#include "TomCat/Editor/EditorCamera.h"
+#include "TomCat/Editor/EditorControls.h"
 #include "TomCat/ImGui/ImGuiLayer.h"
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Renderer/Camera.h"
+#include "TomCat/Renderer/Framebuffer.h"
+#include "TomCat/Renderer/RenderCommand.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/RHI/RenderDevice.h"
+#include "TomCat/Scene/Scene.h"
+#include "TomCat/Scene/Entity.h"
+#include "TomCat/Scene/Components.h"
+#include "TomCat/Scene/TerrainHeightmapIO.h"
+#include "TomCat/Utils/PngWriter.h"
+#include <glad/glad.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <ImGui/imgui_internal.h>
 #include <yaml-cpp/yaml.h>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 
 using namespace TomCat;
 
+namespace {
+    glm::mat4 g_TestVP(1.0f);
+    glm::vec2 g_TestVpMin(0.0f);
+    glm::vec2 g_TestVpMax(1.0f);
+}
+
+namespace TomCat {
+    bool EditorViewportHandles::WorldToScreen(const glm::vec3& worldPosition, glm::vec2& screenPosition) const {
+        const glm::vec4 clip = g_TestVP * glm::vec4(worldPosition, 1.0f);
+        if (clip.w <= 1e-4f) return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        screenPosition.x = g_TestVpMin.x + (ndc.x * 0.5f + 0.5f) * (g_TestVpMax.x - g_TestVpMin.x);
+        screenPosition.y = g_TestVpMin.y + (0.5f - ndc.y * 0.5f) * (g_TestVpMax.y - g_TestVpMin.y);
+        return ndc.z >= -1.0f && ndc.z <= 1.0f;
+    }
+    bool EditorViewportHandles::ScreenToWorldRay(const glm::vec2&, glm::vec3&, glm::vec3&) const {
+        return false;
+    }
+}
+
 static void Require(bool condition, const char* message) {
     if(!condition) throw std::runtime_error(message);
 }
 
-int main() {
+static int CaptureTerrainVisuals(const std::filesystem::path& outDirArg) {
+    const auto outDir = std::filesystem::absolute(outDirArg);
+    std::filesystem::create_directories(outDir);
+    const auto originalCwd = std::filesystem::current_path();
+    const auto root = std::filesystem::temp_directory_path() / ("tomcat_terrain_ui_" + std::to_string(uint64_t(UUID())));
+    struct Cleanup {
+        std::filesystem::path orig, r;
+        ~Cleanup() { std::error_code ec; std::filesystem::current_path(orig, ec); std::filesystem::remove_all(r, ec); }
+    } cleanup{ originalCwd, root };
+
+    std::filesystem::copy("Samples/Production3D", root, std::filesystem::copy_options::recursive);
+    std::filesystem::create_directories(root / "Packages/fonts");
+    std::filesystem::copy("Editor/TomCatInut/Packages/fonts/opensans", root / "Packages/fonts/opensans",
+        std::filesystem::copy_options::recursive);
+    std::filesystem::current_path(root);
+
+    const uint32_t winW = 1280, winH = 820;
+    WindowProps props("Terrain UI & Scene Capture", winW, winH);
+    props.Visible = false;
+    props.VSync = false;
+    props.EditorStyling = true;
+    Application application(props, true);
+    ImGui::GetIO().IniFilename = nullptr;
+    // Normalize to exact 100% logical DPI (16px font, 24px controls) so 280/360/520px widths match spec §2.1 & §2.3.
+    if (auto* ui = application.GetImGuiLayer()) {
+        const float dpi = std::max(0.5f, ui->GetUiScale());
+        ui->SetUserScale(1.0f / dpi);
+        for (int w = 0; w < 2; ++w) {
+            ui->Begin();
+            ui->End();
+        }
+    }
+
+    ContentBrowserPanel panel;
+    auto project = Project::Inspect(root / "Project.tcproj");
+    Require(project && project->IsValid(), "Could not open project fixture");
+    panel.SetProject(project);
+
+    auto scene = CreateRef<Scene>();
+    TerrainSurfaceTool tool;
+    Entity terrainEntity = tool.Create(*scene, project->GetAssetPath());
+    if (!terrainEntity) throw std::runtime_error("TerrainSurfaceTool::Create failed: " + tool.Error());
+
+    auto& env = scene->CreateEntity("Sky").AddComponent<Environment3D>();
+    env.FogEnabled = true;
+    env.FogStart = 450.0f;
+    env.FogEnd = 2600.0f;
+    env.AmbientIntensity = 0.72f;
+
+    FramebufferSpecification fbSpec;
+    fbSpec.Width = 900;
+    fbSpec.Height = 760;
+    fbSpec.Attachments = { FramebufferTextureFormat::RGBA8, FramebufferTextureFormat::Depth };
+    auto fb = Framebuffer::Create(fbSpec);
+
+    EditorCamera dummyCam;
+    SceneHierarchyPanel* dummyHier = nullptr;
+    Ref<EditorIconSet> dummyIcons;
+    glm::vec2 dummyBounds[2]{};
+    int dummyGizmo = 0;
+    EditorViewportState vpState;
+    EditorViewportContext vpCtx{ scene, dummyCam, *dummyHier, dummyIcons, dummyBounds, dummyGizmo };
+    EditorViewportHandles handles(vpState, vpCtx);
+
+    auto renderAndCapture = [&](const std::string& fileName, float inspectorWidth,
+        const glm::vec3& camPos, const glm::vec3& camTarget, const char* sceneCaption) {
+        const float pad = 10.0f;
+        const float vpW = static_cast<float>(winW) - inspectorWidth - pad * 3.0f;
+        const float vpH = static_cast<float>(winH) - pad * 2.0f - 28.0f;
+        if (fb->GetSpecification().Width != static_cast<uint32_t>(vpW)
+            || fb->GetSpecification().Height != static_cast<uint32_t>(vpH))
+            fb->Resize(static_cast<uint32_t>(vpW), static_cast<uint32_t>(vpH));
+
+        tool.Sync(terrainEntity, true);
+        const EditorMeshPreview* prev = tool.Preview(*scene, terrainEntity);
+        Require(prev && prev->mesh, "Terrain preview mesh missing");
+
+        const float aspect = vpW / std::max(1.0f, vpH);
+        const glm::mat4 proj = glm::perspective(glm::radians(48.0f), aspect, 1.0f, 6000.0f);
+        const glm::mat4 view = glm::lookAt(camPos, camTarget, glm::vec3(0.0f, 1.0f, 0.0f));
+        const glm::mat4 camWorld = glm::inverse(view);
+        g_TestVP = proj * view;
+
+        fb->Bind();
+        RenderCommand::SetClearColor({ 0.16f, 0.21f, 0.28f, 1.0f });
+        RenderCommand::Clear();
+        Camera cam(proj);
+        Renderer3D::BeginScene(cam, camWorld);
+        Renderer3D::Light sun;
+        sun.Type = 0;
+        sun.Direction = glm::normalize(glm::vec3(-0.55f, -0.78f, -0.30f));
+        sun.Color = glm::vec3(1.0f, 0.96f, 0.88f);
+        sun.Intensity = 2.8f;
+        Renderer3D::Environment renv;
+        renv.SkyColor = glm::vec3(0.42f, 0.58f, 0.78f);
+        renv.GroundColor = glm::vec3(0.18f, 0.16f, 0.14f);
+        renv.AmbientIntensity = 0.65f;
+        renv.FogEnabled = true;
+        renv.FogColor = glm::vec3(0.18f, 0.23f, 0.30f);
+        renv.FogStart = 500.0f;
+        renv.FogEnd = 2800.0f;
+        Renderer3D::SetLighting({ sun }, renv);
+        Renderer3D::Surface surf;
+        surf.Roughness = 0.88f;
+        surf.CastShadows = true;
+        surf.ReceiveShadows = true;
+        Renderer3D::SetSurface(surf);
+        Renderer3D::DrawMesh(prev->mesh, prev->world, prev->albedo, glm::vec4(1.0f), bool(prev->albedo), 0);
+        Renderer3D::EndScene();
+        fb->Unbind();
+
+        for (int f = 0; f < 2; ++f) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, winW, winH);
+            glClearColor(0.157f, 0.157f, 0.157f, 1.0f); // #282828 workspace background
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+            application.GetImGuiLayer()->Begin();
+            const ImVec2 base = ImGui::GetMainViewport()->Pos;
+
+            ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+            ImGui::SetNextWindowPos(ImVec2(base.x + pad, base.y + pad));
+            ImGui::SetNextWindowSize(ImVec2(vpW + 4.0f, static_cast<float>(winH) - pad * 2.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(2.0f, 2.0f));
+            if (ImGui::Begin("Scene (3D Terrain Viewport)", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+                const ImVec2 pMin = ImGui::GetCursorScreenPos();
+                const ImVec2 avail = ImGui::GetContentRegionAvail();
+                g_TestVpMin = { pMin.x, pMin.y };
+                g_TestVpMax = { pMin.x + avail.x, pMin.y + avail.y };
+                ImGui::Image(reinterpret_cast<ImTextureID>(static_cast<uintptr_t>(fb->GetColorAttachmentRendererID(0))),
+                    avail, ImVec2(0, 1), ImVec2(1, 0));
+                tool.Canvas(handles, false);
+                if (sceneCaption) {
+                    auto* dl = ImGui::GetWindowDrawList();
+                    const ImVec2 ts = ImGui::CalcTextSize(sceneCaption);
+                    dl->AddRectFilled(ImVec2(pMin.x + 8, pMin.y + 8), ImVec2(pMin.x + ts.x + 22, pMin.y + ts.y + 18),
+                        IM_COL32(28, 32, 38, 210), 3.0f);
+                    dl->AddText(ImVec2(pMin.x + 15, pMin.y + 13), IM_COL32(228, 232, 238, 255), sceneCaption);
+                }
+            }
+            ImGui::End();
+            ImGui::PopStyleVar();
+
+            ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+            ImGui::SetNextWindowPos(ImVec2(base.x + static_cast<float>(winW) - inspectorWidth - pad, base.y + pad));
+            ImGui::SetNextWindowSize(ImVec2(inspectorWidth, static_cast<float>(winH) - pad * 2.0f));
+            char titleBuf[64];
+            std::snprintf(titleBuf, sizeof(titleBuf), "Inspector (%.0f px)", inspectorWidth);
+            if (ImGui::Begin(titleBuf, nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+                ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(48, 48, 48, 255));
+                if (ImGui::CollapsingHeader("Terrain", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth)) {
+                    tool.Inspector(terrainEntity, true);
+                }
+                ImGui::PopStyleColor();
+            }
+            ImGui::End();
+
+            application.GetImGuiLayer()->End();
+            if (f == 1) {
+                std::vector<uint8_t> pixels(static_cast<size_t>(winW) * winH * 4u, 255u);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+                glReadPixels(0, 0, static_cast<GLsizei>(winW), static_cast<GLsizei>(winH), GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+                const auto png = EncodePngRGBABottomUp(winW, winH, pixels);
+                Require(!png.empty(), "Failed to encode screenshot PNG");
+                std::ofstream out(outDir / fileName, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+                Require(out.good(), "Failed writing screenshot file");
+            }
+            application.GetWindow().Present();
+        }
+        std::cout << "Captured " << (outDir / fileName).string() << "\n";
+    };
+
+    // 1. Fresh single tile (0,0) with 4 cardinal '+' expansion slots + Tiles tab at 360px.
+    tool.SetActiveTab(TerrainSurfaceTool::ToolTab::Tiles);
+    renderAndCapture("ui_01_tiles_360.png", 360.0f,
+        { 128.0f, 540.0f, 700.0f }, { 128.0f, 0.0f, 128.0f },
+        "Step 1: Single Tile (0,0) · 256x256m · 4 Cardinal '+' Slots");
+
+    // 2. Expand into negative coordinates (-1,0), (0,-1), (-1,-1), sculpt across 4-way corner (0,0).
+    auto* surfV2 = const_cast<TerrainSurfaceV2*>(tool.GetActiveTerrainV2());
+    Require(surfV2 != nullptr, "Missing active TerrainSurfaceV2");
+    surfV2->AddChunk(-1, 0, TerrainTileInitMode::ContinueBoundary);
+    surfV2->AddChunk(0, -1, TerrainTileInitMode::ContinueBoundary);
+    surfV2->AddChunk(-1, -1, TerrainTileInitMode::ContinueBoundary);
+    surfV2->BeginStroke();
+    surfV2->StampStroke(TerrainSurfaceData::Brush::RaiseLower, { 0.0f, 0.0f }, 110.0f, 0.85f, 0.0f, 0, false);
+    surfV2->StampStroke(TerrainSurfaceData::Brush::RaiseLower, { -90.0f, 80.0f }, 80.0f, 0.65f, 0.0f, 0, false);
+    surfV2->EndStroke(false);
+    tool.MarkMutatedForTest();
+    tool.SetActiveTab(TerrainSurfaceTool::ToolTab::Paint);
+    tool.SetPaintTool(TerrainSurfaceTool::PaintTool::RaiseLower);
+    renderAndCapture("ui_02_paint_raise_360.png", 360.0f,
+        { 320.0f, 340.0f, 440.0f }, { 0.0f, 20.0f, 0.0f },
+        "Step 2: 4-Tile (-1,-1)..(0,0) · Cross-Seam 4-Way Corner Sculpt");
+
+    // 3. Import 16-bit PNG mountain ridge heightmap + add 5th PBR layer (auto 8-layer) + grayscale weight mask + hole.
+    {
+        const uint32_t hw = surfV2->TotalSamplesX(), hh = surfV2->TotalSamplesZ();
+        std::vector<uint16_t> hm(static_cast<size_t>(hw) * hh);
+        for (uint32_t z = 0; z < hh; ++z) {
+            for (uint32_t x = 0; x < hw; ++x) {
+                const float u = static_cast<float>(x) / (hw - 1) * 2.0f - 1.0f;
+                const float v = static_cast<float>(z) / (hh - 1) * 2.0f - 1.0f;
+                const float r = std::hypot(u, v);
+                const float ridge = std::exp(-r * r * 2.4f) * 0.72f
+                    + std::max(0.0f, std::sin(u * 4.5f) * std::cos(v * 3.8f)) * 0.18f
+                    + std::exp(-((u + 0.45f) * (u + 0.45f) + (v - 0.35f) * (v - 0.35f)) * 8.0f) * 0.42f;
+                hm[static_cast<size_t>(z) * hw + x] = static_cast<uint16_t>(std::lround(std::clamp(ridge, 0.0f, 1.0f) * 65535.0f));
+            }
+        }
+        const auto png16 = EncodePngGray16(hw, hh, hm);
+        TerrainHeightmapImage decoded;
+        TerrainHeightmapDecodeOptions decOpt;
+        std::string ioErr;
+        Require(TerrainHeightmapIO::DecodeHeightmapBytes(png16, ".png", decOpt, decoded, ioErr), ioErr.c_str());
+        TerrainHeightmapImportOptions impOpt;
+        impOpt.Scope = TerrainHeightmapScope::WholeTerrain;
+        impOpt.MinHeightMeters = 0.0f;
+        impOpt.MaxHeightMeters = 120.0f;
+        TerrainHeightmapImportReport rep;
+        Require(TerrainHeightmapIO::ApplyHeightmapToTerrain(*surfV2, decoded, impOpt, rep, ioErr, true), ioErr.c_str());
+
+        TerrainPbrLayerRef moss;
+        moss.Name = "Moss";
+        moss.DefaultAlbedo = { 0.20f, 0.46f, 0.19f };
+        surfV2->AddLayer(moss, true); // auto-enables 8-layer PBR
+
+        for (int32_t gz = surfV2->MinSampleZ(); gz <= surfV2->MaxSampleZ(); ++gz) {
+            for (int32_t gx = surfV2->MinSampleX(); gx <= surfV2->MaxSampleX(); ++gx) {
+                const float y = surfV2->GetHeightMeters(gx, gz);
+                surfV2->PaintLayerWeight(gx, gz, 0, 1.0f);
+                if (y > 28.0f) surfV2->PaintLayerWeight(gx, gz, 4, std::clamp((y - 28.0f) / 24.0f, 0.0f, 0.85f));
+                if (y > 52.0f) surfV2->PaintLayerWeight(gx, gz, 2, std::clamp((y - 52.0f) / 22.0f, 0.0f, 0.95f));
+                if (y > 78.0f) surfV2->PaintLayerWeight(gx, gz, 3, std::clamp((y - 78.0f) / 18.0f, 0.0f, 1.0f));
+            }
+        }
+        // Carve a crisp hole in tile (0,0)
+        for (int32_t z = 14; z < 20; ++z)
+            for (int32_t x = 14; x < 20; ++x)
+                surfV2->SetHoleCell(x, z, true);
+        tool.MarkMutatedForTest();
+    }
+    tool.SetActiveTab(TerrainSurfaceTool::ToolTab::Paint);
+    tool.SetPaintTool(TerrainSurfaceTool::PaintTool::PaintTexture);
+    renderAndCapture("ui_03_paint_texture_5layers_360.png", 360.0f,
+        { 310.0f, 240.0f, 410.0f }, { -20.0f, 35.0f, -10.0f },
+        "Step 3: 16-bit PNG Heightmap + 5/8 PBR Layers (Auto 8-Layer) + Hole");
+
+    // 4. Responsive Inspector width checks (280px narrow & 520px wide) per EDITOR_COMPONENT_DESIGN.zh-CN.md §9.
+    renderAndCapture("ui_05_width_280.png", 280.0f,
+        { 310.0f, 240.0f, 410.0f }, { -20.0f, 35.0f, -10.0f },
+        "Responsive Check: 280 px Narrow Inspector");
+    renderAndCapture("ui_06_width_520.png", 520.0f,
+        { 310.0f, 240.0f, 410.0f }, { -20.0f, 35.0f, -10.0f },
+        "Responsive Check: 520 px Wide Inspector");
+
+    // 5. Batch expand to 7x7 (49 tiles, 1,792 x 1,792 m, single Terrain entity) + Settings tab at 360px.
+    surfV2->BatchExpand(-3, -3, 3, 3, TerrainTileInitMode::ContinueBoundary, 0.0f, true);
+    tool.MarkMutatedForTest();
+    tool.SetActiveTab(TerrainSurfaceTool::ToolTab::Settings);
+    renderAndCapture("ui_04_settings_360.png", 360.0f,
+        { 1280.0f, 1080.0f, 1680.0f }, { 128.0f, 30.0f, 128.0f },
+        "Step 4: 7x7 Single Terrain (49 Tiles · 1,792 x 1,792 m)");
+
+    panel.SetProject(nullptr);
+    RHI::RenderDevice::Get().WaitIdle();
+    Require(RHI::RenderDevice::Get().ValidationErrors() == 0, "Terrain visual capture produced validation errors");
+    std::cout << "CaptureTerrainVisuals passed (6 screenshots written to " << outDir.string() << ")\n";
+    return 0;
+}
+
+int main(int argc, char** argv) {
     Log::Init();
+    if (argc == 3 && std::string(argv[1]) == "--capture-terrain-ui") {
+        try { return CaptureTerrainVisuals(argv[2]); }
+        catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }
+    }
     try {
         struct Fixture {
             std::filesystem::path Original=std::filesystem::current_path();

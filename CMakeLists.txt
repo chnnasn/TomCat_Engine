@@ -582,8 +582,10 @@ if(BUILD_TESTING)
         tc_add_windows_regression(Advanced2DRegression)
         tc_add_windows_regression(AudioRegression)
         tc_add_windows_regression(Editor3DRegression
-            LIBS tc_editor tc_build_tools
-            EXTRA_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/ContentBrowserPanel.cpp"
+            LIBS tc_editor tc_build_tools tc_glad
+            EXTRA_SOURCES
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/ContentBrowserPanel.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/TerrainSurfaceTool.cpp"
             EXTRA_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src")
         tc_add_windows_regression(EditorRecoveryRegression LIBS tc_editor)
         tc_add_windows_regression(ImporterRegression)
