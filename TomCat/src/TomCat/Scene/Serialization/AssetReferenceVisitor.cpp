@@ -59,6 +59,11 @@ namespace TomCat {
 				expectedType = AssetType::Font;
 				return true;
 			}
+			if (value == "TomCat.AssetRef<TomCat.AnimationMontageAsset>")
+			{
+				expectedType = AssetType::AnimationMontage;
+				return true;
+			}
 			if (value == "TomCat.AssetRef<TomCat.MeshAsset>")
 			{
 				expectedType = AssetType::Mesh;

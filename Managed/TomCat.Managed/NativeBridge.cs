@@ -89,6 +89,8 @@ internal static unsafe partial class NativeBridge
         bool hasPhysics3D = TryQueryCapability(api, "TomCat.Physics3DApiV1", out NativePhysics3DApiV1 physics3D)
             && physics3D.Version == 1 && physics3D.Size >= sizeof(NativePhysics3DApiV1) - 3 * sizeof(nint)
             && physics3D.Raycast != null && physics3D.MoveCharacter != null;
+        bool hasMontage = TryQueryCapability(api, "TomCat.MontageApiV1", out MontageApi montage)
+            && montage.Version == 1 && montage.Size >= sizeof(MontageApi) && montage.Command != null;
         bool hasCinematics = TryQueryCapability(api, "TomCat.CinematicsApiV1", out CinematicsApi cinema)
             && cinema.Version == 1 && cinema.Size >= sizeof(CinematicsApi) && cinema.Command != null;
         bool hasUnifiedAnimParticle = TryQueryCapability(api, "TomCat.UnifiedAnimationParticleApiV1",
@@ -169,6 +171,7 @@ internal static unsafe partial class NativeBridge
                 s_physics3D = physics3D;
                 Volatile.Write(ref s_physics3DBound, true);
             }
+            s_montage = hasMontage ? montage : default;
             if (hasCinematics) s_cinema = cinema;
             if (hasUnifiedAnimParticle && !s_unifiedAnimParticleBound)
             {

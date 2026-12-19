@@ -41,6 +41,11 @@ TC_ABI_FIELD(ManagedApiV1, ResolveDeferredCommandBatch, 136, int32_t(*)(uint64_t
 TC_ABI_FIELD(ManagedApiV1, InvokeMethod, 144, int32_t(*)(uint64_t, uint64_t, NativeByteView*))
 TC_ABI_FIELD(ManagedApiV1, RootMotion, 152, int32_t(*)(uint64_t, uint64_t, uint64_t, float*, int32_t*))
 
+TC_ABI_STRUCT(MontageApi, 16)
+TC_ABI_FIELD(MontageApi, Version, 0, uint32_t)
+TC_ABI_FIELD(MontageApi, Size, 4, uint32_t)
+TC_ABI_FIELD(MontageApi, Command, 8, int32_t(*)(EntityHandleV1, int32_t, uint64_t, int32_t, double, NativeUtf8View, NativeUtf8View, NativeUtf8View, uint64_t*, uint8_t*))
+
 TC_ABI_STRUCT(NativeApiV1, 360)
 TC_ABI_FIELD(NativeApiV1, Version, 0, uint32_t)
 TC_ABI_FIELD(NativeApiV1, Size, 4, uint32_t)

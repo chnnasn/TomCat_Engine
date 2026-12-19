@@ -268,6 +268,13 @@ namespace TomCat::Scripting {
             uint32_t count, int32_t worldSpace) = nullptr;
     };
 
+	struct MontageApi
+	{
+		uint32_t Version=1, Size=sizeof(MontageApi);
+		int32_t(TC_SCRIPT_CALL* Command)(EntityHandleV1,int32_t,uint64_t,int32_t,double,
+			NativeUtf8View,NativeUtf8View,NativeUtf8View,uint64_t*,uint8_t*)=nullptr;
+	};
+
 	struct CinematicsApi
 	{
 		uint32_t Version=1, Size=sizeof(CinematicsApi);

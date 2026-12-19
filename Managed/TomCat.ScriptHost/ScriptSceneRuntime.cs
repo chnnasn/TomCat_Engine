@@ -463,6 +463,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
         ValidateDispatch(deltaTime, nameof(deltaTime));
 		TimeRuntime.BeginFrame(deltaTime);
         TimelineDirector.Dispatch(SceneSessionId,_domainCancellation);
+        MontageEvents.Dispatch(SceneSessionId,_domainCancellation);
         AnimationFrameEvents.Tick(SceneSessionId,_domainCancellation);
 		// Tweens advance on scaled display time before Update dispatch, so
 		// scripts observe post-tween transforms in the same frame. The dispatch
@@ -524,6 +525,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 					InputActionUpdatePhase.FixedStep);
 			}
 			TimelineDirector.Dispatch(SceneSessionId,_domainCancellation);
+			MontageEvents.Dispatch(SceneSessionId,_domainCancellation);
 			DispatchActiveCallbacks("FixedUpdate",
 				behaviour => behaviour.__FixedUpdate(fixedDeltaTime));
 			FlushDeferredChanges();
@@ -664,6 +666,7 @@ public sealed class ScriptSceneRuntime : IScriptMutationSink
 	public void DestroyAll()
     {
         TimelineDirector.Clear(SceneSessionId);
+        MontageEvents.Clear(SceneSessionId);
         AnimationFrameEvents.Clear(SceneSessionId);
         if (_destroyed)
             return;

@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "TomCat/Asset/TimelineAsset.h"
+#include "TomCat/Scene/MontagePlayer.h"
 #include "TomCat/Renderer/Model.h"
 #include "ScriptGlue.h"
 #include "ScriptGlueInternal.h"
@@ -1115,6 +1116,77 @@ namespace TomCat::Scripting {
 					std::memcpy(output, &api, sizeof(api));
 					return Code(ScriptStatus::Success);
 				}
+				if (capability == "TomCat.MontageApiV1")
+				{
+					// The capability carries explicit version and size. Data slots are:
+					// instance, section, iteration, notify ID, local tick, event kind, reason.
+					MontageApi api;
+					api.Command=+[](EntityHandleV1 h,int32_t op,uint64_t id,int32_t priority,double value,
+						NativeUtf8View arg1,NativeUtf8View arg2,NativeUtf8View arg3,uint64_t* data,uint8_t* text) noexcept -> int32_t {
+						return Guard([&](){
+							if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+							auto e=Resolve(h);
+							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
+							if (!data || !text || !std::isfinite(value)) return Code(ScriptStatus::InvalidArgument);
+							auto& a=e.GetComponent<AnimatorComponent>();
+							auto& rt=a.Runtime;
+							std::string first,second,window;
+							if (!ReadUtf8(arg1,first) || !ReadUtf8(arg2,second) || !ReadUtf8(arg3,window))
+								return Code(ScriptStatus::InvalidArgument);
+							auto copy=[&](const std::string& s) {
+								auto length=std::min<size_t>(s.size(),128);
+								std::memcpy(text,s.data(),length);
+								text[length]=0;
+							};
+							if (op==0)
+							{
+								if (!e.HasComponent<SkinnedMeshComponent>()) return Code(ScriptStatus::NotFound);
+								data[0]=PlayMontage(a,e.ReadComponent<SkinnedMeshComponent>(),AssetHandle(id),first,priority,value);
+								return Code(data[0] ? ScriptStatus::Success : ScriptStatus::InvalidArgument);
+							}
+							if (op==5 && !rt.Montage) rt.Montage=CreateRef<MontagePlayer>();
+							if (!rt.Montage) return Code(ScriptStatus::NotFound);
+							auto& m=*rt.Montage;
+							if (op==5)
+							{
+								m.Listening=priority!=0;
+								if (!m.Listening) m.Events.clear();
+								return Code(ScriptStatus::Success);
+							}
+							if (op==6)
+							{
+								if (m.Events.empty()) return Code(ScriptStatus::NotFound);
+								const auto& ev=m.Events.front();
+								data[0]=ev.Instance; data[1]=ev.Section; data[2]=ev.Iteration; data[3]=ev.Id;
+								data[4]=uint64_t(ev.Tick); data[5]=uint64_t(ev.Type); data[6]=uint64_t(ev.Exit);
+								copy(ev.Key);
+								m.Events.pop_front();
+								return Code(ScriptStatus::Success);
+							}
+							if (!id || id!=m.Instance) return Code(ScriptStatus::NotFound);
+							bool ok=false;
+							switch (op)
+							{
+								case 1: ok=value>=-1 && value<=86400 && m.Stop(id,MontagePlayer::Reason::Stopped,
+									value<0 ? -1 : std::llround(value*AnimationMontage::Ticks)); break;
+								case 2: ok=m.Next(id,first,second,window); break;
+								case 3: ok=m.Jump(id,first); break;
+								case 4:
+									data[0]=id; data[1]=m.Section().Id; data[4]=uint64_t(m.Section().Start+m.Time);
+									copy(m.Section().Name);
+									return Code(ScriptStatus::Success);
+								default: return Code(ScriptStatus::InvalidArgument);
+							}
+							if (ok) ++rt.PoseRevision;
+							return Code(ok ? ScriptStatus::Success : ScriptStatus::InvalidArgument);
+						});
+					};
+					*required=sizeof(api);
+					if (minimumVersion>1) return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity<sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output,&api,sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
 				if (capability == "TomCat.CinematicsApiV1")
 				{
 					CinematicsApi api;
@@ -1303,6 +1375,12 @@ namespace TomCat::Scripting {
 							Entity e = Resolve(h);
 							if (!e || !e.HasComponent<AnimatorComponent>()) return Code(ScriptStatus::NotFound);
 							auto& anim = e.GetComponent<AnimatorComponent>();
+							if ((action==2 || action==3) && anim.Runtime.Montage)
+							{
+								auto& m=*anim.Runtime.Montage;
+								m.Stop(m.Instance,MontagePlayer::Reason::Stopped,0);
+								m.FadeLeft=0; m.Tail={};
+							}
 							if (action == 0) AnimatorCore::Pause(anim.Runtime.Graph);
 							else if (action == 1) AnimatorCore::Resume(anim.Runtime.Graph);
 							else if (action == 2) AnimatorCore::Stop(anim.Runtime.Graph);

@@ -438,7 +438,7 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
         "TomCat.SceneAsset" or
         "TomCat.PrefabAsset" or
         "TomCat.SkeletonAsset" or
-        "TomCat.SkeletalClipAsset";
+        "TomCat.SkeletalClipAsset" or "TomCat.AnimationMontageAsset";
 
     private static uint ReadLifecycle(INamedTypeSymbol script, SourceProductionContext context)
     {
