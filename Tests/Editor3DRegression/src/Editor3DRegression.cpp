@@ -1,11 +1,18 @@
 #include "../../../Editor/TomCatInut/src/panels/ContentBrowserPanel.h"
+#include "../../../Editor/TomCatInut/src/panels/AssetAuthoringPanel.h"
 #include "../../../Editor/TomCatInut/src/panels/TerrainSurfaceTool.h"
+#include "TomCat/Asset/MeshColliderAsset.h"
+#include "TomCat/Asset/PhysicsAsset.h"
+#include "TomCat/Asset/SoundGraphAsset.h"
+#include "TomCat/Renderer/RendererAPI.h"
+#include "platform/Vulkan/VulkanContext.h"
 #include "../../../Editor/TomCatInut/src/EditorViewportHandles.h"
 #include "TomCat/Core/Application.h"
 #include "TomCat/Core/Log.h"
 #include <platform/Window/HighPerformanceGpu.h>
 #include "TomCat/Editor/EditorCamera.h"
 #include "TomCat/Editor/EditorControls.h"
+#include "TomCat/Editor/AssetAuthoringSession.h"
 #include "TomCat/ImGui/ImGuiLayer.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/Camera.h"
@@ -327,10 +334,222 @@ static int CaptureTerrainVisuals(const std::filesystem::path& outDirArg) {
     return 0;
 }
 
+static int CaptureAssetAuthoringVisuals(const std::filesystem::path& outDirArg) {
+    const auto outDir = std::filesystem::absolute(outDirArg);
+    std::filesystem::create_directories(outDir);
+    const auto originalCwd = std::filesystem::current_path();
+    const auto root = std::filesystem::temp_directory_path() / ("tomcat_asset_auth_ui_" + std::to_string(uint64_t(UUID())));
+    struct Cleanup {
+        std::filesystem::path orig, r;
+        ~Cleanup() { std::error_code ec; std::filesystem::current_path(orig, ec); std::filesystem::remove_all(r, ec); }
+    } cleanup{ originalCwd, root };
+
+    std::filesystem::copy("Samples/Production3D", root, std::filesystem::copy_options::recursive);
+    std::filesystem::create_directories(root / "Packages/fonts");
+    std::filesystem::copy("Editor/TomCatInut/Packages/fonts/opensans", root / "Packages/fonts/opensans",
+        std::filesystem::copy_options::recursive);
+    std::filesystem::copy_file("Samples/PBRLighting/preview.png", root / "Assets/WallAlbedo.png");
+    // Write minimal valid WAV fixture for Sound Graph clips
+    {
+        std::vector<uint8_t> wav(44 + 4096, 0);
+        std::memcpy(wav.data(), "RIFF", 4);
+        uint32_t riffSize = 36 + 4096; std::memcpy(wav.data() + 4, &riffSize, 4);
+        std::memcpy(wav.data() + 8, "WAVEfmt ", 8);
+        uint32_t fmtSize = 16; std::memcpy(wav.data() + 16, &fmtSize, 4);
+        uint16_t pcm = 1, ch = 1, align = 2, bps = 16;
+        uint32_t sr = 44100, br = 88200, dataSz = 4096;
+        std::memcpy(wav.data() + 20, &pcm, 2); std::memcpy(wav.data() + 22, &ch, 2);
+        std::memcpy(wav.data() + 24, &sr, 4); std::memcpy(wav.data() + 28, &br, 4);
+        std::memcpy(wav.data() + 32, &align, 2); std::memcpy(wav.data() + 34, &bps, 2);
+        std::memcpy(wav.data() + 36, "data", 4); std::memcpy(wav.data() + 40, &dataSz, 4);
+        std::ofstream(root / "Assets/FootstepStone.wav", std::ios::binary).write(reinterpret_cast<const char*>(wav.data()), wav.size());
+        std::ofstream(root / "Assets/FootstepWood.wav", std::ios::binary).write(reinterpret_cast<const char*>(wav.data()), wav.size());
+    }
+    std::filesystem::current_path(root);
+
+    const uint32_t winW = 1600, winH = 960;
+    WindowProps props("Asset Authoring Visual Acceptance", winW, winH);
+    props.Visible = false;
+    props.VSync = false;
+    props.EditorStyling = true;
+    Application application(props, true);
+    ImGui::GetIO().IniFilename = nullptr;
+    auto* ui = application.GetImGuiLayer();
+    Require(ui != nullptr, "ImGuiLayer missing");
+    const bool isVulkan = (RendererAPI::GetAPI() == RendererAPI::API::Vulkan);
+    const std::string backendTag = isVulkan ? "vk" : "gl";
+    const float nativeDpi = std::max(0.5f, ui->GetUiScale());
+
+    auto project = Project::Inspect(root / "Project.tcproj");
+    Require(project && project->IsValid(), "Could not open asset authoring capture project");
+    auto& assets = AssetManager::Get();
+    Require(assets.SetProject(project), "AssetManager::SetProject failed");
+
+    const auto meshHandle = assets.ImportAsset("Models/Armature.gltf");
+    const auto texHandle = assets.ImportAsset("WallAlbedo.png");
+    const auto wavStone = assets.ImportAsset("FootstepStone.wav");
+    const auto wavWood = assets.ImportAsset("FootstepWood.wav");
+    Require(uint64_t(meshHandle) && uint64_t(texHandle) && uint64_t(wavStone) && uint64_t(wavWood),
+        "Base capture fixture asset imports failed");
+
+    // Create .tccollider (3-box archway)
+    std::string yaml, err;
+    {
+        MeshColliderAsset col;
+        col.SourceMesh = meshHandle;
+        col.Shapes = {
+            { 1, "LeftPillar", MeshColliderShapeKind::Box, { -1.5f, 1.5f, 0.0f }, { 1, 0, 0, 0 }, { 0.5f, 1.5f, 0.5f } },
+            { 2, "RightPillar", MeshColliderShapeKind::Box, { 1.5f, 1.5f, 0.0f }, { 1, 0, 0, 0 }, { 0.5f, 1.5f, 0.5f } },
+            { 3, "Lintel", MeshColliderShapeKind::Box, { 0.0f, 3.5f, 0.0f }, { 1, 0, 0, 0 }, { 2.0f, 0.5f, 0.5f } }
+        };
+        Require(col.Encode(yaml, err), ("Archway collider encode failed: " + err).c_str());
+        std::ofstream(root / "Assets/CityWallArch.tccollider", std::ios::binary) << yaml;
+    }
+    // Create .tcphysics from Armature skeleton
+    {
+        auto loaded = assets.LoadMesh(meshHandle);
+        Require(loaded.Succeeded() && !loaded.Asset.GetSkeleton().Bones.empty(), "Armature mesh/skeleton missing");
+        PhysicsAsset phys = PhysicsAsset::AutoFitFromSkeleton(loaded.Asset.GetSkeleton(), meshHandle, 75.0f);
+        if (!phys.Bones.empty()) phys.Bones[0].FitLocked = true;
+        Require(phys.Encode(yaml, err), ("PhysicsAsset encode failed: " + err).c_str());
+        std::ofstream(root / "Assets/GuardRagdoll.tcphysics", std::ios::binary) << yaml;
+    }
+    // Create .tcsound Material Footstep template
+    {
+        auto sg = SoundGraphAsset::CreateFootstepTemplate(wavStone, wavStone, wavWood, wavWood);
+        Require(sg.Encode(yaml, err), ("SoundGraph encode failed: " + err).c_str());
+        std::ofstream(root / "Assets/MaterialFootstep.tcsound", std::ios::binary) << yaml;
+    }
+    const auto colHandle = assets.ImportAsset("CityWallArch.tccollider");
+    const auto physHandle = assets.ImportAsset("GuardRagdoll.tcphysics");
+    const auto sgHandle = assets.ImportAsset("MaterialFootstep.tcsound");
+    Require(uint64_t(colHandle) && uint64_t(physHandle) && uint64_t(sgHandle),
+        "Failed to import .tccollider/.tcphysics/.tcsound capture fixtures");
+
+    AssetAuthoringPanel authPanel;
+    authPanel.SetProject(project);
+    Require(authPanel.OpenAsset(meshHandle), "Open StaticMesh failed");
+    Require(authPanel.OpenAsset(texHandle), "Open Texture failed");
+    Require(authPanel.OpenAsset(colHandle), "Open MeshCollider failed");
+    Require(authPanel.OpenAsset(physHandle), "Open PhysicsAsset failed");
+    Require(authPanel.OpenAsset(sgHandle), "Open SoundGraph failed");
+
+    auto captureShot = [&](const std::string& name, AssetHandle activeHandle, AssetAuthoringToolKind tool,
+        float targetScale, bool lightTheme, bool chineseUI, float inspectorWidth, bool collapseTree = false) {
+        ui->SetUserScale(targetScale / nativeDpi);
+        if (lightTheme) ui->SetLightThemeColors();
+        else ui->SetDarkThemeColors();
+        authPanel.SetChineseUI(chineseUI);
+        authPanel.SetInspectorWidth(inspectorWidth);
+        authPanel.SetLeftTreeCollapsed(collapseTree);
+        authPanel.OpenAsset(activeHandle, tool);
+
+        const glm::vec4 bg = lightTheme ? glm::vec4(0.843f, 0.843f, 0.843f, 1.0f) : glm::vec4(0.157f, 0.157f, 0.157f, 1.0f);
+        for (int f = 0; f < 3; ++f) {
+            if (!isVulkan) {
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glViewport(0, 0, winW, winH);
+                glClearColor(bg.r, bg.g, bg.b, bg.a);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            } else {
+                RenderCommand::SetClearColor(bg);
+                RenderCommand::Clear();
+            }
+
+            ui->Begin();
+            const ImVec2 base = ImGui::GetMainViewport()->Pos;
+            ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+            ImGui::SetNextWindowPos(ImVec2(base.x + 8.0f, base.y + 8.0f));
+            ImGui::SetNextWindowSize(ImVec2(float(winW) - 16.0f, float(winH) - 16.0f));
+            bool open = true;
+            authPanel.OnImGuiRender(&open, nullptr, {});
+            ui->End();
+
+            if (f == 2) {
+                std::vector<uint8_t> png;
+                if (!isVulkan) {
+                    std::vector<uint8_t> pixels(size_t(winW) * winH * 4u, 255u);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+                    glReadPixels(0, 0, GLsizei(winW), GLsizei(winH), GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+                    png = EncodePngRGBABottomUp(winW, winH, pixels);
+                } else {
+                    uint32_t cw = 0, ch = 0;
+                    std::vector<uint8_t> pixels;
+                    Require(VulkanContext::Current().CaptureSwapchainRGBA(cw, ch, pixels),
+                        "VulkanContext::CaptureSwapchainRGBA failed");
+                    png = EncodePngRGBA(cw, ch, pixels);
+                }
+                Require(!png.empty(), "Failed to encode asset authoring screenshot PNG");
+                const auto outPath = outDir / (backendTag + "_" + name + ".png");
+                std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+                Require(out.good(), "Failed writing asset authoring screenshot PNG");
+                std::cout << "Captured " << outPath.string()
+                    << " (scale=" << ui->GetEffectiveScale() << ", bakedFont=" << ui->GetBakedFontSize() << "px)\n";
+            }
+            application.GetWindow().Present();
+        }
+    };
+
+    // 1. All 5 tools at 100% Dark EN (360px)
+    authPanel.SetStaticMeshSubTab(meshHandle, 0, 0);
+    captureShot("01_dark_en_100_360_static_mesh", meshHandle, AssetAuthoringToolKind::StaticMesh, 1.0f, false, false, 360.0f);
+    authPanel.SetStaticMeshSubTab(meshHandle, 3, 1);
+    captureShot("02_dark_en_100_360_static_mesh_uv2", meshHandle, AssetAuthoringToolKind::StaticMesh, 1.0f, false, false, 360.0f);
+    captureShot("03_dark_en_100_360_texture", texHandle, AssetAuthoringToolKind::Texture, 1.0f, false, false, 360.0f);
+    authPanel.SetColliderClearancePreview(colHandle, true,
+        "Clear: 0.4m x 1.8m character passes 2m x 3m archway opening.",
+        "通过：0.4m x 1.8m 角色胶囊可通过 2m x 3m 拱门开口。");
+    captureShot("04_dark_en_100_360_collider", colHandle, AssetAuthoringToolKind::MeshCollider, 1.0f, false, false, 360.0f);
+    authPanel.StartPhysicsPreviewSimulation(physHandle, 15);
+    captureShot("05_dark_en_100_360_physics", physHandle, AssetAuthoringToolKind::PhysicsAsset, 1.0f, false, false, 360.0f);
+    authPanel.TriggerSoundGraphPreview(sgHandle, 1337, "stone", 3.2f);
+    captureShot("06_dark_en_100_360_sound_graph", sgHandle, AssetAuthoringToolKind::SoundGraph, 1.0f, false, false, 360.0f);
+
+    // 2. Widths 280 / 520
+    captureShot("07_dark_en_100_280_collider_narrow", colHandle, AssetAuthoringToolKind::MeshCollider, 1.0f, false, false, 280.0f);
+    captureShot("08_dark_en_100_520_physics_wide", physHandle, AssetAuthoringToolKind::PhysicsAsset, 1.0f, false, false, 520.0f);
+
+    // 3. Multi-DPI 125% / 150% / 200% + Chinese + Dark & Light Themes + Conflict state
+    authPanel.SetStaticMeshSubTab(meshHandle, 0, 0);
+    captureShot("09_dark_zh_125_360_collider", colHandle, AssetAuthoringToolKind::MeshCollider, 1.25f, false, true, 360.0f);
+    captureShot("10_light_zh_150_360_physics", physHandle, AssetAuthoringToolKind::PhysicsAsset, 1.50f, true, true, 360.0f);
+    captureShot("11_dark_zh_200_360_static_mesh", meshHandle, AssetAuthoringToolKind::StaticMesh, 2.00f, false, true, 360.0f, true);
+    captureShot("12_light_zh_100_360_sound_graph", sgHandle, AssetAuthoringToolKind::SoundGraph, 1.0f, true, true, 360.0f);
+    captureShot("13_light_en_125_360_texture", texHandle, AssetAuthoringToolKind::Texture, 1.25f, true, false, 360.0f);
+
+    // Trigger real external conflict diff banner on collider tab in Light ZH 150%
+    if (auto* colSess = authPanel.Sessions().Find(colHandle, AssetAuthoringToolKind::MeshCollider)) {
+        const std::string sep = (!colSess->DraftPayload.empty() && colSess->DraftPayload.back() == '\n') ? "" : "\n";
+        const std::string draftYaml = colSess->DraftPayload + sep + "# Local draft: adjusted lintel clearance\n";
+        const std::string diskYaml = colSess->BaselinePayload + sep + "# External disk: collaborator updated pillar\n";
+        MeshColliderAsset checkA, checkB;
+        std::string parseErr;
+        Require(MeshColliderAsset::Decode(draftYaml, checkA, parseErr), ("Conflict draft YAML invalid: " + parseErr).c_str());
+        Require(MeshColliderAsset::Decode(diskYaml, checkB, parseErr), ("Conflict disk YAML invalid: " + parseErr).c_str());
+        authPanel.Sessions().CommitEdit(*colSess, "Adjust Lintel", draftYaml);
+        colSess->ExternalConflict = true;
+        colSess->ExternalDiskPayload = diskYaml;
+        authPanel.SetShowConflictDiff(true);
+    }
+    captureShot("14_light_zh_150_360_collider_conflict", colHandle, AssetAuthoringToolKind::MeshCollider, 1.50f, true, true, 360.0f);
+
+    authPanel.Shutdown();
+    assets.Shutdown();
+    RHI::RenderDevice::Get().WaitIdle();
+    Require(RHI::RenderDevice::Get().ValidationErrors() == 0, "Asset authoring visual capture produced GPU validation errors");
+    std::cout << "CaptureAssetAuthoringVisuals passed (" << backendTag << ": 14 screenshots written to " << outDir.string() << ")\n";
+    return 0;
+}
+
 int main(int argc, char** argv) {
     Log::Init();
     if (argc == 3 && std::string(argv[1]) == "--capture-terrain-ui") {
         try { return CaptureTerrainVisuals(argv[2]); }
+        catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }
+    }
+    if (argc == 3 && std::string(argv[1]) == "--capture-asset-authoring") {
+        try { return CaptureAssetAuthoringVisuals(argv[2]); }
         catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }
     }
     try {
@@ -544,6 +763,81 @@ int main(int argc, char** argv) {
         draw(model,"Pause");
         Require(draw(model).find("Play")!=std::string::npos,"Animation preview did not pause");
         panel.SetProject(nullptr);
+        {
+            // M0 AssetAuthoringSessionManager: drafts, undo/redo, drag cancel, external conflicts, read-only Packages, 100 open/close cycles.
+            AssetAuthoringSessionManager mgr;
+            const auto assetsRoot = fixture.Root / "Assets";
+            const auto pkgRoot = fixture.Root / "Packages";
+            mgr.SetProjectContext(assetsRoot, pkgRoot);
+
+            const auto colDiskPath = assetsRoot / "TestArch.tccollider";
+            const std::string v1 = "TomCatMeshCollider:\n  Version: 1\n  SourceMesh: 0\n  Shapes: []\n";
+            { std::ofstream(colDiskPath, std::ios::binary) << v1; }
+
+            auto* s = mgr.OpenOrFocus(AssetHandle(101), AssetAuthoringToolKind::MeshCollider,
+                colDiskPath, "TestArch.tccollider", true, false, v1, 1);
+            Require(s != nullptr && !s->Dirty, "OpenOrFocus initial session failed");
+
+            // Coalesced drag transaction + Esc cancel
+            mgr.BeginEditTransaction(*s, "Drag Box");
+            mgr.UpdateEditTransaction(*s, v1 + "# drag1\n");
+            mgr.UpdateEditTransaction(*s, v1 + "# drag2\n");
+            mgr.CancelEditTransaction(*s);
+            Require(!s->Dirty && s->DraftPayload == v1, "Esc cancel must restore pre-drag payload");
+
+            // Coalesced drag commit -> single Undo / Redo entry
+            mgr.BeginEditTransaction(*s, "Drag Box");
+            mgr.UpdateEditTransaction(*s, v1 + "# dragA\n");
+            mgr.UpdateEditTransaction(*s, v1 + "# dragB\n");
+            mgr.EndEditTransaction(*s);
+            Require(s->Dirty && s->UndoStack.size() == 1, "Coalesced drag must produce 1 undo entry");
+            Require(mgr.Undo(*s) && !s->Dirty && s->DraftPayload == v1, "Undo must restore baseline");
+            Require(mgr.Redo(*s) && s->Dirty && s->DraftPayload == v1 + "# dragB\n", "Redo must restore edit");
+
+            // Dirty session protects against external disk modification conflict
+            const std::string extDisk = v1 + "# external\n";
+            { std::ofstream(colDiskPath, std::ios::binary) << extDisk; }
+            std::string commitErr;
+            Require(!mgr.CommitToDisk(*s, nullptr, commitErr, false) && s->ExternalConflict,
+                "Dirty session must detect external disk modification and pause save");
+            Require(mgr.ReloadFromDisk(*s) && !s->Dirty && !s->ExternalConflict && s->DraftPayload == extDisk,
+                "ReloadFromDisk must resolve conflict and refresh payload");
+
+            // Read-only Package asset cannot save in-place or SaveCopyAs into Packages, but succeeds into Assets/
+            const auto roPath = pkgRoot / "ReadOnly.tccollider";
+            auto* ro = mgr.OpenOrFocus(AssetHandle(202), AssetAuthoringToolKind::MeshCollider,
+                roPath, "Packages/ReadOnly.tccollider", false, true, v1, 1);
+            Require(ro != nullptr && !ro->Writable && ro->ReadOnlyPackage, "Read-only package session state mismatch");
+            Require(!mgr.CommitToDisk(*ro, nullptr, commitErr, false), "Read-only package must reject in-place CommitToDisk");
+            Require(!mgr.SaveCopyAs(*ro, pkgRoot / "IllegalCopy.tccollider", nullptr, commitErr),
+                "SaveCopyAs must refuse Packages destination");
+            Require(mgr.SaveCopyAs(*ro, assetsRoot / "WritableCopy.tccollider", nullptr, commitErr),
+                ("SaveCopyAs must succeed into project Assets directory: " + commitErr).c_str());
+
+            // Stale async generation guard (re-fetch session pointer after opening sibling tab)
+            s = mgr.Find(AssetHandle(101), AssetAuthoringToolKind::MeshCollider);
+            Require(s != nullptr, "Primary session must remain open after opening second tab");
+            const uint64_t oldGen = s->PreviewGeneration;
+            mgr.CommitEdit(*s, "Bump", extDisk + "# bump\n");
+            Require(!mgr.AcceptAsyncResult(AssetHandle(101), AssetAuthoringToolKind::MeshCollider, oldGen),
+                "Stale preview generation callback must be dropped");
+            Require(mgr.Telemetry().StaleCallbacksDropped >= 1, "Telemetry must count dropped stale callbacks");
+
+            // 100 open/close stability cycles
+            mgr.ClearAll();
+            for (int cycle = 0; cycle < 100; ++cycle)
+            {
+                auto* doc = mgr.OpenOrFocus(AssetHandle(1000 + cycle), AssetAuthoringToolKind::MeshCollider,
+                    colDiskPath, "TestArch.tccollider", true, false, v1, static_cast<uint64_t>(cycle));
+                Require(doc != nullptr, "Stress open failed");
+                mgr.CommitEdit(*doc, "CycleEdit", v1 + "# c\n");
+                Require(!mgr.RequestClose(0) && mgr.GetPendingCloseIndex().has_value(),
+                    "Closing dirty tab must prompt confirmation");
+                Require(mgr.ForceClose(0), "ForceClose failed");
+            }
+            Require(mgr.GetSessions().empty() && mgr.Telemetry().ActiveVoices == 0,
+                "100 open/close cycles must leave zero open sessions and zero active voices");
+        }
         RHI::RenderDevice::Get().WaitIdle();
         Require(RHI::RenderDevice::Get().ValidationErrors()==0,"Editor preview produced validation errors");
         std::cout<<"Editor3DRegression passed: material edit/save, sphere preview and clip playback\n";

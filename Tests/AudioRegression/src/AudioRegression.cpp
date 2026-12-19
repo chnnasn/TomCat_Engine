@@ -4,6 +4,7 @@
 #include "TomCat/Audio/AudioDevice.h"
 #include "TomCat/Audio/AudioEngine.h"
 #include "TomCat/Audio/AudioSceneRuntime.h"
+#include "TomCat/Asset/SoundGraphAsset.h"
 #include "TomCat/Asset/ContentHash.h"
 #include "TomCat/Core/Log.h"
 #include "TomCat/Scene/ComponentRegistry.h"
@@ -1278,6 +1279,112 @@ Buses:
 		engine.Shutdown();
 	}
 
+	void TestSoundGraphCompileDeterminismPolyphonyAndMontageNotify()
+	{
+		using namespace TomCat;
+		const AssetHandle stoneA(0x1001ULL), stoneB(0x1002ULL), woodA(0x1003ULL), woodB(0x1004ULL);
+		auto graph = SoundGraphAsset::CreateFootstepTemplate(stoneA, stoneB, woodA, woodB);
+		graph.MaxPolyphony = 2;
+
+		// 1. Valid compilation & YAML round-trip.
+		std::string yaml, err;
+		Require(graph.Encode(yaml, err), ("SoundGraphAsset::Encode failed: " + err).c_str());
+		SoundGraphAsset decoded;
+		Require(SoundGraphAsset::Decode(yaml, decoded, err), ("SoundGraphAsset::Decode failed: " + err).c_str());
+		SoundGraphProgram prog;
+		Require(prog.Compile(decoded, err), ("SoundGraphProgram::Compile failed: " + err).c_str());
+
+		// 2. Reject invalid graphs: cycle, invalid bus, missing required clip.
+		{
+			SoundGraphAsset cyclic = graph;
+			cyclic.Edges.push_back({ 99, 9, "Out", 2, "In", SoundGraphWireKind::ClipRef });
+			SoundGraphProgram bad;
+			Require(!bad.Compile(cyclic, err), "SoundGraphProgram must reject cyclic graphs");
+		}
+		{
+			SoundGraphAsset badBus = graph;
+			badBus.Nodes.back().BusId = 9999;
+			SoundGraphProgram bad;
+			Require(!bad.Compile(badBus, err), "SoundGraphProgram must reject invalid BusId");
+		}
+		{
+			SoundGraphAsset missingClip = graph;
+			missingClip.Nodes[4].ClipHandle = AssetHandle(0);
+			SoundGraphProgram bad;
+			Require(!bad.Compile(missingClip, err), "SoundGraphProgram must reject reachable Clip node with empty handle");
+		}
+
+		// 3. Deterministic same-seed parity (Editor preview == Player runtime command sequence).
+		std::vector<SoundGraphPlayCommand> seqEditor, seqPlayer;
+		for (uint64_t seq = 1; seq <= 8; ++seq)
+		{
+			SoundGraphEvalContext ctx;
+			ctx.Seed = 4242;
+			ctx.Sequence = seq;
+			ctx.StringParams["surface"] = (seq % 2 == 0) ? "wood" : "stone";
+			ctx.FloatParams["speed"] = 1.0f + float(seq) * 0.5f;
+			ctx.WorldPosition = { 2.0f, 0.0f, -3.0f };
+			SoundGraphTrace trA, trB;
+			seqEditor.push_back(prog.Evaluate(ctx, &trA));
+			seqPlayer.push_back(prog.Evaluate(ctx, &trB));
+			Require(seqEditor.back().Accepted && seqEditor.back() == seqPlayer.back(),
+				"Same-seed SoundGraph evaluation must be bit-identical across preview and runtime");
+			if (seq % 2 == 1)
+				Require(seqEditor.back().ClipHandle == stoneA || seqEditor.back().ClipHandle == stoneB,
+					"Stone surface must select a stone clip");
+			else
+				Require(seqEditor.back().ClipHandle == woodA || seqEditor.back().ClipHandle == woodB,
+					"Wood surface must select a wood clip");
+		}
+
+		// 4. Montage notify -> SoundGraphRuntime::DispatchMontageNotify + polyphony limit + StopAllVoices cleanup.
+		auto& engine = AudioEngine::Get();
+		engine.Shutdown();
+		Require(engine.Initialize(CreateNullAudioDevice(), err), ("AudioEngine NullAudioDevice init failed: " + err).c_str());
+		// Use a real tiny WAV asset in a temporary project so CreateOneShotVoice creates active voices!
+		const auto root = std::filesystem::temp_directory_path() / ("tomcat_sg_audio_" + std::to_string(uint64_t(UUID())));
+		struct Cleanup { std::filesystem::path d; ~Cleanup() { std::error_code ec; std::filesystem::remove_all(d, ec); } } cleanup{ root };
+		std::filesystem::create_directories(root / "Assets");
+		std::vector<uint8_t> wav(44 + 44100 * 2, 0); // 1 second silent mono PCM16 WAV
+		std::memcpy(wav.data(), "RIFF", 4);
+		uint32_t riffSize = 36 + 44100 * 2; std::memcpy(wav.data() + 4, &riffSize, 4);
+		std::memcpy(wav.data() + 8, "WAVEfmt ", 8);
+		uint32_t fmtSize = 16; std::memcpy(wav.data() + 16, &fmtSize, 4);
+		uint16_t pcm = 1, ch = 1, align = 2, bps = 16;
+		uint32_t sr = 44100, br = 88200, dataSz = 44100 * 2;
+		std::memcpy(wav.data() + 20, &pcm, 2); std::memcpy(wav.data() + 22, &ch, 2);
+		std::memcpy(wav.data() + 24, &sr, 4); std::memcpy(wav.data() + 28, &br, 4);
+		std::memcpy(wav.data() + 32, &align, 2); std::memcpy(wav.data() + 34, &bps, 2);
+		std::memcpy(wav.data() + 36, "data", 4); std::memcpy(wav.data() + 40, &dataSz, 4);
+		std::ofstream(root / "Assets/step.wav", std::ios::binary).write(reinterpret_cast<const char*>(wav.data()), wav.size());
+
+		auto& assets = AssetManager::Get();
+		assets.Shutdown();
+		Require(assets.Initialize(root / "Assets", root / "Library"), "AssetManager init failed");
+		const auto realClip = assets.ImportAsset("step.wav");
+		auto liveGraph = SoundGraphAsset::CreateFootstepTemplate(realClip, realClip, realClip, realClip);
+		liveGraph.MaxPolyphony = 2;
+		SoundGraphProgram liveProg;
+		Require(liveProg.Compile(liveGraph, err, &engine.GetBusGraph()), ("Live SoundGraph compile failed: " + err).c_str());
+
+		const AssetHandle graphId(0x9001ULL);
+		auto& sgRuntime = SoundGraphRuntime::Get();
+		sgRuntime.StopAllVoices();
+		SoundGraphPlayCommand c1, c2, c3;
+		const auto v1 = sgRuntime.DispatchMontageNotify(graphId, liveProg, "Footstep", "stone", 3.0f, { 0, 0, 0 }, 77, &c1);
+		const auto v2 = sgRuntime.DispatchMontageNotify(graphId, liveProg, "Sound:Footstep", "wood", 4.0f, { 1, 0, 0 }, 77, &c2);
+		const auto v3 = sgRuntime.DispatchMontageNotify(graphId, liveProg, "Footstep", "stone", 5.0f, { 0, 0, 0 }, 77, &c3);
+		Require(v1 != 0 && v2 != 0 && c1.Accepted && c2.Accepted, "First two Montage notifies must play voices");
+		Require(v3 == 0 && !c3.Accepted && c3.RejectReason.find("Polyphony") != std::string::npos,
+			"Third concurrent voice must be rejected by MaxPolyphony=2");
+		Require(sgRuntime.GetActiveVoiceCount(graphId) == 2, "Active voice count must be 2");
+
+		sgRuntime.StopAllVoices();
+		Require(sgRuntime.GetActiveVoiceCount() == 0, "StopAllVoices must leave zero lingering voices");
+		assets.Shutdown();
+		engine.Shutdown();
+	}
+
 }
 
 int main()
@@ -1305,6 +1412,7 @@ int main()
 		TestWaveFootprintProbe();
 		TestAutoStreamingPolicy();
 		TestStreamingCapabilityQuery();
+		TestSoundGraphCompileDeterminismPolyphonyAndMontageNotify();
 		std::cout << "AudioRegression: PASS\n";
 		return 0;
 	}

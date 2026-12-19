@@ -9,6 +9,8 @@
 #include "TomCat/Scene/OpenWorldToolchain.h"
 #include "TomCat/Physics3D/Physics3DAdvanced.h"
 #include "TomCat/Asset/MeshArtifact.h"
+#include "TomCat/Asset/MeshColliderAsset.h"
+#include "TomCat/Asset/PhysicsAsset.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Scene/SceneSerializer.h"
 #include "TomCat/Physics3D/Physics3DWorld.h"
@@ -2903,6 +2905,188 @@ static void TestBeaconValleySingleTerrainMigration()
 	std::cout << "PASS TestBeaconValleySingleTerrainMigration (4 -> 49 tiles, exact center & holes preserved)\n";
 }
 
+void TestMeshColliderAssetArchwayAndPhysicsAssetRagdoll()
+{
+	// ---- Part A: Archway .tccollider fixture (2m wide x 3m tall opening, 0.4m radius x 1.8m character) ----
+	const auto root = std::filesystem::temp_directory_path() / ("tomcat_archway_reg_" + std::to_string(uint64_t(UUID())));
+	struct Cleanup {
+		std::filesystem::path dir;
+		~Cleanup() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
+	} cleanup{ root };
+
+	ProjectConfig archProjCfg;
+	archProjCfg.Name = "ArchwayColliderTest";
+	auto project = Project::CreateNew(root / "Project.tcproj", archProjCfg);
+	Check(project != nullptr, "Failed to create ArchwayColliderTest project");
+	auto& assets = AssetManager::Get();
+	assets.Shutdown();
+	Check(assets.SetProject(project), "SetProject failed");
+
+	// Build a 3-box archway .tccollider:
+	// Opening: x in [-1, +1] (2m wide), y in [0, 3] (3m high)
+	// Left pillar: x in [-2, -1], y in [0, 3], z in [-0.5, 0.5] -> center(-1.5, 1.5, 0), half(0.5, 1.5, 0.5)
+	// Right pillar: x in [1, 2], y in [0, 3], z in [-0.5, 0.5] -> center(1.5, 1.5, 0), half(0.5, 1.5, 0.5)
+	// Lintel: x in [-2, 2], y in [3, 4], z in [-0.5, 0.5] -> center(0, 3.5, 0), half(2.0, 0.5, 0.5)
+	MeshColliderAsset archAsset;
+	MeshColliderShapeDesc leftPillar{ 1, "LeftPillar", MeshColliderShapeKind::Box, { -1.5f, 1.5f, 0.0f }, { 1, 0, 0, 0 }, { 0.5f, 1.5f, 0.5f } };
+	MeshColliderShapeDesc rightPillar{ 2, "RightPillar", MeshColliderShapeKind::Box, { 1.5f, 1.5f, 0.0f }, { 1, 0, 0, 0 }, { 0.5f, 1.5f, 0.5f } };
+	MeshColliderShapeDesc lintel{ 3, "Lintel", MeshColliderShapeKind::Box, { 0.0f, 3.5f, 0.0f }, { 1, 0, 0, 0 }, { 2.0f, 0.5f, 0.5f } };
+	archAsset.Shapes = { leftPillar, rightPillar, lintel };
+	std::string yaml, err;
+	Check(archAsset.Encode(yaml, err), ("Archway .tccollider encode failed: " + err).c_str());
+	const auto colPath = project->GetAssetPath() / "Archway.tccollider";
+	std::ofstream(colPath) << yaml;
+	const auto colHandle = assets.ImportAsset("Archway.tccollider");
+	Check(uint64_t(colHandle) != 0, "Failed to import Archway.tccollider");
+
+	// Create two archway instances sharing the same .tccollider with distinct collision layers, plus a floor and a 0.4m x 1.8m character.
+	auto scene = CreateRef<Scene>();
+	auto floor = scene->CreateEntity("Floor");
+	SetPose(floor, { 0.0f, -0.5f, 0.0f });
+	floor.AddComponent<BoxCollider3D>().Size = { 30.0f, 0.5f, 30.0f };
+
+	auto archA = scene->CreateEntity("ArchA");
+	SetPose(archA, { 0.0f, 0.0f, 0.0f });
+	auto& mcA = archA.AddComponent<MeshCollider3D>();
+	mcA.CollisionAsset = colHandle;
+	mcA.CollisionLayer = 0x0002;
+
+	auto archB = scene->CreateEntity("ArchB");
+	SetPose(archB, { 10.0f, 0.0f, 0.0f });
+	auto& mcB = archB.AddComponent<MeshCollider3D>();
+	mcB.CollisionAsset = colHandle;
+	mcB.CollisionLayer = 0x0004;
+
+	auto guard = scene->CreateEntity("GuardCenter");
+	SetPose(guard, { 0.0f, 0.95f, -3.0f });
+	auto& cc = guard.AddComponent<CharacterController3D>();
+	cc.Radius = 0.4f;
+	cc.Height = 1.8f;
+
+	auto guardPillar = scene->CreateEntity("GuardPillar");
+	SetPose(guardPillar, { -1.5f, 0.95f, -3.0f });
+	auto& ccP = guardPillar.AddComponent<CharacterController3D>();
+	ccP.Radius = 0.4f;
+	ccP.Height = 1.8f;
+
+	// Dynamic body with missing .tccollider must NOT silently fall back to MeshHandle!
+	auto broken = scene->CreateEntity("BrokenCollider");
+	SetPose(broken, { -10.0f, 1.0f, 0.0f });
+	auto& mcBroken = broken.AddComponent<MeshCollider3D>();
+	mcBroken.CollisionAsset = AssetHandle(0xDEADBEEF12345678ULL);
+	broken.AddComponent<MeshComponent>().PrimitiveType = 1;
+
+	Check(scene->OnRuntimeStart(), "Failed to start archway runtime scene");
+
+	// Raycasts from z=-1.5 (in front of GuardCenter at z=-3) verify empty doorway, left pillar, right pillar, and lintel.
+	Check(!scene->Raycast3D({ 0.0f, 1.5f, -1.5f }, { 0.0f, 0.0f, 1.0f }, 5.0f, 0xFFFF, false).has_value(),
+		"Raycast through center archway opening must NOT hit");
+	auto hitL = scene->Raycast3D({ -1.5f, 1.5f, -1.5f }, { 0.0f, 0.0f, 1.0f }, 5.0f, 0xFFFF, false);
+	Check(hitL && hitL->Entity == archA.GetUUID(), "Raycast at left pillar must hit ArchA");
+	auto hitR = scene->Raycast3D({ 1.5f, 1.5f, -1.5f }, { 0.0f, 0.0f, 1.0f }, 5.0f, 0xFFFF, false);
+	Check(hitR && hitR->Entity == archA.GetUUID(), "Raycast at right pillar must hit ArchA");
+	auto hitT = scene->Raycast3D({ 0.0f, 3.5f, -1.5f }, { 0.0f, 0.0f, 1.0f }, 5.0f, 0xFFFF, false);
+	Check(hitT && hitT->Entity == archA.GetUUID(), "Raycast at top lintel must hit ArchA");
+	// Missing CollisionAsset must NOT silently fall back to Cube MeshComponent!
+	Check(!scene->Raycast3D({ -10.0f, 1.0f, -1.5f }, { 0.0f, 0.0f, 1.0f }, 5.0f, 0xFFFF, false).has_value(),
+		"Missing CollisionAsset must not silently fall back to MeshComponent");
+
+	// Walk both characters forward +6m in Z: center guard passes through opening; pillar guard is stopped before z = -0.5!
+	for (int step = 0; step < 60; ++step)
+	{
+		scene->MoveCharacter3D(guard.GetUUID(), { 0.0f, 0.0f, 0.1f }, 1.0f / 60.0f);
+		scene->MoveCharacter3D(guardPillar.GetUUID(), { 0.0f, 0.0f, 0.1f }, 1.0f / 60.0f);
+		StepFrames(*scene, 1);
+	}
+	Check(guard.GetComponent<Transform>()._Translation.z > 2.0f,
+		"Guard walking through center of 2m x 3m archway must pass through cleanly");
+	Check(guardPillar.GetComponent<Transform>()._Translation.z < -0.5f,
+		"Guard walking into left pillar must be blocked by collider");
+
+	// Edit shared .tccollider (lower lintel to y=1.5), reimport, and verify both ArchA & ArchB update while preserving distinct layers!
+	archAsset.Shapes[2].Center.y = 1.5f;
+	Check(archAsset.Encode(yaml, err), "Re-encode edited archway failed");
+	std::ofstream(colPath) << yaml;
+	assets.ImportAsset("Archway.tccollider");
+	scene->InvalidatePhysics3DSync();
+	StepFrames(*scene, 1);
+	auto hitA2 = scene->Raycast3D({ 0.0f, 1.5f, -4.0f }, { 0.0f, 0.0f, 1.0f }, 8.0f, 0x0002, false);
+	Check(hitA2 && hitA2->Entity == archA.GetUUID(), "ArchA must reflect updated lintel and preserve layer 0x0002");
+	auto hitB2 = scene->Raycast3D({ 10.0f, 1.5f, -4.0f }, { 0.0f, 0.0f, 1.0f }, 8.0f, 0x0004, false);
+	Check(hitB2 && hitB2->Entity == archB.GetUUID(), "ArchB must reflect updated lintel and preserve layer 0x0004");
+	scene->OnRuntimeStop();
+
+	// ---- Part B: PhysicsAsset (.tcphysics) duplicate leaf bones, FitLocked diff, and REAL Swing/Twist solver ----
+	SkeletonArtifact skel;
+	auto addBone = [&](const std::string& name, int32_t parent, const glm::vec3& restPos) {
+		SkeletonBone b;
+		b.Name = name;
+		b.Parent = parent;
+		b.Rest.Translation = restPos;
+		b.Rest.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		b.Rest.Scale = glm::vec3(1.0f);
+		b.InverseBind = glm::mat4(1.0f);
+		skel.Bones.push_back(b);
+	};
+	addBone("Root", -1, { 0, 1.0f, 0 });
+	addBone("Left", 0, { -0.25f, 0.0f, 0 });
+	addBone("Segment", 1, { 0.0f, -0.45f, 0 }); // Duplicate leaf name "Segment" under Left
+	addBone("Right", 0, { 0.25f, 0.0f, 0 });
+	addBone("Segment", 3, { 0.0f, -0.45f, 0 }); // Duplicate leaf name "Segment" under Right
+
+	PhysicsAsset fitted = PhysicsAsset::AutoFitFromSkeleton(skel, AssetHandle(0), 75.0f);
+	Check(fitted.Bones.size() == 5, "AutoFitFromSkeleton must preserve all 5 distinct full bone paths");
+	Check(fitted.Bones[2].BonePath == "Root/Left/Segment" && fitted.Bones[4].BonePath == "Root/Right/Segment",
+		"Duplicate leaf names must be disambiguated by full BonePath");
+
+	// Lock Left/Segment and refit; locked bone keeps authored radius.
+	fitted.Bones[2].CapsuleRadius = 0.21f;
+	fitted.Bones[2].FitLocked = true;
+	PhysicsAssetFitDiff diff;
+	PhysicsAsset refitted = PhysicsAsset::AutoFitFromSkeleton(skel, AssetHandle(0), 75.0f, &fitted, &diff);
+	Check(diff.PreservedLockedBones.size() == 1 && std::abs(refitted.Bones[2].CapsuleRadius - 0.21f) < 1e-4f,
+		"Refit must preserve FitLocked bone parameters");
+
+	std::vector<RagdollBoneConfig> boundConfigs;
+	std::vector<int32_t> rigMap;
+	PhysicsAssetBindingReport bindRep;
+	Check(refitted.BindToSkeleton(skel, 75.0f, boundConfigs, rigMap, bindRep), "PhysicsAsset BindToSkeleton failed");
+	Check(bindRep.BoundBoneCount == 5 && rigMap[2] == 2 && rigMap[4] == 4,
+		"BindToSkeleton must bind duplicate leaf bones to exact distinct rig indices");
+	Check(bindRep.EffectiveTotalMass >= 75.0f - 1e-2f, "EffectiveTotalMass must account for solver floor");
+
+	// Prove real Swing/Twist angular limit solver clamps out-of-bounds joint rotation!
+	RagdollController limCtrl;
+	std::vector<RagdollBoneConfig> limCfg(2);
+	limCfg[0] = { "Root", "", 0.5f, 0.15f, 0.2f, true, 20.0f, -15.0f, 15.0f };
+	limCfg[1] = { "Child", "Root", 0.5f, 0.12f, 0.2f, true, 20.0f, -15.0f, 15.0f };
+	limCtrl.Configure(limCfg, 75.0f);
+	// Activate with huge angular velocity on Child (90 deg/frame -> violates 20 deg swing & 15 deg twist limits!)
+	std::vector<RagdollBonePose> prevPose = {
+		{ { 0.0f, 2.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
+		{ { 0.0f, 2.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) }
+	};
+	const glm::quat extremeRot = glm::normalize(glm::angleAxis(glm::radians(85.0f), glm::vec3(1.0f, 0.0f, 0.0f))
+		* glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+	std::vector<RagdollBonePose> currPose = {
+		{ { 0.0f, 2.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
+		{ { 0.0f, 2.5f, 0.0f }, extremeRot }
+	};
+	Check(limCtrl.ActivatePhysical(prevPose, currPose, 1.0f / 60.0f), "ActivatePhysical failed");
+	for (int s = 0; s < 15; ++s)
+		limCtrl.Step(1.0f / 60.0f, 0.0f);
+	Check(limCtrl.GetDiagnostics().JointLimitClamps > 0,
+		"Real Swing/Twist joint limit solver must actively clamp out-of-bounds joint rotations");
+	Check(limCtrl.BeginRecover(true, 0.2f), "BeginRecover failed");
+	for (int s = 0; s < 20; ++s)
+		limCtrl.Step(1.0f / 60.0f, 0.0f, &prevPose);
+	Check(limCtrl.GetState() == RagdollState::Animated && limCtrl.GetDiagnostics().RecoverFrameCount > 0,
+		"Ragdoll must smoothly recover back to Animated state");
+
+	assets.Shutdown();
+	std::cout << "PASS TestMeshColliderAssetArchwayAndPhysicsAssetRagdoll (archway clearance, shared collider layers, duplicate-leaf bone paths, Swing/Twist solver)\n";
+}
+
 int main(int argc, char** argv)
 {
 	Log::Init();
@@ -3058,6 +3242,7 @@ int main(int argc, char** argv)
 	run("TestDenseTriggerBoolCheckEarlyOut", TestDenseTriggerBoolCheckEarlyOut);
 	run("TestScaledMeshReuseAndCapacityDiagnostics", TestScaledMeshReuseAndCapacityDiagnostics);
 	run("TestPhysicsCapacityLimitsAndProjectSettings", TestPhysicsCapacityLimitsAndProjectSettings);
+	run("TestMeshColliderAssetArchwayAndPhysicsAssetRagdoll", TestMeshColliderAssetArchwayAndPhysicsAssetRagdoll);
 	if (failed == 0)
 	{
 		std::cout << "All Physics3DRegression tests passed!\n";

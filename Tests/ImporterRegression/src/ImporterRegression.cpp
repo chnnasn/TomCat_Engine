@@ -8,6 +8,9 @@
 #include "TomCat/Asset/ContentHash.h"
 #include "TomCat/Asset/MaterialArtifact.h"
 #include "TomCat/Asset/MeshArtifact.h"
+#include "TomCat/Asset/MeshColliderAsset.h"
+#include "TomCat/Asset/PhysicsAsset.h"
+#include "TomCat/Asset/SoundGraphAsset.h"
 #include "TomCat/Asset/ShaderArtifact.h"
 #include "TomCat/Asset/SpriteAsset.h"
 #include "TomCat/Asset/TextureArtifact.h"
@@ -4475,6 +4478,157 @@ namespace {
 			<< commitMs << "ms)\n";
 	}
 
+	void TestAssetAuthoringFormatsDiagnosticsAndCookRoundTrip()
+	{
+		// 1. Exact texture payload calculation: 7x5 BC3 => mip0 64B, full 3 mips (7x5, 3x2, 1x1) => 96B.
+		std::vector<uint64_t> mipSizes;
+		const uint64_t bc3Mip0 = TomCat::ComputeTextureMipBytes(7, 5, TomCat::TextureArtifactFormat::BC3);
+		const uint64_t bc3Total = TomCat::ComputeTextureMipChainBytes(7, 5, TomCat::TextureArtifactFormat::BC3, 0, &mipSizes);
+		Require(bc3Mip0 == 64, "7x5 BC3 mip0 must be 64 bytes");
+		Require(mipSizes.size() == 3 && mipSizes[0] == 64 && mipSizes[1] == 16 && mipSizes[2] == 16,
+			"7x5 BC3 mip chain sizes must be [64, 16, 16]");
+		Require(bc3Total == 96, "7x5 BC3 full 3-mip payload must be 96 bytes");
+		Require(TomCat::ComputeTextureMipBytes(7, 5, TomCat::TextureArtifactFormat::RGBA8) == 140,
+			"7x5 RGBA8 mip0 must be 140 bytes");
+
+		// 2. Mesh UV2 per-triangle diagnostics & short LOD skip reason.
+		std::vector<TomCat::MeshArtifactVertex> uvVerts(6);
+		uvVerts[0].TexCoord2 = { 0.1f, 0.1f }; uvVerts[1].TexCoord2 = { 0.8f, 0.1f }; uvVerts[2].TexCoord2 = { 0.1f, 0.8f };
+		uvVerts[3].TexCoord2 = { 0.2f, 0.2f }; uvVerts[4].TexCoord2 = { 1.25f, 0.2f }; uvVerts[5].TexCoord2 = { 0.2f, 0.7f };
+		std::vector<uint32_t> uvIdx{ 0, 1, 2, 3, 4, 5 };
+		const auto uvVal = TomCat::ValidateLightmapUV2(uvVerts, uvIdx, 64);
+		Require(uvVal.HasOutOfBounds && !uvVal.OutOfBoundsTriangles.empty() && uvVal.OutOfBoundsTriangles[0] == 1,
+			"UV2 validation must report exact out-of-bounds triangle index");
+		Require(uvVal.HasOverlap && uvVal.OverlapTriangles.size() == 2,
+			"UV2 validation must report exact overlapping triangle indices");
+
+		const std::string tinyObj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n";
+		std::vector<uint8_t> meshBytes;
+		std::string err;
+		Require(TomCat::BuildMeshArtifact(
+			std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(tinyObj.data()), tinyObj.size()),
+			"tiny.obj", meshBytes, err), ("BuildMeshArtifact failed for tiny.obj: " + err).c_str());
+		TomCat::MeshArtifact meshArt;
+		Require(TomCat::DecodeMeshArtifact(std::move(meshBytes), meshArt, err), ("DecodeMeshArtifact failed: " + err).c_str());
+		const auto meshDiag = TomCat::InspectMeshArtifactDiagnostics(meshArt);
+		Require(meshDiag.TriangleCount == 1 && !meshDiag.Parts.empty() && !meshDiag.Parts[0].LodSkipReason.empty(),
+			"Short mesh must report explicit LOD skip reason (<384 indices)");
+
+		// 3. Full authoring + Cook + delete authoring dir + Mount cooked package round-trip for .tccollider, .tcphysics, .tcsound.
+		const auto root = std::filesystem::temp_directory_path() / ("tomcat_authoring_cook_" + std::to_string(uint64_t(TomCat::UUID())));
+		const auto pakPath = std::filesystem::temp_directory_path() / ("tomcat_authoring_cook_" + std::to_string(uint64_t(TomCat::UUID())) + ".tcpak");
+		struct Cleanup {
+			std::filesystem::path r, p;
+			~Cleanup() { std::error_code ec; std::filesystem::remove_all(r, ec); std::filesystem::remove(p, ec); }
+		} cleanup{ root, pakPath };
+
+		TomCat::ProjectConfig projCfg;
+		projCfg.Name = "AuthoringCookTest";
+		auto project = TomCat::Project::CreateNew(root / "Project.tcproj", projCfg);
+		Require(project != nullptr, "Failed to create AuthoringCookTest project");
+		const auto assetsDir = project->GetAssetPath();
+		{
+			std::ofstream(assetsDir / "Arch.obj") << tinyObj;
+			// Write minimal valid 16-bit mono PCM WAV (8 samples).
+			std::vector<uint8_t> wav(44 + 16, 0);
+			std::memcpy(wav.data(), "RIFF", 4);
+			uint32_t riffSize = 36 + 16; std::memcpy(wav.data() + 4, &riffSize, 4);
+			std::memcpy(wav.data() + 8, "WAVEfmt ", 8);
+			uint32_t fmtSize = 16; std::memcpy(wav.data() + 16, &fmtSize, 4);
+			uint16_t pcm = 1, ch = 1, align = 2, bps = 16;
+			uint32_t sr = 44100, br = 88200, dataSz = 16;
+			std::memcpy(wav.data() + 20, &pcm, 2);
+			std::memcpy(wav.data() + 22, &ch, 2);
+			std::memcpy(wav.data() + 24, &sr, 4);
+			std::memcpy(wav.data() + 28, &br, 4);
+			std::memcpy(wav.data() + 32, &align, 2);
+			std::memcpy(wav.data() + 34, &bps, 2);
+			std::memcpy(wav.data() + 36, "data", 4);
+			std::memcpy(wav.data() + 40, &dataSz, 4);
+			std::ofstream(assetsDir / "Step.wav", std::ios::binary).write(reinterpret_cast<const char*>(wav.data()), wav.size());
+		}
+
+		auto& assets = TomCat::AssetManager::Get();
+		assets.Shutdown();
+		Require(assets.SetProject(project), "SetProject failed");
+		const auto meshHandle = assets.ImportAsset("Arch.obj");
+		const auto wavHandle = assets.ImportAsset("Step.wav");
+		Require(uint64_t(meshHandle) != 0 && uint64_t(wavHandle) != 0, "Base mesh/audio import failed");
+
+		TomCat::MeshColliderAsset col;
+		col.SourceMesh = meshHandle;
+		TomCat::MeshColliderShapeDesc box;
+		box.ShapeId = 1; box.Name = "LeftPillar"; box.Kind = TomCat::MeshColliderShapeKind::Box;
+		box.Center = { -1.5f, 1.5f, 0.0f }; box.HalfExtents = { 0.5f, 1.5f, 0.5f };
+		col.Shapes.push_back(box);
+		std::string colYaml;
+		Require(col.Encode(colYaml, err), ("MeshColliderAsset encode failed: " + err).c_str());
+		std::ofstream(assetsDir / "Arch.tccollider") << colYaml;
+
+		TomCat::PhysicsAsset phys;
+		phys.SourceMesh = meshHandle;
+		TomCat::PhysicsAssetBone bone;
+		bone.BonePath = "Hips"; bone.MassWeight = 1.0f; bone.CapsuleRadius = 0.16f; bone.CapsuleHalfHeight = 0.20f;
+		bone.LimitsEnabled = true; bone.SwingConeDeg = 35.0f; bone.TwistMinDeg = -20.0f; bone.TwistMaxDeg = 20.0f;
+		phys.Bones.push_back(bone);
+		std::string physYaml;
+		Require(phys.Encode(physYaml, err), ("PhysicsAsset encode failed: " + err).c_str());
+		std::ofstream(assetsDir / "Guard.tcphysics") << physYaml;
+
+		auto sg = TomCat::SoundGraphAsset::CreateFootstepTemplate(wavHandle, wavHandle, wavHandle, wavHandle);
+		std::string sgYaml;
+		Require(sg.Encode(sgYaml, err), ("SoundGraphAsset encode failed: " + err).c_str());
+		std::ofstream(assetsDir / "Footstep.tcsound") << sgYaml;
+
+		const auto colHandle = assets.ImportAsset("Arch.tccollider");
+		const auto physHandle = assets.ImportAsset("Guard.tcphysics");
+		const auto sgHandle = assets.ImportAsset("Footstep.tcsound");
+		Require(uint64_t(colHandle) != 0 && uint64_t(physHandle) != 0 && uint64_t(sgHandle) != 0, "New authoring asset imports failed");
+
+		// Mark .tcsound AlwaysPackage and wire .tccollider + .tcphysics into a scene.
+		TomCat::AssetImportSettings sgSettings;
+		sgSettings[TomCat::AlwaysPackageSettingKey] = "true";
+		Require(assets.SetImportSettings(sgHandle, sgSettings), "Failed to set AlwaysPackage on .tcsound");
+
+		auto scene = TomCat::CreateRef<TomCat::Scene>();
+		auto eArch = scene->CreateEntity("Archway");
+		auto& mc = eArch.AddComponent<TomCat::MeshCollider3D>();
+		mc.CollisionAsset = colHandle;
+		auto eGuard = scene->CreateEntity("Guard");
+		auto& rc = eGuard.AddComponent<TomCat::RagdollComponent>();
+		rc.PhysicsAsset = physHandle;
+		const auto scenePath = assetsDir / "Main.tomcat";
+		Require(TomCat::SceneSerializer(scene).Serialize(scenePath), "Failed to serialize Main.tomcat");
+		const auto sceneHandle = assets.ImportAsset("Main.tomcat");
+		Require(uint64_t(sceneHandle) != 0, "Failed to import Main.tomcat");
+		Require(project->SetStartSceneHandle(sceneHandle), "Failed to set start scene handle for Cook");
+
+		Require(assets.CookToPackage(pakPath), "CookToPackage failed for .tccollider/.tcphysics/.tcsound");
+
+		// Remove authoring directory completely and verify Player-mode package loading works path-free!
+		assets.Shutdown();
+		std::error_code rmEc;
+		std::filesystem::remove_all(root, rmEc);
+		Require(!std::filesystem::exists(root, rmEc), "Authoring root should be deleted before package verification");
+		Require(assets.MountCookedPackage(pakPath), "MountCookedPackage failed");
+
+		TomCat::MeshColliderAsset cookedCol;
+		TomCat::PhysicsAsset cookedPhys;
+		TomCat::SoundGraphAsset cookedSg;
+		Require(assets.LoadMeshColliderAsset(colHandle, cookedCol, err), ("LoadMeshColliderAsset from cooked pak failed: " + err).c_str());
+		Require(cookedCol.SourceMesh == meshHandle && cookedCol.Shapes.size() == 1 && cookedCol.Shapes[0].Name == "LeftPillar",
+			"Cooked MeshColliderAsset mismatch");
+		Require(assets.LoadPhysicsAsset(physHandle, cookedPhys, err), ("LoadPhysicsAsset from cooked pak failed: " + err).c_str());
+		Require(cookedPhys.SourceMesh == meshHandle && cookedPhys.Bones.size() == 1 && cookedPhys.Bones[0].BonePath == "Hips",
+			"Cooked PhysicsAsset mismatch");
+		Require(assets.LoadSoundGraphAsset(sgHandle, cookedSg, err), ("LoadSoundGraphAsset from cooked pak failed: " + err).c_str());
+		Require(cookedSg.EventName == "Footstep" && cookedSg.Nodes.size() == sg.Nodes.size(),
+			"Cooked SoundGraphAsset mismatch");
+		assets.Shutdown();
+
+		std::cout << "PASS Asset authoring formats (.tccollider/.tcphysics/.tcsound), M1 mesh/texture diagnostics, and path-free Cook round-trip\n";
+	}
+
 }
 
 int main(int argc,char** argv)
@@ -4527,6 +4681,7 @@ int main(int argc,char** argv)
 		TestBatch1ScanSnapshotAndDependencyCache();
 		TestPreparedDependencyPublication();
 		TestBatch3IncrementalRefreshAndVerification();
+		TestAssetAuthoringFormatsDiagnosticsAndCookRoundTrip();
 		std::cout << "PASS production artifacts, bounded jobs, DDC, tcmeta v2, and monitored reimport\n";
 		return 0;
 	}
