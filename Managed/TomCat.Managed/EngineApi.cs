@@ -15,7 +15,8 @@ public enum AssetType
     CSharpScript = 8,
     Other = 9,
     Prefab = 10,
-    Skeleton = 14, SkeletalClip = 15, AnimationMontage = 17
+    Skeleton = 14, SkeletalClip = 15, AnimationMontage = 17,
+    MeshCollider = 18, PhysicsAsset = 19, SoundGraph = 20
 }
 
 public sealed class Texture2DAsset;
@@ -27,6 +28,9 @@ public sealed class SkeletonAsset;
 public sealed class SkeletalClipAsset;
 public sealed class AnimationMontageAsset;
 public sealed class MaterialAsset;
+public sealed class MeshColliderAsset;
+public sealed class PhysicsAsset;
+public sealed class SoundGraphAsset;
 
 public readonly struct AssetRef<T> : IEquatable<AssetRef<T>>
 {
@@ -43,6 +47,9 @@ public readonly struct AssetRef<T> : IEquatable<AssetRef<T>>
         : typeof(T) == typeof(SkeletalClipAsset) ? AssetType.SkeletalClip
         : typeof(T) == typeof(MeshAsset) ? AssetType.Mesh
         : typeof(T) == typeof(MaterialAsset) ? AssetType.Material
+        : typeof(T) == typeof(MeshColliderAsset) ? AssetType.MeshCollider
+        : typeof(T) == typeof(PhysicsAsset) ? AssetType.PhysicsAsset
+        : typeof(T) == typeof(SoundGraphAsset) ? AssetType.SoundGraph
         : typeof(T) == typeof(SceneAsset) ? AssetType.Scene
         : typeof(T) == typeof(PrefabAsset) ? AssetType.Prefab
         : AssetType.None;

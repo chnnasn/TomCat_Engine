@@ -1202,7 +1202,8 @@
         { "name": "Convex", "propertyId": "2805", "kind": "Bool" },
         { "name": "Density", "propertyId": "2806", "kind": "Float" },
         { "name": "Friction", "propertyId": "2807", "kind": "Float" },
-        { "name": "Restitution", "propertyId": "2808", "kind": "Float" }
+        { "name": "Restitution", "propertyId": "2808", "kind": "Float" },
+        { "name": "CollisionAsset", "propertyId": "2809", "kind": "UInt64", "conversion": "AssetRef", "managedType": "AssetRef<MeshColliderAsset>" }
       ]
     },
     {
@@ -1510,7 +1511,8 @@
         { "name": "Enabled", "propertyId": "4000", "kind": "Bool" },
         { "name": "TotalMass", "propertyId": "4001", "kind": "Float" },
         { "name": "RecoverBlendDuration", "propertyId": "4002", "kind": "Float" },
-        { "name": "StartPhysical", "propertyId": "4003", "kind": "Bool" }
+        { "name": "StartPhysical", "propertyId": "4003", "kind": "Bool" },
+        { "name": "PhysicsAsset", "propertyId": "4004", "kind": "UInt64", "conversion": "AssetRef", "managedType": "AssetRef<PhysicsAsset>" }
       ]
     },
     {

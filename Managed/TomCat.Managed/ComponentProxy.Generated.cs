@@ -2470,6 +2470,13 @@ public sealed partial class MeshCollider3D : IEntityComponent
         set => RegisteredComponentProperties.SetFloat(Entity, RegisteredTypeId,
             0x0000000000000af8UL, value);
     }
+
+    public AssetRef<MeshColliderAsset> CollisionAsset
+    {
+        get => new(RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000af9UL));
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000af9UL, value.Handle);
+    }
 }
 
 [RegisteredComponent(0x9f00000000000027UL)]
@@ -3905,6 +3912,13 @@ public sealed partial class Ragdoll : IEntityComponent
         get => RegisteredComponentProperties.GetBool(Entity, RegisteredTypeId, 0x0000000000000fa3UL);
         set => RegisteredComponentProperties.SetBool(Entity, RegisteredTypeId,
             0x0000000000000fa3UL, value);
+    }
+
+    public AssetRef<PhysicsAsset> PhysicsAsset
+    {
+        get => new(RegisteredComponentProperties.GetUInt64(Entity, RegisteredTypeId, 0x0000000000000fa4UL));
+        set => RegisteredComponentProperties.SetUInt64(Entity, RegisteredTypeId,
+            0x0000000000000fa4UL, value.Handle);
     }
 }
 
