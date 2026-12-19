@@ -55,6 +55,7 @@ namespace TomCat {
 
 		void OnImGuiRender(bool* hierarchyOpen = nullptr, bool* inspectorOpen = nullptr,
 			bool sceneDirty = false);
+		void DrawMontage(bool& open, bool edit) { m_Authors.DrawMontage(open,edit); }
 		void DrawTimeline(bool& open, bool edit) { m_Authors.DrawTimeline(open,edit); }
 		Ref<Scene> TimelinePreview() const { return m_Authors.TimelinePreview(); }
 		void OnAnimatorGraphImGuiRender(bool* open = nullptr) { m_Authors.OnAnimatorGraphImGuiRender(open); }

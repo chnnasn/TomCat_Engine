@@ -182,10 +182,12 @@ namespace TomCat {
 			Scene,
 			AnimationClip,
 			AnimatorController,
+			AnimationMontage,
 			Timeline,
 			TilePalette
 		};
 		std::filesystem::path m_PendingCreateAuthoringAssetParent;
+		AssetHandle m_MontageClip{0};
 		AuthoringAssetKind m_PendingCreateAuthoringAsset = AuthoringAssetKind::None;
 
 		// 行内重命名状态

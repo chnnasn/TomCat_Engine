@@ -285,6 +285,9 @@ namespace TomCat {
 					case AssetType::AnimationClip:
 						FocusEditorPanel("Animation", m_ShowAnimationPanel);
 						break;
+					case AssetType::AnimationMontage:
+						FocusEditorPanel("Montage",m_ShowMontagePanel);
+						break;
 					case AssetType::Timeline:
 						FocusEditorPanel("Timeline",m_ShowTimelinePanel);
 						break;

@@ -371,6 +371,7 @@ namespace TomCat {
 		bool m_ShowGamePanel = true;
 		bool m_ShowAnimationPanel = false;
 		bool m_ShowAnimatorPanel = false;
+		bool m_ShowMontagePanel = false;
 		bool m_ShowTimelinePanel = false;
 		bool m_HadTimelinePreview = false;
 		bool m_ShowTilePalettePanel = false;

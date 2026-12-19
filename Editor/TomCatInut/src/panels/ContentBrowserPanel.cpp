@@ -3,6 +3,7 @@
 #include "tcpch.h"
 
 #include "ContentBrowserPanel.h"
+#include "TomCat/Asset/AnimationMontage.h"
 #include "TomCat/Scene/SceneSerializer.h"
 #include "TomCat/Scene/Entity.h"
 #include "../AssetFileTransfer.h"
@@ -969,7 +970,7 @@ namespace TomCat {
 		if (metadata && metadata->Type == AssetType::Scene && m_SceneOpenCallback)
 			m_SceneOpenCallback(handle);
 		else if (metadata && (metadata->Type == AssetType::AnimationClip
-			|| metadata->Type == AssetType::AnimatorController || metadata->Type == AssetType::Timeline
+			|| metadata->Type == AssetType::AnimatorController || metadata->Type == AssetType::Timeline || metadata->Type == AssetType::AnimationMontage
 			|| metadata->Type == AssetType::TilePalette)
 			&& m_AuthoringAssetOpenCallback)
 			m_AuthoringAssetOpenCallback(handle, metadata->Type);
@@ -1379,6 +1380,23 @@ namespace TomCat {
 				extension = ".tccontroller";
 				contents = "TomCatAnimatorController:\n  Version: 1\n  InitialState: \"\"\n  Parameters: []\n  States: []\n  Transitions: []\n";
 				break;
+			case AuthoringAssetKind::AnimationMontage:
+			{
+				baseName="New Montage";
+				extension=".tcmontage";
+				auto& assets=AssetManager::Get();
+				AssetHandle model(0);
+				std::string name,error;
+				if (!assets.ResolveRigChild(m_MontageClip,AssetType::SkeletalClip,model,name)) return;
+				auto rig=assets.LoadSharedSkeleton(model);
+				int index=rig ? rig->FindClip(name) : -1;
+				if (index<0) { TC_Core_Error("Missing montage clip {0}",name); return; }
+				AnimationMontage asset;
+				asset.Segments.push_back({1,m_MontageClip,0,std::llround(double(rig->Clips[index].Duration)*AnimationMontage::Ticks)});
+				asset.Sections.push_back({1,"Default"});
+				if (!asset.Encode(contents,error)) { TC_Core_Error("Cannot create montage: {0}",error); return; }
+				break;
+			}
 			case AuthoringAssetKind::Timeline:
 				baseName = "New Timeline";
 				extension = ".tctimeline";
@@ -1459,6 +1477,28 @@ namespace TomCat {
 			{
 				m_PendingCreateAuthoringAssetParent = createParent;
 				m_PendingCreateAuthoringAsset = AuthoringAssetKind::AnimationClip;
+			}
+			if (ImGui::BeginMenu("Animation Montage"))
+			{
+				bool any=false;
+				for (auto& [id,metadata]:AssetManager::Get().GetRegistry().GetAssets())
+				{
+					if (metadata.IsMissing || metadata.Type!=AssetType::Mesh) continue;
+					for (auto& clip:metadata.SubAssets)
+					{
+						if (clip.Type!=AssetType::SkeletalClip) continue;
+						any=true;
+						auto label=PathToUTF8(metadata.FilePath)+" / "+clip.Name;
+						if (ImGui::MenuItem(label.c_str()))
+						{
+							m_MontageClip=clip.Handle;
+							m_PendingCreateAuthoringAssetParent=createParent;
+							m_PendingCreateAuthoringAsset=AuthoringAssetKind::AnimationMontage;
+						}
+					}
+				}
+				if (!any) ImGui::TextDisabled("Import a model with skeletal clips first.");
+				ImGui::EndMenu();
 			}
 			if (ImGui::MenuItem("Timeline"))
 			{

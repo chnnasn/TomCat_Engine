@@ -1,6 +1,7 @@
 #pragma once
 #include "../AnimatorGraphView.h"
 #include "TomCat/Asset/TimelineAsset.h"
+#include "TomCat/Asset/AnimationMontage.h"
 
 // Animator Graph, Animation timeline and Tile Palette authoring editors,
 // extracted from SceneHierarchyPanel. Owns all standalone authoring window
@@ -35,9 +36,11 @@ namespace TomCat {
 		explicit SceneAuthoringEditorsPanel(HierarchyPanelShared& shared)
 			: m_Shared(shared) {}
 
+		void DrawMontage(bool& open, bool edit);
 		void DrawTimeline(bool& open, bool edit);
 		Ref<Scene> TimelinePreview() const
 		{
+			if (m_MontagePreview && m_MontageSource.lock()==m_Shared.Context) return m_MontagePreview;
 			if (m_TimelinePreview && m_PreviewSource.lock()==m_Shared.Context) return m_TimelinePreview;
 			return m_Shared.PreviewSource.lock()==m_Shared.Context ? m_Shared.CameraPreview : nullptr;
 		}
@@ -177,6 +180,25 @@ namespace TomCat {
 			bool Dirty = false;
 			std::string Message;
 		};
+
+		struct MontageDraft
+		{
+			AnimationMontage Asset, Committed;
+			MontageProgram Map;
+			std::string Baseline, Message, Error;
+			std::vector<AnimationMontage> Undo, Redo;
+			bool Dirty=false, Loaded=false, Editing=false, Snap=true, Playing=false, Validate=true;
+			uint64_t Actor=0, Selection=0, Revision=0;
+			int Track=1;
+			int64_t Cursor=0, DragTick=0;
+			float Zoom=1, Pan=0;
+		};
+		std::unordered_map<uint64_t,MontageDraft> m_Montages;
+		uint64_t m_MontageHandle=0;
+		Ref<Scene> m_MontagePreview;
+		std::weak_ptr<Scene> m_MontageSource;
+		void DrawMontageContent(bool edit);
+		void DrawMontageProperties(MontageDraft& draft,bool writable,bool& changed);
 
 		struct TimelineDraft
 		{

@@ -844,6 +844,8 @@ namespace HierarchyDetail {
 			{
 				auto& value = std::get<uint64_t>(field.Value);
 				const bool assetField = field.Type == ScriptFieldType::AssetRef;
+				const bool montage=assetField && (field.TypeName=="TomCat.AssetRef<TomCat.AnimationMontageAsset>" ||
+					(metadata && metadata->TypeName=="TomCat.AssetRef<TomCat.AnimationMontageAsset>"));
 				auto& registry = AssetManager::Get().GetRegistry();
 				const auto* asset = assetField ? registry.GetMetadata(AssetHandle(value)) : nullptr;
 				Entity target = !assetField && shared && shared->Context ? shared->Context->FindEntityByUUID(UUID(value)) : Entity{};
@@ -870,8 +872,10 @@ namespace HierarchyDetail {
 					{
 						if (payload->DataSize == sizeof(uint64_t))
 						{
-							value = *static_cast<const uint64_t*>(payload->Data);
-							changed = true;
+							auto candidate=*static_cast<const uint64_t*>(payload->Data);
+							auto item=montage ? registry.GetMetadata(AssetHandle(candidate)) : nullptr;
+							if (!montage || (item && !item->IsMissing && item->Type==AssetType::AnimationMontage))
+							{ value=candidate; changed=true; }
 						}
 					}
 					ImGui::EndDragDropTarget();
@@ -883,7 +887,7 @@ namespace HierarchyDetail {
 					ImGui::Separator();
 					if (assetField) {
 						for (const auto& [handle,candidate] : registry.GetAssets()) {
-							if (candidate.IsMissing) continue;
+							if (candidate.IsMissing || (montage && candidate.Type!=AssetType::AnimationMontage)) continue;
 							if (ImGui::Selectable((PathToUTF8(candidate.FilePath)+"##"+std::to_string(static_cast<uint64_t>(handle))).c_str(),value==static_cast<uint64_t>(handle))) {
 								value=static_cast<uint64_t>(handle);changed=true;
 							}

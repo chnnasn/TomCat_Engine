@@ -2,7 +2,7 @@
 auto& nodes = asset.PoseNodes;
 auto& view = editor.PoseView;
 static const char* names[] = {"State Machine","Clip","Blend Tree","Blend","Layer Mask",
-	"Additive","One Shot","Aim IK","Two Bone IK","Foot Placement","Output"};
+	"Additive","One Shot","Aim IK","Two Bone IK","Foot Placement","Output","Montage Slot"};
 auto label = [&](const PoseNode& n) {
 	return std::to_string(n.Id) + " " + (n.Name.empty() ? names[int(n.Op)] : n.Name);
 };
@@ -31,23 +31,24 @@ ImGui::SameLine();
 if (ImGui::Button("Add Node")) ImGui::OpenPopup("PoseOps");
 if (ImGui::BeginPopup("PoseOps"))
 {
-	for (int i=1; i<int(PoseOp::Output); ++i)
+	for (int i=1; i<=int(PoseOp::Slot); ++i)
 	{
-		if (!ImGui::MenuItem(names[i])) continue;
+		if (i==int(PoseOp::Output) || !ImGui::MenuItem(names[i])) continue;
 		PoseNode n;
 		n.Id = nextId();
 		n.Op = PoseOp(i);
-		if (n.Op >= PoseOp::Blend)
+		if (PoseInputs(n.Op)>0)
 		{
 			n.A = output->A;
 			output->A = n.Id;
-			if (n.Op <= PoseOp::OneShot)
+			if (PoseInputs(n.Op)==2)
 			{
 				PoseNode clip;
 				clip.Id = n.B = n.Id+1;
 				clip.Op = PoseOp::Clip;
 				nodes.push_back(clip);
 			}
+			else if (n.Op==PoseOp::Slot) n.SlotKey="FullBody";
 			else n.Weight = 0;
 		}
 		view.SelectedState = label(n);
@@ -70,6 +71,7 @@ for (const auto& n : nodes)
 }
 DrawAnimatorGraphView(view,titles,links,titles.front());
 std::string problem;
+if (editor.Dirty) AnimatorControllerAssetCodec::UpgradeToV2(asset);
 if (!AnimatorControllerAssetCodec::Validate(asset,problem)) ImGui::TextWrapped("%s",problem.c_str());
 for (auto& n : nodes)
 {
@@ -94,8 +96,8 @@ for (auto& n : nodes)
 			{ id=src.Id; editor.Dirty=true; }
 		ImGui::EndCombo();
 	};
-	if (n.Op>=PoseOp::Blend) input("Input pose",n.A);
-	if (n.Op>=PoseOp::Blend && n.Op<=PoseOp::OneShot) input("Layer pose",n.B);
+	if (PoseInputs(n.Op)>0) input("Input pose",n.A);
+	if (PoseInputs(n.Op)==2) input("Layer pose",n.B);
 	if (n.Op==PoseOp::Clip)
 	{
 		editor.Dirty |= DrawTypedAuthoringAssetField("Motion",AssetType::SkeletalClip,n.Asset);
@@ -127,7 +129,8 @@ for (auto& n : nodes)
 			ImGui::EndCombo();
 		}
 	}
-	if (n.Op==PoseOp::LayerMask || n.Op==PoseOp::Additive) field("Mask root",n.Bone);
+	if (n.Op==PoseOp::Slot) field("Slot key",n.SlotKey);
+	if (n.Op==PoseOp::LayerMask || n.Op==PoseOp::Additive || n.Op==PoseOp::Slot) field("Mask root",n.Bone);
 	if (n.Op==PoseOp::Additive)
 		editor.Dirty |= InspectorUI::DragFloat("Reference (s)",&n.ReferenceTime,.01f,-1,3600);
 	if (n.Op>=PoseOp::AimIK && n.Op<=PoseOp::FootPlacement)

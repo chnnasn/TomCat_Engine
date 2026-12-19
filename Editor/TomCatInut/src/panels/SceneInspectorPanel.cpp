@@ -1,6 +1,7 @@
 #include "TomCat/Core/Log.h"
 #include "TomCat/Debug/Instrumentor.h"
 #include "SceneInspectorPanel.h"
+#include "TomCat/Scene/MontagePlayer.h"
 #include "SceneHierarchyDetail.h"
 
 #include <ImGui/imgui.h>
@@ -407,6 +408,22 @@ namespace TomCat {
 					ImGui::Text("Requested %.4f   Actual %.4f", glm::length(motion.Requested), glm::length(motion.Actual));
 					ImGui::TreePop();
 				}
+			}
+			if (auto* m=animator.Runtime.Montage.get(); m && ImGui::TreeNode("Montage Runtime"))
+			{
+				if (m->Instance)
+				{
+					ImGui::Text("Instance %llu   Priority %d",static_cast<unsigned long long>(m->Instance),m->Priority);
+					ImGui::TextWrapped("%s / %s",m->Binding->Program->Asset.SlotKey.c_str(),m->Section().Name.c_str());
+					ImGui::Text("Local %.3f s   Weight %.2f",double(m->Time)/AnimationMontage::Ticks,m->Current().Weight);
+					auto next=m->NextId();
+					auto& program=*m->Binding->Program;
+					ImGui::TextWrapped("Next: %s",next ? program.Asset.Sections[program.ById.at(next)].Name.c_str() : "End");
+					for (auto i:m->Windows) ImGui::TextWrapped("Open: %s",program.Asset.Notifies[i].Key.c_str());
+				}
+				else ImGui::TextDisabled(m->FadeLeft ? "Blending out" : "Idle");
+				if (!m->Diagnostic.empty()) ImGui::TextWrapped("%s",m->Diagnostic.c_str());
+				ImGui::TreePop();
 			}
 			float blendDuration = animator.BlendDuration;
 			if (InspectorUI::DragFloat("Blend Duration", &blendDuration, 0.01f, 0.0f, 10.0f,

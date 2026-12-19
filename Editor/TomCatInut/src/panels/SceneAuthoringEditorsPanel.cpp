@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "TomCat/Scene/Components.h"
+#include "TomCat/Scene/MontagePlayer.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Asset/SpriteAsset.h"
 #include "TomCat/Project/Project.h"
@@ -33,6 +34,7 @@ namespace TomCat {
 	}
 
 #include "CinematicEditors.inl"
+#include "MontageEditor.inl"
 
 	bool SceneAuthoringEditorsPanel::OpenAuthoringAsset(AssetHandle handle, AssetType type)
 	{
@@ -55,6 +57,22 @@ namespace TomCat {
 		};
 		std::string document;
 		std::string error;
+		if (type == AssetType::AnimationMontage)
+		{
+			m_MontagePreview.reset();
+			m_MontageHandle=handle;
+			auto& d=m_Montages[m_MontageHandle];
+			d.Playing=false;
+			if (!d.Dirty)
+			{
+				d={};
+				d.Loaded=ReadAuthoringAssetDocument(path,d.Baseline,d.Message)
+					&& AnimationMontage::Decode(d.Baseline,d.Asset,d.Message);
+				d.Committed=d.Asset;
+				if (d.Loaded) d.Selection=d.Asset.Sections.front().Id;
+			}
+			return true;
+		}
 		if (type == AssetType::Timeline)
 		{
 			m_TimelineHandle=handle;
@@ -603,7 +621,7 @@ namespace TomCat {
 					state.MotionKind=AnimatorMotionKind::BlendTree;
 					state.ClipHandle=AssetHandle(0);
 					state.ClipName.clear();
-					asset.Version=asset.PoseNodes.empty()?3:4;
+					AnimatorControllerAssetCodec::UpgradeToV2(asset);
 					editor.Dirty=true;
 				}
 				if (!asset.BlendTrees.empty() && InspectorUI::BeginCombo("Reuse tree","Select"))
