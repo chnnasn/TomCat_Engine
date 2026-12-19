@@ -85,9 +85,10 @@ struct Field {
 };
 struct ComboStyle {
     ComboStyle() {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(81,81,81,255));
-        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(81,81,81,255));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(96,96,96,255));
+        const bool light = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x > 0.5f;
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, light ? IM_COL32(211,211,211,255) : IM_COL32(81,81,81,255));
+        ImGui::PushStyleColor(ImGuiCol_Button, light ? IM_COL32(211,211,211,255) : IM_COL32(81,81,81,255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, light ? IM_COL32(198,198,198,255) : IM_COL32(96,96,96,255));
     }
     ~ComboStyle() { ImGui::PopStyleColor(3); }
 };

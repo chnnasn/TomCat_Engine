@@ -87,6 +87,9 @@ void VulkanContext::Recreate(uint32_t width, uint32_t height) {
     create.surface = m_Surface; create.minImageCount = imageCount; create.imageFormat = m_Format; create.imageColorSpace = chosen->colorSpace;
     create.imageExtent = extent; create.imageArrayLayers = 1;
     create.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    m_SupportsTransferSrc = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+    if (m_SupportsTransferSrc)
+        create.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     create.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE; create.preTransform = caps.currentTransform;
     create.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (!(caps.supportedCompositeAlpha & create.compositeAlpha)) {
@@ -245,6 +248,59 @@ void VulkanContext::RenderImGui(ImDrawData* data) {
         VK_ACCESS_SHADER_READ_BIT);
         SubmitFrameCommands();
     }
+}
+bool VulkanContext::CaptureSwapchainRGBA(uint32_t& outWidth, uint32_t& outHeight, std::vector<uint8_t>& outRGBA) {
+    if (!m_Acquired || !m_Rendered || !m_SupportsTransferSrc || m_Width == 0 || m_Height == 0)
+        return false;
+    m_Device->EndGraphicsPass();
+    const size_t bytes = size_t(m_Width) * m_Height * 4;
+    auto staging = m_Device->Buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    auto commands = m_Device->Commands();
+
+    VkImageMemoryBarrier toSrc{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    toSrc.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    toSrc.srcQueueFamilyIndex = toSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toSrc.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    toSrc.image = m_Images[m_Image];
+    toSrc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toSrc);
+
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {m_Width, m_Height, 1};
+    vkCmdCopyImageToBuffer(commands, m_Images[m_Image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging->Buffer, 1, &copy);
+
+    VkImageMemoryBarrier backToColor{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    backToColor.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    backToColor.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    backToColor.srcQueueFamilyIndex = backToColor.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    backToColor.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    backToColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    backToColor.image = m_Images[m_Image];
+    backToColor.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0, 0, nullptr, 0, nullptr, 1, &backToColor);
+
+    m_Device->Keep(staging);
+    const uint64_t sub = SubmitFrameCommands();
+    m_Device->WaitForSubmission(sub);
+
+    outWidth = m_Width;
+    outHeight = m_Height;
+    outRGBA.resize(bytes);
+    std::memcpy(outRGBA.data(), staging->Mapped, bytes);
+    const bool isBgra = (m_Format == VK_FORMAT_B8G8R8A8_UNORM || m_Format == VK_FORMAT_B8G8R8A8_SRGB);
+    if (isBgra) {
+        for (size_t i = 0; i + 3 < bytes; i += 4)
+            std::swap(outRGBA[i], outRGBA[i + 2]);
+    }
+    for (size_t i = 3; i < bytes; i += 4)
+        outRGBA[i] = 255;
+    return true;
 }
 void VulkanContext::SwapBuffers() {
     m_Device->EndGraphicsPass(); // transfer commands are invalid inside a render pass

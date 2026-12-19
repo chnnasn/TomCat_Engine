@@ -31,6 +31,8 @@ namespace TomCat {
 		void BlockKeyboardEvents(bool block) { m_BlockKeyboardEvents = block; }
 
 		 void SetDarkThemeColors();
+		 void SetLightThemeColors();
+		 bool IsLightTheme() const { return m_LightTheme; }
 
 		// Display scale of the surface the interface is drawn on: the device pixel
 		// ratio on the web, the window DPI scale on the desktop. Fonts are baked and
@@ -57,6 +59,7 @@ namespace TomCat {
 		// texture. Must run outside an ImGui frame.
 		void RebuildFonts();
 		bool m_EditorStyling = false;
+		bool m_LightTheme = false;
         bool m_BlockMouseEvents = true;
 		bool m_BlockKeyboardEvents = true;
 		// Kept apart so each source can change without clobbering the other.

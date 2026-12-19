@@ -184,7 +184,10 @@ namespace TomCat {
 			AnimatorController,
 			AnimationMontage,
 			Timeline,
-			TilePalette
+			TilePalette,
+			MeshCollider,
+			PhysicsAsset,
+			SoundGraph
 		};
 		std::filesystem::path m_PendingCreateAuthoringAssetParent;
 		AssetHandle m_MontageClip{0};

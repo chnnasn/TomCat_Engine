@@ -960,6 +960,16 @@ namespace TomCat {
 		}
 		if (!IsWritablePath(managedPath))
 		{
+			// Allow read-only Package assets supported by the Asset Editor to open in read-only preview mode.
+			const auto* roMeta = BrowserMetadata(managedPath);
+			if (roMeta && m_AuthoringAssetOpenCallback
+				&& (roMeta->Type == AssetType::Mesh || roMeta->Type == AssetType::Texture2D
+					|| roMeta->Type == AssetType::Material || roMeta->Type == AssetType::MeshCollider
+					|| roMeta->Type == AssetType::PhysicsAsset || roMeta->Type == AssetType::SoundGraph))
+			{
+				m_AuthoringAssetOpenCallback(roMeta->Handle, roMeta->Type);
+				return;
+			}
 			TC_Warn("Package files are read-only editor resources and cannot be opened as project assets: {0}",
 				PathToUTF8(managedPath));
 			return;
@@ -971,7 +981,10 @@ namespace TomCat {
 			m_SceneOpenCallback(handle);
 		else if (metadata && (metadata->Type == AssetType::AnimationClip
 			|| metadata->Type == AssetType::AnimatorController || metadata->Type == AssetType::Timeline || metadata->Type == AssetType::AnimationMontage
-			|| metadata->Type == AssetType::TilePalette)
+			|| metadata->Type == AssetType::TilePalette
+			|| metadata->Type == AssetType::Mesh || metadata->Type == AssetType::Texture2D
+			|| metadata->Type == AssetType::Material || metadata->Type == AssetType::MeshCollider
+			|| metadata->Type == AssetType::PhysicsAsset || metadata->Type == AssetType::SoundGraph)
 			&& m_AuthoringAssetOpenCallback)
 			m_AuthoringAssetOpenCallback(handle, metadata->Type);
 		else if (metadata && metadata->Type == AssetType::CSharpScript)
@@ -1407,6 +1420,21 @@ namespace TomCat {
 				extension = ".tctilepalette";
 				contents = "TomCatTilePalette:\n  Version: 1\n  CellSize: [1, 1]\n  CellGap: [0, 0]\n  Tiles: []\n";
 				break;
+			case AuthoringAssetKind::MeshCollider:
+				baseName = "New Mesh Collider";
+				extension = ".tccollider";
+				contents = "TomCatMeshCollider:\n  Version: 1\n  SourceMesh: 0\n  Shapes:\n    - ShapeId: 1\n      Name: Box_1\n      Kind: Box\n      Center: [0, 0, 0]\n      Rotation: [0, 0, 0, 1]\n      HalfExtents: [0.5, 0.5, 0.5]\n      Radius: 0.5\n      CylinderHalfHeight: 0.5\n      AllParts: true\n";
+				break;
+			case AuthoringAssetKind::PhysicsAsset:
+				baseName = "New Physics Asset";
+				extension = ".tcphysics";
+				contents = "TomCatPhysicsAsset:\n  Version: 1\n  SourceMesh: 0\n  SkeletonSignature: 0\n  TotalMass: 75\n  RecoverBlendDuration: 0.35\n  StartPhysical: false\n  Bones:\n    - BonePath: Hips\n      ParentPath: \"\"\n      MassWeight: 1\n      CapsuleRadius: 0.16\n      CapsuleHalfHeight: 0.2\n      FitLocked: false\n      LimitsEnabled: true\n      SwingConeDeg: 45\n      TwistMinDeg: -30\n      TwistMaxDeg: 30\n";
+				break;
+			case AuthoringAssetKind::SoundGraph:
+				baseName = "New Sound Graph";
+				extension = ".tcsound";
+				contents = "TomCatSoundGraph:\n  Version: 1\n  EventName: Footstep\n  DefaultSeed: 1337\n  MaxPolyphony: 8\n  Parameters:\n    - Name: surface\n      Kind: String\n      DefaultString: stone\n    - Name: speed\n      Kind: Float\n      DefaultFloat: 3.0\n  Nodes:\n    - Id: 1\n      Kind: EventEntry\n      Name: OnFootstep\n      Pos: [40, 160]\n    - Id: 2\n      Kind: Output\n      Name: SFX Output\n      Pos: [420, 160]\n      BusId: 2\n      BusName: SFX\n      MixerGroup: 2\n  Edges: []\n";
+				break;
 			case AuthoringAssetKind::None:
 				return;
 		}
@@ -1518,6 +1546,22 @@ namespace TomCat {
 					m_PendingCreateAuthoringAsset = AuthoringAssetKind::TilePalette;
 				}
 				ImGui::EndMenu();
+			}
+			ImGui::Separator();
+			if (ImGui::MenuItem("Mesh Collider (.tccollider)"))
+			{
+				m_PendingCreateAuthoringAssetParent = createParent;
+				m_PendingCreateAuthoringAsset = AuthoringAssetKind::MeshCollider;
+			}
+			if (ImGui::MenuItem("Physics Asset (.tcphysics)"))
+			{
+				m_PendingCreateAuthoringAssetParent = createParent;
+				m_PendingCreateAuthoringAsset = AuthoringAssetKind::PhysicsAsset;
+			}
+			if (ImGui::MenuItem("Sound Graph (.tcsound)"))
+			{
+				m_PendingCreateAuthoringAssetParent = createParent;
+				m_PendingCreateAuthoringAsset = AuthoringAssetKind::SoundGraph;
 			}
 			ImGui::EndMenu();
 		}

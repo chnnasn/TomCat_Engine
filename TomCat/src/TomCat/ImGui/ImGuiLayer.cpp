@@ -240,6 +240,7 @@ namespace TomCat {
 
 	void ImGuiLayer::SetDarkThemeColors()
 	{
+		m_LightTheme = false;
 		ImGuiStyle& style = ImGui::GetStyle();
 		ImVec4* colors = style.Colors;
 
@@ -395,7 +396,95 @@ namespace TomCat {
             style.TabBorderSize=0;
             // PrepareImGuiStyle applies DPI once, from these logical metrics.
         }
+		if (m_BaseStyleCaptured)
+		{
+			*m_BaseStyle = style;
+			PrepareImGuiStyle();
+		}
+	}
 
+	void ImGuiLayer::SetLightThemeColors()
+	{
+		// Exact Light Theme semantic palette from docs/EDITOR_COMPONENT_DESIGN.zh-CN.md §2.2.
+		// Keeps logical geometry identical to Dark Theme and applies DPI strictly once via PrepareImGuiStyle().
+		SetDarkThemeColors();
+		m_LightTheme = true;
+		ImGuiStyle& style = m_BaseStyleCaptured ? *m_BaseStyle : ImGui::GetStyle();
+		ImVec4* colors = style.Colors;
+		const auto Rgb = [](int r, int g, int b, int a = 255)
+		{
+			return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f);
+		};
+
+		const ImVec4 workspace = Rgb(215, 215, 215);    // #D7D7D7
+		const ImVec4 panel = Rgb(228, 228, 228);        // #E4E4E4
+		const ImVec4 panelAlt = Rgb(220, 220, 220);
+		const ImVec4 inputBg = Rgb(244, 244, 244);      // #F4F4F4
+		const ImVec4 inputHover = Rgb(250, 250, 250);
+		const ImVec4 inputActive = Rgb(255, 255, 255);
+		const ImVec4 button = Rgb(211, 211, 211);       // #D3D3D3
+		const ImVec4 buttonHover = Rgb(198, 198, 198);
+		const ImVec4 buttonActive = Rgb(182, 211, 238);
+		const ImVec4 toolbar = Rgb(204, 204, 204);      // #CCCCCC
+		const ImVec4 border = Rgb(182, 182, 182);       // #B6B6B6
+		const ImVec4 text = Rgb(35, 35, 35);            // #232323
+		const ImVec4 textSecondary = Rgb(91, 91, 91);   // #5B5B5B
+		const ImVec4 selection = Rgb(212, 230, 247);    // #D4E6F7
+		const ImVec4 focus = Rgb(35, 104, 159);         // #23689F
+
+		colors[ImGuiCol_Text] = text;
+		colors[ImGuiCol_TextDisabled] = textSecondary;
+		colors[ImGuiCol_WindowBg] = panel;
+		colors[ImGuiCol_ChildBg] = panel;
+		colors[ImGuiCol_PopupBg] = inputBg;
+		colors[ImGuiCol_Border] = border;
+		colors[ImGuiCol_BorderShadow] = Rgb(0, 0, 0, 20);
+		colors[ImGuiCol_FrameBg] = inputBg;
+		colors[ImGuiCol_FrameBgHovered] = inputHover;
+		colors[ImGuiCol_FrameBgActive] = inputActive;
+		colors[ImGuiCol_TitleBg] = toolbar;
+		colors[ImGuiCol_TitleBgActive] = toolbar;
+		colors[ImGuiCol_TitleBgCollapsed] = workspace;
+		colors[ImGuiCol_MenuBarBg] = toolbar;
+		colors[ImGuiCol_ScrollbarBg] = panel;
+		colors[ImGuiCol_ScrollbarGrab] = border;
+		colors[ImGuiCol_ScrollbarGrabHovered] = Rgb(155, 155, 155);
+		colors[ImGuiCol_ScrollbarGrabActive] = focus;
+		colors[ImGuiCol_CheckMark] = focus;
+		colors[ImGuiCol_SliderGrab] = focus;
+		colors[ImGuiCol_SliderGrabActive] = Rgb(24, 82, 128);
+		colors[ImGuiCol_Button] = button;
+		colors[ImGuiCol_ButtonHovered] = buttonHover;
+		colors[ImGuiCol_ButtonActive] = buttonActive;
+		colors[ImGuiCol_Header] = selection;
+		colors[ImGuiCol_HeaderHovered] = Rgb(192, 218, 242);
+		colors[ImGuiCol_HeaderActive] = Rgb(172, 206, 238);
+		colors[ImGuiCol_Separator] = border;
+		colors[ImGuiCol_SeparatorHovered] = focus;
+		colors[ImGuiCol_SeparatorActive] = focus;
+		colors[ImGuiCol_ResizeGrip] = border;
+		colors[ImGuiCol_ResizeGripHovered] = focus;
+		colors[ImGuiCol_ResizeGripActive] = focus;
+		colors[ImGuiCol_Tab] = toolbar;
+		colors[ImGuiCol_TabHovered] = selection;
+		colors[ImGuiCol_TabActive] = panel;
+		colors[ImGuiCol_TabUnfocused] = toolbar;
+		colors[ImGuiCol_TabUnfocusedActive] = panelAlt;
+		colors[ImGuiCol_DockingPreview] = Rgb(35, 104, 159, 100);
+		colors[ImGuiCol_DockingEmptyBg] = workspace;
+		colors[ImGuiCol_TableHeaderBg] = toolbar;
+		colors[ImGuiCol_TableBorderStrong] = border;
+		colors[ImGuiCol_TableBorderLight] = Rgb(202, 202, 202);
+		colors[ImGuiCol_TableRowBg] = panel;
+		colors[ImGuiCol_TableRowBgAlt] = panelAlt;
+		colors[ImGuiCol_TextSelectedBg] = selection;
+		colors[ImGuiCol_DragDropTarget] = focus;
+		colors[ImGuiCol_NavHighlight] = focus;
+		colors[ImGuiCol_NavWindowingHighlight] = focus;
+		colors[ImGuiCol_ModalWindowDimBg] = Rgb(0, 0, 0, 60);
+
+		if (m_BaseStyleCaptured)
+			PrepareImGuiStyle();
 	}
 
 	float ImGuiLayer::EffectiveScale() const

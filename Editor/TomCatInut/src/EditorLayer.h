@@ -13,6 +13,7 @@
 #include "panels/WorldPartitionPanel.h"
 #include "panels/ShaderGraphPanel.h"
 #include "panels/HumanoidAvatarPanel.h"
+#include "panels/AssetAuthoringPanel.h"
 #include "panels/SceneHierarchyPanel.h"
 
 #include "TomCat/Editor/EditorCamera.h"
@@ -418,6 +419,8 @@ namespace TomCat {
         ShaderGraphPanel m_ShaderGraphPanel;
         bool m_ShowHumanoidAvatarPanel = false;
         HumanoidAvatarPanel m_HumanoidAvatarPanel;
+        bool m_ShowAssetEditorPanel = false;
+        AssetAuthoringPanel m_AssetAuthoringPanel;
         LightmapBakeSettings m_LightmapBakeSettings;
         LightmapBakeResult m_LastLightmapBake;
         AsyncLightmapBakeJob m_AsyncLightmapJob;

@@ -1351,6 +1351,7 @@ namespace TomCat {
 			LoadEditorPanelLayout();
 
 			m_ContentBrowserPanel.SetProject(m_CurrentProject, true);
+			m_AssetAuthoringPanel.SetProject(m_CurrentProject);
 			std::string recoveryError;
 			if (!m_RecoveryService.Configure(
 				m_CurrentProject->GetProjectPath(), recoveryError))

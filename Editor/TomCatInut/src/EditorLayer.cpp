@@ -278,6 +278,12 @@ namespace TomCat {
 		m_ContentBrowserPanel.SetAuthoringAssetOpenCallback(
 			[this](AssetHandle handle, AssetType type)
 			{
+				if (DefaultAuthoringToolForAssetType(type).has_value())
+				{
+					if (m_AssetAuthoringPanel.OpenAsset(handle))
+						FocusEditorPanel("Asset Editor", m_ShowAssetEditorPanel);
+					return;
+				}
 				if (!m_SceneHierarchyPanel.OpenAuthoringAsset(handle, type))
 					return;
 				switch (type)
@@ -301,6 +307,41 @@ namespace TomCat {
 						break;
 				}
 			});
+		{
+			AssetAuthoringPanel::Callbacks cb;
+			cb.LocateInContentBrowser = [this](const std::filesystem::path& path) {
+				m_ContentBrowserPanel.RevealAsset(path);
+				FocusEditorPanel("Project", m_ShowProjectPanel);
+			};
+			cb.OpenShaderGraph = [this]() { FocusEditorPanel("Shader Graph", m_ShowShaderGraphPanel); };
+			cb.OpenHumanoidAvatar = [this]() { FocusEditorPanel("Humanoid Avatar", m_ShowHumanoidAvatarPanel); };
+			cb.OpenMontageEditor = [this]() { FocusEditorPanel("Montage", m_ShowMontagePanel); };
+			cb.ClearSelectedInstanceMaterialOverride = [this](int slotIndex) {
+				Entity sel = m_SceneHierarchyPanel.GetSelectedEntity();
+				if (!sel || !sel.HasComponent<MeshComponent>()) return false;
+				auto& mc = sel.GetComponent<MeshComponent>();
+				if (slotIndex >= 0 && static_cast<size_t>(slotIndex) < mc.MaterialSlots.size())
+				{
+					mc.MaterialSlots[static_cast<size_t>(slotIndex)] = AssetHandle(0);
+					CommitImmediateSceneTransaction("Clear Material Slot Override");
+					return true;
+				}
+				return false;
+			};
+			cb.CreateBoneAttachmentOnSelected = [this](const std::string& bonePath, const glm::vec3& localOffset) {
+				Entity sel = m_SceneHierarchyPanel.GetSelectedEntity();
+				if (!sel) return false;
+				auto& ba = sel.HasComponent<BoneAttachmentComponent>()
+					? sel.GetComponent<BoneAttachmentComponent>()
+					: sel.AddComponent<BoneAttachmentComponent>();
+				const auto slash = bonePath.rfind('/');
+				ba.Bone = (slash == std::string::npos) ? bonePath : bonePath.substr(slash + 1);
+				ba.Offset = localOffset;
+				CommitImmediateSceneTransaction("Create Bone Attachment");
+				return true;
+			};
+			m_AssetAuthoringPanel.SetCallbacks(std::move(cb));
+		}
 		m_SceneHierarchyPanel.SetPrefabCreateCallback([this](Entity entity) {
 			return CreatePrefabFromEntity(entity,
 				m_ContentBrowserPanel.GetWritableCreationDirectory());
@@ -504,6 +545,7 @@ namespace TomCat {
 
 	void EditorLayer::OnDetach()
 	{
+        m_AssetAuthoringPanel.Shutdown();
         m_TerrainPanel.Voxel={};
         m_Surface={};
         m_AutomationServer.Stop();

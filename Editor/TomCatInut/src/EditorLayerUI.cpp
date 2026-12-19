@@ -251,6 +251,7 @@ namespace TomCat {
 					CycleEditorPanel(-1);
 				ImGui::Separator();
                 ImGui::MenuItem("Asset Inspector",nullptr,&m_ShowAssetInspector);
+                ImGui::MenuItem("Asset Editor", nullptr, &m_ShowAssetEditorPanel);
                 ImGui::MenuItem("Runtime Scenes", nullptr, &m_ShowRuntimeScenes);
                 ImGui::MenuItem("Lighting & GI", nullptr, &m_ShowLightingPanel);
                 ImGui::MenuItem("Input Actions", nullptr, &m_ShowInputActionsPanel);
@@ -608,6 +609,8 @@ namespace TomCat {
             if (m_HumanoidAvatarPanel.OnImGuiRender(&m_ShowHumanoidAvatarPanel,
                 m_SceneHierarchyPanel.GetSelectedEntity(),m_SceneState==SceneState::Edit))
                 CommitImmediateSceneTransaction("Edit character animation");
+        m_AssetAuthoringPanel.OnImGuiRender(&m_ShowAssetEditorPanel,
+            m_ActiveScene.get(), m_SceneHierarchyPanel.GetSelectedEntity());
         if (m_ShowLightingPanel)
         {
             PrepareEditorToolWindow(ImVec2(420, 520));
