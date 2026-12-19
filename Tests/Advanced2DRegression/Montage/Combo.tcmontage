@@ -1,0 +1,20 @@
+TomCatAnimationMontage:
+  Version: 1
+  SlotKey: FullBody
+  Entry: 1
+  BlendIn: 0
+  BlendOut: 0
+  Segments:
+    - {Id: 1, Clip: 810000000000000006, In: 0, Out: 36000, Rate: 1}
+    - {Id: 2, Clip: 810000000000000006, In: 0, Out: 36000, Rate: 1}
+    - {Id: 3, Clip: 810000000000000006, In: 36000, Out: 54000, Rate: 1}
+  Sections:
+    - {Id: 1, Name: A1, Start: 0, Next: 3}
+    - {Id: 2, Name: A2, Start: 36000, Next: 3}
+    - {Id: 3, Name: Recover, Start: 72000, Next: 0}
+  Notifies:
+    - {Id: 1, Section: 1, Key: Swing, Offset: 9600, Duration: 0}
+    - {Id: 2, Section: 1, Key: Hit, Offset: 10800, Duration: 7200}
+    - {Id: 3, Section: 1, Key: Combo, Offset: 19200, Duration: 10800}
+    - {Id: 4, Section: 2, Key: Swing, Offset: 9600, Duration: 0}
+    - {Id: 5, Section: 2, Key: Hit, Offset: 10800, Duration: 7200}

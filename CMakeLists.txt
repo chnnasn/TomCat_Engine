@@ -585,6 +585,8 @@ if(BUILD_TESTING)
             LIBS tc_editor tc_build_tools tc_glad
             EXTRA_SOURCES
                 "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/ContentBrowserPanel.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/SceneAuthoringEditorsPanel.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/HierarchyPanelShared.cpp"
                 "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/TerrainSurfaceTool.cpp"
             EXTRA_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src")
         tc_add_windows_regression(EditorRecoveryRegression LIBS tc_editor)

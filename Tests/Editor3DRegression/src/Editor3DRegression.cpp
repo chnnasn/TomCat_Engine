@@ -16,6 +16,8 @@
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Components.h"
+#include "TomCat/Scene/SceneSerializer.h"
+#include "../../../Editor/TomCatInut/src/panels/SceneAuthoringEditorsPanel.h"
 #include "TomCat/Scene/TerrainHeightmapIO.h"
 #include "TomCat/Utils/PngWriter.h"
 #include <glad/glad.h>
@@ -338,6 +340,7 @@ int main(int argc, char** argv) {
             ~Fixture() {std::error_code error;std::filesystem::current_path(Original,error);std::filesystem::remove_all(Root,error);}
         } fixture;
         std::filesystem::copy("Samples/Production3D",fixture.Root,std::filesystem::copy_options::recursive);
+        std::filesystem::copy_file("Tests/Advanced2DRegression/Montage/Combo.tcmontage",fixture.Root/"Assets/Combo.tcmontage");
         std::filesystem::create_directories(fixture.Root/"Packages/fonts");
         std::filesystem::copy("Editor/TomCatInut/Packages/fonts/opensans",fixture.Root/"Packages/fonts/opensans",
             std::filesystem::copy_options::recursive);
@@ -352,7 +355,9 @@ int main(int argc, char** argv) {
             std::ofstream(tinted)<<YAML::Dump(source);
         }
         std::filesystem::current_path(fixture.Root);
-        WindowProps props("3D Inspector regression",768,1024);props.Visible=false;props.VSync=false;
+        const bool capture=argc==3 && std::string_view(argv[1])=="--capture-montage-ui";
+        WindowProps props("3D Inspector regression",capture ? 1120 : 768,1024);props.Visible=false;props.VSync=false;
+        props.EditorStyling=capture;
         Application application(props,true);
         ImGui::GetIO().IniFilename=nullptr;
         // Fit the material controls in the hidden viewport regardless of desktop DPI.
@@ -361,6 +366,90 @@ int main(int argc, char** argv) {
         auto project=Project::Inspect(fixture.Root/"Project.tcproj");
         Require(project && project->IsValid(),"Could not open inspector fixture");
         panel.SetProject(project);
+        {
+            HierarchyPanelShared shared;
+            shared.Project=project;
+            shared.Context=CreateRef<Scene>();
+            Require(SceneSerializer(shared.Context).Deserialize(fixture.Root/"Assets/Scene/sample.tomcat"),"Montage preview scene");
+            shared.SelectionContext=shared.Context->FindEntityByUUID(UUID(705));
+            SceneAuthoringEditorsPanel editor(shared);
+            const auto path=fixture.Root/"Assets/Combo.tcmontage";
+            const auto handle=AssetManager::Get().ImportAsset(path);
+            Require(editor.OpenAuthoringAsset(handle,AssetType::AnimationMontage),"Open montage");
+            bool open=true;
+            int percent=100;
+            auto frame=[&](float width,const char* activate=nullptr,bool save=false) {
+                application.GetImGuiLayer()->Begin();
+                auto* window=ImGui::FindWindowByName("Montage");
+                if (window)
+                {
+                    ImGui::SetWindowSize(window,{width,840});
+                    ImGui::SetWindowPos(window,ImGui::GetMainViewport()->Pos);
+                    if (activate)
+                    {
+                        auto id=window->GetID(activate);
+                        GImGui->NavActivateId=GImGui->NavActivateDownId=GImGui->NavActivatePressedId=id;
+                    }
+                }
+                editor.DrawMontage(open,true);
+                application.GetImGuiLayer()->End();
+                if (capture && save && window)
+                {
+                    Require(glReadPixels!=nullptr,"Montage screenshots require OpenGL");
+                    auto dir=fixture.Original/argv[2];
+                    std::filesystem::create_directories(dir);
+                    int w=int(window->Size.x),h=int(window->Size.y);
+                    std::cout<<"Montage viewport "<<w<<" x "<<h<<std::endl;
+                    Require(w==int(width) && h>0 && w<=1120 && h<=1024,"Invalid montage capture bounds");
+                    std::vector<uint8_t> pixels(size_t(w)*h*4);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+                    glReadPixels(0,1024-h,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+                    auto png=EncodePngRGBABottomUp(w,h,pixels);
+                    std::string suffix=percent==100 ? "" : "-scale"+std::to_string(percent);
+                    std::ofstream out(dir/("montage-"+std::to_string(w*100/percent)+suffix+".png"),std::ios::binary);
+                    out.write(reinterpret_cast<const char*>(png.data()),std::streamsize(png.size()));
+                    Require(!png.empty() && out.good(),"Montage screenshot failed");
+                }
+                application.GetWindow().Present();
+                Require(open,"Panel closed during edit");
+            };
+            for (int scale:{125,150,200,100})
+            {
+                if (capture)
+                {
+                    percent=scale;
+                    auto* ui=application.GetImGuiLayer();
+                    ui->SetUserScale(scale*.01f/std::max(.5f,ui->GetUiScale()));
+                    for (int i=0;i<2;++i) {ui->Begin();ui->End();}
+                }
+                else if (scale!=100) continue;
+                frame(520);
+                for (float logical:{280.f,360.f,520.f})
+                {
+                    float width=logical*scale/100;
+                    frame(width);frame(width,nullptr,true);
+                }
+            }
+            frame(520,"Preview");
+            auto preview=editor.TimelinePreview();
+            Require(preview && preview!=shared.Context && preview->FindEntityByUUID(UUID(705)).ReadComponent<AnimatorComponent>().Runtime.Montage &&
+                !shared.SelectionContext.ReadComponent<AnimatorComponent>().Runtime.Montage,"Montage preview isolation");
+            frame(520,"Close preview");
+            Require(!editor.TimelinePreview(),"Montage preview not released");
+            frame(520,"+ Point"); frame(520);
+            frame(520,"Undo"); frame(520);
+            frame(520,"Redo"); frame(520);
+            frame(520,"Apply"); frame(520);
+            Require(YAML::LoadFile(path.string())["TomCatAnimationMontage"]["Notifies"].size()==6,"Montage edit/undo/redo/apply");
+            frame(520,"+ Point"); frame(520);
+            std::ofstream(path,std::ios::app)<<"\n# External change\n";
+            frame(520,"Apply");
+            Require(YAML::LoadFile(path.string())["TomCatAnimationMontage"]["Notifies"].size()==6,"Montage external conflict");
+            frame(520,"Revert");
+            if (capture) ImGui::GetIO().FontGlobalScale=.5f;
+            std::cout<<"Montage editor regression: PASS"<<std::endl;
+            if (capture) return 0;
+        }
         const auto material=project->GetAssetPath()/"Materials/Glass.tcmat";
         const auto model=project->GetAssetPath()/"Models/Armature.gltf";
         const uint64_t textureHandle=uint64_t(AssetManager::Get().ImportAsset(emissiveMap));

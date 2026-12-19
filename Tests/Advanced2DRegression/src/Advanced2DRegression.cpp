@@ -3,6 +3,8 @@
 #include "TomCat/Scene/VoxelTerrainData.h"
 #include "TomCat/Asset/MeshArtifact.h"
 #include "TomCat/Asset/TimelineAsset.h"
+#include "TomCat/Scene/MontagePlayer.h"
+#include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Asset/BoneSampling.h"
 #include "../../../Editor/TomCatInut/src/EditorPropertyTransaction.h"
 #include "TomCat/Scene/Advanced2D.h"
@@ -1693,6 +1695,184 @@ static void BenchmarkCinematics()
 #include "TomCat/Scene/PoseSolver.h"
 #include "TomCat/Renderer/Model.h"
 
+static void BenchmarkMontage()
+{
+	using namespace TomCat;
+	SkeletonArtifact rig;
+	rig.Bones.resize(64);
+	for (int i=0;i<64;++i) rig.Bones[i].Parent=i-1;
+	auto& clip=rig.Clips.emplace_back();
+	clip.Name="Swing"; clip.Duration=1;
+	for (unsigned i=0;i<64;++i)
+	{
+		auto& track=clip.Tracks.emplace_back();
+		track.Bone=i;
+		track.Rotation={{0,glm::quat(1,0,0,0)},{1,glm::angleAxis(.2f,glm::vec3(0,1,0))}};
+	}
+	auto model=Model::CreateSkeletonOnly(std::move(rig));
+	AnimationMontage a;
+	a.Segments={{1,AssetHandle(1),0,60000}};
+	a.Sections={{1,"Loop",0,1}};
+	a.Notifies={{1,1,"Hit",12000,6000}};
+	auto p=CreateRef<MontageProgram>();
+	std::string error;
+	Require(p->Compile(a,error),"Benchmark compile");
+	auto binding=CreateRef<MontageBinding>();
+	binding->Program=p; binding->Implicit=true; binding->Clips={0};
+	binding->ProjectGeneration=AssetManager::Get().GetProjectGeneration();
+	binding->MeshRevision=AssetManager::Get().GetAssetImportRevision(AssetHandle(0));
+	for (int i=1;i<64;++i) binding->Mask.push_back(uint16_t(i));
+	for (int count:{1,32,128})
+	{
+		auto scene=CreateRef<Scene>();
+		std::vector<Entity> actors;
+		for (int i=0;i<count;++i)
+		{
+			auto e=scene->CreateEntity("Actor");
+			auto& sm=e.AddComponent<SkinnedMeshComponent>();
+			sm.Model=model; sm.ResolvedHandle=sm.MeshHandle; sm.ResolvedPrimitive=sm.PrimitiveType; sm.ImportRevision=0;
+			auto& anim=e.AddComponent<AnimatorComponent>();
+			anim.AlwaysUpdate=true; anim.BindingKind=AnimatorTargetKind::Skeletal;
+			anim.DefaultMotion={AnimatorMotionKind::SkeletalClipName,AssetHandle(0),"Swing"};
+			actors.push_back(e);
+		}
+		Require(scene->OnRuntimeStart(),"Benchmark scene");
+		for (int mode:{0,1})
+		{
+			if (mode) for (auto e:actors)
+			{
+				auto& m=e.GetComponent<AnimatorComponent>().Runtime.Montage;
+				m=CreateRef<MontagePlayer>();
+				m->Play(binding,"",0,1);
+			}
+			std::vector<double> samples;
+			for (int i=0;i<360;++i)
+			{
+				auto begin=std::chrono::steady_clock::now();
+				scene->OnRuntimeStep(false);
+				if (i>=60) samples.push_back(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count());
+			}
+			for (auto e:actors)
+			{
+				auto& rt=e.GetComponent<AnimatorComponent>().Runtime;
+				Require(rt.PoseEvaluations>=360 && (!mode || (rt.Montage->Instance && rt.Montage->Buffer.size()==64)),
+					"Benchmark actor skipped");
+			}
+			std::sort(samples.begin(),samples.end());
+			std::cout<<"actors="<<count<<" montage="<<mode<<" fixed-step us median="<<samples[150]<<" p95="<<samples[284]<<'\n';
+		}
+		scene->OnRuntimeStop();
+	}
+}
+
+static void TestMontage(TomCat::AnimatorControllerAsset controller)
+{
+	using namespace TomCat;
+	using K=MontageProgram::Kind;
+	using R=MontagePlayer::Reason;
+	AnimationMontage a,copy;
+	a.BlendIn=a.BlendOut=0;
+	a.Segments={{1,AssetHandle(90),0,36000},{2,AssetHandle(90),0,36000},{3,AssetHandle(90),36000,54000}};
+	a.Sections={{1,"A1",0,3},{2,"A2",36000,3},{3,"Recover",72000,0}};
+	a.Notifies={{1,1,"Swing",9600},{2,1,"Hit",10800,7200},{3,1,"Combo",19200,10800},
+		{4,2,"Swing",9600},{5,2,"Hit",10800,7200}};
+	std::string error,text;
+	Require(a.Encode(text,error) && AnimationMontage::Decode(text,copy,error),"Montage roundtrip");
+	int refs=0;
+	Require(copy.VisitAssetReferences([&](const auto& ref){
+		++refs; return ref.ExpectedType==AssetType::SkeletalClip && uint64_t(ref.Handle)==90;
+	}) && refs==3,"Incomplete montage dependencies");
+	copy.Notifies.front().Duration=36000;
+	Require(!copy.Validate(error),"Window crossing section accepted");
+	copy=a; copy.Segments[0].Rate=std::numeric_limits<double>::infinity();
+	Require(!copy.Validate(error),"Invalid rate accepted");
+	copy=a; copy.Sections[0].Next=99;
+	Require(!copy.Validate(error),"Dangling route accepted");
+	auto bind=[](const AnimationMontage& asset){
+		auto b=CreateRef<MontageBinding>();
+		auto p=CreateRef<MontageProgram>();
+		std::string issue;
+		Require(p->Compile(asset,issue),"Montage compile failed");
+		b->Program=p; b->Clips={0,0,0}; b->Mask={1};
+		return b;
+	};
+	auto b=bind(a);
+	for (int ms=0; ms<600; ++ms)
+	{
+		MontagePlayer m;
+		m.Listening=true;
+		auto id=m.Play(b,"",1,1);
+		m.AdvanceTicks(ms*60);
+		bool chain=ms>=320 && ms<500;
+		Require(m.Next(id,"A1","A2","Combo")==chain,"Combo inclusive/exclusive window");
+		Require(!m.Play(b,"",0,1) && !m.Play(b,"Bad",2,1) && m.Instance==id,"Rejected play lost current instance");
+		m.AdvanceTicks(42000-ms*60);
+		Require(m.Section().Id==(chain ? 2 : 3) && m.Time==6000,"Section skip or residual time incorrect");
+		m.AdvanceTicks(48000);
+		Require(!m.Instance && m.Windows.empty() && m.Events.size()==(chain ? 9 : 6) &&
+			m.Events.back().Exit==R::Completed,"Duplicate or lost events");
+		auto next=m.Play(b,"A1",1,1);
+		Require(!m.Stop(id) && !m.Jump(id,"A2") && !m.Next(id,"A1","A2"),"Stale handle accepted");
+		m.AdvanceTicks(ms*60);
+		auto open=m.Windows.size(), events=m.Events.size();
+		Require(m.Stop(next) && !m.Stop(next) && m.Events.size()==events+open+1 &&
+			m.Events.back().Type==K::Ended && m.Events.back().Exit==R::Stopped,"Stop must close windows once");
+	}
+	MontagePlayer x,y;
+	x.Listening=true;
+	auto xid=x.Play(b,"",0,1);
+	y.Play(b,"",0,1);
+	x.AdvanceTicks(14400);
+	Require(x.Jump(xid,"A2") && x.Events.back().Type==K::End && x.Events.back().Exit==R::Jumped,"Jump cleanup");
+	x.AdvanceTicks(14400);
+	Require(x.Play(b,"",1,1) && x.Events.back().Exit==R::Interrupted && !y.Time,"Interruption/isolation");
+	copy=a; copy.Sections[0].Next=1;
+	copy.Notifies.push_back({6,1,"Zero",0});
+	copy.Notifies.push_back({7,1,"Edge",18000,3000});
+	auto loop=bind(copy);
+	x.Events.clear();
+	x.Play(loop,"",1,2);
+	x.Advance(.75);
+	Require(x.Iteration==3 && x.Time==18000 && x.Events.back().Type==K::Begin &&
+		x.Events[x.Events.size()-2].Type==K::End,"Loop or same-tick ordering");
+	x.AdvanceTicks(36000*66);
+	Require(!x.Instance && x.Events.back().Exit==R::Invalidated,"Excessive loop guard");
+
+	controller.Version=5;
+	controller.PoseNodes.resize(3);
+	auto& nodes=controller.PoseNodes;
+	nodes[0].Id=1;
+	nodes[1].Id=2; nodes[1].Op=PoseOp::Slot; nodes[1].A=1; nodes[1].SlotKey="FullBody";
+	nodes[2].Id=3; nodes[2].Op=PoseOp::Output; nodes[2].A=2;
+	AnimatorControllerAsset decoded;
+	Require(int(PoseOp::Output)==10 && AnimatorControllerAssetCodec::Encode(controller,text,error)
+		&& AnimatorControllerAssetCodec::Decode(text,decoded,error) &&
+		decoded.PoseNodes.at(1).SlotKey=="FullBody","Slot roundtrip");
+	auto duplicate=nodes[1]; duplicate.Id=4; duplicate.A=2; nodes[2].A=4; nodes.push_back(duplicate);
+	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Duplicate slots accepted");
+	SkeletonArtifact rig;
+	rig.Bones.resize(3);
+	rig.Clips.resize(1);
+	rig.Clips[0].Duration=1;
+	auto& track=rig.Clips[0].Tracks.emplace_back();
+	track.Bone=1; track.Position={{0,{1,0,0}},{1,{3,0,0}}};
+	std::vector<BonePose> pose(3);
+	pose[0].Translation.x=8; pose[2].Translation.x=7;
+	y.Advance(.25);
+	y.Apply(rig,pose,0,"Other");
+	Require(Near(pose[1].Translation.x,0.f),"Wrong slot applied");
+	y.Apply(rig,pose,0,"FullBody");
+	Require(Near(pose[1].Translation.x,1.5f) && pose[0].Translation.x==8 && pose[2].Translation.x==7,"Mask leaked");
+	y.Stop(y.Instance,R::Stopped,6000);
+	y.AdvanceTicks(3000);
+	pose[1].Translation.x=0;
+	y.Apply(rig,pose,0,"FullBody");
+	Require(Near(pose[1].Translation.x,.75f),"Fade out");
+	y.AdvanceTicks(3000);
+	Require(!y.Tail.Binding,"Tail retained");
+	std::cout<<"Montage regression: PASS (1200 timing cases, routing, masks, fades, codec, slots)\n";
+}
+
 static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
 {
 	using namespace TomCat;
@@ -1824,6 +2004,26 @@ static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
 			actors.push_back(e);
 		}
 		Require(lodScene->OnRuntimeStart(), "LOD test scene failed to start");
+		AnimationMontage action;
+		action.Segments={{1,AssetHandle(9),0,60000}};
+		action.Sections={{1,"Loop",0,1}};
+		action.Notifies={{1,1,"Hit",1000,1000},{2,1,"Foot",18000,0}};
+		auto program=CreateRef<MontageProgram>();
+		Require(program->Compile(action,error),"LOD montage");
+		auto binding=CreateRef<MontageBinding>();
+		binding->Implicit=true;
+		binding->Program=program;
+		binding->Clips={0};
+		binding->Mask={1};
+		binding->ProjectGeneration=AssetManager::Get().GetProjectGeneration();
+		binding->MeshRevision=AssetManager::Get().GetAssetImportRevision(AssetHandle(0));
+		for (auto actor:actors)
+		{
+			auto& rt=actor.GetComponent<AnimatorComponent>().Runtime;
+			rt.Montage=CreateRef<MontagePlayer>();
+			rt.Montage->Listening=true;
+			rt.Montage->Play(binding,"",0,1);
+		}
 		for (int step = 0; step < 60; ++step)
 			lodScene->OnRuntimeStep(false);
 
@@ -1838,6 +2038,12 @@ static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
 		Require(distAnim.CurrentLODTier == AnimationLODTier::Distant10Hz && distAnim.PoseEvaluations < farAnim.PoseEvaluations && distAnim.PoseEvaluations >= 5, "LOD Distant tier mismatch");
 		Require(alwaysAnim.CurrentLODTier == AnimationLODTier::Full && alwaysAnim.PoseEvaluations == nearAnim.PoseEvaluations, "AlwaysUpdate did not bypass Animation LOD");
 		Require(Near(distAnim.Time, 1.0f, 0.02f), "Distant Animation LOD stopped advancing clip clock");
+		for (auto actor:actors)
+		{
+			auto& m=*actor.GetComponent<AnimatorComponent>().Runtime.Montage;
+			Require(m.Instance && m.Iteration==2 && m.Time==0 && m.Events.size()==3 && m.Windows.empty(),
+				"Montage logic depended on pose LOD or ticked twice");
+		}
 		// Verify parallel actors at same distance produced identical bone matrices.
 		const auto& bones0 = actors[0].GetComponent<SkinnedMeshComponent>().Bones;
 		const auto& bones5 = actors[5].GetComponent<SkinnedMeshComponent>().Bones;
@@ -1866,6 +2072,7 @@ static void TestCinematics(const char* samplePath)
 		{32,2,0,AssetHandle(0),"Walk"},{33,6,0,AssetHandle(0),"Run"}}});
 	Require(AnimatorControllerAssetCodec::Encode(controller,text,error), "Tree encode");
 	Require(AnimatorControllerAssetCodec::Decode(text,controller,error), "Tree decode");
+	TestMontage(controller);
 	TestPoseGraph(controller);
 	const auto& tree=controller.BlendTrees.front();
 	Require(tree.Evaluate(-1).Right==0 && tree.Evaluate(2).Left==1 && tree.Evaluate(7).Left==2,"Tree endpoints");
@@ -2297,6 +2504,7 @@ int main(int argc,char** argv)
 	try
 	{
 		TomCat::Log::Init();
+        if (argc==2 && std::string_view(argv[1])=="--benchmark-montage") { BenchmarkMontage(); return 0; }
         TestVoxelBrush();
 		TomCat::TerrainData terrain;
         using Tool=TomCat::TerrainData::Tool;
