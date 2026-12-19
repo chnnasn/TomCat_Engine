@@ -3843,7 +3843,8 @@ namespace TomCat {
 				BoolProperty<C>(2805, "Convex", &C::Convex),
 				FloatProperty<C>(2806, "Density", &C::Density, 0.0f),
 				FloatProperty<C>(2807, "Friction", &C::Friction, 0.0f),
-				FloatProperty<C>(2808, "Restitution", &C::Restitution, 0.0f, 1.0f)
+				FloatProperty<C>(2808, "Restitution", &C::Restitution, 0.0f, 1.0f),
+				AssetProperty<C>(2809, "CollisionAsset", AssetType::MeshCollider, &C::CollisionAsset)
 			};
 			return d;
 		}
@@ -4086,7 +4087,8 @@ namespace TomCat {
 				BoolProperty<C>(4000, "Enabled", &C::Enabled),
 				FloatProperty<C>(4001, "TotalMass", &C::TotalMass, 1.0f),
 				FloatProperty<C>(4002, "RecoverBlendDuration", &C::RecoverBlendDuration, 0.05f),
-				BoolProperty<C>(4003, "StartPhysical", &C::StartPhysical)
+				BoolProperty<C>(4003, "StartPhysical", &C::StartPhysical),
+				AssetProperty<C>(4004, "PhysicsAsset", AssetType::PhysicsAsset, &C::PhysicsAsset)
 			};
 			return d;
 		}

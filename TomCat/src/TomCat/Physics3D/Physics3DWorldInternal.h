@@ -6,6 +6,7 @@
 #include "TomCat/Physics3D/Physics3DWorld.h"
 
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Asset/MeshColliderAsset.h"
 #include "TomCat/Math/Math.h"
 #include "TomCat/Renderer/Mesh.h"
 #include "TomCat/Scene/Components.h"
@@ -986,7 +987,7 @@ namespace TomCat {
 
 		struct ColliderDesc
 		{
-			enum class Kind : uint8_t { Box, Sphere, Capsule, Mesh };
+			enum class Kind : uint8_t { Box, Sphere, Capsule, Mesh, ColliderAssetMesh };
 			Kind ShapeKind = Kind::Box;
 			glm::vec3 LocalPos{ 0.0f };
 			glm::quat LocalRot{ 1.0f, 0.0f, 0.0f, 0.0f };
@@ -995,6 +996,9 @@ namespace TomCat {
 			float FloatB = 2.0f;        // Capsule height
 			int32_t IntParam = 1;       // Capsule direction
 			MeshShapeCacheKey MeshKey{};
+			AssetHandle ColliderAssetHandle{ 0 };
+			AssetHandle ColliderSourceMesh{ 0 };
+			MeshColliderShapeDesc AssetShape{};
 			bool IsTrigger = false;
 			uint16_t Layer = 0x0001;
 			uint16_t Mask = 0xFFFF;

@@ -650,7 +650,12 @@ namespace TomCat {
             record(raw,t.Albedo,"Terrain.Albedo");
         }
         for(auto raw:m_Registry.view<ID,MeshCollider3D>()) {
-            record(raw,m_Registry.get<MeshCollider3D>(raw).MeshHandle,"MeshCollider3D.MeshHandle");
+            const auto& mc = m_Registry.get<MeshCollider3D>(raw);
+            record(raw,mc.MeshHandle,"MeshCollider3D.MeshHandle");
+            record(raw,mc.CollisionAsset,"MeshCollider3D.CollisionAsset");
+        }
+        for(auto raw:m_Registry.view<ID,RagdollComponent>()) {
+            record(raw,m_Registry.get<RagdollComponent>(raw).PhysicsAsset,"Ragdoll.PhysicsAsset");
         }
 		for (auto raw : m_Registry.view<ID, Environment3D>()) {
             if (m_Registry.get<Environment3D>(raw).Panorama != handle) continue;

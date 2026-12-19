@@ -2,6 +2,7 @@
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Asset/PhysicsAsset.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Scripting/ScriptEngine.h"
 
@@ -403,6 +404,7 @@ namespace TomCat {
 		m_RuntimeRagdolls.clear();
 		m_RagdollPrevPoses.clear();
 		m_RagdollBoneIndices.clear();
+		m_RagdollAssetBindingRev.clear();
 		m_RuntimeCloths.clear();
 		m_RuntimeSoftBodies.clear();
 	}
@@ -413,6 +415,7 @@ namespace TomCat {
 		m_RuntimeRagdolls.clear();
 		m_RagdollPrevPoses.clear();
 		m_RagdollBoneIndices.clear();
+		m_RagdollAssetBindingRev.clear();
 		m_RuntimeCloths.clear();
 		m_RuntimeSoftBodies.clear();
 		ConnectPhysics3DSignals(false);
@@ -599,28 +602,60 @@ namespace TomCat {
 
 			auto [it, inserted] = m_RuntimeRagdolls.try_emplace(key);
 			auto& ctrl = it->second;
-			const size_t desiredBoneCount = hasSkeleton ? skinned->Model->GetSkeleton().Bones.size() : 5u;
-			if (inserted || ctrl.GetConfig().size() != desiredBoneCount) {
-				if (hasSkeleton) {
-					const auto& rig = skinned->Model->GetSkeleton();
-					const auto report = RagdollController::AutoFitFromSkeleton(rig, std::max(1.0f, rc.TotalMass));
-					ctrl.Configure(report.Bones, std::max(1.0f, rc.TotalMass));
-					auto& map = m_RagdollBoneIndices[key];
-					map.resize(rig.Bones.size());
-					for (size_t bi = 0; bi < rig.Bones.size(); ++bi) map[bi] = static_cast<int32_t>(bi);
-				} else {
-					const auto report = RagdollController::AutoFitWizard({
-						{ "Hips", 0.30f }, { "Spine", 0.45f }, { "Head", 0.25f },
-						{ "LeftUpperLeg", 0.45f }, { "RightUpperLeg", 0.45f }
-					}, std::max(1.0f, rc.TotalMass));
-					ctrl.Configure(report.Bones, std::max(1.0f, rc.TotalMass));
-					m_RagdollBoneIndices[key].clear();
+			const uint64_t physAssetId = static_cast<uint64_t>(rc.PhysicsAsset);
+			const uint64_t physAssetRev = physAssetId != 0
+				? AssetManager::Get().GetAssetImportRevision(rc.PhysicsAsset) : 0ULL;
+			const auto bindingKey = std::make_pair(physAssetId, physAssetRev);
+			const bool assetBindingChanged = inserted || m_RagdollAssetBindingRev[key] != bindingKey;
+			const size_t fallbackBoneCount = hasSkeleton ? skinned->Model->GetSkeleton().Bones.size() : 5u;
+			const bool needReconfigure = assetBindingChanged
+				|| (physAssetId == 0 && ctrl.GetConfig().size() != fallbackBoneCount);
+
+			if (needReconfigure) {
+				m_RagdollAssetBindingRev[key] = bindingKey;
+				bool configuredFromAsset = false;
+				if (hasSkeleton && physAssetId != 0) {
+					PhysicsAsset physAsset;
+					std::string loadErr;
+					if (AssetManager::Get().LoadPhysicsAsset(rc.PhysicsAsset, physAsset, loadErr)) {
+						std::vector<RagdollBoneConfig> assetConfigs;
+						std::vector<int32_t> rigMap;
+						PhysicsAssetBindingReport bindReport;
+						if (physAsset.BindToSkeleton(skinned->Model->GetSkeleton(), std::max(1.0f, rc.TotalMass),
+							assetConfigs, rigMap, bindReport)) {
+							ctrl.Configure(assetConfigs, std::max(1.0f, rc.TotalMass));
+							m_RagdollBoneIndices[key] = std::move(rigMap);
+							configuredFromAsset = true;
+						} else {
+							TC_Core_Warn("Ragdoll PhysicsAsset {} had no valid bound bones on entity {}.", physAssetId, key);
+						}
+					} else {
+						TC_Core_Warn("Ragdoll failed to load PhysicsAsset {}: {}", physAssetId, loadErr);
+					}
+				}
+				if (!configuredFromAsset) {
+					if (hasSkeleton) {
+						const auto& rig = skinned->Model->GetSkeleton();
+						const auto report = RagdollController::AutoFitFromSkeleton(rig, std::max(1.0f, rc.TotalMass));
+						ctrl.Configure(report.Bones, std::max(1.0f, rc.TotalMass));
+						auto& map = m_RagdollBoneIndices[key];
+						map.resize(rig.Bones.size());
+						for (size_t bi = 0; bi < rig.Bones.size(); ++bi) map[bi] = static_cast<int32_t>(bi);
+					} else {
+						const auto report = RagdollController::AutoFitWizard({
+							{ "Hips", 0.30f }, { "Spine", 0.45f }, { "Head", 0.25f },
+							{ "LeftUpperLeg", 0.45f }, { "RightUpperLeg", 0.45f }
+						}, std::max(1.0f, rc.TotalMass));
+						ctrl.Configure(report.Bones, std::max(1.0f, rc.TotalMass));
+						m_RagdollBoneIndices[key].clear();
+					}
 				}
 			}
 
 			// Extract current animated bone world poses (for velocity inheritance and smooth get-up blending)
 			const glm::mat4 entityWorld = GetRuntimeRenderTransform(id);
 			std::vector<RagdollBonePose> animPoses(ctrl.GetConfig().size());
+			const auto& rigIndexMap = m_RagdollBoneIndices[key];
 			if (hasSkeleton) {
 				const auto& rig = skinned->Model->GetSkeleton();
 				if (skinned->Bones.size() != rig.Bones.size()) {
@@ -629,8 +664,11 @@ namespace TomCat {
 					if (!skinned->Palette) skinned->Palette = CreateRef<std::vector<glm::mat4>>();
 					rig.Matrices(restPose, skinned->Bones, *skinned->Palette);
 				}
-				for (size_t i = 0; i < animPoses.size() && i < skinned->Bones.size(); ++i) {
-					const glm::mat4 bw = entityWorld * skinned->Bones[i];
+				for (size_t i = 0; i < animPoses.size(); ++i) {
+					const int32_t rigIdx = (i < rigIndexMap.size()) ? rigIndexMap[i] : static_cast<int32_t>(i);
+					if (rigIdx < 0 || static_cast<size_t>(rigIdx) >= skinned->Bones.size())
+						continue;
+					const glm::mat4 bw = entityWorld * skinned->Bones[static_cast<size_t>(rigIdx)];
 					animPoses[i].Position = glm::vec3(bw[3]);
 					glm::mat3 rm(bw);
 					for (int c = 0; c < 3; ++c) {
@@ -672,13 +710,16 @@ namespace TomCat {
 					if (!skinned->Palette) skinned->Palette = CreateRef<std::vector<glm::mat4>>();
 					skinned->Bones.resize(rig.Bones.size(), glm::mat4(1.0f));
 					skinned->Palette->resize(rig.Bones.size(), glm::mat4(1.0f));
-					for (size_t bi = 0; bi < rig.Bones.size() && bi < ctrl.GetBodies().size(); ++bi) {
-						const auto& body = ctrl.GetBodies()[bi];
-						const glm::vec3 blendedPos = glm::mix(animPoses[bi].Position, body.Position, physWeight);
-						const glm::quat blendedRot = glm::normalize(glm::slerp(animPoses[bi].Rotation, body.Rotation, physWeight));
+					for (size_t i = 0; i < ctrl.GetBodies().size() && i < animPoses.size(); ++i) {
+						const int32_t rigIdx = (i < rigIndexMap.size()) ? rigIndexMap[i] : static_cast<int32_t>(i);
+						if (rigIdx < 0 || static_cast<size_t>(rigIdx) >= rig.Bones.size())
+							continue;
+						const auto& body = ctrl.GetBodies()[i];
+						const glm::vec3 blendedPos = glm::mix(animPoses[i].Position, body.Position, physWeight);
+						const glm::quat blendedRot = glm::normalize(glm::slerp(animPoses[i].Rotation, body.Rotation, physWeight));
 						const glm::mat4 boneWorld = glm::translate(glm::mat4(1.0f), blendedPos) * glm::toMat4(blendedRot);
-						skinned->Bones[bi] = invWorld * boneWorld;
-						(*skinned->Palette)[bi] = skinned->Bones[bi] * rig.Bones[bi].InverseBind;
+						skinned->Bones[static_cast<size_t>(rigIdx)] = invWorld * boneWorld;
+						(*skinned->Palette)[static_cast<size_t>(rigIdx)] = skinned->Bones[static_cast<size_t>(rigIdx)] * rig.Bones[static_cast<size_t>(rigIdx)].InverseBind;
 					}
 				}
 				MarkEntityRender3DDirty(raw, true);

@@ -356,6 +356,86 @@ namespace TomCat {
 			return MakeCapsuleShape(desc.FloatA, desc.FloatB, desc.IntParam);
 		case ColliderDesc::Kind::Mesh:
 			return BuildMeshShapeFromKey(desc.MeshKey, desc.VecParam, desc.Density);
+		case ColliderDesc::Kind::ColliderAssetMesh:
+		{
+			const glm::vec3 absScale = glm::max(glm::abs(desc.VecParam), glm::vec3(1.0e-4f));
+			const auto& s = desc.AssetShape;
+			JPH::RefConst<JPH::Shape> baseShape;
+			if (s.Kind == MeshColliderShapeKind::ConvexHull)
+			{
+				JPH::Array<JPH::Vec3> points;
+				if (!s.HullPoints.empty())
+				{
+					points.reserve(s.HullPoints.size());
+					for (const auto& pt : s.HullPoints)
+						points.push_back(ToJolt(pt));
+				}
+				else if (static_cast<uint64_t>(desc.ColliderSourceMesh) != 0)
+				{
+					auto loaded = AssetManager::Get().LoadMesh(desc.ColliderSourceMesh);
+					if (loaded.Succeeded())
+					{
+						std::vector<glm::vec3> verts;
+						std::vector<uint32_t> inds;
+						std::string extractErr;
+						if (MeshColliderAsset::ExtractShapeMeshGeometry(loaded.Asset, s, verts, inds, extractErr))
+						{
+							std::unordered_set<uint32_t> used;
+							used.reserve(inds.size());
+							for (uint32_t idx : inds)
+							{
+								if (idx < verts.size() && used.insert(idx).second)
+									points.push_back(ToJolt(verts[idx]));
+							}
+						}
+					}
+				}
+				if (points.size() < 4)
+					return {};
+				JPH::ConvexHullShapeSettings hullSettings(points);
+				hullSettings.mDensity = std::max(0.001f, desc.Density);
+				auto res = hullSettings.Create();
+				if (res.IsValid())
+					baseShape = res.Get();
+			}
+			else if (s.Kind == MeshColliderShapeKind::TriangleMesh)
+			{
+				if (static_cast<uint64_t>(desc.ColliderSourceMesh) == 0)
+					return {};
+				auto loaded = AssetManager::Get().LoadMesh(desc.ColliderSourceMesh);
+				if (!loaded.Succeeded())
+					return {};
+				std::vector<glm::vec3> verts;
+				std::vector<uint32_t> inds;
+				std::string extractErr;
+				if (!MeshColliderAsset::ExtractShapeMeshGeometry(loaded.Asset, s, verts, inds, extractErr))
+					return {};
+				JPH::VertexList jVerts;
+				jVerts.reserve(verts.size());
+				for (const auto& v : verts)
+					jVerts.push_back(JPH::Float3(v.x, v.y, v.z));
+				JPH::IndexedTriangleList jTris;
+				jTris.reserve(inds.size() / 3);
+				for (size_t i = 0; i + 2 < inds.size(); i += 3)
+					jTris.push_back(JPH::IndexedTriangle(inds[i], inds[i + 1], inds[i + 2]));
+				if (jTris.empty())
+					return {};
+				JPH::MeshShapeSettings meshSettings(jVerts, jTris);
+				auto res = meshSettings.Create();
+				if (res.IsValid())
+					baseShape = res.Get();
+			}
+			if (!baseShape)
+				return {};
+			if (glm::any(glm::greaterThan(glm::abs(absScale - glm::vec3(1.0f)), glm::vec3(1.0e-4f))))
+			{
+				JPH::ScaledShapeSettings scaledSettings(baseShape.GetPtr(), ToJolt(absScale));
+				auto res = scaledSettings.Create();
+				if (res.IsValid())
+					return res.Get();
+			}
+			return baseShape;
+		}
 		}
 		return {};
 	}
@@ -512,7 +592,101 @@ namespace TomCat {
 				}
 			}
         };
-        if(current.HasComponent<MeshCollider3D>()) collectTriangles(current.ReadComponent<MeshCollider3D>());
+        if (current.HasComponent<MeshCollider3D>())
+        {
+            const auto& mc = current.ReadComponent<MeshCollider3D>();
+            if (mc.Enabled)
+            {
+                if (static_cast<uint64_t>(mc.CollisionAsset) != 0)
+                {
+                    // Reusable .tccollider asset overrides MeshHandle/Convex.
+                    // Never silently fall back to MeshHandle if the assigned CollisionAsset is missing or invalid.
+                    MeshColliderAsset colAsset;
+                    std::string loadError;
+                    auto& assets = AssetManager::Get();
+                    if (!assets.LoadMeshColliderAsset(mc.CollisionAsset, colAsset, loadError))
+                    {
+                        TC_Core_Warn("MeshCollider3D on entity {} failed to load CollisionAsset {}: {} (no silent fallback to source mesh)",
+                            static_cast<uint64_t>(current.GetUUID()), static_cast<uint64_t>(mc.CollisionAsset), loadError);
+                    }
+                    else if (forceConvex && colAsset.ContainsTriangleMesh())
+                    {
+                        TC_Core_Warn("MeshCollider3D on dynamic entity {} binds TriangleMesh CollisionAsset {}; dynamic bodies require convex or primitive/compound shapes.",
+                            static_cast<uint64_t>(current.GetUUID()), static_cast<uint64_t>(mc.CollisionAsset));
+                    }
+                    else
+                    {
+                        const uint64_t assetRev = assets.GetAssetImportRevision(mc.CollisionAsset);
+                        const uint64_t meshRev = static_cast<uint64_t>(colAsset.SourceMesh) != 0
+                            ? assets.GetAssetImportRevision(colAsset.SourceMesh) : 0ULL;
+                        hash = HashCombine(hash, 105ULL);
+                        hash = HashCombine(hash, static_cast<uint64_t>(mc.CollisionAsset));
+                        hash = HashCombine(hash, assetRev);
+                        hash = HashCombine(hash, meshRev);
+                        hash = HashCombine(hash, colAsset.ComputeGeometryHash());
+                        hash = HashQuantizedVec3(hash, worldScale);
+
+                        const float maxAxis = std::max({ worldScale.x, worldScale.y, worldScale.z });
+                        const float radXZ = std::max(worldScale.x, worldScale.z);
+                        for (const auto& s : colAsset.Shapes)
+                        {
+                            ColliderDesc d;
+                            d.LocalPos = relPos + relRot * (s.Center * worldScale);
+                            d.LocalRot = glm::normalize(relRot * glm::normalize(s.Rotation));
+                            if (d.LocalRot.w < 0.0f) d.LocalRot = -d.LocalRot;
+                            d.IsTrigger = mc.IsTrigger;
+                            d.Layer = mc.CollisionLayer ? mc.CollisionLayer : uint16_t(0x0001);
+                            d.Mask = mc.CollisionMask;
+                            d.Density = mc.Density;
+                            d.Friction = mc.Friction;
+                            d.Restitution = mc.Restitution;
+
+                            if (s.Kind == MeshColliderShapeKind::Box)
+                            {
+                                d.ShapeKind = ColliderDesc::Kind::Box;
+                                d.VecParam = glm::max(glm::abs(s.HalfExtents) * worldScale, glm::vec3(0.01f));
+                                hash = HashCombine(hash, 201ULL);
+                                hash = HashQuantizedVec3(hash, d.VecParam);
+                            }
+                            else if (s.Kind == MeshColliderShapeKind::Sphere)
+                            {
+                                d.ShapeKind = ColliderDesc::Kind::Sphere;
+                                d.FloatA = std::max(0.01f, std::abs(s.Radius) * maxAxis);
+                                hash = HashCombine(hash, 202ULL);
+                                hash = HashQuantized(hash, d.FloatA);
+                            }
+                            else if (s.Kind == MeshColliderShapeKind::Capsule)
+                            {
+                                d.ShapeKind = ColliderDesc::Kind::Capsule;
+                                d.FloatA = std::max(0.01f, std::abs(s.Radius) * radXZ);
+                                d.FloatB = std::max(2.0f * d.FloatA, s.GetCapsuleTotalHeight() * worldScale.y);
+                                d.IntParam = 1;
+                                hash = HashCombine(hash, 203ULL);
+                                hash = HashQuantized(hash, d.FloatA);
+                                hash = HashQuantized(hash, d.FloatB);
+                            }
+                            else
+                            {
+                                d.ShapeKind = ColliderDesc::Kind::ColliderAssetMesh;
+                                d.VecParam = worldScale;
+                                d.ColliderAssetHandle = mc.CollisionAsset;
+                                d.ColliderSourceMesh = colAsset.SourceMesh;
+                                d.AssetShape = s;
+                                hash = HashCombine(hash, 204ULL);
+                                hash = HashCombine(hash, s.ShapeId);
+                                hash = HashCombine(hash, static_cast<uint64_t>(s.Kind));
+                            }
+                            hashCommon(d);
+                            out.push_back(std::move(d));
+                        }
+                    }
+                }
+                else
+                {
+                    collectTriangles(mc);
+                }
+            }
+        }
         // A convex hull would fill depressions. Only use exact triangles on static terrain.
         if(!forceConvex && current.HasComponent<TerrainCollider>() && current.HasComponent<Terrain>()) {
             const auto& terrain=current.ReadComponent<Terrain>();

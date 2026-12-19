@@ -1567,6 +1567,8 @@ namespace TomCat {
 		uint16_t CollisionMask = 0xFFFF;
 		// Empty falls back to the same entity's MeshComponent geometry.
 		AssetHandle MeshHandle = AssetHandle(0);
+		// Optional reusable .tccollider asset; when non-zero, overrides MeshHandle/Convex shape geometry.
+		AssetHandle CollisionAsset = AssetHandle(0);
 		// Dynamic rigidbodies automatically require convex hull shapes.
 		bool Convex = false;
 		float Density = 1.0f;
@@ -1760,6 +1762,8 @@ namespace TomCat {
 		float TotalMass = 75.0f;
 		float RecoverBlendDuration = 0.35f;
 		bool StartPhysical = false;
+		// Optional .tcphysics asset; when zero, falls back to AutoFitFromSkeleton.
+		AssetHandle PhysicsAsset = AssetHandle(0);
 		// Runtime read-only telemetry (not serialized): 0=Animated, 1=Physical, 2=Recovering
 		int32_t RuntimeState = 0;
 		float BlendWeight = 0.0f;

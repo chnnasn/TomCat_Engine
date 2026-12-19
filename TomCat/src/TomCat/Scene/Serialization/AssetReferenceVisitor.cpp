@@ -456,6 +456,10 @@ namespace TomCat {
                         SerializedAssetReferenceKind::ScriptField,visitor,errorMessage,true)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.MeshCollider3D","MeshHandle",entityPath,AssetType::Mesh,
                         SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.MeshCollider3D","CollisionAsset",entityPath,AssetType::MeshCollider,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Ragdoll","PhysicsAsset",entityPath,AssetType::PhysicsAsset,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,
 						"TomCat.ParticleSystem2D", "Sprite", entityPath,
 						AssetType::Texture2D, SerializedAssetReferenceKind::Particle,
