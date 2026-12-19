@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "TimelineAsset.h"
+#include "AnimationMontage.h"
 #include "MeshArtifact.h"
 #include "AssetDatabase.h"
 
@@ -273,7 +274,7 @@ namespace TomCat {
 			return type == AssetType::Scene || type == AssetType::Prefab
 				|| type == AssetType::Material
 				|| type == AssetType::AnimationClip
-				|| type == AssetType::Timeline || type == AssetType::AnimatorController
+				|| type == AssetType::AnimationMontage || type == AssetType::Timeline || type == AssetType::AnimatorController
 				|| type == AssetType::TilePalette;
 		}
 
@@ -525,7 +526,7 @@ namespace TomCat {
 			// if any referenced target is missing in the registry, force a re-parse so
 			// diagnostics and missing-alias preservation stay identical.
 			if (ownerType == AssetType::Material || ownerType == AssetType::AnimationClip
-				|| ownerType == AssetType::Timeline || ownerType == AssetType::AnimatorController || ownerType == AssetType::TilePalette)
+				|| ownerType == AssetType::AnimationMontage || ownerType == AssetType::Timeline || ownerType == AssetType::AnimatorController || ownerType == AssetType::TilePalette)
 			{
 				for (AssetHandle dep : logicalDeps)
 				{
@@ -2304,7 +2305,7 @@ namespace TomCat {
 					}
 				}
 				else if (metadata.Type == AssetType::AnimationClip
-					|| metadata.Type == AssetType::Timeline || metadata.Type == AssetType::AnimatorController
+					|| metadata.Type == AssetType::AnimationMontage || metadata.Type == AssetType::Timeline || metadata.Type == AssetType::AnimatorController
 					|| metadata.Type == AssetType::TilePalette)
 				{
 					const auto collectAuthoring = [&](
@@ -2350,6 +2351,12 @@ namespace TomCat {
 							visitorError)
 							&& AnimationClipAssetCodec::VisitAssetReferences(asset,
 								collectAuthoring, visitorError);
+					}
+					else if (metadata.Type == AssetType::AnimationMontage)
+					{
+						AnimationMontage asset;
+						visited = AnimationMontage::Decode({reinterpret_cast<const char*>(bytes.data()),bytes.size()},asset,visitorError)
+							&& asset.VisitAssetReferences(collectAuthoring);
 					}
 					else if (metadata.Type == AssetType::Timeline)
 					{

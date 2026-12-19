@@ -549,6 +549,7 @@ namespace TomCat {
 	};
 
 	// Unified Animator component (Sprite or Skeletal target bound to the same Entity).
+	struct MontagePlayer;
 	struct AnimatorComponent
 	{
 		bool Enabled = true;
@@ -604,6 +605,7 @@ namespace TomCat {
 			uint64_t Restart = 0;
 			uint64_t AppliedRestart = 0;
 			DirectedAnimation Directed;
+			Ref<MontagePlayer> Montage;
 			int ExtractBone=-1;
 			struct MotionSnapshot {
 				uint64_t StepId = 0;

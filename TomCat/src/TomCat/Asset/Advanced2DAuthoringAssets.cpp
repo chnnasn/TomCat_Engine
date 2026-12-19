@@ -436,9 +436,9 @@ namespace TomCat {
 	{
 		error.clear();
 		if (asset.Version != Advanced2DAuthoringAssetSchemaVersion
-			&& asset.Version != AnimatorControllerAssetSchemaVersionV2 && asset.Version != 3 && asset.Version != 4)
+			&& asset.Version != AnimatorControllerAssetSchemaVersionV2 && asset.Version != 3 && asset.Version != 4 && asset.Version != 5)
 		{
-			error = "Animator Controller Version must be 1, 2, 3 or 4";
+			error = "Animator Controller Version must be 1, 2, 3, 4 or 5";
 			return false;
 		}
 		if (asset.TargetKind != AnimatorTargetKind::Sprite
@@ -482,7 +482,8 @@ namespace TomCat {
 			}
 		}
 
-		if ((asset.Version == 4) != !asset.PoseNodes.empty() || (asset.Version < 4 && (asset.Version == 3) != !asset.BlendTrees.empty()) || asset.BlendTrees.size() > kMaximumControllerItems)
+		if ((asset.Version == 5) != std::any_of(asset.PoseNodes.begin(),asset.PoseNodes.end(),[](const auto& n){return n.Op==PoseOp::Slot;})
+			|| (asset.Version >= 4) != !asset.PoseNodes.empty() || (asset.Version < 4 && (asset.Version == 3) != !asset.BlendTrees.empty()) || asset.BlendTrees.size() > kMaximumControllerItems)
 		{
 			error = "Blend Trees require Controller v3 and at least one tree";
 			return false;
@@ -590,7 +591,8 @@ namespace TomCat {
 
 	void AnimatorControllerAssetCodec::UpgradeToV2(AnimatorControllerAsset& asset)
 	{
-		asset.Version = !asset.PoseNodes.empty() ? 4 : asset.BlendTrees.empty() ? AnimatorControllerAssetSchemaVersionV2 : 3;
+		asset.Version = std::any_of(asset.PoseNodes.begin(),asset.PoseNodes.end(),[](const auto& n){return n.Op==PoseOp::Slot;})
+			? 5 : !asset.PoseNodes.empty() ? 4 : asset.BlendTrees.empty() ? AnimatorControllerAssetSchemaVersionV2 : 3;
 		for (auto& p : asset.Parameters)
 		{
 			if (p.Id == 0)
@@ -658,7 +660,7 @@ namespace TomCat {
 				<< (asset.TargetKind == AnimatorTargetKind::Skeletal ? "Skeletal" : "Sprite")
 				<< YAML::Key << "InitialStateId" << YAML::Value << asset.InitialStateId;
 		}
-		if (asset.Version == 4)
+		if (asset.Version >= 4)
 		{
 			output << YAML::Key << "PoseNodes" << YAML::Value << YAML::BeginSeq;
 			for (const auto& n : asset.PoseNodes)
@@ -674,6 +676,7 @@ namespace TomCat {
 				output << YAML::Key << "Parameter" << YAML::Value << n.Parameter;
 				output << YAML::Key << "Name" << YAML::Value << n.Name;
 				output << YAML::Key << "Clip" << YAML::Value << n.Clip;
+				if (n.Op == PoseOp::Slot) output << YAML::Key << "SlotKey" << YAML::Value << n.SlotKey;
 				output << YAML::Key << "Bone" << YAML::Value << n.Bone;
 				output << YAML::Key << "Middle" << YAML::Value << n.Middle;
 				output << YAML::Key << "Tip" << YAML::Value << n.Tip;
@@ -813,14 +816,14 @@ namespace TomCat {
 				return false;
 			}
 			const uint32_t version = node["Version"].as<uint32_t>();
-			const bool isV2 = (version == AnimatorControllerAssetSchemaVersionV2 || version == 3 || version == 4);
+			const bool isV2 = (version == AnimatorControllerAssetSchemaVersionV2 || version == 3 || version == 4 || version == 5);
 			if (version == Advanced2DAuthoringAssetSchemaVersion)
 			{
 				if (!HasExactKeys(node, { "Version", "InitialState", "Parameters",
 					"States", "Transitions" }, "$.TomCatAnimatorController", error))
 					return false;
 			}
-			else if (version == 4)
+			else if (version == 4 || version == 5)
 			{
 				if (!HasAllowedKeys(node, {"Version","TargetKind","InitialState","Parameters","States","Transitions","BlendTrees","PoseNodes"},
 					{"InitialStateId"}, "Controller v4", error)) return false;
@@ -840,7 +843,7 @@ namespace TomCat {
 			}
 			else
 			{
-				error = "Animator Controller Version must be 1, 2, 3 or 4";
+				error = "Animator Controller Version must be 1, 2, 3, 4 or 5";
 				return false;
 			}
 
@@ -901,13 +904,14 @@ namespace TomCat {
 				decoded.Parameters.push_back(std::move(parameter));
 			}
 
-			if (version == 4)
+			if (version == 4 || version == 5)
 			{
 				if (!RequireSequence(node["PoseNodes"], 256, "PoseNodes", error)) return false;
 				for (const auto& item : node["PoseNodes"])
 				{
 					PoseNode n;
 					n.Op = static_cast<PoseOp>(item["Op"].as<int>());
+					if (n.Op == PoseOp::Slot) n.SlotKey = item["SlotKey"].as<std::string>();
 					n.Asset = AssetHandle(item["Asset"].as<uint64_t>(0));
 					if (item["Id"]) n.Id = item["Id"].as<uint64_t>();
 					if (item["A"]) n.A = item["A"].as<uint64_t>();

@@ -170,13 +170,26 @@ namespace TomCat {
 		uint64_t RestartEpoch = 0;
 	};
 
-	enum class PoseOp { StateMachine, Clip, BlendTree, Blend, LayerMask, Additive, OneShot, AimIK, TwoBoneIK, FootPlacement, Output };
+	enum class PoseOp { StateMachine, Clip, BlendTree, Blend, LayerMask, Additive, OneShot, AimIK, TwoBoneIK, FootPlacement, Output, Slot };
+
+	constexpr int PoseInputs(PoseOp op)
+	{
+		switch (op)
+		{
+			case PoseOp::StateMachine: case PoseOp::Clip: case PoseOp::BlendTree: return 0;
+			case PoseOp::Blend: case PoseOp::LayerMask: case PoseOp::Additive: case PoseOp::OneShot: return 2;
+			case PoseOp::Slot: case PoseOp::Output: case PoseOp::AimIK:
+			case PoseOp::TwoBoneIK: case PoseOp::FootPlacement: return 1;
+		}
+		return -1;
+	}
 
 	struct PoseNode
 	{
 		uint64_t Id = 0, A = 0, B = 0, Tree = 0, Parameter = 0, Target = 0;
 		PoseOp Op = PoseOp::StateMachine;
 		std::string Name, Clip, Bone, Middle, Tip;
+		std::string SlotKey;
 		AssetHandle Asset{0};
 		float Weight = 1, Speed = 1, ReferenceTime = -1;
 		bool Sync = false;

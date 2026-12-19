@@ -55,7 +55,7 @@ namespace TomCat {
 		AnimationClip = 11,
 		AnimatorController = 12,
 		TilePalette = 13,
-        Skeleton = 14, SkeletalClip = 15, Timeline = 16
+        Skeleton = 14, SkeletalClip = 15, Timeline = 16, AnimationMontage = 17
 	};
 
 	const char* AssetTypeToString(AssetType type);

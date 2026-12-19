@@ -2,6 +2,7 @@
 #include "Scene.h"
 #include "Entity.h"
 #include "PoseSolver.h"
+#include "MontagePlayer.h"
 #include "AvatarBinding.h"
 #include "TomCat/Scripting/ScriptEngine.h"
 #include "TomCat/Asset/TimelineAsset.h"
@@ -1575,6 +1576,8 @@ namespace TomCat {
 							}
 						}
 					}
+					if (state.Montage && !request.Owner)
+						state.Montage->Apply(rig,pose,a.RootMotion ? a.RootBone : -1,{});
 				}
 				else
 				{
@@ -1709,6 +1712,12 @@ namespace TomCat {
 						else result = base;
 					}
 
+					if (n.Op == PoseOp::Slot)
+					{
+						if (state.Montage)
+							state.Montage->Apply(rig,result,a.RootMotion ? a.RootBone : -1,n.SlotKey);
+						continue;
+					}
 					if (n.Op == PoseOp::Output)
 					{
 						pose.swap(result);
@@ -2160,12 +2169,30 @@ namespace TomCat {
 		for (auto raw : m_Registry.view<AnimatorComponent>())
 		{
 			auto& a = m_Registry.get<AnimatorComponent>(raw);
-			if (a.BindingKind != AnimatorTargetKind::Skeletal || !a.Enabled)
-				continue;
 			Entity entity(raw, this);
-			if (editor ? !IsVisibleInEditorScene(entity) : !IsActiveInHierarchy(entity))
-				continue;
+			const bool active=a.BindingKind==AnimatorTargetKind::Skeletal && a.Enabled &&
+				(editor ? IsVisibleInEditorScene(entity) : IsActiveInHierarchy(entity));
 			auto* mesh = m_Registry.try_get<SkinnedMeshComponent>(raw);
+			// Gameplay time advances once per fixed step, including on actors whose
+			// base motion was prepared before physics or whose pose is culled.
+			if (auto* m=a.Runtime.Montage.get(); m && !editor && (m->Instance || m->FadeLeft))
+			{
+				const auto& b=m->Binding ? m->Binding : m->Tail.Binding;
+				if (!active || !mesh || a.Runtime.Directed.Owner || !b || !b->Current(a,*mesh))
+				{
+					m->Stop(m->Instance,a.Runtime.Directed.Owner ? MontagePlayer::Reason::Interrupted : MontagePlayer::Reason::Invalidated,0);
+					m->Tail={};
+					m->FadeLeft=0;
+					++a.Runtime.PoseRevision;
+				}
+				else if (validDelta && m->LastStep!=m_MotionStep && !a.Runtime.Graph.Paused)
+				{
+					m->LastStep=m_MotionStep;
+					m->Advance(double(delta)*std::clamp(a.Speed,0.f,100.f));
+					++a.Runtime.PoseRevision;
+				}
+			}
+			if (!active) continue;
 			bool hasValidMesh = false;
 			if (mesh && mesh->Enabled)
 			{

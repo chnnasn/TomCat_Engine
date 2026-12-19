@@ -7,6 +7,7 @@
 #include "ShaderArtifact.h"
 #include "TextureArtifact.h"
 #include "TimelineAsset.h"
+#include "TomCat/Scene/MontagePlayer.h"
 #include "TomCat/Scene/Entity.h"
 
 #include "TomCat/Audio/AudioEngine.h"
@@ -1562,6 +1563,15 @@ namespace TomCat {
 		for (auto& entry : entries)
 		{
 			std::string error;
+			if (entry.RawType==uint16_t(AssetType::AnimationMontage))
+			{
+				AnimationMontage asset;
+				AssetHandle owner(0);
+				std::vector<int> clips;
+				if (!AnimationMontage::Decode({reinterpret_cast<const char*>(entry.CookedBytes.data()),entry.CookedBytes.size()},asset,error)
+					|| !CheckMontageClips(asset,owner,clips,error))
+				{ TC_Core_Error("Invalid Montage {0}: {1}",entry.RawHandle,error); return false; }
+			}
 			if (entry.RawType==uint16_t(AssetType::Timeline))
 			{
 				if (!TimelineAsset::Decode({reinterpret_cast<const char*>(entry.CookedBytes.data()),entry.CookedBytes.size()},

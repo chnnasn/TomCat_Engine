@@ -389,6 +389,7 @@ namespace TomCat {
 			if (input.TargetKind != AnimatorTargetKind::Skeletal || input.PoseNodes.size() > 256)
 			{ outError = "Pose graph requires a skeletal target and at most 256 nodes"; return false; }
 			std::unordered_map<uint64_t, const PoseNode*> nodes;
+			std::unordered_map<std::string, uint64_t> slots;
 			uint64_t output = 0;
 			for (const auto& n : input.PoseNodes)
 			{
@@ -397,14 +398,16 @@ namespace TomCat {
 					return false;
 				};
 				if (!n.Id || !nodes.emplace(n.Id, &n).second) return fail("missing or duplicate ID");
-				if (n.Op < PoseOp::StateMachine || n.Op > PoseOp::Output) return fail("unknown operation");
+				if (PoseInputs(n.Op) < 0) return fail("unknown operation");
+				if (n.Op == PoseOp::Slot && (n.SlotKey.empty() || n.Parameter ||
+					!slots.emplace(n.SlotKey, n.Id).second)) return fail("missing, parameterized or duplicate slot");
 				if (n.Op == PoseOp::Output)
 				{
 					if (output) return fail("multiple outputs");
 					output = n.Id;
 				}
-				if ((n.Op >= PoseOp::Blend) != bool(n.A) ||
-					(n.Op >= PoseOp::Blend && n.Op <= PoseOp::OneShot) != bool(n.B)) return fail("invalid pose ports");
+				if ((PoseInputs(n.Op) >= 1) != bool(n.A) ||
+					(PoseInputs(n.Op) == 2) != bool(n.B)) return fail("invalid pose ports");
 				if (n.Op == PoseOp::BlendTree && !compiled.BlendTrees.contains(n.Tree)) return fail("missing blend tree");
 				if (n.Op == PoseOp::Clip && !uint64_t(n.Asset) && n.Clip.empty()) return fail("missing clip");
 				if (n.Parameter)
