@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TomCat · 资产制作交互示意</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#1d2024;color:#eee;font:16px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;--line:#191c20;--panel:#35383d;--dim:#b9c1cb;--focus:#89c9ff;--w:360px}
+header,.row,footer,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{padding:14px 18px;background:#24272c}header b{letter-spacing:.03em}small,.dim{color:var(--dim);font-size:14px}a{color:var(--focus)}.push{margin-left:auto}
+button,select,input{font:inherit;color:inherit;border:1px solid #191c20;border-radius:3px;background:#484c53;padding:2px 9px;min-height:28px}button,select{cursor:pointer}button:hover:not(:disabled){background:#565d66}button:disabled{opacity:.58;cursor:default}button[aria-pressed=true]{color:#fff;background:#375571;border-color:#6591b8}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--focus)}input{min-width:0;width:100%;background:#25282c}input[type=range]{padding:0;accent-color:#83bced}input[type=checkbox]{width:17px;accent-color:#83bced}
+main{margin:0 16px 16px;border:1px solid var(--line)}nav{padding:6px 10px;background:#303338;border-bottom:1px solid var(--line)}nav button{border:none;background:transparent}#layout{display:grid;grid-template-columns:190px minmax(0,1fr) var(--w);min-height:510px}
+aside{background:var(--panel);padding:12px;border-left:1px solid var(--line)}h2{font-size:16px;font-weight:600;margin:0 0 10px}h3{font-size:15px;font-weight:600;margin:16px 0 8px;padding:6px 0;border-top:1px solid #555a61}#tree button{display:block;text-align:left;width:100%;margin:2px 0;border-color:transparent}#tree button[aria-pressed=false]{background:transparent}#tree button:hover{background:#484f58}
+#view{background:radial-gradient(ellipse at 50% 28%,#444d56,#20252a 80%);position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:400px}
+#caption,#legend{padding:10px 14px;color:#c3d0db;font-size:14px}#drawing{margin:auto;width:100%}svg{width:100%;display:block;max-height:60vh}svg text{font:16px "Segoe UI","Microsoft YaHei",sans-serif;fill:#dce7f2}
+.field{display:grid;grid-template-columns:38% minmax(0,1fr);gap:6px;align-items:center;margin:7px 0}.field select{min-width:0;width:100%}.narrow .field.long{display:block}.narrow .long span{display:block;margin-bottom:4px}.pair{display:grid;grid-template-columns:minmax(0,1fr) 74px;gap:6px}
+#warning{color:#ffd69a;padding:8px 0}#result{color:#9be1bc}#result.bad{color:#ffd092}footer{background:#2a2e33;padding:8px 12px;border-top:1px solid var(--line)}#status{font-size:14px}.note{margin:14px 18px;color:#c3cbd5}
+@media(max-width:1100px){#layout{grid-template-columns:minmax(0,1fr) var(--w)}#left{grid-column:1/-1;padding:5px 10px}#left h2{display:none}#tree button{width:auto;display:inline-block}}
+@media(max-width:870px){#layout{display:block}#inspector{max-width:var(--w);margin:auto}#view{min-height:260px}main{margin:0 4px}header{padding:8px}#drawing svg{max-height:390px}}
+</style>
+<header><b>TomCat　资产制作</b><small>交互示意 · 模拟数据 · 不写入工程</small>
+<label class="push">属性栏 <select id="width"><option>280</option><option selected>360</option><option>520</option></select></label>
+<label>模拟状态 <select id="mode"><option value="normal">可编辑</option><option value="locked">Packages 只读</option><option value="missing">引用丢失</option><option value="conflict">外部修改冲突</option></select></label>
+<a href="ASSET_AUTHORING_PLAN.zh-CN.md">方案正文</a></header>
+<main>
+<nav id="tabs" aria-label="工具"></nav>
+<div id="layout">
+<aside id="left"><h2 id="list"></h2><div id="tree"></div></aside>
+<section id="view"><div id="caption"></div><div id="drawing"></div><div id="legend"></div></section>
+<aside id="inspector"><h2 id="title"></h2><div id="source" class="dim"></div><div id="warning" role="status"></div><div id="props"></div>
+<h3>预览诊断</h3><div id="result" aria-live="polite"></div></aside>
+</div>
+<footer><span id="status" role="status"></span><button id="undo" class="push">撤销</button><button id="redo">重做</button><button id="revert">还原</button><button id="save">保存草稿</button></footer>
+</main>
+<p class="note" id="tip"></p>
+<script>
+const $=id=>document.getElementById(id);
+const tools=[
+ ['静态模型','Gate.glb','显示模式',['着色','线框','光照 UV2'],'切换左侧显示模式，调节预览层级。强制 LOD 不会改动模型。'],
+ ['碰撞','Gate.tccollider','形状方案',['复合盒体','单凸包','三角网格'],'切换到单凸包，观察橙色覆盖区域。再换回复合盒体，增大立柱宽度，检查角色净空。'],
+ ['骨骼物理','Guard.tcphysics','骨骼',['胸部','左上臂','右上臂','左大腿','右大腿'],'选中骨骼，编辑半径并撤销。前视图按角色自身左右命名，仅演示形状配置。'],
+ ['纹理','Stone_ORM.png','通道',['RGB','R · 遮蔽','G · 粗糙度','B · 金属度'],'切换通道或 Mip，检查模拟的 ORM 贴图。切换 sRGB 可查看用途提示。'],
+ ['声音图','Footstep.tcsound','地面参数',['石板','木板','草地'],'切换地面和随机种子，查看预听命令。此示意不播放音频。']
+];
+const initial=[{scale:1},{choice:0,pillar:1},{r:[.22,.09,.09,.13,.13]},{srgb:false},{seed:42}];
+const copy=v=>JSON.parse(JSON.stringify(v));
+const docs=initial.map(v=>({v:copy(v),base:copy(v),past:[],future:[],choice:0,lod:0,mip:0}));
+let i=1,doc=docs[i];
+const mode=()=>$('mode').value,locked=()=>['locked','missing'].includes(mode()),dirty=()=>JSON.stringify(doc.v)!==JSON.stringify(doc.base);
+const select=()=>i===1?doc.v.choice:doc.choice;
+const modeMessage={normal:'',locked:'只读来源。可查看预览，原资产不可写。',missing:'找不到依赖。保留原引用，恢复依赖后再编辑。',conflict:'磁盘版本已变化。草稿已保留，解决冲突后才能保存。'};
+const rect=(x,y,w,h,c,extra='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'" '+extra+'/>';
+const line=(x,y,a,b,c='#737e88')=>'<line x1="'+x+'" y1="'+y+'" x2="'+a+'" y2="'+b+'" stroke="'+c+'"/>';
+const label=(x,y,s)=>'<text x="'+x+'" y="'+y+'" text-anchor="middle">'+s+'</text>';
+function updateStatus(){
+ $('title').textContent=tools[i][1]+(dirty()?' *':'');
+ $('status').textContent=(dirty()?'有未保存修改':'与示意基准一致')+'　·　当前模拟宽度 '+$('width').value+' px';
+ $('save').textContent=[0,3].includes(i)?'应用（模拟）':'保存（模拟）';
+ $('save').disabled=!dirty()||mode()!=='normal';
+ $('undo').disabled=locked()||!doc.past.length;$('redo').disabled=locked()||!doc.future.length;$('revert').disabled=locked()||!dirty();
+}
+function edit(fn){if(locked())return;const old=copy(doc.v);fn();if(JSON.stringify(old)!==JSON.stringify(doc.v)){doc.past.push(old);doc.future=[]}render()}
+function draw(){
+ const s=select(),v=doc.v;
+ let art='',result='',legend='',bad=false;
+ for(let k=0;k<=14;k++)art+=line(k*48,410,300+(k-7)*17,280,'#515962');
+ for(let k=0;k<7;k++)art+=line(0,280+k*k*3.5,660,280+k*k*3.5,'#515962');
+ if(i<2){
+ const wire=i===0&&s===1,uv=i===0&&s===2;
+ if(uv){
+ art=rect(165,40,330,330,'#252a2e','stroke="#9da9b5"');
+ for(const [x,y,w,h] of [[177,52,86,205],[275,52,86,205],[373,52,108,205],[177,272,304,84]])art+=rect(x,y,w,h,'#385a67','stroke="#87d5df"')+line(x,y,x+w,y+h,'#87d5df');
+ }else{
+ const count=i===0?[7,5,3,2][doc.lod]:7;
+ for(let k=0;k<count;k++)for(const x of [130,430]){
+ const y=350-300/count*(k+1),h=300/count;
+ art+=rect(x,y,100,h,wire?'none':k%2?'#8c9196':'#9ca0a5','stroke="#444c54" stroke-width="2"');
+ if(wire)art+=line(x,y,x+100,y+h,'#9cdfec')}
+ art+=rect(230,50,200,72,wire?'none':'#aaaeb1','stroke="#444c54" stroke-width="2"');
+ if(wire)art+=line(230,50,430,122,'#9cdfec');
+ }
+ if(i===1){
+ const p=s===0?v.pillar*100:100,w=s===1?0:400-2*p;
+ const shape='stroke="'+(s===1?'#ffb768':'#76e7be')+'" stroke-width="2" fill-opacity=".27"';
+ if(s===1)art+=rect(130,50,400,300,'#efa054',shape);
+ else for(const x of [130,530-p])art+=rect(x,50,p,300,'#61dfa8',shape);
+ if(s!==1)art+=rect(130+p,50,w,72,'#61dfa8',shape);
+ art+=rect(290,170,80,180,'#79baf0','rx="40" opacity=".55" stroke="#d6ecff" stroke-width="2"');
+ bad=w<=80;result=bad?'通行受阻 · 净宽不足':'可通过 · 两侧各余 '+((w-80)/200).toFixed(2)+' m';
+ legend='蓝色为角色胶囊 · 色块为碰撞范围 · 仅水平按比例示意';art+=label(330,385,'净宽 '+(w/100).toFixed(2)+' m');
+ }else{result=uv?'UV2 · 4 个示意岛，无重叠':'LOD '+doc.lod+' · '+[12480,6240,3120,1560][doc.lod]+' 三角形';legend='预览缩放不改变相机取景 · 分部 3 · 基础 UV 与 UV2'}
+ }else if(i===2){
+ art+='<circle cx="330" cy="59" r="32" fill="#bcc3ca"/>';
+ for(const [j,[x,y,a,b]] of [[330,125,330,190],[395,121,472,182],[265,121,188,182],[366,239,386,340],[294,239,274,340]].entries()){
+ art+=line(330,j<3?110:204,x,y,'white')+'<line x1="'+x+'" y1="'+y+'" x2="'+a+'" y2="'+b+'" stroke="'+(s===j?'#8de2c1':'#a6b0bd')+'" stroke-width="'+v.r[j]*360+'" stroke-linecap="round"/>'}
+ result=tools[i][3][s]+' · 半径 '+v.r[s].toFixed(2)+' m';legend='绿色为所选骨骼 · 角色正面 · 未运行物理求解';
+ }else if(i===3){
+ const n=[32,16,8,4][doc.mip],w=320/n;
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+ const c=[(y%4===0||x%8===0)?85:210,110+Math.round(62*Math.sin(x*.8+y)),x>n*.7?170:22];
+ art+=rect(170+x*w,42+y*w,w+.25,w+.25,'rgb('+(s===0?c.join(','):[c[s-1],c[s-1],c[s-1]].join(','))+')')}
+ result=v.srgb?'数据贴图启用 sRGB，请检查材质用途':'线性数据 · '+n+' × '+n+' · RGBA8 '+n*n*4+' B';bad=v.srgb;legend='模拟 ORM 贴图 · 仅计算所选层理论载荷';
+ }else{
+ const name=['Stone','Wood','Grass'][s]+'_'+(1+((v.seed*17+s*7)%3));
+ for(const [j,t] of ['脚步事件',tools[i][3][s],name,'SFX'].entries()){
+ const x=20+160*j;if(j<3)art+=line(x+130,200,x+160,200,'#9ce1bd');
+ art+=rect(x,169,130,62,j===2?'#35644f':'#3e4c58','stroke="#8b9eaf" rx="3"')+label(x+65,206,t)}
+ result='模拟播放 '+name+' → SFX';legend='事件 → 地表分支 → 随机片段 → 总线';
+ }
+ if(mode()==='missing'){art=label(330,202,'依赖丢失 · 预览暂停');legend='未替换为其他同名资产';bad=true;result='无法校验'}
+ $('drawing').innerHTML='<svg viewBox="0 0 660 410" role="img" aria-label="'+tools[i][0]+'示意">'+art+'</svg>';
+ $('result').textContent=result;$('result').className=bad?'bad':'';$('legend').textContent=legend;
+}
+function render(){
+ const t=tools[i],s=select();$('tabs').replaceChildren();$('tree').replaceChildren();
+ function btn(id,name,on,fn){const b=document.createElement('button');b.textContent=name;b.setAttribute('aria-pressed',on);b.onclick=fn;$(id).append(b);return b}
+ tools.forEach((a,k)=>btn('tabs',a[0]+(JSON.stringify(docs[k].v)!==JSON.stringify(docs[k].base)?' *':''),k===i,()=>{i=k;doc=docs[k];render()}));
+ t[3].forEach((name,k)=>{btn('tree',name,k===s,()=>{if(i===1)edit(()=>doc.v.choice=k);else{doc.choice=k;render()}}).disabled=i===1&&locked()});
+ $('list').textContent=t[2];$('caption').textContent=t[0]+'　/　'+t[3][s];$('tip').textContent=t[4];$('source').textContent=(mode()==='locked'?'Packages/':'Assets/')+t[1];$('warning').textContent=modeMessage[mode()];$('props').replaceChildren();
+ function field(title,html){const el=document.createElement('div');el.className='field long';el.innerHTML='<span>'+title+'</span>'+html;$('props').append(el);return el}
+ function number(title,value,min,max,step,apply){
+ const el=field(title,'<div class="pair"><input type="range"><input type="number"></div>');
+ const inputs=el.querySelectorAll('input');
+ for(const item of inputs){Object.assign(item,{value,min,max,step,disabled:locked()});item.setAttribute('aria-label',title);item.onchange=()=>{if(!item.value||!item.checkValidity()){item.value=value;return}edit(()=>apply(Number(item.value)))};item.onkeydown=e=>{if(e.key==='Escape')item.value=value}}
+ inputs[0].oninput=()=>inputs[1].value=inputs[0].value;
+ }
+ function level(title,key){const sel=field(title,'<select aria-label="'+title+'">'+[0,1,2,3].map(k=>'<option>'+k+'</option>').join('')+'</select>').querySelector('select');sel.value=doc[key];sel.onchange=()=>{doc[key]=+sel.value;draw()}}
+ if(i===0){level('预览 LOD','lod');number('导入缩放',doc.v.scale,.1,3,.1,v=>doc.v.scale=v)}
+ if(i===1){field('来源','<span>Gate.glb</span>');field('角色直径','<span>0.80 m</span>');if(!s)number('立柱宽度 (m)',doc.v.pillar,.5,1.95,.05,v=>doc.v.pillar=v);else field('适用对象','<span>'+(s===1?'单一凸形':'静态物体')+'</span>')}
+ if(i===2)number('半径 (m)',doc.v.r[s],.02,.3,.01,v=>doc.v.r[s]=v);
+ if(i===3){level('Mip','mip');const cb=field('sRGB','<input aria-label="sRGB" type="checkbox">').querySelector('input');cb.checked=doc.v.srgb;cb.disabled=locked();cb.onchange=()=>edit(()=>doc.v.srgb=cb.checked)}
+ if(i===4)number('随机种子',doc.v.seed,0,99,1,v=>doc.v.seed=v);
+ updateStatus();draw();
+}
+$('width').onchange=()=>{document.body.style.setProperty('--w',$('width').value+'px');document.body.classList.toggle('narrow',$('width').value==='280');updateStatus()};
+$('mode').onchange=render;
+$('undo').onclick=()=>{doc.future.push(doc.v);doc.v=doc.past.pop();render()};
+$('redo').onclick=()=>{doc.past.push(doc.v);doc.v=doc.future.pop();render()};
+$('revert').onclick=()=>edit(()=>doc.v=copy(doc.base));
+$('save').onclick=()=>{doc.base=copy(doc.v);render()};
+render();
+</script>
+</html>
