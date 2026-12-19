@@ -32,6 +32,48 @@ namespace TomCat {
 		bool HasDegenerateTriangles = false;
 		bool HasOverlap = false;
 		float MinMargin = 0.0f;
+		std::vector<uint32_t> OutOfBoundsTriangles;
+		std::vector<uint32_t> DegenerateTriangles;
+		std::vector<uint32_t> OverlapTriangles;
+	};
+
+	struct MeshLodDiagnostic
+	{
+		uint32_t Level = 0;
+		uint32_t TargetTriangles = 0;
+		uint32_t ActualTriangles = 0;
+		uint32_t ActualIndices = 0;
+		bool Present = false;
+		std::string Note;
+	};
+
+	struct MeshPartDiagnostic
+	{
+		uint32_t PartIndex = 0;
+		std::string Name;
+		uint32_t FirstIndex = 0;
+		uint32_t IndexCount = 0;
+		uint32_t TriangleCount = 0;
+		uint64_t Signature = 0;
+		std::array<float, 3> BoundsMin{ 0.0f, 0.0f, 0.0f };
+		std::array<float, 3> BoundsMax{ 0.0f, 0.0f, 0.0f };
+		std::vector<MeshLodDiagnostic> Lods;
+		std::string LodSkipReason;
+	};
+
+	struct MeshArtifactDiagnosticReport
+	{
+		uint32_t VertexCount = 0;
+		uint32_t IndexCount = 0;
+		uint32_t TriangleCount = 0;
+		uint32_t VertexStride = LegacyMeshArtifactVertexStride;
+		bool HasUV2 = false;
+		bool HasValidTangents = false;
+		std::string TangentUnavailableReason;
+		std::array<float, 3> BoundsMin{ 0.0f, 0.0f, 0.0f };
+		std::array<float, 3> BoundsMax{ 0.0f, 0.0f, 0.0f };
+		std::vector<MeshPartDiagnostic> Parts;
+		LightmapUVValidation UV2Validation;
 	};
 
 	struct MeshArtifactView
@@ -89,6 +131,7 @@ namespace TomCat {
 		const std::vector<MeshArtifactMorphTarget>& GetMorphTargets() const { return m_MorphTargets; }
 		[[nodiscard]] uint32_t GetVertexCount() const noexcept { return m_VertexCount; }
 		[[nodiscard]] uint32_t GetIndexCount() const noexcept { return m_IndexCount; }
+		[[nodiscard]] uint32_t GetVertexStride() const noexcept { return m_VertexStride; }
 		[[nodiscard]] bool HasUV2() const noexcept { return m_HasUV2; }
 		[[nodiscard]] std::span<const uint8_t> GetPackedVertices() const noexcept;
 		[[nodiscard]] std::span<const uint8_t> GetPackedIndices() const noexcept;
@@ -118,6 +161,8 @@ namespace TomCat {
 		std::span<const MeshArtifactVertex> vertices,
 		std::span<const uint32_t> indices,
 		uint32_t gridResolution = 64);
+	[[nodiscard]] MeshArtifactDiagnosticReport InspectMeshArtifactDiagnostics(
+		const MeshArtifact& artifact, uint32_t uvGridResolution = 64);
 	void GenerateLightmapUV2(
 		std::vector<MeshArtifactVertex>& vertices,
 		std::vector<uint32_t>& indices,

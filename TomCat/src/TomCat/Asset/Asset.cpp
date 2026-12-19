@@ -31,6 +31,9 @@ namespace TomCat {
 			case AssetType::Skeleton:return "Skeleton";
             case AssetType::SkeletalClip:return "SkeletalClip";
 			case AssetType::TilePalette: return "TilePalette";
+			case AssetType::MeshCollider: return "MeshCollider";
+			case AssetType::PhysicsAsset: return "PhysicsAsset";
+			case AssetType::SoundGraph: return "SoundGraph";
 		}
 		return "None";
 	}
@@ -57,6 +60,9 @@ namespace TomCat {
 		if(value=="Skeleton")return AssetType::Skeleton;
         if(value=="SkeletalClip")return AssetType::SkeletalClip;
         if (value == "TilePalette") return AssetType::TilePalette;
+		if (value == "MeshCollider") return AssetType::MeshCollider;
+		if (value == "PhysicsAsset") return AssetType::PhysicsAsset;
+		if (value == "SoundGraph") return AssetType::SoundGraph;
 		return AssetType::None;
 	}
 
@@ -91,6 +97,9 @@ namespace TomCat {
 		if (extension == ".tctimeline") return AssetType::Timeline;
 		if (extension == ".tccontroller") return AssetType::AnimatorController;
 		if (extension == ".tctilepalette") return AssetType::TilePalette;
+		if (extension == ".tccollider") return AssetType::MeshCollider;
+		if (extension == ".tcphysics") return AssetType::PhysicsAsset;
+		if (extension == ".tcsound") return AssetType::SoundGraph;
 		return AssetType::Other;
 	}
 

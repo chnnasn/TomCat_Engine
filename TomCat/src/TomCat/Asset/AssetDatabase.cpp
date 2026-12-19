@@ -1,6 +1,9 @@
 #include "tcpch.h"
 #include "TimelineAsset.h"
 #include "AnimationMontage.h"
+#include "MeshColliderAsset.h"
+#include "PhysicsAsset.h"
+#include "SoundGraphAsset.h"
 #include "MeshArtifact.h"
 #include "AssetDatabase.h"
 
@@ -275,7 +278,10 @@ namespace TomCat {
 				|| type == AssetType::Material
 				|| type == AssetType::AnimationClip
 				|| type == AssetType::AnimationMontage || type == AssetType::Timeline || type == AssetType::AnimatorController
-				|| type == AssetType::TilePalette;
+				|| type == AssetType::TilePalette
+				|| type == AssetType::MeshCollider
+				|| type == AssetType::PhysicsAsset
+				|| type == AssetType::SoundGraph;
 		}
 
 		bool IsLiveDependencyGraphOwner(const AssetRegistry* registry,
@@ -526,7 +532,8 @@ namespace TomCat {
 			// if any referenced target is missing in the registry, force a re-parse so
 			// diagnostics and missing-alias preservation stay identical.
 			if (ownerType == AssetType::Material || ownerType == AssetType::AnimationClip
-				|| ownerType == AssetType::AnimationMontage || ownerType == AssetType::Timeline || ownerType == AssetType::AnimatorController || ownerType == AssetType::TilePalette)
+				|| ownerType == AssetType::AnimationMontage || ownerType == AssetType::Timeline || ownerType == AssetType::AnimatorController || ownerType == AssetType::TilePalette
+				|| ownerType == AssetType::MeshCollider || ownerType == AssetType::PhysicsAsset || ownerType == AssetType::SoundGraph)
 			{
 				for (AssetHandle dep : logicalDeps)
 				{
@@ -2306,7 +2313,10 @@ namespace TomCat {
 				}
 				else if (metadata.Type == AssetType::AnimationClip
 					|| metadata.Type == AssetType::AnimationMontage || metadata.Type == AssetType::Timeline || metadata.Type == AssetType::AnimatorController
-					|| metadata.Type == AssetType::TilePalette)
+					|| metadata.Type == AssetType::TilePalette
+					|| metadata.Type == AssetType::MeshCollider
+					|| metadata.Type == AssetType::PhysicsAsset
+					|| metadata.Type == AssetType::SoundGraph)
 				{
 					const auto collectAuthoring = [&](
 						const AuthoringAssetReference& reference)
@@ -2371,6 +2381,24 @@ namespace TomCat {
 							visitorError)
 							&& AnimatorControllerAssetCodec::VisitAssetReferences(asset,
 								collectAuthoring, visitorError);
+					}
+					else if (metadata.Type == AssetType::MeshCollider)
+					{
+						MeshColliderAsset asset;
+						visited = MeshColliderAsset::Decode({ reinterpret_cast<const char*>(bytes.data()), bytes.size() }, asset, visitorError)
+							&& asset.VisitAssetReferences(collectAuthoring);
+					}
+					else if (metadata.Type == AssetType::PhysicsAsset)
+					{
+						PhysicsAsset asset;
+						visited = PhysicsAsset::Decode({ reinterpret_cast<const char*>(bytes.data()), bytes.size() }, asset, visitorError)
+							&& asset.VisitAssetReferences(collectAuthoring);
+					}
+					else if (metadata.Type == AssetType::SoundGraph)
+					{
+						SoundGraphAsset asset;
+						visited = SoundGraphAsset::Decode({ reinterpret_cast<const char*>(bytes.data()), bytes.size() }, asset, visitorError)
+							&& asset.VisitAssetReferences(collectAuthoring);
 					}
 					else
 					{

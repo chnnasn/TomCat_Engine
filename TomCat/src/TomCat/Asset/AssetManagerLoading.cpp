@@ -6,6 +6,9 @@
 #include "SpriteAsset.h"
 #include "ShaderArtifact.h"
 #include "TextureArtifact.h"
+#include "MeshColliderAsset.h"
+#include "PhysicsAsset.h"
+#include "SoundGraphAsset.h"
 
 #include "TomCat/Audio/AudioEngine.h"
 #include "TomCat/Module/ModuleSystem.h"
@@ -1425,6 +1428,63 @@ namespace TomCat {
 		sprite.Data = child->Sprite;
 		sprite.IsSubAsset = true;
 		return true;
+	}
+
+	bool AssetManager::LoadMeshColliderAsset(AssetHandle handle, MeshColliderAsset& out, std::string& error)
+	{
+		error.clear();
+		if (static_cast<uint64_t>(handle) == 0)
+		{
+			error = "MeshColliderAsset handle is zero.";
+			return false;
+		}
+		const auto loaded = LoadTypedArtifact<AssetType::MeshCollider>(handle);
+		if (!loaded.Succeeded())
+		{
+			error = loaded.Error.empty() ? "Failed to load MeshCollider asset." : loaded.Error;
+			return false;
+		}
+		return MeshColliderAsset::Decode(
+			std::string_view(reinterpret_cast<const char*>(loaded.Artifact.Bytes.data()), loaded.Artifact.Bytes.size()),
+			out, error);
+	}
+
+	bool AssetManager::LoadPhysicsAsset(AssetHandle handle, PhysicsAsset& out, std::string& error)
+	{
+		error.clear();
+		if (static_cast<uint64_t>(handle) == 0)
+		{
+			error = "PhysicsAsset handle is zero.";
+			return false;
+		}
+		const auto loaded = LoadTypedArtifact<AssetType::PhysicsAsset>(handle);
+		if (!loaded.Succeeded())
+		{
+			error = loaded.Error.empty() ? "Failed to load PhysicsAsset." : loaded.Error;
+			return false;
+		}
+		return PhysicsAsset::Decode(
+			std::string_view(reinterpret_cast<const char*>(loaded.Artifact.Bytes.data()), loaded.Artifact.Bytes.size()),
+			out, error);
+	}
+
+	bool AssetManager::LoadSoundGraphAsset(AssetHandle handle, SoundGraphAsset& out, std::string& error)
+	{
+		error.clear();
+		if (static_cast<uint64_t>(handle) == 0)
+		{
+			error = "SoundGraphAsset handle is zero.";
+			return false;
+		}
+		const auto loaded = LoadTypedArtifact<AssetType::SoundGraph>(handle);
+		if (!loaded.Succeeded())
+		{
+			error = loaded.Error.empty() ? "Failed to load SoundGraph asset." : loaded.Error;
+			return false;
+		}
+		return SoundGraphAsset::Decode(
+			std::string_view(reinterpret_cast<const char*>(loaded.Artifact.Bytes.data()), loaded.Artifact.Bytes.size()),
+			out, error);
 	}
 
 }

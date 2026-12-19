@@ -293,11 +293,24 @@ namespace TomCat {
 			m_Bodies.push_back(std::move(body));
 		}
 		m_RestParentDistances.assign(m_Bodies.size(), 0.0f);
+		m_RestRelativeRotations.assign(m_Bodies.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		m_RestLocalDirections.assign(m_Bodies.size(), glm::vec3(0.0f, 1.0f, 0.0f));
+		m_Diagnostics = RagdollDiagnostics{};
+		for (const auto& body : m_Bodies)
+			m_Diagnostics.EffectiveTotalMass += body.Mass;
 		for (size_t i = 0; i < m_Bodies.size(); ++i)
 		{
 			const int32_t p = (i < m_ParentIndices.size()) ? m_ParentIndices[i] : -1;
 			if (p >= 0 && static_cast<size_t>(p) < m_Bodies.size())
-				m_RestParentDistances[i] = std::max(0.04f, glm::length(m_Bodies[i].Position - m_Bodies[p].Position));
+			{
+				const glm::vec3 diff = m_Bodies[i].Position - m_Bodies[p].Position;
+				const float dist = glm::length(diff);
+				m_RestParentDistances[i] = std::max(0.04f, dist);
+				const glm::quat invP = glm::inverse(glm::normalize(m_Bodies[p].Rotation));
+				m_RestRelativeRotations[i] = glm::normalize(invP * glm::normalize(m_Bodies[i].Rotation));
+				if (dist > 1e-4f)
+					m_RestLocalDirections[i] = glm::normalize(invP * (diff / dist));
+			}
 		}
 		m_State = RagdollState::Physical;
 		m_RecoverAlpha = 0.0f;
@@ -353,7 +366,11 @@ namespace TomCat {
 					auto& b = m_Bodies[i];
 					const float minR = i < m_Config.size() ? m_Config[i].CapsuleRadius : 0.1f;
 					if (b.Position.y < groundY + minR)
+					{
+						m_Diagnostics.MaxGroundPenetration = std::max(
+							m_Diagnostics.MaxGroundPenetration, (groundY + minR) - b.Position.y);
 						b.Position.y = groundY + minR;
+					}
 					if (dynamicColliders)
 					{
 						for (const auto& col : *dynamicColliders)
@@ -393,9 +410,87 @@ namespace TomCat {
 				const int32_t pIdx = (i < m_ParentIndices.size()) ? m_ParentIndices[i] : -1;
 				if (pIdx >= 0 && static_cast<size_t>(pIdx) < m_Bodies.size())
 				{
-					const glm::vec3 dir = b.Position - m_Bodies[pIdx].Position;
+					const auto& parent = m_Bodies[pIdx];
+					const glm::vec3 dir = b.Position - parent.Position;
 					const float len = glm::length(dir);
-					if (len > 1e-4f)
+					if (i < m_RestParentDistances.size() && m_RestParentDistances[i] > 1e-4f)
+						m_Diagnostics.MaxBoneLengthError = std::max(
+							m_Diagnostics.MaxBoneLengthError, std::abs(len - m_RestParentDistances[i]));
+
+					if (i < m_Config.size() && m_Config[i].LimitsEnabled
+						&& i < m_RestRelativeRotations.size() && i < m_RestLocalDirections.size())
+					{
+						// Real Swing/Twist angular limit solver relative to parent + rest pose.
+						const glm::quat pRot = glm::normalize(parent.Rotation);
+						const glm::quat cRot = glm::normalize(b.Rotation);
+						const glm::quat qRel = glm::normalize(glm::inverse(pRot) * cRot);
+						glm::quat qDelta = glm::normalize(glm::inverse(m_RestRelativeRotations[i]) * qRel);
+						if (qDelta.w < 0.0f) qDelta = -qDelta;
+
+						// Twist around local Y bone axis.
+						glm::quat qTwist(qDelta.w, 0.0f, qDelta.y, 0.0f);
+						const float twistNorm = glm::length(qTwist);
+						if (twistNorm > 1e-5f) qTwist /= twistNorm;
+						else qTwist = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+
+						glm::quat qSwing = glm::normalize(qDelta * glm::inverse(qTwist));
+						if (qSwing.w < 0.0f) qSwing = -qSwing;
+
+						bool clamped = false;
+						float twistAngle = 2.0f * std::atan2(qTwist.y, qTwist.w);
+						const float minTwist = glm::radians(m_Config[i].TwistMinDeg);
+						const float maxTwist = glm::radians(m_Config[i].TwistMaxDeg);
+						if (twistAngle < minTwist || twistAngle > maxTwist)
+						{
+							twistAngle = std::clamp(twistAngle, minTwist, maxTwist);
+							qTwist = glm::angleAxis(twistAngle, glm::vec3(0.0f, 1.0f, 0.0f));
+							clamped = true;
+						}
+
+						const float swingAngle = 2.0f * std::acos(std::clamp(qSwing.w, -1.0f, 1.0f));
+						const float maxSwing = glm::radians(std::clamp(m_Config[i].SwingConeDeg, 0.0f, 175.0f));
+						if (swingAngle > maxSwing && swingAngle > 1e-5f)
+						{
+							const glm::vec3 sAxis(qSwing.x, qSwing.y, qSwing.z);
+							const float sLen = glm::length(sAxis);
+							if (sLen > 1e-5f)
+								qSwing = glm::angleAxis(maxSwing, sAxis / sLen);
+							else
+								qSwing = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+							clamped = true;
+						}
+
+						if (clamped)
+						{
+							const glm::quat qFinal = glm::normalize(qSwing * qTwist);
+							b.Rotation = glm::normalize(pRot * m_RestRelativeRotations[i] * qFinal);
+							b.AngularVelocity *= 0.25f;
+							++m_Diagnostics.JointLimitClamps;
+						}
+
+						// Also clamp positional swing cone of bone vector relative to parent rest direction.
+						if (len > 1e-4f)
+						{
+							const glm::vec3 restWorldDir = glm::normalize(pRot * m_RestLocalDirections[i]);
+							const glm::vec3 curDir = dir / len;
+							const float coneAngle = std::acos(std::clamp(glm::dot(restWorldDir, curDir), -1.0f, 1.0f));
+							if (coneAngle > maxSwing && coneAngle > 1e-4f)
+							{
+								glm::vec3 axis = glm::cross(restWorldDir, curDir);
+								const float aLen = glm::length(axis);
+								if (aLen > 1e-5f)
+								{
+									const glm::vec3 clampedDir = glm::normalize(glm::angleAxis(maxSwing, axis / aLen) * restWorldDir);
+									const float targetDist = (i < m_RestParentDistances.size() && m_RestParentDistances[i] > 1e-4f)
+										? m_RestParentDistances[i] : len;
+									b.Position = parent.Position + clampedDir * targetDist;
+									b.LinearVelocity = (b.Position - prevPos[i]) / dt;
+									++m_Diagnostics.JointLimitClamps;
+								}
+							}
+						}
+					}
+					else if (len > 1e-4f)
 					{
 						const glm::vec3 curUp = b.Rotation * glm::vec3(0.0f, 1.0f, 0.0f);
 						const glm::vec3 targetUp = dir / len;
@@ -413,6 +508,7 @@ namespace TomCat {
 		else if (m_State == RagdollState::Recovering)
 		{
 			m_RecoverElapsed += dt;
+			++m_Diagnostics.RecoverFrameCount;
 			m_RecoverAlpha = std::clamp(m_RecoverElapsed / std::max(1e-3f, m_RecoverDuration), 0.0f, 1.0f);
 			if (targetGetUpPose)
 			{

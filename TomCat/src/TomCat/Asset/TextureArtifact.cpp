@@ -874,4 +874,74 @@ namespace TomCat {
 		return true;
 	}
 
+	const char* TextureArtifactFormatName(TextureArtifactFormat format) noexcept
+	{
+		switch (format)
+		{
+		case TextureArtifactFormat::RGBA8: return "RGBA8";
+		case TextureArtifactFormat::BC3: return "BC3";
+		case TextureArtifactFormat::BC1: return "BC1";
+		case TextureArtifactFormat::BC5: return "BC5";
+		case TextureArtifactFormat::ASTC4x4: return "ASTC4x4";
+		case TextureArtifactFormat::ETC2RGBA8: return "ETC2RGBA8";
+		case TextureArtifactFormat::RGBA32F: return "RGBA32F";
+		}
+		return "Unknown";
+	}
+
+	uint64_t ComputeTextureMipBytes(uint32_t width, uint32_t height,
+		TextureArtifactFormat format) noexcept
+	{
+		if (width == 0 || height == 0)
+			return 0;
+		const uint64_t w = width;
+		const uint64_t h = height;
+		const uint64_t bx = (w + 3ULL) / 4ULL;
+		const uint64_t by = (h + 3ULL) / 4ULL;
+		switch (format)
+		{
+		case TextureArtifactFormat::RGBA8:
+			return w * h * 4ULL;
+		case TextureArtifactFormat::RGBA32F:
+			return w * h * 16ULL;
+		case TextureArtifactFormat::BC1:
+			return bx * by * 8ULL;
+		case TextureArtifactFormat::BC3:
+		case TextureArtifactFormat::BC5:
+		case TextureArtifactFormat::ASTC4x4:
+		case TextureArtifactFormat::ETC2RGBA8:
+			return bx * by * 16ULL;
+		}
+		return 0;
+	}
+
+	uint64_t ComputeTextureMipChainBytes(uint32_t width, uint32_t height,
+		TextureArtifactFormat format, uint32_t mipCount,
+		std::vector<uint64_t>* perMipBytes)
+	{
+		if (perMipBytes)
+			perMipBytes->clear();
+		if (width == 0 || height == 0)
+			return 0;
+		uint64_t total = 0;
+		uint32_t w = width;
+		uint32_t h = height;
+		uint32_t level = 0;
+		while (true)
+		{
+			const uint64_t bytes = ComputeTextureMipBytes(w, h, format);
+			total += bytes;
+			if (perMipBytes)
+				perMipBytes->push_back(bytes);
+			++level;
+			if (mipCount > 0 && level >= mipCount)
+				break;
+			if (w == 1 && h == 1)
+				break;
+			w = std::max(1u, w / 2u);
+			h = std::max(1u, h / 2u);
+		}
+		return total;
+	}
+
 }

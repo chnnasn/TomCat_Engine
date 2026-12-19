@@ -7,6 +7,9 @@
 #include "ShaderArtifact.h"
 #include "TextureArtifact.h"
 #include "TimelineAsset.h"
+#include "MeshColliderAsset.h"
+#include "PhysicsAsset.h"
+#include "SoundGraphAsset.h"
 #include "TomCat/Scene/MontagePlayer.h"
 #include "TomCat/Scene/Entity.h"
 
@@ -1571,6 +1574,26 @@ namespace TomCat {
 				if (!AnimationMontage::Decode({reinterpret_cast<const char*>(entry.CookedBytes.data()),entry.CookedBytes.size()},asset,error)
 					|| !CheckMontageClips(asset,owner,clips,error))
 				{ TC_Core_Error("Invalid Montage {0}: {1}",entry.RawHandle,error); return false; }
+			}
+			if (entry.RawType == uint16_t(AssetType::MeshCollider))
+			{
+				MeshColliderAsset asset;
+				if (!MeshColliderAsset::Decode({ reinterpret_cast<const char*>(entry.CookedBytes.data()), entry.CookedBytes.size() }, asset, error))
+				{ TC_Core_Error("Invalid MeshCollider {0}: {1}", entry.RawHandle, error); return false; }
+			}
+			if (entry.RawType == uint16_t(AssetType::PhysicsAsset))
+			{
+				PhysicsAsset asset;
+				if (!PhysicsAsset::Decode({ reinterpret_cast<const char*>(entry.CookedBytes.data()), entry.CookedBytes.size() }, asset, error))
+				{ TC_Core_Error("Invalid PhysicsAsset {0}: {1}", entry.RawHandle, error); return false; }
+			}
+			if (entry.RawType == uint16_t(AssetType::SoundGraph))
+			{
+				SoundGraphAsset asset;
+				SoundGraphProgram program;
+				if (!SoundGraphAsset::Decode({ reinterpret_cast<const char*>(entry.CookedBytes.data()), entry.CookedBytes.size() }, asset, error)
+					|| !program.Compile(asset, error, &AudioEngine::Get().GetBusGraph()))
+				{ TC_Core_Error("Invalid SoundGraph {0}: {1}", entry.RawHandle, error); return false; }
 			}
 			if (entry.RawType==uint16_t(AssetType::Timeline))
 			{

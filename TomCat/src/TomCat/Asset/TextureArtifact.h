@@ -62,5 +62,12 @@ namespace TomCat {
 	[[nodiscard]] bool DecompressTextureMip(const TextureArtifactMip& mip,
 		TextureArtifactFormat format, std::vector<uint8_t>& rgba,
 		std::string& error);
+	[[nodiscard]] const char* TextureArtifactFormatName(TextureArtifactFormat format) noexcept;
+	[[nodiscard]] uint64_t ComputeTextureMipBytes(uint32_t width, uint32_t height,
+		TextureArtifactFormat format) noexcept;
+	// Computes exact payload byte count across mipCount levels (or full chain down to 1x1 if mipCount == 0).
+	[[nodiscard]] uint64_t ComputeTextureMipChainBytes(uint32_t width, uint32_t height,
+		TextureArtifactFormat format, uint32_t mipCount = 0,
+		std::vector<uint64_t>* perMipBytes = nullptr);
 
 }

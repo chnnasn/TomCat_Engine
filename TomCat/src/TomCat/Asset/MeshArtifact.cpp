@@ -1266,26 +1266,34 @@ namespace TomCat {
         uint32_t overlapCells = 0;
         uint32_t filledCells = 0;
         const uint32_t triCount = static_cast<uint32_t>(indices.size() / 3);
+        std::vector<uint8_t> overlapMarked(triCount, 0);
         for (uint32_t t = 0; t < triCount; ++t) {
             const uint32_t i0 = indices[t * 3 + 0];
             const uint32_t i1 = indices[t * 3 + 1];
             const uint32_t i2 = indices[t * 3 + 2];
             if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size()) {
                 result.HasDegenerateTriangles = true;
+                result.DegenerateTriangles.push_back(t);
                 return result;
             }
             const auto& u0 = vertices[i0].TexCoord2;
             const auto& u1 = vertices[i1].TexCoord2;
             const auto& u2 = vertices[i2].TexCoord2;
+            bool triOob = false;
             for (const auto& uv : { u0, u1, u2 }) {
-                if (!std::isfinite(uv[0]) || !std::isfinite(uv[1]) || uv[0] < -1e-4f || uv[0] > 1.0001f || uv[1] < -1e-4f || uv[1] > 1.0001f)
+                if (!std::isfinite(uv[0]) || !std::isfinite(uv[1]) || uv[0] < -1e-4f || uv[0] > 1.0001f || uv[1] < -1e-4f || uv[1] > 1.0001f) {
                     result.HasOutOfBounds = true;
+                    triOob = true;
+                }
                 minU = std::min(minU, uv[0]); maxU = std::max(maxU, uv[0]);
                 minV = std::min(minV, uv[1]); maxV = std::max(maxV, uv[1]);
             }
+            if (triOob)
+                result.OutOfBoundsTriangles.push_back(t);
             const float area2 = (u1[0] - u0[0]) * (u2[1] - u0[1]) - (u2[0] - u0[0]) * (u1[1] - u0[1]);
             if (!std::isfinite(area2) || std::abs(area2) <= 1e-9f) {
                 result.HasDegenerateTriangles = true;
+                result.DegenerateTriangles.push_back(t);
                 continue;
             }
             const float triMinU = std::clamp(std::min({ u0[0], u1[0], u2[0] }), 0.0f, 1.0f);
@@ -1307,8 +1315,17 @@ namespace TomCat {
                     // Strictly interior samples avoid flagging shared triangle edges as overlap.
                     if (w0 > 1e-3f && w1 > 1e-3f && w2 > 1e-3f) {
                         auto& slot = owner[size_t(y) * res + size_t(x)];
-                        if (slot >= 0 && slot != int32_t(t))
+                        if (slot >= 0 && slot != int32_t(t)) {
                             ++overlapCells;
+                            if (!overlapMarked[t]) {
+                                overlapMarked[t] = 1;
+                                result.OverlapTriangles.push_back(t);
+                            }
+                            if (static_cast<uint32_t>(slot) < triCount && !overlapMarked[slot]) {
+                                overlapMarked[slot] = 1;
+                                result.OverlapTriangles.push_back(static_cast<uint32_t>(slot));
+                            }
+                        }
                         else if (slot < 0) {
                             slot = int32_t(t);
                             ++filledCells;
@@ -1317,6 +1334,7 @@ namespace TomCat {
                 }
             }
         }
+        std::sort(result.OverlapTriangles.begin(), result.OverlapTriangles.end());
         result.HasOverlap = overlapCells > 0 && (overlapCells * 20u > std::max(1u, filledCells));
         result.MinMargin = std::max(0.0f, std::min({ minU, minV, 1.0f - maxU, 1.0f - maxV }));
         result.Valid = !result.HasOutOfBounds && !result.HasDegenerateTriangles && !result.HasOverlap;
@@ -1592,5 +1610,138 @@ namespace TomCat {
 		packed.insert(packed.end(),tail.begin(),tail.end());
 		artifact=std::move(packed);
 		return true;
+	}
+
+	MeshArtifactDiagnosticReport InspectMeshArtifactDiagnostics(
+		const MeshArtifact& artifact, uint32_t uvGridResolution)
+	{
+		MeshArtifactDiagnosticReport report;
+		report.VertexCount = artifact.GetVertexCount();
+		report.IndexCount = artifact.GetIndexCount();
+		report.TriangleCount = artifact.GetIndexCount() / 3;
+		report.VertexStride = artifact.GetVertexStride();
+		report.HasUV2 = artifact.HasUV2();
+
+		std::vector<MeshArtifactVertex> vertices(report.VertexCount);
+		std::vector<uint32_t> indices(report.IndexCount);
+		std::array<float, 3> gmin{ 1e30f, 1e30f, 1e30f };
+		std::array<float, 3> gmax{ -1e30f, -1e30f, -1e30f };
+		uint32_t validTangentCount = 0;
+		for (uint32_t i = 0; i < report.VertexCount; ++i)
+		{
+			if (!artifact.DecodeVertex(i, vertices[i]))
+				continue;
+			for (int a = 0; a < 3; ++a)
+			{
+				gmin[a] = std::min(gmin[a], vertices[i].Position[a]);
+				gmax[a] = std::max(gmax[a], vertices[i].Position[a]);
+			}
+			const auto& t = vertices[i].Tangent;
+			const float lenSq = t[0] * t[0] + t[1] * t[1] + t[2] * t[2];
+			if (std::isfinite(lenSq) && lenSq > 1e-4f && std::isfinite(t[3]) && std::abs(t[3]) > 0.5f)
+				++validTangentCount;
+		}
+		for (uint32_t i = 0; i < report.IndexCount; ++i)
+			(void)artifact.DecodeIndex(i, indices[i]);
+
+		if (report.VertexCount > 0)
+		{
+			report.BoundsMin = gmin;
+			report.BoundsMax = gmax;
+		}
+
+		if (report.VertexStride < MeshArtifactVertexStride)
+		{
+			report.HasValidTangents = false;
+			report.TangentUnavailableReason = "Legacy mesh artifact (32-byte stride) does not store tangent vectors.";
+		}
+		else if (validTangentCount == 0 && report.VertexCount > 0)
+		{
+			report.HasValidTangents = false;
+			report.TangentUnavailableReason = "Mesh contains no non-zero tangent vectors (UVs may be missing or degenerate).";
+		}
+		else
+		{
+			report.HasValidTangents = report.VertexCount > 0;
+		}
+
+		if (report.HasUV2)
+			report.UV2Validation = ValidateLightmapUV2(vertices, indices, uvGridResolution);
+
+		const auto& parts = artifact.GetParts();
+		const size_t partCount = parts.empty() ? 1u : parts.size();
+		report.Parts.reserve(partCount);
+		constexpr std::array<float, 4> kTargetRatios{ 1.0f, 0.5f, 0.25f, 0.125f };
+		for (size_t p = 0; p < partCount; ++p)
+		{
+			MeshPartDiagnostic pd;
+			pd.PartIndex = static_cast<uint32_t>(p);
+			pd.Name = "Part_" + std::to_string(p);
+			pd.FirstIndex = parts.empty() ? 0u : parts[p].FirstIndex;
+			pd.IndexCount = parts.empty() ? report.IndexCount : parts[p].IndexCount;
+			pd.TriangleCount = pd.IndexCount / 3;
+
+			std::array<float, 3> pmin{ 1e30f, 1e30f, 1e30f };
+			std::array<float, 3> pmax{ -1e30f, -1e30f, -1e30f };
+			bool anyVert = false;
+			uint64_t sig = 14695981039346656037ULL;
+			auto mixSig = [&](uint64_t v) { sig ^= v; sig *= 1099511628211ULL; };
+			mixSig(pd.IndexCount);
+			const uint32_t endIndex = std::min(report.IndexCount, pd.FirstIndex + pd.IndexCount);
+			for (uint32_t idx = pd.FirstIndex; idx < endIndex; ++idx)
+			{
+				const uint32_t vi = indices[idx];
+				if (vi >= vertices.size())
+					continue;
+				anyVert = true;
+				const auto& pos = vertices[vi].Position;
+				for (int a = 0; a < 3; ++a)
+				{
+					pmin[a] = std::min(pmin[a], pos[a]);
+					pmax[a] = std::max(pmax[a], pos[a]);
+					mixSig(static_cast<uint64_t>(std::llround(double(pos[a]) * 1000.0)));
+				}
+			}
+			if (anyVert)
+			{
+				pd.BoundsMin = pmin;
+				pd.BoundsMax = pmax;
+			}
+			pd.Signature = sig;
+
+			MeshLodDiagnostic lod0;
+			lod0.Level = 0;
+			lod0.TargetTriangles = pd.TriangleCount;
+			lod0.ActualTriangles = pd.TriangleCount;
+			lod0.ActualIndices = pd.IndexCount;
+			lod0.Present = true;
+			lod0.Note = "Base imported mesh";
+			pd.Lods.push_back(std::move(lod0));
+
+			const auto& lods = artifact.GetLods(p);
+			for (size_t li = 0; li < lods.size(); ++li)
+			{
+				MeshLodDiagnostic ld;
+				ld.Level = static_cast<uint32_t>(li + 1);
+				const float ratio = (li + 1 < kTargetRatios.size()) ? kTargetRatios[li + 1] : 0.125f;
+				ld.TargetTriangles = std::max(1u, static_cast<uint32_t>(std::round(float(pd.TriangleCount) * ratio)));
+				ld.ActualIndices = static_cast<uint32_t>(lods[li].size());
+				ld.ActualTriangles = ld.ActualIndices / 3;
+				ld.Present = true;
+				pd.Lods.push_back(std::move(ld));
+			}
+
+			if (pd.IndexCount < 384)
+			{
+				pd.LodSkipReason = "LOD generation skipped: part has fewer than 384 indices (" + std::to_string(pd.IndexCount) + ").";
+			}
+			else if (lods.size() < 3)
+			{
+				pd.LodSkipReason = "Stopped at " + std::to_string(lods.size() + 1)
+					+ " LOD level(s): further simplification did not reduce triangle count sufficiently.";
+			}
+			report.Parts.push_back(std::move(pd));
+		}
+		return report;
 	}
 }

@@ -128,9 +128,20 @@ namespace TomCat {
 		float MassFraction = 0.1f;
 		float CapsuleRadius = 0.12f;
 		float CapsuleHalfHeight = 0.2f;
+		bool LimitsEnabled = false;
 		float SwingConeDeg = 45.0f;
 		float TwistMinDeg = -30.0f;
 		float TwistMaxDeg = 30.0f;
+	};
+
+	struct RagdollDiagnostics
+	{
+		float EffectiveTotalMass = 0.0f;
+		float MaxGroundPenetration = 0.0f;
+		float MaxBoneLengthError = 0.0f;
+		uint32_t RecoverFrameCount = 0;
+		uint32_t InvalidBoneCount = 0;
+		uint32_t JointLimitClamps = 0;
 	};
 
 	struct RagdollBonePose
@@ -215,6 +226,7 @@ namespace TomCat {
 		RagdollState GetState() const { return m_State; }
 		const std::vector<RagdollBoneConfig>& GetConfig() const { return m_Config; }
 		const std::vector<RagdollBoneBody>& GetBodies() const { return m_Bodies; }
+		const RagdollDiagnostics& GetDiagnostics() const { return m_Diagnostics; }
 		bool ShouldSuspendCharacterController() const { return m_State == RagdollState::Physical; }
 		float GetRecoverBlendAlpha() const { return m_RecoverAlpha; }
 		float GetPhysicsBlendWeight() const
@@ -229,7 +241,10 @@ namespace TomCat {
 		std::vector<RagdollBoneConfig> m_Config;
 		std::vector<int32_t> m_ParentIndices;
 		std::vector<float> m_RestParentDistances;
+		std::vector<glm::quat> m_RestRelativeRotations;
+		std::vector<glm::vec3> m_RestLocalDirections;
 		std::vector<RagdollBoneBody> m_Bodies;
+		RagdollDiagnostics m_Diagnostics;
 		float m_TotalMass = 75.0f;
 		float m_RecoverElapsed = 0.0f;
 		float m_RecoverDuration = 0.35f;

@@ -34,6 +34,9 @@ namespace TomCat {
 	class Shader;
 	class Mesh;
 	class Model;
+	struct MeshColliderAsset;
+	struct PhysicsAsset;
+	struct SoundGraphAsset;
 
 	struct AssetCacheDiagnostics
 	{
@@ -289,6 +292,9 @@ namespace TomCat {
 			AssetLoadOptions options = {});
 		std::future<DecodedMeshLoadResult> LoadMeshAsync(AssetHandle handle,
 			AssetLoadOptions options = {});
+		bool LoadMeshColliderAsset(AssetHandle handle, MeshColliderAsset& out, std::string& error);
+		bool LoadPhysicsAsset(AssetHandle handle, PhysicsAsset& out, std::string& error);
+		bool LoadSoundGraphAsset(AssetHandle handle, SoundGraphAsset& out, std::string& error);
 		size_t PumpImportCoordinator(
 			const AssetImportCoordinator::Callback& callback = {});
 		uint64_t RequestAssetScan(bool flushDebounce = false)
