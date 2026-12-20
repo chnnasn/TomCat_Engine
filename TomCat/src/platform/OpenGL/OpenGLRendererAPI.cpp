@@ -378,7 +378,7 @@ namespace TomCat {
         if (fromUsage == 6) {
             GLbitfield bits = 0;
             if (toUsage == 1 || toUsage == 3) bits |= GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT;
-            if (toUsage == 2 || toUsage == 4) bits |= GL_FRAMEBUFFER_BARRIER_BIT;
+            if (toUsage == 2 || toUsage == 4 || toUsage == 8) bits |= GL_FRAMEBUFFER_BARRIER_BIT;
             if (toUsage == 5 || toUsage == 6) bits |= GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT;
             if (bits) glMemoryBarrier(bits);
         } else if ((fromUsage == 2 || fromUsage == 4) && (toUsage == 5 || toUsage == 6)) {

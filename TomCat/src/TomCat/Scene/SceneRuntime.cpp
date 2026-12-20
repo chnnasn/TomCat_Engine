@@ -14,6 +14,7 @@
 #include "TomCat/Renderer/Renderer2D.h"
 #include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/Renderer/PostProcessPipeline.h"
+#include "TomCat/Renderer/OutputGraph.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Renderer/RenderCommand.h"
 #include "TomCat/Runtime/RuntimeUI.h"
@@ -1393,6 +1394,11 @@ void Scene::SynchronizeRuntimeTransforms()
 	void Scene::RenderRuntimeScene()
 	{
 		TC_PROFILE_SCOPE("Scene Runtime Render");
+		auto drawUI = [&] {
+			RuntimeUISystem::RenderScreen(*this, m_Registry, m_ViewportWidth,
+				m_ViewportHeight, 96.0f * m_RuntimeUIDPIScale,
+				RuntimeUIVisibilityMode::Gameplay);
+		};
 		RenderTransformCacheScope transformCache(*this);
 		Entity mainCameraEntity = GetPrimaryCameraEntity();
 		if (mainCameraEntity)
@@ -1418,75 +1424,88 @@ void Scene::SynchronizeRuntimeTransforms()
 			else
 				Renderer3D::BeginScene(camera._Camera, cameraTransform);
 			Render3DComponents(false, is3DCamera, is3DCamera);
-			Renderer3D::EndScene();
-			if (useView)
-				Renderer2D::BeginScene(view);
-			else
-				Renderer2D::BeginScene(camera._Camera, cameraTransform);
-			Renderer2D::SetPixelSnap(pixelFrame.Valid ? pixelFrame.WorldUnitsPerPixel : 0.0f);
-			// Allow later sorted sprites and text to paint over coplanar fragments.
-			RenderCommand::SetDepthLessEqual(true);
-			Render2DComponents(viewProjection,
-				RuntimeUIVisibilityMode::Gameplay);
-			Renderer2D::EndScene();
-			RenderCommand::SetDepthLessEqual(false);
-			Renderer2D::SetPixelSnap(0.0f);
-			PostProcessPipeline::Get().ApplyColorGrade(
-				camera.Exposure, camera.Saturation, camera.Vignette);
-			// PostProcess2D extends the camera's built-in grade with engine
-			// built-in full-screen passes. The fixed order is grade, palette
-			// swap, mask transition, mirroring repaint-then-cover semantics;
-			// gameplay UI renders afterwards and stays unfiltered.
-			if (mainCameraEntity.HasComponent<PostProcess2D>())
-			{
-				const PostProcess2D& postProcess =
-					mainCameraEntity.GetComponent<PostProcess2D>();
-				if (postProcess.Enabled)
-				{
-					if (postProcess.PaletteSwapEnabled)
+			ExecuteOutputGraph(m_ViewportWidth, m_ViewportHeight, {}, {
+				{"Camera3D", [&] {
+					Renderer3D::EndScene();
+				}},
+				{"SpritesAndWorldUI", [&] {
+					if (useView)
+						Renderer2D::BeginScene(view);
+					else
+						Renderer2D::BeginScene(camera._Camera, cameraTransform);
+					Renderer2D::SetPixelSnap(pixelFrame.Valid ? pixelFrame.WorldUnitsPerPixel : 0.0f);
+					// Allow later sorted sprites and text to paint over coplanar fragments.
+					RenderCommand::SetDepthLessEqual(true);
+					Render2DComponents(viewProjection,
+						RuntimeUIVisibilityMode::Gameplay);
+					Renderer2D::EndScene();
+					RenderCommand::SetDepthLessEqual(false);
+					Renderer2D::SetPixelSnap(0.0f);
+				}},
+				{"CameraColorGrade", [&] {
+					PostProcessPipeline::Get().ApplyColorGrade(
+						camera.Exposure, camera.Saturation, camera.Vignette);
+				}},
+				{"PaletteAndMask", [&] {
+					// PostProcess2D extends the camera's built-in grade with engine
+					// built-in full-screen passes. The fixed order is grade, palette
+					// swap, mask transition, mirroring repaint-then-cover semantics;
+					// gameplay UI renders afterwards and stays unfiltered.
+					if (mainCameraEntity.HasComponent<PostProcess2D>())
 					{
-						const glm::vec4 oldColors[4] = {
-							postProcess.PaletteOldDark,
-							postProcess.PaletteOldLight,
-							postProcess.PaletteOldPrimary,
-							postProcess.PaletteOldSecondary };
-						const glm::vec4 newColors[4] = {
-							postProcess.PaletteNewDark,
-							postProcess.PaletteNewLight,
-							postProcess.PaletteNewPrimary,
-							postProcess.PaletteNewSecondary };
-						PostProcessPipeline::Get().ApplyPaletteSwap(oldColors, newColors,
-							postProcess.PaletteMatchThreshold);
+						const PostProcess2D& postProcess =
+							mainCameraEntity.GetComponent<PostProcess2D>();
+						if (postProcess.Enabled)
+						{
+							if (postProcess.PaletteSwapEnabled)
+							{
+								const glm::vec4 oldColors[4] = {
+									postProcess.PaletteOldDark,
+									postProcess.PaletteOldLight,
+									postProcess.PaletteOldPrimary,
+									postProcess.PaletteOldSecondary };
+								const glm::vec4 newColors[4] = {
+									postProcess.PaletteNewDark,
+									postProcess.PaletteNewLight,
+									postProcess.PaletteNewPrimary,
+									postProcess.PaletteNewSecondary };
+								PostProcessPipeline::Get().ApplyPaletteSwap(oldColors, newColors,
+									postProcess.PaletteMatchThreshold);
+							}
+							if (postProcess.MaskEnabled)
+							{
+								const Ref<Texture2D> mask = static_cast<uint64_t>(
+									postProcess.MaskSprite) != 0
+									? AssetManager::Get().LoadTexture(
+										postProcess.MaskSprite)
+									: Ref<Texture2D>();
+								// A missing mask asset skips the pass; a resolved one
+								// with zero progress early-outs inside the pipeline.
+								PostProcessPipeline::Get().ApplyMaskTransition(mask,
+									postProcess.MaskProgress, postProcess.MaskColor, postProcess.RotatingIris);
+							}
+						}
 					}
-					if (postProcess.MaskEnabled)
+				}},
+				{"Letterbox", [&] {
+					// Composite viewport bars over scene depth and after all world color effects.
+					if (pixelFrame.Valid && (pixelFrame.ContentWidth < m_ViewportWidth
+						|| pixelFrame.ContentHeight < m_ViewportHeight))
 					{
-						const Ref<Texture2D> mask = static_cast<uint64_t>(
-							postProcess.MaskSprite) != 0
-							? AssetManager::Get().LoadTexture(
-								postProcess.MaskSprite)
-							: Ref<Texture2D>();
-						// A missing mask asset skips the pass; a resolved one
-						// with zero progress early-outs inside the pipeline.
-						PostProcessPipeline::Get().ApplyMaskTransition(mask,
-							postProcess.MaskProgress, postProcess.MaskColor, postProcess.RotatingIris);
+						RenderCommand::SetDepthTest(false);
+						RenderCommand::SetDepthWrite(false);
+						DrawPixelPerfectLetterbox(pixelFrame,
+							mainCameraEntity.GetComponent<PixelPerfectCamera2D>().LetterboxColor);
+						RenderCommand::SetDepthWrite(true);
+						RenderCommand::SetDepthTest(true);
 					}
-				}
-			}
-			// Composite viewport bars over scene depth and after all world color effects.
-			if (pixelFrame.Valid && (pixelFrame.ContentWidth < m_ViewportWidth
-				|| pixelFrame.ContentHeight < m_ViewportHeight))
-			{
-				RenderCommand::SetDepthTest(false);
-				RenderCommand::SetDepthWrite(false);
-				DrawPixelPerfectLetterbox(pixelFrame,
-					mainCameraEntity.GetComponent<PixelPerfectCamera2D>().LetterboxColor);
-				RenderCommand::SetDepthWrite(true);
-				RenderCommand::SetDepthTest(true);
-			}
+				}},
+				{"ScreenUI", drawUI},
+			});
+			return;
+
 		}
-		RuntimeUISystem::RenderScreen(*this, m_Registry, m_ViewportWidth,
-			m_ViewportHeight, 96.0f * m_RuntimeUIDPIScale,
-			RuntimeUIVisibilityMode::Gameplay);
+		ExecuteOutputGraph(m_ViewportWidth, m_ViewportHeight, {}, {{"ScreenUI", drawUI}});
 	}
 
 	void Scene::DrawPixelPerfectBackground(const PixelPerfectFrame& frame,
@@ -1613,19 +1632,28 @@ void Scene::SynchronizeRuntimeTransforms()
 			{ AdvanceOpenWorldTime(ts.GetSeconds()); UpdateParticlePreviews(*this, m_Registry, ts.GetSeconds()); UpdateParticles3D(ts.GetSeconds(),true); AdvanceAnimations3D(ts.GetSeconds(),true); }
 		Renderer3D::BeginScene(view);
 		Render3DComponents(true, allowSky, defaultSky);
-		Renderer3D::EndScene();
-		Renderer2D::BeginScene(view);
+		ExecuteOutputGraph(m_ViewportWidth, m_ViewportHeight, {}, {
+			{"EditorCamera3D", [&] {
+				Renderer3D::EndScene();
+			}},
+			{"EditorSprites", [&] {
+				Renderer2D::BeginScene(view);
 
-		// Allow later sorted sprites and text to paint over coplanar fragments.
-		RenderCommand::SetDepthLessEqual(true);
-		Render2DComponents(view.ViewProjection,
-			RuntimeUIVisibilityMode::Editor);
+				// Allow later sorted sprites and text to paint over coplanar fragments.
+				RenderCommand::SetDepthLessEqual(true);
+				Render2DComponents(view.ViewProjection,
+					RuntimeUIVisibilityMode::Editor);
 
-		Renderer2D::EndScene();
-		RenderCommand::SetDepthLessEqual(false);
-		RuntimeUISystem::RenderEditorCanvas(*this, m_Registry,
-			view.ViewProjection,
-			RuntimeUIVisibilityMode::Editor);
+				Renderer2D::EndScene();
+				RenderCommand::SetDepthLessEqual(false);
+			}},
+			{"EditorCanvas", [&] {
+				RuntimeUISystem::RenderEditorCanvas(*this, m_Registry,
+					view.ViewProjection,
+					RuntimeUIVisibilityMode::Editor);
+			}},
+		});
+
 	}
 
 	void Scene::AddDebugLine(const glm::vec3& start, const glm::vec3& end,

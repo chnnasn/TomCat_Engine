@@ -13,6 +13,7 @@
 #include <TomCat/Utils/PathUtils.h>
 #include <TomCat/Utils/PngWriter.h>
 #include <TomCat/Renderer/Framebuffer.h>
+#include <TomCat/Renderer/OutputGraph.h>
 
 #include <system_error>
 #include <TomCat/Audio/AudioEngine.h>
@@ -447,7 +448,10 @@ namespace TomCat {
 		if (const Ref<Scene>& scene = renderedScene)
 		{
             if (m_PresentationTarget) m_PresentationTarget->Bind();
-            scene->OnUpdateRuntime(timestep, hasWindow);
+            auto update = [&] {
+                scene->OnUpdateRuntime(timestep, hasWindow);
+            };
+            auto reveal = [&] {
 #ifdef TC_PLATFORM_WINDOWS
 			if (m_StartupOpacity > 0.0f)
 			{
@@ -467,8 +471,18 @@ namespace TomCat {
 				Renderer2D::EndScene();
 			}
 #endif
-            if (m_PresentationTarget)
-                m_PresentationTarget->PresentToWindow(m_PresentX, m_PresentY, m_PresentWidth, m_PresentHeight);
+            };
+            if (hasWindow && m_PresentationTarget)
+            {
+                ExecuteOutputGraph(m_RenderWidth, m_RenderHeight, m_PresentationTarget, {
+                    {"SceneComposite", update},
+                    {"StartupFade", reveal},
+                    {"WindowBlit", [&] {
+                        m_PresentationTarget->PresentToWindow(m_PresentX, m_PresentY, m_PresentWidth, m_PresentHeight);
+                    }, RGUsage::TransferRead}
+                });
+            }
+            else { update(); reveal(); }
         }
 		if (!m_RenderDiagnosticsPath.empty() && (m_Frame % 60) == 0)
 			WriteRenderDiagnostics();
@@ -481,7 +495,11 @@ namespace TomCat {
 			if (!m_ScreenshotPath.empty())
 			{
 				std::string error;
-				if (WriteScreenshot(error))
+				bool captured = false;
+				ExecuteOutputGraph(m_RenderWidth, m_RenderHeight, m_PresentationTarget, {
+					{"Screenshot", [&]{ captured = WriteScreenshot(error); }, RGUsage::TransferRead}
+				});
+				if (captured)
 					TC_Core_Info("Screenshot of frame {0} written to '{1}'", m_Frame,
 						PathToUTF8(m_ScreenshotPath));
 				else

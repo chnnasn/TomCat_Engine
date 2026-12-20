@@ -451,7 +451,7 @@ namespace TomCat {
 				}
 				// Synthesize barrier when usage transitions across passes (skipping pure read->read no-ops).
 				const auto isReadOnly = [](RGUsage u) {
-					return u == RGUsage::SampledRead || u == RGUsage::DepthRead || u == RGUsage::StorageRead || u == RGUsage::Present;
+					return u == RGUsage::SampledRead || u == RGUsage::DepthRead || u == RGUsage::StorageRead || u == RGUsage::Present || u == RGUsage::TransferRead;
 				};
 				if (res.LastUsage != RGUsage::None && res.LastUsage != acc.Usage)
 				{

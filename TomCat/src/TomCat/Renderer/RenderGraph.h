@@ -30,7 +30,8 @@ namespace TomCat {
 		DepthWrite,
 		StorageRead,
 		StorageWrite,
-		Present
+		Present,
+		TransferRead
 	};
 
 	enum class RGLoadOp : uint8_t

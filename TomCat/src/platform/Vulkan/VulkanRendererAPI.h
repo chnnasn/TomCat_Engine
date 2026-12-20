@@ -210,7 +210,7 @@ public:
     void EndGpuPass() override { m_Device->EndGpuPass(); }
     void EmitResourceBarrier(uint8_t fromUsage, uint8_t toUsage, bool isDepth) override {
         if (!m_Device || fromUsage == 0 || toUsage == 0) return;
-        auto isReadOnly = [](uint8_t u) { return u == 1 || u == 3 || u == 5 || u == 7; };
+        auto isReadOnly = [](uint8_t u) { return u == 1 || u == 3 || u == 5 || u == 7 || u == 8; };
         if (isReadOnly(fromUsage) && isReadOnly(toUsage)) return;
         auto mapStageAccess = [&](uint8_t u, VkPipelineStageFlags& stage, VkAccessFlags& access) {
             switch (u) {
@@ -221,6 +221,7 @@ public:
                 case 5: stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT; access = VK_ACCESS_SHADER_READ_BIT; break;
                 case 6: stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT; access = VK_ACCESS_SHADER_WRITE_BIT; break;
                 case 7: stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT; access = 0; break;
+                case 8: stage = VK_PIPELINE_STAGE_TRANSFER_BIT; access = VK_ACCESS_TRANSFER_READ_BIT; break;
                 default: stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT; access = 0; break;
             }
             if (isDepth && u == 2) {
