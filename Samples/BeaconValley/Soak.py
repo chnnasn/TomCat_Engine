@@ -22,7 +22,8 @@ def percentile(hist, p):
     raise ValueError("no timing samples")
 
 
-def analyze(out, seconds, backend, single_terrain=False):
+def analyze(out, seconds, backend, single_terrain=False, full_hd=False):
+    sizes = set()
     arrivals, samples, errors = [], {}, []
     lod, high, low = set(), set(), set()
     complete = gpu = renderer = False
@@ -30,6 +31,8 @@ def analyze(out, seconds, backend, single_terrain=False):
     detail_missing = set()
     with (out / "player.log").open(encoding="utf-8", errors="replace") as log:
         for line in log:
+            if match := re.search(r"Player render size: ([0-9]+x[0-9]+)", line):
+                sizes.add(match[1])
             if match := re.search(r"arrival (-?\d+/-?\d+) resident=(\d+) frame=(\d+)", line):
                 arrivals.append(match[1])
                 frame = int(match[3])
@@ -60,7 +63,11 @@ def analyze(out, seconds, backend, single_terrain=False):
         errors.append("missing backend, completion, terrain or HLOD transitions")
     if detail_missing:
         errors.append(f"{len(detail_missing)} cells reported neither proxy nor detail after becoming visible")
+    if full_hd and sizes != {"1920x1080"}:
+        errors.append(f"expected confirmed 1920x1080, got {sorted(sizes)}")
     timings = Counter()
+    gpu_missing = slow = peak_local = peak_ratio = over_budget = 0
+    gpu_mem = []
     frames = world_frames = 0
     window = deque(maxlen=60)
     memory = []
@@ -73,8 +80,20 @@ def analyze(out, seconds, backend, single_terrain=False):
             frame = int(row["Frame"])
             if frame in samples:
                 memory.append((samples[frame], statistics.median(window)))
+            local, budget = int(row["LocalGpuBytes"]), int(row["LocalGpuBudgetBytes"])
+            peak_local = max(local, peak_local)
+            if budget:
+                peak_ratio = max(peak_ratio, local / budget)
+                over_budget += local > budget
+            if frame in samples and local:
+                gpu_mem.append((samples[frame], local))
             if frame > 120:
-                ms = max(float(row["CpuMs"]), float(row["GpuMs"]))
+                cpu, gpu_ms = float(row["CpuMs"]), float(row["GpuMs"])
+                if not math.isfinite(cpu) or not math.isfinite(gpu_ms) or cpu < 0:
+                    raise ValueError("invalid CPU/GPU timing")
+                gpu_missing += gpu_ms < 0
+                ms = max(cpu, gpu_ms)
+                slow += ms > 50
                 if not math.isfinite(ms) or ms < 0:
                     raise ValueError("invalid frame timing")
                 timings[round(ms * 100)] += 1
@@ -91,14 +110,26 @@ def analyze(out, seconds, backend, single_terrain=False):
     if failed or not memory or len(memory) != len(samples):
         errors.append("failed resources or incomplete telemetry")
     # Compare the same end-of-lap position and resident count after warm-up.
-    same = [v for n,v in memory[1:] if n == memory[-1][0]]
-    growth = round(100*(same[-1]/same[0]-1), 3) if len(same) >= 2 and same[0] else None
+    def trend(values):
+        same = [v for n, v in values[2:] if n == values[-1][0]]
+        if len(same) < 6 or not statistics.median(same[:3]):
+            return len(same), None
+        return len(same), round(100*(statistics.median(same[-3:])/statistics.median(same[:3])-1), 3)
+    count, growth = trend(memory)
+    gpu_count, gpu_growth = trend(gpu_mem)
+    if seconds >= 7200 and (growth is None or gpu_growth is None or not peak_ratio):
+        errors.append("insufficient comparable memory or GPU budget samples")
+    if gpu_missing == sum(timings.values()):
+        errors.append("no valid GPU timings")
     p95, p99 = percentile(timings,.95), percentile(timings,.99)
     return dict(seconds=seconds, backend=backend, frames=frames, arrivals=len(arrivals), maxArrivalIntervalFrames=max_interval,
                 laps=len(samples), peakScenes=peak, handoffCells=len(low & high), lod=sorted(lod),
                 maxCpuGpuP95Ms=p95, maxCpuGpuP99Ms=p99, timingAlert=p95 > 16.7 or p99 > 33.3,
-                matchedSamples=len(same), privateGrowthPercent=growth,
-                memoryAlert=growth is not None and growth > 5, errors=errors)
+                renderSizes=sorted(sizes), missingGpuFrames=gpu_missing, longFrames50ms=slow,
+                peakGpuBytes=peak_local, peakBudgetPercent=round(100*peak_ratio, 2),
+                overBudgetFrames=over_budget, gpuMatchedSamples=gpu_count, gpuGrowthPercent=gpu_growth,
+                matchedSamples=count, privateGrowthPercent=growth,
+                memoryAlert=bool(over_budget or (growth or 0) > 5 or (gpu_growth or 0) > 5), errors=errors)
 
 
 if __name__ == "__main__":
@@ -108,6 +139,8 @@ if __name__ == "__main__":
     parser.add_argument("--backend", choices=["vulkan","opengl"], default="vulkan")
     parser.add_argument("--seconds", type=int, default=1800, help="1800, 7200, 28800 or custom wall time")
     parser.add_argument("--single-terrain", action="store_true", help="Single 49-tile Terrain mode (no HLOD handoff requirement)")
+    parser.add_argument("--1080p", dest="full_hd", action="store_true")
+    parser.add_argument("--strict", action="store_true", help="Fail on timing or memory regressions")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("positive seconds required")
@@ -137,7 +170,9 @@ if __name__ == "__main__":
                          TC_PLAYER_FRAME_CSV=str(out/"frame.csv")))
         exit_code = result.returncode
         elapsed = time.monotonic()-start
-        report = analyze(out, args.seconds, args.backend, single_terrain=args.single_terrain)
+        report = analyze(out, args.seconds, args.backend, single_terrain=args.single_terrain, full_hd=args.full_hd)
+        if args.strict and (report["timingAlert"] or report["memoryAlert"]):
+            report["errors"].append("timing or memory regression")
         if elapsed < args.seconds or exit_code:
             report["errors"].append("Player exited early or failed")
     except (OSError, ValueError, KeyError, TypeError, csv.Error, subprocess.TimeoutExpired) as error:

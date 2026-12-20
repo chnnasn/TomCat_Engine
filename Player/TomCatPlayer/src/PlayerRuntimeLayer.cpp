@@ -562,6 +562,7 @@ namespace TomCat {
         {
             m_RenderWidth = rw;
             m_RenderHeight = rh;
+            if (m_FrameMetrics.is_open()) TC_Core_Info("Player render size: {0}x{1}", rw, rh);
             m_SceneManager->SetViewportSize(rw, rh);
         }
         const auto scene = m_SceneManager->GetActiveScene();

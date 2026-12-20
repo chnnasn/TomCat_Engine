@@ -11,7 +11,7 @@ BIN = HERE.parents[1] / "build/windows/bin/Release"
 BASE = 840000000000000000
 
 
-def generate(folder, tool, world=False, single_terrain=False):
+def generate(folder, tool, world=False, single_terrain=False, full_hd=False):
     if world and single_terrain:
         raise ValueError("Choose either --world or --single-terrain, not both")
     folder.mkdir(parents=True, exist_ok=False)
@@ -23,8 +23,21 @@ def generate(folder, tool, world=False, single_terrain=False):
         text = (demo / filename).read_text(encoding="utf-8")
         (folder / filename).write_text(text.replace("Cinematics", "BeaconValley").replace(
             "Six Second Sprint", "Beacon Valley"), encoding="utf-8")
+    if full_hd:
+        player = settings / "PlayerSettings.json"
+        config = json.loads(player.read_text(encoding="utf-8"))
+        config["display"].update(width=1920, height=1080, defaultIsNativeResolution=False)
+        player.write_text(json.dumps(config, indent=2), encoding="utf-8")
     flag = "--write-beacon-single" if single_terrain else ("--write-beacon-world" if world else "--write-beacon")
     subprocess.run([tool.resolve(), flag, assets.resolve()], check=True)
+    if full_hd:
+        # Preserve the 720p preset's angular error at 1.5x the vertical resolution.
+        root = assets / "Root.tomcat"
+        scene = root.read_text(encoding="utf-8")
+        old = "StableName: PixelError\n            Value: 2\n"
+        if scene.count(old) != 1:
+            raise ValueError("Missing or ambiguous default terrain pixel error")
+        root.write_text(scene.replace(old, old.replace("Value: 2", "Value: 3")), encoding="utf-8")
     shutil.copyfile(HERE / "BeaconValley.cs", assets / "BeaconValley.cs")
 
     def meta(path, handle, kind, options=None):
@@ -80,5 +93,6 @@ if __name__ == "__main__":
     parser.add_argument("--tool", type=Path, default=BIN / "Physics3DRegression/Physics3DRegression.exe")
     parser.add_argument("--world", action="store_true", help="Generate all 49 cells and their HLOD proxies")
     parser.add_argument("--single-terrain", action="store_true", help="Generate a single 49-tile Terrain in Root.tomcat")
+    parser.add_argument("--1080p", dest="full_hd", action="store_true")
     args = parser.parse_args()
-    generate(args.output, args.tool, args.world, args.single_terrain)
+    generate(args.output, args.tool, args.world, args.single_terrain, args.full_hd)
