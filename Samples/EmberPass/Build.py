@@ -1,4 +1,4 @@
-"""Generate an editable 49-cell action RPG. Optionally read the eight move definitions from a Unity project."""
+"""Generate an action RPG with one editable 7x7 Terrain in Root.tomcat."""
 import argparse
 import copy
 import hashlib
@@ -163,20 +163,24 @@ def configure_scene(assets):
     path.write_text(yaml.dump(scene, Dumper=SceneWriter, sort_keys=False, width=180), encoding="utf-8")
 
 
+def write_script(assets, values, speed, sight):
+    code = (HERE/"EmberPass.cs").read_text(encoding="utf-8")
+    profile = ",\n        ".join(f'new("{name}", {int(dmg)}, {reach:g}f)' for name,(dmg,reach,_) in zip(MOVES,values))
+    code = code.replace("/*PROFILE*/", profile).replace("/*SPEED*/2.8f", f"{speed:g}f").replace("/*SIGHT*/12f", f"{sight:g}f")
+    (assets/"EmberPass.cs").write_text(code, encoding="utf-8")
+
+
 def build(folder, reference):
     values, speed, sight = tuning(reference)
-    generate(folder, BIN/"Physics3DRegression/Physics3DRegression.exe", world=True, full_hd=True)
+    generate(folder, BIN/"Physics3DRegression/Physics3DRegression.exe", single_terrain=True, full_hd=True)
     assets = folder/"Assets"
     write_ranger(assets, BASE, combat="hero")
     write_ranger(assets, BASE+40, "Warden", combat="guard")
     make_moves(assets, values)
     configure_scene(assets)
-    code = (HERE/"EmberPass.cs").read_text(encoding="utf-8")
-    profile = ",\n        ".join(f'new("{name}", {int(dmg)}, {reach:g}f)' for name,(dmg,reach,_) in zip(MOVES,values))
-    code = code.replace("/*PROFILE*/", profile).replace("/*SPEED*/2.8f", f"{speed:g}f").replace("/*SIGHT*/12f", f"{sight:g}f")
     (assets/"BeaconValley.cs").rename(assets/"EmberPass.cs")
     (assets/"BeaconValley.cs.tcmeta").rename(assets/"EmberPass.cs.tcmeta")
-    (assets/"EmberPass.cs").write_text(code, encoding="utf-8")
+    write_script(assets, values, speed, sight)
     for f in (folder/"Project.tcproj",folder/"ProjectSettings/PlayerSettings.json"):
         f.write_text(f.read_text(encoding="utf-8").replace("BeaconValley","EmberPass").replace("Beacon Valley","Ember Pass"),encoding="utf-8")
     hashes = {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()

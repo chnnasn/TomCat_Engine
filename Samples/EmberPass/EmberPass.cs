@@ -8,7 +8,8 @@ public sealed class EmberPass : MonoBehaviour
     private readonly record struct Move(string Name, int Damage, float Reach);
     private static readonly Move[] Moves = { /*PROFILE*/ };
     private const float Chase = /*SPEED*/2.8f, Sight = /*SIGHT*/12f;
-    private const ulong Quest = 410;
+    // Keep the original WorldPartition document key so existing story saves still load.
+    private const string QuestKey = "v410";
     private static readonly Vector3[] Route = {
         new(248,20,240), new(256,18.8f,256), new(264,20,266), new(264,14,293),
         new(264,20,266), new(264,20,250), new(246.5f,20,264), new(248,20,240)
@@ -42,7 +43,8 @@ public sealed class EmberPass : MonoBehaviour
     }
 
     private readonly Guard[] guards = new Guard[3];
-    private WorldPartition world = null!;
+    private string slot = "";
+    private SaveDocument checkpoint = null!;
     private Animator hero = null!;
     private Transform body = null!, camera = null!, guide = null!;
     private UIText objective = null!, vitals = null!, threat = null!;
@@ -82,19 +84,10 @@ public sealed class EmberPass : MonoBehaviour
         survivalTest = mode == "survival";
         replay = mode == "test" || portrait || survivalTest;
         restoreTest = mode == "restore";
-        string slot = replay || restoreTest ? "EmberPassQA" : "EmberPassStory";
+        slot = replay || restoreTest ? "EmberPassQA" : "EmberPassStory";
         if (replay) SaveData.Delete(slot);
-        var cells = new WorldTile[49];
-        int count = 0;
-        void Add(int x, int z) {
-            cells[count] = new(new(x,z), new(840000000000000100UL+(ulong)count));
-            count++;
-        }
-        for (int i=0; i<4; ++i) Add(i%2,i/2);
-        for (int z=-3; z<=3; ++z)
-        for (int x=-3; x<=3; ++x)
-            if (!(x is 0 or 1 && z is 0 or 1)) Add(x,z);
-        world = new WorldPartition(slot,cells,graceSeconds:3);
+        checkpoint = SaveData.ReadDocument(slot) ?? new SaveDocument();
+        retrySave = heavy = revived = false;
         camera = GetComponent<Transform>();
         body = Find<Transform>("Ranger");
         hero = Find<Animator>("Ranger");
@@ -126,7 +119,7 @@ public sealed class EmberPass : MonoBehaviour
         subscription = hero.SubscribeMontage(Notify);
         step = kills = weapon = 0;
         potions = 3;
-        if (world.GetState(Quest,out _,out string save))
+        if (checkpoint.TryGetString(QuestKey, out string save))
         {
             var a = save.Split(',');
             if (a.Length is not (4 or 5) || !int.TryParse(a[0],out step) || !int.TryParse(a[1],out kills)
@@ -169,9 +162,19 @@ public sealed class EmberPass : MonoBehaviour
 
     private void Save()
     {
-        world.SetState(Quest,world.CellAt(feet),$"{step},{kills},{weapon},{potions},{(heavy?1:0)}");
-        retrySave = !world.Flush();
+        checkpoint.Set(QuestKey,$"{step},{kills},{weapon},{potions},{(heavy?1:0)}");
+        retrySave = !FlushCheckpoint();
         saveRetry=2;
+    }
+
+    private bool FlushCheckpoint()
+    {
+        try { SaveData.Write(slot, checkpoint); return true; }
+        catch (Exception ex)
+        {
+            Log.Info($"[Ember] checkpoint write failed: {ex.Message}");
+            return false;
+        }
     }
 
     private void Encounter()
@@ -194,7 +197,7 @@ public sealed class EmberPass : MonoBehaviour
             g.Max=g.HP = g.Elite ? 245 : 78;
             g.Armor = g.Elite ? 5 : 2;
             var p = Route[step]+new Vector3((g.Index-(number-1)*.5f)*2.8f,0,-1.4f);
-            g.Home = Physics3D.Raycast(p+Vector3.up*1.5f,Vector3.down,4,1)?.Point ?? p;
+            g.Home = Ground(p+Vector3.up*1.5f,4)?.Point ?? p;
             g.Body.Position = g.Home;
             float scale = g.Elite ? 1.38f : 1;
             g.Body.Scale = new(scale,scale,scale);
@@ -241,6 +244,17 @@ public sealed class EmberPass : MonoBehaviour
         }
     }
 
+    private static RaycastHit3D? Ground(Vector3 origin, float distance)
+    {
+        var hit = Physics3D.Raycast(origin,Vector3.down,distance,1);
+        if (hit != null) return hit;
+        // On a shared triangle edge the center ray can miss by a float rounding error.
+        // Sample just beside it, keeping the walker on its original horizontal path.
+        var side = Physics3D.Raycast(origin+new Vector3(.002f,0,.002f),Vector3.down,distance,1);
+        if (side is not {} sample) return null;
+        return sample with { Point = new Vector3(origin.X,sample.Point.Y,origin.Z) };
+    }
+
     private Vector3 Walk(Vector3 from, Vector3 direction, float distance)
     {
         // Sweep in small increments so dashes cannot cross the gate or a thin wall.
@@ -248,7 +262,7 @@ public sealed class EmberPass : MonoBehaviour
         {
             var p=from+direction*MathF.Min(.13f,distance);
             if (step<3 && p.Z>267.4f && p.Z<284 && p.X>259.6f && p.X<268.4f) break;
-            var ground=Physics3D.Raycast(p+Vector3.up*.65f,Vector3.down,1.35f,1);
+            var ground=Ground(p+Vector3.up*.65f,1.35f);
             if (ground==null || ground.Value.Normal.Y<.65f || Physics3D.CheckSphere(ground.Value.Point+Vector3.up*.85f,.38f,2)) break;
             from=ground.Value.Point;
         }
@@ -484,10 +498,9 @@ public sealed class EmberPass : MonoBehaviour
     private void Update()
     {
         float dt=Math.Min(.0667f,Time.DeltaTime);
-        world.Tick(feet,dt);
-        if (!world.Ready || Physics3D.Raycast(feet+Vector3.up,Vector3.down,2,1)==null)
+        if (Ground(feet+Vector3.up,2)==null)
         {
-            objective.Text=world.Error??"Loading the pass...";
+            objective.Text="Loading the pass...";
             return;
         }
         if (!ready)
@@ -506,7 +519,7 @@ public sealed class EmberPass : MonoBehaviour
         {
             if ((saveRetry-=dt)>0) return;
             saveRetry=2;
-            retrySave=!world.Flush();
+            retrySave=!FlushCheckpoint();
             if (retrySave) { objective.Text="Saving checkpoint failed. Retrying..."; return; }
             if (step==8 && replay) Application.Quit(kills==8 && hits>8 ? 0:4);
         }
@@ -581,6 +594,6 @@ public sealed class EmberPass : MonoBehaviour
     {
         subscription?.Dispose();
         strike.Stop(0);
-        world?.Flush();
+        if (retrySave) retrySave = !FlushCheckpoint();
     }
 }
