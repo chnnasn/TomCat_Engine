@@ -25,7 +25,7 @@ $projects += 'build/EmberPass-Source','build/Expedition1080'
 python -B Scripts/Audit-Projects.py build/EmberQA/story.log build/integrity.json @projects
 ```
 
-逐项检查注册表字段 ID、托管代理、场景类型版本、实体层级、材质槽、脚本引用、资源句柄、Prefab 根和构建入口。报告列出可迁移旧版本、专用编码组件、字段使用次数和代理覆盖。10 个工程共 112 个场景，运行时导出 739 个字段，549 个有匹配的代理属性，317 个在样例的普通属性序列中出现。已检查的项目未报告阻断。专用编码中的嵌套依赖仍需对应资产的原生加载和 Cook 验证。缺少样例的属性以及 Inspector 逐控件交互未全部覆盖。
+逐项检查注册表字段 ID、托管代理、场景类型版本、实体层级、材质槽、脚本引用、资源句柄、Prefab 根和构建入口。报告列出可迁移旧版本、专用编码组件、字段使用次数和代理覆盖。Ember Pass 从 50 个场景合并为 1 个后，重新清查的 10 个工程共 63 个场景、3,910 个实体，运行时导出 739 个字段，549 个有匹配的代理属性，317 个在样例的普通属性序列中出现。已检查的项目未报告阻断。专用编码中的嵌套依赖仍需对应资产的原生加载和 Cook 验证。缺少样例的属性以及 Inspector 逐控件交互未全部覆盖。
 
 ## 2. 1080p 回归与长时间巡游
 
@@ -67,4 +67,6 @@ $env:TC_VULKAN_VALIDATION='1'
 
 [游戏工程生成器](../Samples/EmberPass/Build.py) 和[游玩、打包、复测步骤](../Samples/EmberPass/README.zh-CN.md)包含完整任务路线和参考工程取值范围。Animation 布局集中排列 Animator、Montage、Timeline 和 Humanoid Avatar。Mesh 和 Physics Asset 的资产编辑器可通过动画工具菜单进入这些面板。Montage 与 Timeline 共用 Game 视口，同一时间只显示一份隔离预览，切换时保留另一份编辑草稿。切换面板不会自动替换角色绑定。
 
-最终独立包在 Vulkan 同步验证和 OpenGL 两条路径均通关，8 个任务节点、8 名敌人、31 次命中，重启进程恢复通关状态。Vulkan 另验死亡和复活。双后端 Editor3DRegression 通过。
+单 Terrain 版只构建 Root.tomcat，包含 771 个实体。Pass 的 7×7 地形保留动态 LOD，49 块中心的射线均命中同一 Terrain Collider。原版测试存档可恢复第 8 个任务节点和 8 次击杀。
+
+独立包在无画面、Vulkan 同步验证和 OpenGL 模式均通关，8 个任务节点、8 名敌人、31 次命中，重启进程恢复通关状态。Vulkan 另验死亡和复活。此前双后端 Editor3DRegression 通过，本次切换地形后未重跑编辑器交互回归。

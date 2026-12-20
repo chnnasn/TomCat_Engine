@@ -1,6 +1,12 @@
 # 烬火山口 · Ember Pass
 
-一个可在 TomCat 编辑器打开、独立打包的第三人称动作 RPG 短篇。世界采用 [Beacon Valley](../BeaconValley/README.zh-CN.md) 的 49 个流式分区，任务集中在中央山口和地下墓室。角色、武器和敌人由 [Ranger.py](../BeaconValley/Ranger.py) 生成，战斗脚本见 [EmberPass.cs](EmberPass.cs)。
+一个可在 TomCat 编辑器打开、独立打包的第三人称动作 RPG 短篇。地图使用单个 7×7 Terrain，任务集中在中央山口和地下墓室。角色、武器和敌人由 [Ranger.py](../BeaconValley/Ranger.py) 生成，战斗脚本见 [EmberPass.cs](EmberPass.cs)。
+
+## 编辑地形
+
+打开 `Assets/Root.tomcat`，在 Hierarchy 选中 `Pass`，使用 Terrain Inspector 和 Scene 笔刷编辑地形。整个 1,792 × 1,792 米的高度场由同一个 Terrain 和 Terrain Collider 管理。`Assets/Terrain/Pass.tcterrain2` 保存 49 块数据，坐标范围是 −3 到 3。保留这些数据文件，编辑和打包都需要它们。
+
+场景、建筑、植被和角色都在 Root 中。工程只构建一个场景，没有 Cell 场景、Meadow 占位地面、分区清单和 HLOD 代理。旧版存档的任务键 `v410` 保持兼容。需要演示独立分区加载与 HLOD 时，使用 [Beacon Valley 的 --world 模式](../BeaconValley/README.zh-CN.md)。
 
 ## 游玩
 
@@ -41,4 +47,4 @@ python -B Samples/EmberPass/Build.py build/EmberPass-Source
 python -B Samples/EmberPass/Verify.py build/EmberPass-Release build/EmberQA --backend vulkan --validate --survival --project build/EmberPass-Source
 ```
 
-验证脚本使用独立的 `EmberPassQA` 槽。正式游玩使用 `EmberPassStory`。不同后端测试需串行执行。脚本检查遭遇截图、复活、八个节点、击杀数、命中、跨进程恢复和指定工程引用。Vulkan 模式在测试子进程内隔离第三方隐式浮层并启用同步验证。删除 `--validate` 后可选 `--backend opengl` 或 `none`。人工操作手感、镜头舒适度和难度仍需试玩。
+验证脚本使用独立的 `EmberPassQA` 槽。正式游玩使用 `EmberPassStory`。不同后端测试需串行执行。脚本检查遭遇截图、复活、八个节点、击杀数、命中和跨进程恢复。读档时在 49 块地形的中心分别向下发射射线，要求都命中 Pass。提供 --project 时还检查单场景构建、地形数据完整性和工程引用。Vulkan 模式在测试子进程内隔离第三方隐式浮层并启用同步验证。删除 `--validate` 后可选 `--backend opengl` 或 `none`。人工操作手感、镜头舒适度和难度仍需试玩。
