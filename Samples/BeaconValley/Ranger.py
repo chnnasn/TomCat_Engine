@@ -5,7 +5,7 @@ import math
 import struct
 
 
-def write_ranger(assets, base, filename="Ranger", height_scale=1.0):
+def write_ranger(assets, base, filename="Ranger", height_scale=1.0, combat=None):
     binary = bytearray()
     views, accessors, nodes, joints = [], [], [], []
 
@@ -72,6 +72,24 @@ def write_ranger(assets, base, filename="Ranger", height_scale=1.0):
         box(12+3*i,1,(s*.16,.36,0),(.2,.39,.27))
         box(13+3*i,4,(s*.16,.115,.066),(.24,.23,.4))
         box(13+3*i,3,(s*.16,.19,-.135),(.18,.038,.015))
+    if combat:
+        # The same rig drives the copper guard and the player. The blade follows the hand.
+        guard = combat == "guard"
+        colors[:] = ([(.57,.08,.09),(.12,.065,.12),(.99,.28,.06),(.48,.62,.28),(.24,.13,.19)]
+                     if guard else [(.045,.34,.41),(.04,.08,.14),(.18,.91,.88),(.99,.68,.28),(.32,.15,.08)])
+        box(10,4,(.45,.89,.13),(.08,.085,.52))
+        box(10,3,(.45,.89,.37),(.13,.39,.08))
+        box(10,2,(.45,.89,.94),(.078,.15,1.06))
+        box(10,3,(.45,.925,1.49),(.043,.075,.14))
+        for sign in (-1,1):
+            box(2,1,(sign*.338,1.411,0),(.26,.205,.44))
+            box(2,3,(sign*.342,1.46,0),(.28,.048,.45))
+            if guard:
+                box(4,3,(sign*.3,1.997,0),(.11,.31,.12))
+                box(4,3,(sign*.36,1.68,0),(.27,.14,.07))
+            else:
+                box(2,0,(sign*.22,.86,-.27),(.17,.68,.065))
+        box(4,2,(0,1.87,.28),(.09,.13,.08))
     primitives=[]
     for mat,parts in enumerate(groups):
         points,normals,indices,skin,blink = [],[],[],[],[]
@@ -97,7 +115,10 @@ def write_ranger(assets, base, filename="Ranger", height_scale=1.0):
     skin=dict(joints=list(range(len(joints))),skeleton=0,inverseBindMatrices=data(matrices,"MAT4"))
     nodes.append(dict(name="Outfit",mesh=0,skin=0))
     animations=[]
-    for name,period in (("Idle",2.0),("Walk",.68)):
+    clips = [("Idle",2.0),("Walk",.68)]
+    if combat:
+        clips += [("Slash",.62),("Cleave",.62),("Evade",.36)]
+    for name,period in clips:
         samples=17
         times=data([(period*k/(samples-1),) for k in range(samples)],"SCALAR",bounds=True)
         samplers,channels=[],[]
@@ -114,6 +135,18 @@ def write_ranger(assets, base, filename="Ranger", height_scale=1.0):
                     angle=.04*math.sin(phase*2)
                 else:
                     angle=.52*swing
+                if name in ("Slash","Cleave"):
+                    # Wind-up, fast cut, follow-through and return to guard.
+                    t=k/(samples-1)
+                    cut = (min(1,t/.24) - 1.85*max(0,min(1,(t-.24)/.22)) + .85*max(0,(t-.46)/.54))
+                    extent = math.sin(math.pi*t)
+                    angle = {8:-.85*extent - .72*cut, 5:.43*extent, 1:.12*extent, 11:-.42*extent, 14:.35*extent}.get(j,0)
+                    if j==1:
+                        yaw = cut*(1 if name=="Slash" else -1)*1.23
+                        rotations.append((0,math.sin(yaw/2),0,math.cos(yaw/2)))
+                        continue
+                elif name=="Evade":
+                    angle = (.85 if j==1 else -.65 if j in (11,14) else .42)*math.sin(phase/2)
                 rotations.append((math.sin(angle/2),0,0,math.cos(angle/2)))
             channels.append(dict(sampler=len(samplers),target=dict(node=j,path="rotation")))
             samplers.append(dict(input=times,output=data(rotations,"VEC4"),interpolation="LINEAR"))
@@ -129,5 +162,7 @@ def write_ranger(assets, base, filename="Ranger", height_scale=1.0):
     children=[dict(Handle=base+i,PersistentID=key,Name=name,Type=kind) for i,key,name,kind in (
         (21,"skeleton","Skeleton","Skeleton"),(22,"clip/Idle","Idle","SkeletalClip"),
         (23,"clip/Walk","Walk","SkeletalClip"))]
+    children.extend(dict(Handle=base+24+i,PersistentID="clip/"+name,Name=name,Type="SkeletalClip")
+                    for i,(name,_) in enumerate(clips[2:]))
     meta=dict(SchemaVersion=2,Asset=dict(Handle=base+20,Type="Mesh",ImportSettings={},SubAssets=children))
     (assets/f"{filename}.gltf.tcmeta").write_text(json.dumps(meta,indent=2),encoding="utf-8")
