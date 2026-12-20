@@ -51,6 +51,37 @@ def run(name, mode, frames, screenshot=False):
     return data
 
 
+def check_single_terrain(project):
+    import yaml
+    assets = project/"Assets"
+    root = assets/"Root.tomcat"
+    settings = json.loads((project/"ProjectSettings/BuildSettings.json").read_text(encoding="utf-8-sig"))
+    if (list(assets.rglob("*.tomcat")) != [root] or len(settings["scenes"]) != 1
+            or settings["scenes"][0].get("pathHint") != root.name
+            or not settings["scenes"][0]["enabled"]
+            or settings["scenes"][0]["handle"] != settings["entrySceneHandle"]
+            or (assets/"HLOD").exists() or (project/"Pass.tcworld").exists()):
+        raise RuntimeError("expected Root.tomcat only, without streamed scenes or proxy assets")
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    entities = yaml.load(root.read_text(encoding="utf-8-sig"), Loader=loader)["Entities"]
+    def owners(name):
+        return [e["Entity"] for e in entities for c in e["Components"] if c["StableName"] == "TomCat."+name]
+    terrain = owners("Terrain")
+    if (len(terrain) != 1 or terrain != owners("TerrainCollider") or owners("DistantProxy")
+            or any(e["Tag"]["Tag"] == "Meadow" for e in entities)):
+        raise RuntimeError("expected one Terrain with its collider and no proxy or Meadow geometry")
+    source = assets/"Terrain/Pass.tcterrain2"
+    manifest = yaml.load((source/"manifest.tcs2").read_text(encoding="utf-8-sig"), Loader=loader)
+    coords = {(c["x"],c["z"]) for c in manifest["chunks"]}
+    if len(manifest["chunks"]) != 49 or coords != {(x,z) for x in range(-3,4) for z in range(-3,4)}:
+        raise RuntimeError("incomplete 7x7 terrain")
+    for x,z in coords:
+        if not (source/f"v{manifest['manifestVersion']}"/f"chunk_{x}_{z}.tcc2").is_file():
+            raise RuntimeError(f"missing terrain tile {x}/{z}")
+
+
+if args.project:
+    check_single_terrain(args.project)
 if args.backend!="none":
     if "[Ember] checkpoint 1 " not in run("encounter","encounter",900,True):
         raise RuntimeError("scene did not become ready before capture")
@@ -62,11 +93,14 @@ if [p[0] for p in points]!=list(range(1,9)) or [p[1] for p in points]!=[0,1,3,4,
     raise RuntimeError(f"unexpected checkpoints: {points}")
 if points[-1][2]<=8 or min(p[3] for p in points)<=0:
     raise RuntimeError("invalid combat trace")
-if "[Ember] restore check 8 / 8" not in run("restore","restore",1800):
+restore = run("restore","restore",1800)
+if "[Ember] terrain tiles=49 collider=" not in restore:
+    raise RuntimeError("expected a single terrain collider across all 49 tiles")
+if "[Ember] restore check 8 / 8" not in restore:
     raise RuntimeError("save was not recovered")
 if args.project:
     subprocess.run([sys.executable,"-B",Path(__file__).resolve().parents[2]/"Scripts/Audit-Projects.py",
                     out/"story.log",out/"audit.json",args.project],check=True)
-result = dict(backend=args.backend, validation=args.validate, checkpoints=points, restored=True)
+result = dict(backend=args.backend, validation=args.validate, checkpoints=points, restored=True, terrainTiles=49)
 (out/"result.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
 print(result)

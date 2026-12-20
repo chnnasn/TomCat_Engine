@@ -509,6 +509,20 @@ public sealed class EmberPass : MonoBehaviour
             Encounter();
             if (restoreTest)
             {
+                // Test the cooked collider, including the outer tiles formerly covered by Meadow boxes.
+                var terrain = World.Find("Pass")!;
+                for (int z=-3; z<=3; ++z)
+                for (int x=-3; x<=3; ++x)
+                {
+                    var hit = Physics3D.Raycast(new Vector3(x*256+128,200,z*256+128),Vector3.down,220,1);
+                    if (hit == null || hit.Value.Entity.Id != terrain.Id)
+                    {
+                        Log.Info($"[Ember] missing terrain collision at {x}/{z}");
+                        Application.Quit(6);
+                        return;
+                    }
+                }
+                Log.Info($"[Ember] terrain tiles=49 collider={terrain.Id}");
                 Log.Info($"[Ember] restore check {step} / {kills}");
                 Application.Quit(step==8 && kills==8 ? 0:3);
                 return;
