@@ -29,10 +29,33 @@ struct TerrainRenderState
     {
         Ref<Mesh> Full;
         Ref<std::vector<glm::vec3>> Positions;
-        std::unordered_map<uint32_t,Ref<Mesh>> Variants;
+        struct VariantEntry { Ref<Mesh> Geometry; uint64_t LastUse; size_t Bytes; };
+        std::unordered_map<uint32_t,VariantEntry> Variants;
     };
     std::vector<Chunk> Chunks;
     bool TriedGrid = false;
+    uint64_t Submission = 0;
+    size_t VariantBytes = 0;
+    // Index buffers only. Shared vertices, the base mesh and current draws stay pinned.
+    static constexpr size_t SpareIndexBudget = 16 * 1024 * 1024;
+    void TrimVariants()
+    {
+        if (VariantBytes <= SpareIndexBudget) return;
+        struct Candidate { size_t Index; uint32_t Key; uint64_t Age; };
+        std::vector<Candidate> candidates;
+        for (size_t i = 0; i < Chunks.size(); ++i)
+            for (auto& [key, entry] : Chunks[i].Variants)
+                if (entry.LastUse != Submission && entry.Geometry != Chunks[i].Full)
+                    candidates.push_back({i, key, entry.LastUse});
+        std::sort(candidates.begin(), candidates.end(), [](auto a, auto b){ return a.Age < b.Age; });
+        for (auto c : candidates)
+        {
+            auto& cache = Chunks[c.Index].Variants;
+            VariantBytes -= cache.at(c.Key).Bytes;
+            cache.erase(c.Key);
+            if (VariantBytes <= SpareIndexBudget) break;
+        }
+    }
 
     Ref<PBRMaterial3D> ResolveLayers(const Terrain& terrain)
     {
@@ -191,7 +214,11 @@ struct TerrainRenderState
         if (index >= Grid->Chunks.size() || Grid->Chunks[index].IsAllHoles()) return {};
         auto& chunk=Chunks[index];
         const unsigned key=lod*16+stitch;
-        if (auto it=chunk.Variants.find(key); it!=chunk.Variants.end()) return it->second;
+        if (auto it=chunk.Variants.find(key); it!=chunk.Variants.end())
+        {
+            it->second.LastUse = Submission;
+            return it->second.Geometry;
+        }
         std::vector<Vertex> verts;
         std::vector<uint32_t> indices;
         Grid->BuildChunkMeshLODByIndex(index,lod,stitch,verts,indices);
@@ -202,10 +229,14 @@ struct TerrainRenderState
             chunk.Positions=CreateRef<std::vector<glm::vec3>>();
             chunk.Positions->reserve(verts.size());
             for (const auto& v:verts) chunk.Positions->push_back(v.Position);
-            return chunk.Variants[key]=chunk.Full;
+            chunk.Variants[key] = {chunk.Full, Submission, 0};
+            return chunk.Full;
         }
-        return chunk.Variants[key]=Mesh::Create(chunk.Full->GetVertexArray()->GetVertexBuffers().front(),
-                                                chunk.Positions,indices);
+        auto mesh = Mesh::Create(chunk.Full->GetVertexArray()->GetVertexBuffers().front(), chunk.Positions, indices);
+        const auto bytes = indices.size() * sizeof(uint32_t);
+        VariantBytes += bytes;
+        chunk.Variants[key] = {mesh, Submission, bytes};
+        return mesh;
     }
 
     bool Submit(const glm::mat4& world, bool editor, uint32_t height, const Ref<Texture2D>& color, int entity,
@@ -248,12 +279,14 @@ struct TerrainRenderState
                     *std::max_element(levels.begin(), levels.end()));
         }
         previous=levels;
+        ++Submission;
         for (size_t i=0;i<count;++i)
         {
             const uint8_t mask = Grid->ComputeChunkStitchMask(i, levels);
             if (auto mesh=Variant(i,levels[i],mask))
                 Renderer3D::DrawMesh(mesh,world,color,glm::vec4(1),bool(color),entity);
         }
+        TrimVariants();
         return true;
     }
 };

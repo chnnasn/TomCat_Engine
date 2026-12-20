@@ -256,6 +256,12 @@ static void TestTerrainV2SplatmapLodAndHoles()
     Check(TerrainSurfaceV2::SelectChunkLOD(1.8f, 0) == 0 && TerrainSurfaceV2::SelectChunkLOD(1.8f, 1) == 1,
         "1.8 px must stay in the hysteresis band");
     Check(TerrainSurfaceV2::SelectChunkLOD(.2f, 0) == 1, "one sample crossed several LOD boundaries");
+    TerrainSurfaceV2 border;
+    border.SetHoleCell(63, 31, true);
+    std::vector<uint32_t> coarse(4, 3);
+    border.EnforceNeighborLodDelta(coarse);
+    Check(coarse[0] == 0 && coarse[1] == 0 && coarse[2] == 1 && coarse[3] == 1,
+          "Aperture rim snapped across a mixed LOD tile border");
     TerrainSurfaceV2 ridge;
     Check(ridge.CollectReferencedAssets().empty(), "new terrain invented texture references");
     ridge.Layers[2].Normal = AssetHandle(123);

@@ -1647,9 +1647,26 @@ namespace TomCat {
 	{
 		if (chunkLods.size() != Chunks.size())
 			return;
+		// Snapping a border containing an aperture can move its rim by one cell.
+		// Preserve the full-resolution edge on both sides, including sparse tiles.
 		for (size_t i = 0; i < Chunks.size(); ++i)
-			if (Chunks[i].HasAnyHole())
-				chunkLods[i] = 0;
+		{
+			auto& c = Chunks[i];
+			chunkLods[i] = std::min(chunkLods[i], MaxLodLevel);
+			if (!c.HasAnyHole()) continue;
+			chunkLods[i] = 0;
+			auto pin = [&](int dx, int dz) {
+				const auto n = FindChunkIndex(c.ChunkX + dx, c.ChunkZ + dz);
+				if (n >= 0) chunkLods[n] = 0;
+			};
+			for (uint32_t k = 0; k < ChunkCells; ++k)
+			{
+				if (c.IsHole(k, 0)) pin(0, -1);
+				if (c.IsHole(k, ChunkCells - 1)) pin(0, 1);
+				if (c.IsHole(0, k)) pin(-1, 0);
+				if (c.IsHole(ChunkCells - 1, k)) pin(1, 0);
+			}
+		}
 
 		constexpr int32_t dirs[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
 		bool changed = true;
@@ -1659,13 +1676,12 @@ namespace TomCat {
 			for (size_t i = 0; i < Chunks.size(); ++i)
 			{
 				const auto& c = Chunks[i];
-				const uint32_t cur = chunkLods[i];
 				for (const auto& d : dirs)
 				{
 					const int32_t nIdx = FindChunkIndex(c.ChunkX + d[0], c.ChunkZ + d[1]);
 					if (nIdx < 0) continue;
 					const uint32_t nLod = chunkLods[static_cast<size_t>(nIdx)];
-					if (cur > nLod + 1)
+					if (chunkLods[i] > nLod + 1)
 					{
 						chunkLods[i] = nLod + 1;
 						changed = true;
