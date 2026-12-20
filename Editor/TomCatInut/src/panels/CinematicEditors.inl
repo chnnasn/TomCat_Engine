@@ -316,18 +316,25 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 	const double frame=Asset::Ticks/asset.DisplayRate;
 	auto clampTime=[&](double tick) { return std::clamp(tick,0.,double(asset.DurationTicks)); };
 	auto snap=[&](double tick) { return int64_t(clampTime(draft.Snap ? std::round(tick/frame)*frame : std::round(tick))); };
+	auto beginTimelinePreview=[&] {
+		if (auto it=m_Montages.find(m_MontageHandle); it!=m_Montages.end())
+			it->second.Playing=false;
+		m_MontagePreview.reset();
+		m_TimelinePreview=Scene::Copy(scene);
+		m_PreviewSource=scene;
+	};
 	ImGui::BeginDisabled(!edit || !bound);
 	if (ImGui::Button(m_PreviewPlaying ? "Pause" : "Play"))
 	{
 		if (draft.Tick>=asset.DurationTicks) draft.Tick=0;
 		m_PreviewPlaying=!m_PreviewPlaying;
-		if (!m_TimelinePreview) { m_TimelinePreview=Scene::Copy(scene); m_PreviewSource=scene; }
+		if (!m_TimelinePreview) beginTimelinePreview();
 	}
 	ImGui::SameLine();
 	if (ImGui::Button(m_TimelinePreview ? "Exit preview" : "Preview"))
 	{
 		if (m_TimelinePreview) reset();
-		else { m_TimelinePreview=Scene::Copy(scene); m_PreviewSource=scene; }
+		else beginTimelinePreview();
 	}
 	ImGui::EndDisabled();
 	ImGui::SameLine();

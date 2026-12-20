@@ -842,6 +842,25 @@ namespace TomCat {
 
 		DrawStatusBanners(*active);
 
+		// Keep the document (including unsaved changes) open when switching tools.
+		if (active->Key.Tool == AssetAuthoringToolKind::StaticMesh ||
+			active->Key.Tool == AssetAuthoringToolKind::PhysicsAsset)
+		{
+			if (ImGui::Button(Tr("Animation tools", "动画工具")))
+				ImGui::OpenPopup("##MotionTools");
+			if (ImGui::BeginPopup("##MotionTools"))
+			{
+				auto tool = [](const char* name, const std::function<void()>& open) {
+					if (open && ImGui::MenuItem(name)) open();
+				};
+				tool(Tr("State machine", "动画状态机"), m_Callbacks.OpenAnimator);
+				tool(Tr("Montage", "蒙太奇"), m_Callbacks.OpenMontageEditor);
+				tool(Tr("Humanoid / IK", "人形映射 / IK"), m_Callbacks.OpenHumanoidAvatar);
+				tool(Tr("Timeline", "时间轴"), m_Callbacks.OpenTimeline);
+				ImGui::EndPopup();
+			}
+		}
+
 		switch (active->Key.Tool)
 		{
 		case AssetAuthoringToolKind::StaticMesh:

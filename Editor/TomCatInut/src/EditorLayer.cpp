@@ -315,6 +315,8 @@ namespace TomCat {
 			};
 			cb.OpenShaderGraph = [this]() { FocusEditorPanel("Shader Graph", m_ShowShaderGraphPanel); };
 			cb.OpenHumanoidAvatar = [this]() { FocusEditorPanel("Humanoid Avatar", m_ShowHumanoidAvatarPanel); };
+			cb.OpenAnimator = [this]() { FocusEditorPanel("Animator", m_ShowAnimatorPanel); };
+			cb.OpenTimeline = [this]() { FocusEditorPanel("Timeline", m_ShowTimelinePanel); };
 			cb.OpenMontageEditor = [this]() { FocusEditorPanel("Montage", m_ShowMontagePanel); };
 			cb.ClearSelectedInstanceMaterialOverride = [this](int slotIndex) {
 				Entity sel = m_SceneHierarchyPanel.GetSelectedEntity();

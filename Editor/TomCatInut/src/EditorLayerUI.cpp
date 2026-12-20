@@ -166,6 +166,7 @@ namespace TomCat {
 				{
 					if (ImGui::MenuItem("Animation"))
 						FocusEditorPanel("Animation", m_ShowAnimationPanel);
+					if (ImGui::MenuItem("Humanoid Avatar / IK")) FocusEditorPanel("Humanoid Avatar", m_ShowHumanoidAvatarPanel);
 					if (ImGui::MenuItem("Montage")) FocusEditorPanel("Montage",m_ShowMontagePanel);
 					if (ImGui::MenuItem("Timeline")) FocusEditorPanel("Timeline",m_ShowTimelinePanel);
 					if (ImGui::MenuItem("Animator"))
@@ -449,18 +450,25 @@ namespace TomCat {
                 const float inspectorWidth=std::clamp(dockspaceSize.x*0.27f,340.0f,480.0f);
                 const float hierarchyWidth=std::clamp(dockspaceSize.x*0.18f,240.0f,340.0f);
                 ImGui::DockBuilderSplitNode(center,ImGuiDir_Right,std::min(0.36f,inspectorWidth/dockspaceSize.x),&right,&center);
-                ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,layout==3?0.46f:0.28f,&bottom,&center);
+                ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,layout==3?0.46f:layout==2?0.36f:0.28f,&bottom,&center);
                 ImGui::DockBuilderSplitNode(center,ImGuiDir_Left,std::min(0.34f,hierarchyWidth/std::max(1.0f,dockspaceSize.x-inspectorWidth)),&left,&center);
                 ImGui::DockBuilderDockWindow("Hierarchy", left);
                 ImGui::DockBuilderDockWindow("Inspector", right);
                 ImGui::DockBuilderDockWindow("Scene###Scene", center);
                 ImGui::DockBuilderDockWindow("Game", center);
                 ImGui::DockBuilderDockWindow("Animator", center);
+                ImGui::DockBuilderDockWindow("Asset Editor###Asset Editor", center);
+                ImGui::DockBuilderDockWindow("Asset Inspector", right);
+                ImGui::DockBuilderDockWindow("Humanoid Avatar", right);
+                ImGui::DockBuilderDockWindow("Montage", bottom);
+                ImGui::DockBuilderDockWindow("Timeline", bottom);
                 for (const char* name : { "Project", "Console", "Animation", "Tile Palette", "Profiler" })
                     ImGui::DockBuilderDockWindow(name, bottom);
                 ImGui::DockBuilderFinish(dockspace_id);
                 m_ShowScenePanel = m_ShowGamePanel = m_ShowHierarchyPanel = m_ShowInspectorPanel = m_ShowProjectPanel = true;
                 m_ShowAnimationPanel = m_ShowAnimatorPanel = layout == 2;
+                if (layout == 2)
+                    m_ShowMontagePanel = m_ShowTimelinePanel = m_ShowHumanoidAvatarPanel = true;
                 m_ShowConsolePanel = m_ShowProfilerPanel = layout == 3;
                 m_LayoutRequest = 0;
                 m_PendingPanelFocus = layout==2 ? "Animator" : "Scene###Scene";

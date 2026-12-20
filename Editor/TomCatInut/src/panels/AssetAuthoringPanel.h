@@ -44,6 +44,8 @@ namespace TomCat {
 			std::function<void()> OpenShaderGraph;
 			std::function<void()> OpenHumanoidAvatar;
 			std::function<void()> OpenMontageEditor;
+			std::function<void()> OpenAnimator;
+			std::function<void()> OpenTimeline;
 			std::function<bool(AssetHandle materialHandle, int slotIndex)> ApplyMaterialToSelectedInstance;
 			std::function<bool(int slotIndex)> ClearSelectedInstanceMaterialOverride;
 			std::function<bool(const std::string& bonePath, const glm::vec3& localOffset)> CreateBoneAttachmentOnSelected;

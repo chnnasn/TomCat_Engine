@@ -235,6 +235,9 @@ void SceneAuthoringEditorsPanel::DrawMontageContent(bool edit)
 
 	if ((start || toggle) && !m_MontagePreview && actor && valid)
 	{
+		// Both editors share the Game viewport. Stop the other preview, keep its draft and cursor.
+		m_PreviewPlaying=false;
+		m_TimelinePreview.reset();
 		m_MontagePreview=Scene::Copy(scene);
 		m_MontageSource=scene;
 	}
