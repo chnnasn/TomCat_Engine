@@ -6,6 +6,7 @@
 #include <TomCat/Scene/ComponentRegistry.h>
 #include <TomCat/Scene/SceneSerializer.h>
 #include <TomCat/Scene/Serialization/AssetReferenceVisitor.h>
+#include <TomCat/Scene/Serialization/PrefabArchiveCodec.h>
 #include <yaml-cpp/yaml.h>
 #include <cmath>
 #include <filesystem>
@@ -14,9 +15,78 @@
 #include <stdexcept>
 #include <unordered_set>
 
-int main()
+// Use a fresh scene per descriptor. A broken default in one component should
+// not hide the results for the rest of the registry.
+static int AuditComponents()
+{
+    using namespace TomCat;
+    auto& registry = ComponentRegistry::Get();
+    unsigned tested = 0, failed = 0, excluded = 0;
+    for (const auto& descriptor : registry.GetDescriptors())
+    {
+        const auto id = descriptor.TypeId;
+        try
+        {
+            auto scene = CreateRef<Scene>();
+            Entity entity = scene->CreateEntity("Probe");
+            std::string error, first, second;
+            if (uint64_t(id) == ComponentIds::TilemapCollider2D &&
+                !registry.Add(entity, UUID(ComponentIds::Tilemap2D), error))
+                throw std::runtime_error("tilemap dependency: " + error);
+            if (uint64_t(id) == ComponentIds::Terrain)
+                entity.AddComponent<Terrain>().Data = AssetHandle(900001);
+            if (uint64_t(id) == ComponentIds::CSharpScripts)
+            {
+                auto& script = entity.AddComponent<CSharpScripts>().Scripts.emplace_back();
+                script.AttachmentID = UUID(123);
+                script.ScriptAsset = AssetHandle(900002);
+                script.LastKnownClassName = "Probe";
+            }
+            if (uint64_t(id) == ComponentIds::EditorVisibility)
+                entity.AddComponent<EditorVisibility>();
+            if (!registry.Has(entity, id))
+            {
+                if (descriptor.StableName == "TomCat.PrefabLink")
+                {
+                    std::cout << "SPECIAL " << descriptor.StableName << " (requires authoring context)\n";
+                    ++excluded;
+                    continue;
+                }
+                if (!registry.Add(entity, id, error)) throw std::runtime_error("add: " + error);
+            }
+            SceneSerializer::EntityDocumentCache initial, restored;
+            if (!SceneSerializer(scene).SerializeDocumentCached(first, error, initial, nullptr))
+                throw std::runtime_error("encode: " + error);
+            auto next = CreateRef<Scene>();
+            if (!SceneSerializer(next).DeserializeDocument(std::vector<uint8_t>(first.begin(), first.end()), "audit", false)
+                || !registry.Has(next->FindEntityByUUID(entity.GetUUID()), id))
+                throw std::runtime_error("scene lost component");
+            if (!SceneSerializer(next).SerializeDocumentCached(second, error, restored, nullptr) || first != second)
+                throw std::runtime_error("unstable scene re-encode: " + error);
+            PrefabArchive prefab, loaded;
+            if (!PrefabArchiveCodec::CaptureSubtree(scene, entity, prefab, error)
+                || !PrefabArchiveCodec::Encode(prefab, first, error)
+                || !PrefabArchiveCodec::Decode(std::vector<uint8_t>(first.begin(), first.end()), "audit.tcprefab", loaded, error)
+                || !registry.Has(loaded.TemplateScene->FindEntityByUUID(UUID(loaded.RootLocalID)), id)
+                || !PrefabArchiveCodec::Encode(loaded, second, error) || first != second)
+                throw std::runtime_error("Prefab round trip: " + error);
+            std::cout << "PASS " << descriptor.StableName << std::endl;
+            ++tested;
+        }
+        catch (const std::exception& ex)
+        {
+            std::cerr << "FAIL " << descriptor.StableName << ": " << ex.what() << std::endl;
+            ++failed;
+        }
+    }
+    std::cout << "Scene/Prefab defaults passed=" << tested << " failed=" << failed << " special=" << excluded << std::endl;
+    return failed || !tested;
+}
+
+int main(int argc, char** argv)
 {
     TomCat::Log::Init();
+    if (argc == 2 && std::string_view(argv[1]) == "--audit-components") return AuditComponents();
     try
     {
         {
