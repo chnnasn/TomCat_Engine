@@ -394,11 +394,23 @@ namespace TomCat {
 			{
 				if (!dp.ProxyLease || dp.ResolvedProxyMesh != dp.ProxyMeshHandle)
 					dp.ProxyLease = assets.RetainRenderAsset(dp.ProxyMeshHandle);
-				dp.RuntimeProxyMesh.reset();
-				dp.RuntimeProxyModel.reset();
-				assets.ResolveSharedMeshResource(dp.ProxyMeshHandle, dp.RuntimeProxyMesh, dp.RuntimeProxyModel, true);
-				dp.ResolvedProxyMesh = dp.ProxyMeshHandle;
-				dp.ProxyImportRevision = importRev;
+				// Retain the last drawable version while a same-handle reimport is in flight.
+				// A different handle must never inherit the old proxy.
+				if (dp.ResolvedProxyMesh != dp.ProxyMeshHandle)
+				{
+					dp.RuntimeProxyMesh.reset();
+					dp.RuntimeProxyModel.reset();
+					dp.ResolvedProxyMesh = dp.ProxyMeshHandle;
+				}
+				Ref<Mesh> mesh;
+				Ref<Model> model;
+				assets.ResolveSharedMeshResource(dp.ProxyMeshHandle, mesh, model, true);
+				if (mesh || model)
+				{
+					dp.RuntimeProxyMesh = std::move(mesh);
+					dp.RuntimeProxyModel = std::move(model);
+					dp.ProxyImportRevision = importRev;
+				}
 			}
 			if (linked)
 			{
@@ -414,9 +426,10 @@ namespace TomCat {
 				const bool drawable = uint64_t(dp.ProxyMeshHandle) && (dp.RuntimeProxyMesh || dp.RuntimeProxyModel);
 				const float threshold = dp.ProxyStartDistance + (wasProxy ? -1.f : 1.f) * dp.FadeRange;
 				const auto swap = BatchHlodBuilder::EvaluateSwap(dist >= threshold, drawable, ready);
-				if (std::getenv("TC_WORLD_CSV") && (!dp.Observed || wasProxy != swap.DrawProxy))
+				if (std::getenv("TC_WORLD_CSV") && (!dp.Observed || wasProxy != swap.DrawProxy || dp.DetailWasReady != ready))
 					TC_Core_Info("HLOD cell={0} proxy={1} detail={2}",uint64_t(dp.SourceScene),int(swap.DrawProxy),int(ready));
 				dp.Observed = true;
+				dp.DetailWasReady = ready;
 				if (!swap.DrawProxy) continue;
 				for (UUID id : dp.RuntimeSources)
 					if (auto e = scene.FindEntityByUUID(id)) outSuppressed.insert(static_cast<entt::entity>(e));

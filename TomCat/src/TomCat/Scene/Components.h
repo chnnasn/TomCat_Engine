@@ -333,6 +333,7 @@ namespace TomCat {
 		std::vector<UUID> RuntimeSources;
 		std::shared_ptr<void> ProxyLease;
 		bool Observed = false;
+		bool DetailWasReady = false;
 
 		// Runtime state (non-persisted).
 		Ref<Mesh> RuntimeProxyMesh;
