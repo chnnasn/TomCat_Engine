@@ -33,6 +33,7 @@ private:
         uint32_t Set = 0, Slot = 0, Count = 1, Size = 0;
         VkDescriptorType Type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         VkShaderStageFlags Stages = 0;
+        bool ArrayImage = false;
         std::vector<uint8_t> NamedData;
         struct Member { uint32_t Offset, Size, ArrayStride; };
         std::map<std::string, Member> Members;

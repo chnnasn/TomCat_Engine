@@ -59,6 +59,9 @@ void VulkanShader::Load(std::span<const uint8_t> bytes) {
                 binding.Slot = reflection.get_decoration(resource.id, spv::DecorationBinding);
                 binding.Type = type; binding.Stages = shader.stage;
                 const auto& variable = reflection.get_type(resource.type_id);
+                // sampler2D[N] is an array of descriptors. sampler2DArray is a layered view.
+                if (type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    binding.ArrayImage = reflection.get_type(resource.base_type_id).image.arrayed;
                 if (!variable.array.empty()) binding.Count = variable.array[0];
                 if (!binding.Count || binding.Set > 2) throw std::runtime_error("Unsupported shader descriptor set/array size");
                 if (type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
@@ -79,7 +82,7 @@ void VulkanShader::Load(std::span<const uint8_t> bytes) {
                 auto existing = std::find_if(m_Bindings.begin(), m_Bindings.end(), [&](const Binding& b) { return b.Set == binding.Set && b.Slot == binding.Slot; });
                 if (existing == m_Bindings.end()) m_Bindings.push_back(std::move(binding));
                 else {
-                    if (existing->Type != binding.Type || existing->Count != binding.Count || existing->Size != binding.Size)
+                    if (existing->Type != binding.Type || existing->Count != binding.Count || existing->Size != binding.Size || existing->ArrayImage != binding.ArrayImage)
                         throw std::runtime_error("Incompatible shader bindings across stages");
                     existing->Stages |= shader.stage;
                 }
@@ -339,8 +342,12 @@ void VulkanShader::Draw(const Ref<VertexArray>& array, uint32_t count, bool inde
                 const uint32_t slot = binding.Slot + i;
                 if (slot >= m_Device->Textures.size()) throw std::runtime_error("Shader texture array exceeds RHI capacity");
                 auto image = m_Device->SampledAttachments[slot];
-                if (!image && m_Device->TextureArrays[slot] && m_Device->TextureArrays[slot]->IsLoaded())
-                    image = m_Device->TextureArrays[slot]->NativeImage();
+                if (binding.ArrayImage) {
+                    auto array = m_Device->TextureArrays[slot];
+                    if (!array || !array->IsLoaded())
+                        throw std::runtime_error(m_Name + " requires an array image at slot " + std::to_string(slot));
+                    image = array->NativeImage();
+                }
                 if (!image) {
                     auto texture = m_Device->Textures[slot] ? m_Device->Textures[slot] : m_Device->Textures[0];
                     if (!texture || !texture->IsLoaded()) throw std::runtime_error(m_Name + " requires a texture at slot " + std::to_string(slot));
