@@ -36,18 +36,8 @@
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-// Box2D
-#include "box2d/b2_world.h"
-#include "box2d/b2_body.h"
-#include "box2d/b2_circle_shape.h"
-#include "box2d/b2_contact.h"
-#include "box2d/b2_fixture.h"
-#include "box2d/b2_distance_joint.h"
-#include "box2d/b2_joint.h"
-#include "box2d/b2_polygon_shape.h"
-#include "box2d/b2_revolute_joint.h"
-#include "box2d/b2_weld_joint.h"
-#include "box2d/b2_world_callbacks.h"
+// Butter
+#include "TomCat/Physics/Physics2D.h"
 
 namespace TomCat {
 	using namespace SceneDetail;
@@ -76,26 +66,13 @@ namespace TomCat {
 			HashPhysicsValue(hash, std::bit_cast<uint32_t>(value));
 		}
 
-		// Concrete Box2D joint definitions for the runtime reconcile path. The
-		// rebuild path builds these inline; both must stay field-compatible.
-		// b2JointDef has no virtual destructor, so the owner must delete
-		// through the concrete definition type that was allocated.
-		using Box2DJointDefinitionPtr = std::unique_ptr<b2JointDef, void (*)(b2JointDef*)>;
+		using ButterJointDefinitionPtr = std::unique_ptr<Physics2D::JointDef>;
 
-		template<typename Definition>
-		Box2DJointDefinitionPtr WrapBox2DJointDefinition(std::unique_ptr<Definition> definition)
-		{
-			return Box2DJointDefinitionPtr(definition.release(), [](b2JointDef* value)
-			{
-				delete static_cast<Definition*>(value);
-			});
-		}
-
-		Box2DJointDefinitionPtr MakeBox2DJointDefinition(const RevoluteJoint2D& joint,
-			b2Body* bodyA, b2Body* bodyB, const glm::vec2& scaledAnchorA,
+		ButterJointDefinitionPtr MakeButterJointDefinition(const RevoluteJoint2D& joint,
+			Physics2D::Body* bodyA, Physics2D::Body* bodyB, const glm::vec2& scaledAnchorA,
 			const glm::vec2& scaledAnchorB, float referenceAngle)
 		{
-			auto def = std::make_unique<b2RevoluteJointDef>();
+			auto def = std::make_unique<Physics2D::RevoluteJointDef>();
 			def->bodyA = bodyA;
 			def->bodyB = bodyB;
 			def->localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
@@ -108,31 +85,23 @@ namespace TomCat {
 			def->motorSpeed = joint.MotorSpeed;
 			def->maxMotorTorque = joint.MaxMotorTorque;
 			def->collideConnected = joint.CollideConnected;
-			return WrapBox2DJointDefinition(std::move(def));
+			return def;
 		}
 
-		Box2DJointDefinitionPtr MakeBox2DJointDefinition(const WeldJoint2D& joint,
-			b2Body* bodyA, b2Body* bodyB, const glm::vec2& scaledAnchorA,
+		ButterJointDefinitionPtr MakeButterJointDefinition(const WeldJoint2D& joint,
+			Physics2D::Body* bodyA, Physics2D::Body* bodyB, const glm::vec2& scaledAnchorA,
 			const glm::vec2& scaledAnchorB, float referenceAngle)
 		{
-			auto def = std::make_unique<b2WeldJointDef>();
+			auto def = std::make_unique<Physics2D::WeldJointDef>();
 			def->bodyA = bodyA;
 			def->bodyB = bodyB;
 			def->localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
 			def->localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
 			def->referenceAngle = referenceAngle;
 			def->collideConnected = joint.CollideConnected;
-			if (joint.Frequency > 0.0f)
-				b2AngularStiffness(def->stiffness, def->damping, joint.Frequency,
-					joint.Damping, bodyA, bodyB);
-			else
-			{
-				// Zero frequency means a rigid weld. A positive frequency uses
-				// Damping as Box2D's damping ratio for a soft joint.
-				def->stiffness = 0.0f;
-				def->damping = 0.0f;
-			}
-			return WrapBox2DJointDefinition(std::move(def));
+			def->frequency = joint.Frequency;
+			def->dampingRatio = joint.Damping;
+			return def;
 		}
 
 		// Body-local, entity-scale-baked geometry of one merged tilemap rect.
@@ -211,8 +180,8 @@ namespace TomCat {
 					&& std::isfinite(geometry.Center.y)
 					&& std::isfinite(geometry.HalfExtent.x)
 					&& std::isfinite(geometry.HalfExtent.y)
-					&& geometry.HalfExtent.x > b2_epsilon
-					&& geometry.HalfExtent.y > b2_epsilon;
+					&& geometry.HalfExtent.x > Physics2D::epsilon
+					&& geometry.HalfExtent.y > Physics2D::epsilon;
 				if (!rectValid)
 				{
 					plan.Fixtures.clear();
@@ -233,45 +202,45 @@ namespace TomCat {
 
 		struct RuntimeBodyState
 		{
-			b2Vec2 Position{ 0.0f, 0.0f };
+			Physics2D::Vec2 Position{ 0.0f, 0.0f };
 			float Angle = 0.0f;
-			b2Vec2 LinearVelocity{ 0.0f, 0.0f };
+			Physics2D::Vec2 LinearVelocity{ 0.0f, 0.0f };
 			float AngularVelocity = 0.0f;
 			bool Awake = true;
 		};
 
 	}
 
-	static b2BodyType Rigidbody2DTypeToBox2DBody(Rigidbody2D::BodyType bodyType)
+	static Physics2D::BodyType Rigidbody2DTypeToButterBody(Rigidbody2D::BodyType bodyType)
 	{
 		switch (bodyType)
 		{
-		case Rigidbody2D::BodyType::Static:    return b2_staticBody;
-		case Rigidbody2D::BodyType::Dynamic:   return b2_dynamicBody;
-		case Rigidbody2D::BodyType::Kinematic: return b2_kinematicBody;
+		case Rigidbody2D::BodyType::Static:    return Physics2D::staticBody;
+		case Rigidbody2D::BodyType::Dynamic:   return Physics2D::dynamicBody;
+		case Rigidbody2D::BodyType::Kinematic: return Physics2D::kinematicBody;
 		}
 
 		TC_Core_Assert(false, "Unknown body type");
-		return b2_staticBody;
+		return Physics2D::staticBody;
 	}
 
 	void Scene::ResetRuntimePhysicsPointers()
 	{
-		for (entt::entity entity : m_Registry.view<Rigidbody2D>())
+		for (ekit::Entity entity : m_Registry.view<Rigidbody2D>())
 			m_Registry.get<Rigidbody2D>(entity).RuntimeBody = nullptr;
-		for (entt::entity entity : m_Registry.view<BoxCollider2D>())
+		for (ekit::Entity entity : m_Registry.view<BoxCollider2D>())
 			m_Registry.get<BoxCollider2D>(entity).RuntimeFixture = nullptr;
-		for (entt::entity entity : m_Registry.view<CircleCollider2D>())
+		for (ekit::Entity entity : m_Registry.view<CircleCollider2D>())
 			m_Registry.get<CircleCollider2D>(entity).RuntimeFixture = nullptr;
-		for (entt::entity entity : m_Registry.view<DistanceJoint2D>())
+		for (ekit::Entity entity : m_Registry.view<DistanceJoint2D>())
 			m_Registry.get<DistanceJoint2D>(entity).RuntimeJoint = nullptr;
-		for (entt::entity entity : m_Registry.view<RevoluteJoint2D>())
+		for (ekit::Entity entity : m_Registry.view<RevoluteJoint2D>())
 			m_Registry.get<RevoluteJoint2D>(entity).RuntimeJoint = nullptr;
-		for (entt::entity entity : m_Registry.view<WeldJoint2D>())
+		for (ekit::Entity entity : m_Registry.view<WeldJoint2D>())
 			m_Registry.get<WeldJoint2D>(entity).RuntimeJoint = nullptr;
 	}
 
-	b2Body* Scene::FindRuntimeBody(UUID entityID) const
+	Physics2D::Body* Scene::FindRuntimeBody(UUID entityID) const
 	{
 		auto bodyIt = m_RuntimeBodies.find(entityID);
 		return bodyIt == m_RuntimeBodies.end() ? nullptr : bodyIt->second;
@@ -300,7 +269,7 @@ namespace TomCat {
 			auto mapIt = m_EntityMap.find(uuid);
 			if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second))
 				continue;
-			const entt::entity entity = mapIt->second;
+			const ekit::Entity entity = mapIt->second;
 			if (!IsActiveInHierarchy(Entity(entity, const_cast<Scene*>(this))))
 				continue;
 			if (m_Registry.any_of<Rigidbody2D, BoxCollider2D, CircleCollider2D,
@@ -346,7 +315,7 @@ namespace TomCat {
 			auto mapIt = m_EntityMap.find(uuid);
 			if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second))
 				continue;
-			const entt::entity entity = mapIt->second;
+			const ekit::Entity entity = mapIt->second;
 			HashPhysicsValue(hash, static_cast<uint64_t>(uuid));
 			const bool hasMetadata = m_Registry.all_of<EntityMetadata>(entity);
 			HashPhysicsValue(hash, hasMetadata);
@@ -483,7 +452,7 @@ namespace TomCat {
 		if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
 			|| !m_Registry.all_of<Transform>(mapIt->second))
 			return 0;
-		const entt::entity handle = mapIt->second;
+		const ekit::Entity handle = mapIt->second;
 		const auto& transform = m_Registry.get<Transform>(handle);
 		uint64_t hash = 1469598103934665603ull;
 		HashPhysicsValue(hash, static_cast<uint64_t>(entityID));
@@ -511,7 +480,7 @@ namespace TomCat {
 			return definitions;
 
 		std::unordered_set<UUID> requiredBodies;
-		auto inspectCandidate = [&](entt::entity handle)
+		auto inspectCandidate = [&](ekit::Entity handle)
 		{
 			if (!m_Registry.valid(handle) || !m_Registry.all_of<ID>(handle))
 				return;
@@ -541,17 +510,17 @@ namespace TomCat {
 					&& (colliderEnabled || tilemapCollisionEnabled)))
 				requiredBodies.insert(uuid);
 		};
-		for (entt::entity h : m_Registry.view<Rigidbody2D>()) inspectCandidate(h);
-		for (entt::entity h : m_Registry.view<BoxCollider2D>()) inspectCandidate(h);
-		for (entt::entity h : m_Registry.view<CircleCollider2D>()) inspectCandidate(h);
-		for (entt::entity h : m_Registry.view<Tilemap2D, TilemapCollider2D>()) inspectCandidate(h);
+		for (ekit::Entity h : m_Registry.view<Rigidbody2D>()) inspectCandidate(h);
+		for (ekit::Entity h : m_Registry.view<BoxCollider2D>()) inspectCandidate(h);
+		for (ekit::Entity h : m_Registry.view<CircleCollider2D>()) inspectCandidate(h);
+		for (ekit::Entity h : m_Registry.view<Tilemap2D, TilemapCollider2D>()) inspectCandidate(h);
 
 		// Valid distance, revolute and weld joints materialize implicit static endpoint bodies.
 		auto materializeJointEndpoints = [&](auto componentTag)
 		{
 			using JointType = decltype(componentTag);
 			(void)sizeof(componentTag);
-			for (entt::entity handle : m_Registry.view<ID, JointType>())
+			for (ekit::Entity handle : m_Registry.view<ID, JointType>())
 			{
 				const UUID uuid = m_Registry.get<ID>(handle).id;
 				auto mapIt = m_EntityMap.find(uuid);
@@ -587,7 +556,7 @@ namespace TomCat {
 			if (mapIt == m_EntityMap.end() || !m_Registry.valid(mapIt->second)
 				|| !m_Registry.all_of<Transform>(mapIt->second))
 				continue;
-			const entt::entity handle = mapIt->second;
+			const ekit::Entity handle = mapIt->second;
 			const auto& transform = m_Registry.get<Transform>(handle);
 			if (!std::isfinite(transform._Translation.x)
 				|| !std::isfinite(transform._Translation.y)
@@ -618,7 +587,7 @@ namespace TomCat {
 					&& collider.CollisionLayer != 0
 					&& std::isfinite(halfWidth) && std::isfinite(halfHeight)
 					&& std::isfinite(centerX) && std::isfinite(centerY)
-					&& halfWidth > b2_epsilon && halfHeight > b2_epsilon;
+					&& halfWidth > Physics2D::epsilon && halfHeight > Physics2D::epsilon;
 				if (valid)
 				{
 					uint64_t hash = 1469598103934665603ull;
@@ -656,7 +625,7 @@ namespace TomCat {
 						collider.Restitution)
 					&& collider.CollisionLayer != 0
 					&& std::isfinite(radius) && std::isfinite(centerX)
-					&& std::isfinite(centerY) && radius > b2_epsilon;
+					&& std::isfinite(centerY) && radius > Physics2D::epsilon;
 				if (valid)
 				{
 					uint64_t hash = 1469598103934665603ull;
@@ -688,7 +657,7 @@ namespace TomCat {
 			}
 		}
 
-		for (entt::entity handle : m_Registry.view<ID, DistanceJoint2D, Transform>())
+		for (ekit::Entity handle : m_Registry.view<ID, DistanceJoint2D, Transform>())
 		{
 			const UUID uuid = m_Registry.get<ID>(handle).id;
 			auto mapIt = m_EntityMap.find(uuid);
@@ -738,7 +707,7 @@ namespace TomCat {
 			HashPhysicsFloat(hash, scaleA.y);
 			HashPhysicsFloat(hash, scaleB.x);
 			HashPhysicsFloat(hash, scaleB.y);
-			auto hashEndpointBodyType = [&](entt::entity endpoint)
+			auto hashEndpointBodyType = [&](ekit::Entity endpoint)
 			{
 				const bool explicitRigidbody =
 					m_Registry.all_of<Rigidbody2D>(endpoint)
@@ -778,7 +747,7 @@ namespace TomCat {
 			auto&& isValidJoint, auto&& hashJointFields)
 		{
 			using JointType = decltype(componentTag);
-			for (entt::entity handle : m_Registry.view<ID, JointType, Transform>())
+			for (ekit::Entity handle : m_Registry.view<ID, JointType, Transform>())
 			{
 				const UUID uuid = m_Registry.get<ID>(handle).id;
 				auto mapIt = m_EntityMap.find(uuid);
@@ -816,7 +785,7 @@ namespace TomCat {
 				HashPhysicsFloat(hash, scaleA.y);
 				HashPhysicsFloat(hash, scaleB.x);
 				HashPhysicsFloat(hash, scaleB.y);
-				auto hashEndpointBodyType = [&](entt::entity endpoint)
+				auto hashEndpointBodyType = [&](ekit::Entity endpoint)
 				{
 					const bool explicitRigidbody =
 						m_Registry.all_of<Rigidbody2D>(endpoint)
@@ -917,7 +886,7 @@ namespace TomCat {
 					if (rigidbody.Enabled
 						&& rigidbody.Type != Rigidbody2D::BodyType::Static)
 					{
-						const b2Vec2 velocity = body->GetLinearVelocity();
+						const Physics2D::Vec2 velocity = body->GetLinearVelocity();
 						m_SuspendedRuntimeBodyStates.insert_or_assign(uuid,
 							SuspendedRuntimeBodyState{ velocity.x, velocity.y,
 								body->GetAngularVelocity(), body->IsAwake() });
@@ -977,7 +946,7 @@ namespace TomCat {
 		m_RuntimePhysicsPoses.clear();
 		// Gravity is project data (Project Settings > Physics 2D); it is fixed
 		// for the lifetime of the runtime world, like Unity.
-		m_PhysicsWorld = new b2World({ m_Physics2DSettings.GravityX,
+		m_PhysicsWorld = new Physics2D::World({ m_Physics2DSettings.GravityX,
 			m_Physics2DSettings.GravityY });
 		m_PhysicsWorld->SetContactFilter(m_ContactFilter);
 		m_PhysicsWorld->SetContactListener(m_ContactListener);
@@ -1075,16 +1044,16 @@ namespace TomCat {
 				continue;
 			}
 
-			b2BodyDef bodyDef;
+			Physics2D::BodyDef bodyDef;
 			if (entity.HasComponent<Rigidbody2D>() && entity.GetComponent<Rigidbody2D>().Enabled)
 			{
 				const auto& rigidbody = entity.GetComponent<Rigidbody2D>();
-				bodyDef.type = Rigidbody2DTypeToBox2DBody(rigidbody.Type);
+				bodyDef.type = Rigidbody2DTypeToButterBody(rigidbody.Type);
 				bodyDef.gravityScale = rigidbody.GravityScale;
 				bodyDef.fixedRotation = rigidbody.FixedRotation;
 			}
 			else
-				bodyDef.type = b2_staticBody;
+				bodyDef.type = Physics2D::staticBody;
 			bodyDef.position.Set(transform._Translation.x, transform._Translation.y);
 			bodyDef.angle = transform._Rotation.z;
 			if (auto stateIt = previousStates.find(uuid); stateIt != previousStates.end())
@@ -1092,7 +1061,7 @@ namespace TomCat {
 				// ECS is the authoritative pose at a definition boundary. It already
 				// contains the last physics pose unless a script intentionally moved the
 				// entity. Preserve motion state only for bodies that can move.
-				if (bodyDef.type != b2_staticBody)
+				if (bodyDef.type != Physics2D::staticBody)
 				{
 					bodyDef.linearVelocity = stateIt->second.LinearVelocity;
 					bodyDef.angularVelocity = bodyDef.fixedRotation
@@ -1104,7 +1073,7 @@ namespace TomCat {
 			else if (auto stateIt = m_SuspendedRuntimeBodyStates.find(uuid);
 				stateIt != m_SuspendedRuntimeBodyStates.end())
 			{
-				if (bodyDef.type != b2_staticBody)
+				if (bodyDef.type != Physics2D::staticBody)
 				{
 					bodyDef.linearVelocity.Set(stateIt->second.LinearVelocityX,
 						stateIt->second.LinearVelocityY);
@@ -1115,7 +1084,7 @@ namespace TomCat {
 			}
 			bodyDef.userData.pointer = static_cast<uint64_t>(uuid);
 
-			b2Body* body = m_PhysicsWorld->CreateBody(&bodyDef);
+			Physics2D::Body* body = m_PhysicsWorld->CreateBody(&bodyDef);
 			++m_RuntimePhysicsSyncStatistics.BodiesCreated;
 			m_RuntimeBodies.emplace(uuid, body);
 			m_RuntimePhysicsPoses.emplace(uuid, RuntimePhysicsPose{
@@ -1129,7 +1098,7 @@ namespace TomCat {
 
 		for (UUID uuid : m_EntityOrder)
 		{
-			b2Body* body = FindRuntimeBody(uuid);
+			Physics2D::Body* body = FindRuntimeBody(uuid);
 			Entity entity = FindEntityByUUID(uuid);
 			if (!body || !entity || !entity.HasComponent<Transform>())
 				continue;
@@ -1153,12 +1122,12 @@ namespace TomCat {
 					&& collider.CollisionLayer != 0
 					&& std::isfinite(halfWidth) && std::isfinite(halfHeight)
 					&& std::isfinite(centerX) && std::isfinite(centerY)
-					&& halfWidth > b2_epsilon && halfHeight > b2_epsilon;
+					&& halfWidth > Physics2D::epsilon && halfHeight > Physics2D::epsilon;
 				if (valid)
 				{
-					b2PolygonShape shape;
+					Physics2D::PolygonShape shape;
 					shape.SetAsBox(halfWidth, halfHeight, { centerX, centerY }, 0.0f);
-					b2FixtureDef fixtureDef;
+					Physics2D::FixtureDef fixtureDef;
 					fixtureDef.shape = &shape;
 					fixtureDef.density = collider.Density;
 					fixtureDef.friction = collider.Friction;
@@ -1170,7 +1139,7 @@ namespace TomCat {
 					collider.RuntimeFixture = body->CreateFixture(&fixtureDef);
 					++m_RuntimePhysicsSyncStatistics.BoxFixturesCreated;
 					m_RuntimeBoxFixtures.insert_or_assign(uuid,
-						static_cast<b2Fixture*>(collider.RuntimeFixture));
+						static_cast<Physics2D::Fixture*>(collider.RuntimeFixture));
 				}
 				else if (collider.Enabled)
 					TC_Core_Warn("Skipping invalid BoxCollider2D on entity '{0}'", entity.GetName());
@@ -1191,13 +1160,13 @@ namespace TomCat {
 					&& IsValidPhysicsMaterial(collider.Density, collider.Friction, collider.Restitution)
 					&& collider.CollisionLayer != 0
 					&& std::isfinite(radius) && std::isfinite(centerX) && std::isfinite(centerY)
-					&& radius > b2_epsilon;
+					&& radius > Physics2D::epsilon;
 				if (valid)
 				{
-					b2CircleShape shape;
+					Physics2D::CircleShape shape;
 					shape.m_p.Set(centerX, centerY);
 					shape.m_radius = radius;
-					b2FixtureDef fixtureDef;
+					Physics2D::FixtureDef fixtureDef;
 					fixtureDef.shape = &shape;
 					fixtureDef.density = collider.Density;
 					fixtureDef.friction = collider.Friction;
@@ -1208,7 +1177,7 @@ namespace TomCat {
 					collider.RuntimeFixture = body->CreateFixture(&fixtureDef);
 					++m_RuntimePhysicsSyncStatistics.CircleFixturesCreated;
 					m_RuntimeCircleFixtures.insert_or_assign(uuid,
-						static_cast<b2Fixture*>(collider.RuntimeFixture));
+						static_cast<Physics2D::Fixture*>(collider.RuntimeFixture));
 				}
 				else if (collider.Enabled)
 					TC_Core_Warn("Skipping invalid CircleCollider2D on entity '{0}'", entity.GetName());
@@ -1245,14 +1214,14 @@ namespace TomCat {
 						TC_Core_Warn("Tilemap Collider 2D expects a static body; "
 							"merged fixtures on entity '{0}' follow its Rigidbody 2D",
 							entity.GetName());
-					std::vector<b2Fixture*> fixtures;
+					std::vector<Physics2D::Fixture*> fixtures;
 					fixtures.reserve(plan.Fixtures.size());
 					for (const TilemapFixtureGeometry& geometry : plan.Fixtures)
 					{
-						b2PolygonShape shape;
+						Physics2D::PolygonShape shape;
 						shape.SetAsBox(geometry.HalfExtent.x, geometry.HalfExtent.y,
 							{ geometry.Center.x, geometry.Center.y }, 0.0f);
-						b2FixtureDef fixtureDef;
+						Physics2D::FixtureDef fixtureDef;
 						fixtureDef.shape = &shape;
 						fixtureDef.density = 0.0f;
 						fixtureDef.friction = collider.Friction;
@@ -1260,7 +1229,7 @@ namespace TomCat {
 						fixtureDef.restitutionThreshold = collider.RestitutionThreshold;
 						fixtureDef.filter.categoryBits = collider.CollisionLayer;
 						fixtureDef.filter.maskBits = collider.CollisionMask;
-						b2Fixture* fixture = body->CreateFixture(&fixtureDef);
+						Physics2D::Fixture* fixture = body->CreateFixture(&fixtureDef);
 						if (fixture)
 							fixtures.push_back(fixture);
 					}
@@ -1283,8 +1252,8 @@ namespace TomCat {
 			if (!joint.Enabled || static_cast<uint64_t>(joint.ConnectedEntity) == 0)
 				continue;
 			Entity connected = FindEntityByUUID(joint.ConnectedEntity);
-			b2Body* bodyA = FindRuntimeBody(uuid);
-			b2Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
+			Physics2D::Body* bodyA = FindRuntimeBody(uuid);
+			Physics2D::Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
 			const bool hasTransforms = entity.HasComponent<Transform>()
 				&& connected && connected.HasComponent<Transform>();
 			const glm::vec2 scaleA = hasTransforms
@@ -1310,29 +1279,29 @@ namespace TomCat {
 				continue;
 			}
 
-			b2DistanceJointDef jointDef;
+			Physics2D::DistanceJointDef jointDef;
 			jointDef.bodyA = bodyA;
 			jointDef.bodyB = bodyB;
 			jointDef.localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
 			jointDef.localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
-			const float box2DDistance = std::max(joint.Distance, b2_linearSlop);
-			jointDef.length = box2DDistance;
+			const float butterDistance = std::max(joint.Distance, Physics2D::linearSlop);
+			jointDef.length = butterDistance;
 			jointDef.collideConnected = joint.CollideConnected;
 			jointDef.userData.pointer = static_cast<uint64_t>(uuid);
 			if (joint.Frequency > 0.0f)
-				b2LinearStiffness(jointDef.stiffness, jointDef.damping, joint.Frequency,
+				Physics2D::LinearStiffness(jointDef.stiffness, jointDef.damping, joint.Frequency,
 					joint.Damping, bodyA, bodyB);
 			else
 			{
 				// Zero frequency means a rigid distance constraint. A positive
-				// frequency uses Damping as Box2D's damping ratio for a soft spring.
-				jointDef.minLength = box2DDistance;
-				jointDef.maxLength = box2DDistance;
+				// frequency uses Damping as Butter's damping ratio for a soft spring.
+				jointDef.minLength = butterDistance;
+				jointDef.maxLength = butterDistance;
 			}
 			joint.RuntimeJoint = m_PhysicsWorld->CreateJoint(&jointDef);
 			++m_RuntimePhysicsSyncStatistics.DistanceJointsCreated;
 			m_RuntimeDistanceJoints.insert_or_assign(uuid,
-				static_cast<b2Joint*>(joint.RuntimeJoint));
+				static_cast<Physics2D::Joint*>(joint.RuntimeJoint));
 		}
 
 		for (UUID uuid : m_EntityOrder)
@@ -1344,8 +1313,8 @@ namespace TomCat {
 			if (!joint.Enabled || static_cast<uint64_t>(joint.ConnectedEntity) == 0)
 				continue;
 			Entity connected = FindEntityByUUID(joint.ConnectedEntity);
-			b2Body* bodyA = FindRuntimeBody(uuid);
-			b2Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
+			Physics2D::Body* bodyA = FindRuntimeBody(uuid);
+			Physics2D::Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
 			const bool hasTransforms = entity.HasComponent<Transform>()
 				&& connected && connected.HasComponent<Transform>();
 			const glm::vec2 scaleA = hasTransforms
@@ -1372,13 +1341,13 @@ namespace TomCat {
 				continue;
 			}
 
-			b2RevoluteJointDef jointDef;
+			Physics2D::RevoluteJointDef jointDef;
 			jointDef.bodyA = bodyA;
 			jointDef.bodyB = bodyB;
 			jointDef.localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
 			jointDef.localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
 			// Limits are relative to the endpoints' authored rotation, matching
-			// b2RevoluteJointDef::Initialize semantics.
+			// Physics2D::RevoluteJointDef::Initialize semantics.
 			jointDef.referenceAngle =
 				connected.ReadComponent<Transform>()._Rotation.z
 				- entity.ReadComponent<Transform>()._Rotation.z;
@@ -1393,7 +1362,7 @@ namespace TomCat {
 			joint.RuntimeJoint = m_PhysicsWorld->CreateJoint(&jointDef);
 			++m_RuntimePhysicsSyncStatistics.RevoluteJointsCreated;
 			m_RuntimeRevoluteJoints.insert_or_assign(uuid,
-				static_cast<b2Joint*>(joint.RuntimeJoint));
+				static_cast<Physics2D::Joint*>(joint.RuntimeJoint));
 		}
 
 		for (UUID uuid : m_EntityOrder)
@@ -1405,8 +1374,8 @@ namespace TomCat {
 			if (!joint.Enabled || static_cast<uint64_t>(joint.ConnectedEntity) == 0)
 				continue;
 			Entity connected = FindEntityByUUID(joint.ConnectedEntity);
-			b2Body* bodyA = FindRuntimeBody(uuid);
-			b2Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
+			Physics2D::Body* bodyA = FindRuntimeBody(uuid);
+			Physics2D::Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
 			const bool hasTransforms = entity.HasComponent<Transform>()
 				&& connected && connected.HasComponent<Transform>();
 			const glm::vec2 scaleA = hasTransforms
@@ -1432,7 +1401,7 @@ namespace TomCat {
 				continue;
 			}
 
-			b2WeldJointDef jointDef;
+			Physics2D::WeldJointDef jointDef;
 			jointDef.bodyA = bodyA;
 			jointDef.bodyB = bodyB;
 			jointDef.localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
@@ -1442,20 +1411,12 @@ namespace TomCat {
 				- entity.ReadComponent<Transform>()._Rotation.z;
 			jointDef.collideConnected = joint.CollideConnected;
 			jointDef.userData.pointer = static_cast<uint64_t>(uuid);
-			if (joint.Frequency > 0.0f)
-				b2AngularStiffness(jointDef.stiffness, jointDef.damping, joint.Frequency,
-					joint.Damping, bodyA, bodyB);
-			else
-			{
-				// Zero frequency means a rigid weld. A positive frequency uses
-				// Damping as Box2D's damping ratio for a soft joint.
-				jointDef.stiffness = 0.0f;
-				jointDef.damping = 0.0f;
-			}
+			jointDef.frequency = joint.Frequency;
+			jointDef.dampingRatio = joint.Damping;
 			joint.RuntimeJoint = m_PhysicsWorld->CreateJoint(&jointDef);
 			++m_RuntimePhysicsSyncStatistics.WeldJointsCreated;
 			m_RuntimeWeldJoints.insert_or_assign(uuid,
-				static_cast<b2Joint*>(joint.RuntimeJoint));
+				static_cast<Physics2D::Joint*>(joint.RuntimeJoint));
 		}
 
 		++m_RuntimePhysicsSyncStatistics.DefinitionScans;
@@ -1500,7 +1461,7 @@ namespace TomCat {
 				{
 					return entry.second.empty()
 						|| std::any_of(entry.second.begin(), entry.second.end(),
-							[](const b2Fixture* fixture) { return fixture == nullptr; });
+							[](const Physics2D::Fixture* fixture) { return fixture == nullptr; });
 				});
 		};
 		const bool ownershipIsConsistent =
@@ -1546,7 +1507,7 @@ namespace TomCat {
 			return true;
 		}
 
-		// Destroying/recreating a fixture can make Box2D emit End/Begin callbacks
+		// Destroying/recreating a fixture can make Butter emit End/Begin callbacks
 		// outside Step. Carry active entity pairs into the next fixed step so the
 		// listener produces one semantic transition from the final topology.
 		m_ContactListener->PrepareForWorldRebuild();
@@ -1572,7 +1533,7 @@ namespace TomCat {
 				++iterator;
 				continue;
 			}
-			b2Joint* joint = iterator->second;
+			Physics2D::Joint* joint = iterator->second;
 			Entity entity = FindEntityByUUID(uuid);
 			if (entity && entity.HasComponent<DistanceJoint2D>())
 				entity.GetComponent<DistanceJoint2D>().RuntimeJoint = nullptr;
@@ -1596,7 +1557,7 @@ namespace TomCat {
 					++iterator;
 					continue;
 				}
-				b2Joint* joint = iterator->second;
+				Physics2D::Joint* joint = iterator->second;
 				Entity entity = FindEntityByUUID(uuid);
 				if (entity && entity.HasComponent<JointType>())
 					entity.GetComponent<JointType>().RuntimeJoint = nullptr;
@@ -1624,11 +1585,11 @@ namespace TomCat {
 					++iterator;
 					continue;
 				}
-				b2Fixture* fixture = iterator->second;
+				Physics2D::Fixture* fixture = iterator->second;
 				Entity entity = FindEntityByUUID(uuid);
 				if (entity)
 					clearComponentPointer(entity);
-				b2Body* body = fixture->GetBody();
+				Physics2D::Body* body = fixture->GetBody();
 				if (body)
 					body->DestroyFixture(fixture);
 				++destroyedCount;
@@ -1661,9 +1622,9 @@ namespace TomCat {
 				++iterator;
 				continue;
 			}
-			if (b2Body* body = !iterator->second.empty()
+			if (Physics2D::Body* body = !iterator->second.empty()
 				? iterator->second.front()->GetBody() : nullptr)
-				for (b2Fixture* fixture : iterator->second)
+				for (Physics2D::Fixture* fixture : iterator->second)
 					body->DestroyFixture(fixture);
 			m_RuntimePhysicsSyncStatistics.TilemapFixturesDestroyed
 				+= iterator->second.size();
@@ -1678,7 +1639,7 @@ namespace TomCat {
 				++iterator;
 				continue;
 			}
-			b2Body* body = iterator->second;
+			Physics2D::Body* body = iterator->second;
 			Entity entity = FindEntityByUUID(uuid);
 			if (entity && !IsActiveInHierarchy(entity)
 				&& entity.HasComponent<Rigidbody2D>())
@@ -1687,7 +1648,7 @@ namespace TomCat {
 				if (rigidbody.Enabled
 					&& rigidbody.Type != Rigidbody2D::BodyType::Static)
 				{
-					const b2Vec2 velocity = body->GetLinearVelocity();
+					const Physics2D::Vec2 velocity = body->GetLinearVelocity();
 					m_SuspendedRuntimeBodyStates.insert_or_assign(uuid,
 						SuspendedRuntimeBodyState{ velocity.x, velocity.y,
 							body->GetAngularVelocity(), body->IsAwake() });
@@ -1719,7 +1680,7 @@ namespace TomCat {
 		}
 
 		// Body type, fixed rotation, and authored teleports are all safe in-place
-		// Box2D mutations. This preserves contacts, sleep state, velocities, and the
+		// Butter mutations. This preserves contacts, sleep state, velocities, and the
 		// address exposed through Rigidbody2D.RuntimeBody.
 		for (UUID uuid : m_EntityOrder)
 		{
@@ -1732,17 +1693,17 @@ namespace TomCat {
 			const auto& transform = entity.ReadComponent<Transform>();
 			const bool explicitRigidbody = entity.HasComponent<Rigidbody2D>()
 				&& entity.GetComponent<Rigidbody2D>().Enabled;
-			const b2BodyType desiredType = explicitRigidbody
-				? Rigidbody2DTypeToBox2DBody(entity.GetComponent<Rigidbody2D>().Type)
-				: b2_staticBody;
+			const Physics2D::BodyType desiredType = explicitRigidbody
+				? Rigidbody2DTypeToButterBody(entity.GetComponent<Rigidbody2D>().Type)
+				: Physics2D::staticBody;
 			const bool fixedRotation = explicitRigidbody
 				&& entity.GetComponent<Rigidbody2D>().FixedRotation;
 
-			b2Body* body = FindRuntimeBody(uuid);
+			Physics2D::Body* body = FindRuntimeBody(uuid);
 			bool resetPoseHistory = false;
 			if (!body)
 			{
-				b2BodyDef bodyDef;
+				Physics2D::BodyDef bodyDef;
 				bodyDef.type = desiredType;
 				bodyDef.gravityScale = explicitRigidbody ? entity.GetComponent<Rigidbody2D>().GravityScale : 1.f;
 				bodyDef.fixedRotation = fixedRotation;
@@ -1751,7 +1712,7 @@ namespace TomCat {
 				if (auto suspendedIt = m_SuspendedRuntimeBodyStates.find(uuid);
 					suspendedIt != m_SuspendedRuntimeBodyStates.end())
 				{
-					if (bodyDef.type != b2_staticBody)
+					if (bodyDef.type != Physics2D::staticBody)
 					{
 						bodyDef.linearVelocity.Set(
 							suspendedIt->second.LinearVelocityX,
@@ -1772,7 +1733,7 @@ namespace TomCat {
 			else if (signatureChanged(m_RuntimePhysicsDefinitions.Bodies,
 				desired.Bodies, uuid))
 			{
-				const b2Vec2 linearVelocity = body->GetLinearVelocity();
+				const Physics2D::Vec2 linearVelocity = body->GetLinearVelocity();
 				const float angularVelocity = body->GetAngularVelocity();
 				const bool awake = body->IsAwake();
 				body->SetType(desiredType);
@@ -1781,7 +1742,7 @@ namespace TomCat {
 				body->SetTransform(
 					{ transform._Translation.x, transform._Translation.y },
 					transform._Rotation.z);
-				if (desiredType != b2_staticBody)
+				if (desiredType != Physics2D::staticBody)
 				{
 					body->SetLinearVelocity(linearVelocity);
 					body->SetAngularVelocity(fixedRotation ? 0.0f : angularVelocity);
@@ -1796,7 +1757,7 @@ namespace TomCat {
 			if (resetPoseHistory
 				|| m_RuntimePhysicsPoses.find(uuid) == m_RuntimePhysicsPoses.end())
 			{
-				const b2Vec2 position = body->GetPosition();
+				const Physics2D::Vec2 position = body->GetPosition();
 				m_RuntimePhysicsPoses.insert_or_assign(uuid, RuntimePhysicsPose{
 					{ position.x, position.y }, { position.x, position.y },
 					body->GetAngle(), body->GetAngle() });
@@ -1805,7 +1766,7 @@ namespace TomCat {
 
 		for (UUID uuid : m_EntityOrder)
 		{
-			b2Body* body = FindRuntimeBody(uuid);
+			Physics2D::Body* body = FindRuntimeBody(uuid);
 			Entity entity = FindEntityByUUID(uuid);
 			if (!body || !entity || !entity.HasComponent<Transform>())
 				continue;
@@ -1817,12 +1778,12 @@ namespace TomCat {
 				if (runtimeIt == m_RuntimeBoxFixtures.end())
 				{
 					auto& collider = entity.GetComponent<BoxCollider2D>();
-					b2PolygonShape shape;
+					Physics2D::PolygonShape shape;
 					shape.SetAsBox(std::abs(collider.Size.x * transform._Scale.x),
 						std::abs(collider.Size.y * transform._Scale.y),
 						{ collider.Offset.x * transform._Scale.x,
 							collider.Offset.y * transform._Scale.y }, 0.0f);
-					b2FixtureDef fixtureDef;
+					Physics2D::FixtureDef fixtureDef;
 					fixtureDef.shape = &shape;
 					fixtureDef.density = collider.Density;
 					fixtureDef.friction = collider.Friction;
@@ -1831,7 +1792,7 @@ namespace TomCat {
 					fixtureDef.isSensor = collider.IsTrigger;
 					fixtureDef.filter.categoryBits = collider.CollisionLayer;
 					fixtureDef.filter.maskBits = collider.CollisionMask;
-					b2Fixture* fixture = body->CreateFixture(&fixtureDef);
+					Physics2D::Fixture* fixture = body->CreateFixture(&fixtureDef);
 					++m_RuntimePhysicsSyncStatistics.BoxFixturesCreated;
 					collider.RuntimeFixture = fixture;
 					m_RuntimeBoxFixtures.emplace(uuid, fixture);
@@ -1853,13 +1814,13 @@ namespace TomCat {
 				if (runtimeIt == m_RuntimeCircleFixtures.end())
 				{
 					auto& collider = entity.GetComponent<CircleCollider2D>();
-					b2CircleShape shape;
+					Physics2D::CircleShape shape;
 					shape.m_p.Set(collider.Offset.x * transform._Scale.x,
 						collider.Offset.y * transform._Scale.y);
 					shape.m_radius = collider.Radius
 						* std::max(std::abs(transform._Scale.x),
 							std::abs(transform._Scale.y));
-					b2FixtureDef fixtureDef;
+					Physics2D::FixtureDef fixtureDef;
 					fixtureDef.shape = &shape;
 					fixtureDef.density = collider.Density;
 					fixtureDef.friction = collider.Friction;
@@ -1867,7 +1828,7 @@ namespace TomCat {
 					fixtureDef.isSensor = collider.IsTrigger;
 					fixtureDef.filter.categoryBits = collider.CollisionLayer;
 					fixtureDef.filter.maskBits = collider.CollisionMask;
-					b2Fixture* fixture = body->CreateFixture(&fixtureDef);
+					Physics2D::Fixture* fixture = body->CreateFixture(&fixtureDef);
 					++m_RuntimePhysicsSyncStatistics.CircleFixturesCreated;
 					collider.RuntimeFixture = fixture;
 					m_RuntimeCircleFixtures.emplace(uuid, fixture);
@@ -1896,14 +1857,14 @@ namespace TomCat {
 					collider, FindTilemapGrid2D(uuid), transform, entityLayer);
 				if (!plan.Fixtures.empty())
 				{
-					std::vector<b2Fixture*> fixtures;
+					std::vector<Physics2D::Fixture*> fixtures;
 					fixtures.reserve(plan.Fixtures.size());
 					for (const TilemapFixtureGeometry& geometry : plan.Fixtures)
 					{
-						b2PolygonShape shape;
+						Physics2D::PolygonShape shape;
 						shape.SetAsBox(geometry.HalfExtent.x, geometry.HalfExtent.y,
 							{ geometry.Center.x, geometry.Center.y }, 0.0f);
-						b2FixtureDef fixtureDef;
+						Physics2D::FixtureDef fixtureDef;
 						fixtureDef.shape = &shape;
 						fixtureDef.density = 0.0f;
 						fixtureDef.friction = collider.Friction;
@@ -1912,7 +1873,7 @@ namespace TomCat {
 							= collider.RestitutionThreshold;
 						fixtureDef.filter.categoryBits = collider.CollisionLayer;
 						fixtureDef.filter.maskBits = collider.CollisionMask;
-						if (b2Fixture* fixture = body->CreateFixture(&fixtureDef))
+						if (Physics2D::Fixture* fixture = body->CreateFixture(&fixtureDef))
 							fixtures.push_back(fixture);
 					}
 					if (!fixtures.empty())
@@ -1936,8 +1897,8 @@ namespace TomCat {
 				return RebuildRuntimePhysicsWorld(true);
 			auto& joint = entity.GetComponent<DistanceJoint2D>();
 			Entity connected = FindEntityByUUID(joint.ConnectedEntity);
-			b2Body* bodyA = FindRuntimeBody(uuid);
-			b2Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
+			Physics2D::Body* bodyA = FindRuntimeBody(uuid);
+			Physics2D::Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
 			if (!connected || !bodyA || !bodyB || !connected.HasComponent<Transform>())
 				return RebuildRuntimePhysicsWorld(true);
 			auto runtimeIt = m_RuntimeDistanceJoints.find(uuid);
@@ -1949,25 +1910,25 @@ namespace TomCat {
 					glm::vec2(connected.ReadComponent<Transform>()._Scale);
 				const glm::vec2 scaledAnchorA = joint.Anchor * scaleA;
 				const glm::vec2 scaledAnchorB = joint.ConnectedAnchor * scaleB;
-				b2DistanceJointDef jointDef;
+				Physics2D::DistanceJointDef jointDef;
 				jointDef.bodyA = bodyA;
 				jointDef.bodyB = bodyB;
 				jointDef.localAnchorA.Set(scaledAnchorA.x, scaledAnchorA.y);
 				jointDef.localAnchorB.Set(scaledAnchorB.x, scaledAnchorB.y);
-				const float distance = std::max(joint.Distance, b2_linearSlop);
+				const float distance = std::max(joint.Distance, Physics2D::linearSlop);
 				jointDef.length = distance;
 				jointDef.collideConnected = joint.CollideConnected;
 				jointDef.userData.pointer =
 					static_cast<uint64_t>(uuid);
 				if (joint.Frequency > 0.0f)
-					b2LinearStiffness(jointDef.stiffness, jointDef.damping,
+					Physics2D::LinearStiffness(jointDef.stiffness, jointDef.damping,
 						joint.Frequency, joint.Damping, bodyA, bodyB);
 				else
 				{
 					jointDef.minLength = distance;
 					jointDef.maxLength = distance;
 				}
-				b2Joint* runtimeJoint = m_PhysicsWorld->CreateJoint(&jointDef);
+				Physics2D::Joint* runtimeJoint = m_PhysicsWorld->CreateJoint(&jointDef);
 				++m_RuntimePhysicsSyncStatistics.DistanceJointsCreated;
 				joint.RuntimeJoint = runtimeJoint;
 				m_RuntimeDistanceJoints.emplace(uuid, runtimeJoint);
@@ -1992,8 +1953,8 @@ namespace TomCat {
 					return false;
 				auto& joint = entity.GetComponent<JointType>();
 				Entity connected = FindEntityByUUID(joint.ConnectedEntity);
-				b2Body* bodyA = FindRuntimeBody(uuid);
-				b2Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
+				Physics2D::Body* bodyA = FindRuntimeBody(uuid);
+				Physics2D::Body* bodyB = FindRuntimeBody(joint.ConnectedEntity);
 				if (!connected || !bodyA || !bodyB || !connected.HasComponent<Transform>())
 					return false;
 				auto runtimeIt = runtimeJoints.find(uuid);
@@ -2003,12 +1964,12 @@ namespace TomCat {
 						glm::vec2(entity.ReadComponent<Transform>()._Scale);
 					const glm::vec2 scaleB =
 						glm::vec2(connected.ReadComponent<Transform>()._Scale);
-					auto jointDef = MakeBox2DJointDefinition(joint, bodyA, bodyB,
+					auto jointDef = MakeButterJointDefinition(joint, bodyA, bodyB,
 						joint.Anchor * scaleA, joint.ConnectedAnchor * scaleB,
 						connected.ReadComponent<Transform>()._Rotation.z
 							- entity.ReadComponent<Transform>()._Rotation.z);
 					jointDef->userData.pointer = static_cast<uint64_t>(uuid);
-					b2Joint* runtimeJoint = m_PhysicsWorld->CreateJoint(jointDef.get());
+					Physics2D::Joint* runtimeJoint = m_PhysicsWorld->CreateJoint(jointDef.get());
 					++createdCount;
 					joint.RuntimeJoint = runtimeJoint;
 					runtimeJoints.emplace(uuid, runtimeJoint);

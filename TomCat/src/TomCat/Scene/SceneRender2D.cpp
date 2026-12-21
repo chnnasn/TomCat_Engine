@@ -13,7 +13,7 @@ namespace TomCat {
 			auto& scene=*this;
             auto& registry=m_Registry;
             auto& chunks=m_ChunkCache;
-			auto isVisible = [&scene, visibility](entt::entity value)
+			auto isVisible = [&scene, visibility](ekit::Entity value)
 			{
 				Entity entity(value, &scene);
 				return visibility == RuntimeUIVisibilityMode::Editor
@@ -24,7 +24,7 @@ namespace TomCat {
 			std::vector<Renderer2D::PointLightData> pointLights;
 			bool hasLighting = false;
 			auto lightView = registry.view<Transform, Light2D>();
-			for (const entt::entity entity : lightView)
+			for (const ekit::Entity entity : lightView)
 			{
 				const Light2D& light = lightView.get<Light2D>(entity);
 				if (!isVisible(entity) || !light.Enabled || light.Intensity <= 0.0f)
@@ -57,7 +57,7 @@ namespace TomCat {
                 const auto matrix = scene.GetRuntimeRenderTransform(registry.get<ID>(value).id)
                     * Renderer2D::GetSpriteLocalTransform(sprite.SpriteHandle);
                 constexpr glm::vec2 corners[] = {{-.5f,-.5f},{.5f,-.5f},{.5f,.5f},{-.5f,.5f}};
-                for (int edge=0; edge<4; ++edge) shadowEdges.push_back({glm::vec2(matrix*glm::vec4(corners[edge],0,1)), glm::vec2(matrix*glm::vec4(corners[(edge+1)%4],0,1)),static_cast<int>(value)});
+                for (int edge=0; edge<4; ++edge) shadowEdges.push_back({glm::vec2(matrix*glm::vec4(corners[edge],0,1)), glm::vec2(matrix*glm::vec4(corners[(edge+1)%4],0,1)),registry.GetPickingID(value)});
             }
             Renderer2D::Set2DLighting(ambientLight, pointLights, shadowEdges);
 
@@ -85,7 +85,7 @@ namespace TomCat {
                 const uint64_t sortableEntityID = uint64_t(registry.get<ID>(entity).id);
 				sprites.push_back({ Renderer2D::MakeSpriteSortKey(sprite,
 					sortableEntityID), worldTransform, sprite, sprite._Color,
-					static_cast<int>(entity), false });
+					registry.GetPickingID(entity), false });
 			}
 
 			auto stableChildID = [](uint64_t entityID, int32_t x, int32_t y,
@@ -100,7 +100,7 @@ namespace TomCat {
 			};
 			chunks.PruneTilemaps(registry);
 			auto tilemapView = registry.view<Transform, Tilemap2D>();
-			for (const entt::entity entity : tilemapView)
+			for (const ekit::Entity entity : tilemapView)
 			{
 				const Tilemap2D& tilemap = tilemapView.get<Tilemap2D>(entity);
 				const TilemapRenderer2D* tileRenderer =
@@ -134,12 +134,12 @@ namespace TomCat {
 							tileRenderer ? Tilemap2DRuntime::GetCellRenderOrder(
 								cell.Coordinate, tileRenderer->SortOrder) : 0),
 						worldTransform, std::move(renderer), cell.Tint,
-						static_cast<int>(entity), false });
+						registry.GetPickingID(entity), false });
 				}
 			}
 
 			auto particleView = registry.view<Transform, ParticleSystem2D>();
-			for (const entt::entity entity : particleView)
+			for (const ekit::Entity entity : particleView)
 			{
 				const ParticleSystem2D& system = particleView.get<ParticleSystem2D>(entity);
 				if (!isVisible(entity) || !system.Enabled)
@@ -170,14 +170,14 @@ namespace TomCat {
 							stableChildID(sortableEntityID, static_cast<int32_t>(index),
 								0, 0x50415254ULL)),
 						worldTransform, renderer, renderer._Color,
-						static_cast<int>(entity),
+						registry.GetPickingID(entity),
 						static_cast<uint64_t>(system.SpriteHandle) == 0 });
 				}
 			}
 
 			// Unified ParticleSystemComponent (XY + Sprite render adapter, Local & World space).
 			auto unifiedParticleView = registry.view<Transform, ParticleSystemComponent>();
-			for (const entt::entity entity : unifiedParticleView)
+			for (const ekit::Entity entity : unifiedParticleView)
 			{
 				const auto& ps = unifiedParticleView.get<ParticleSystemComponent>(entity);
 				if (!isVisible(entity) || !ps.Config.Enabled
@@ -215,7 +215,7 @@ namespace TomCat {
 							stableChildID(sortableEntityID, static_cast<int32_t>(index),
 								0, 0x55504152ULL)),
 						worldTransform, renderer, renderer._Color,
-						static_cast<int>(entity),
+						registry.GetPickingID(entity),
 						static_cast<uint64_t>(ps.Config.SpriteAsset) == 0 });
 				}
 			}
@@ -272,7 +272,7 @@ namespace TomCat {
 			const float previousLineWidth = Renderer2D::GetLineWidth();
 			bool renderedLine = false;
 			auto lineView = registry.view<Transform, LineRenderer>();
-			for (const entt::entity entity : lineView)
+			for (const ekit::Entity entity : lineView)
 			{
 				auto [transform, line] = lineView.get<Transform, LineRenderer>(entity);
 				if (!isVisible(entity)
@@ -292,14 +292,14 @@ namespace TomCat {
 							continue;
 						const glm::vec3 a = line.WorldSpace ? line.Points[i] : glm::vec3(worldTransform * glm::vec4(line.Points[i], 1.0f));
 						const glm::vec3 b = line.WorldSpace ? line.Points[i + 1] : glm::vec3(worldTransform * glm::vec4(line.Points[i + 1], 1.0f));
-						Renderer2D::DrawLine(a, b, line._Color, static_cast<int>(entity));
+						Renderer2D::DrawLine(a, b, line._Color, registry.GetPickingID(entity));
 					}
 				}
 				else if (finiteVec3(line.Start) && finiteVec3(line.End))
 				{
 					const glm::vec3 worldStart = line.WorldSpace ? line.Start : glm::vec3(worldTransform * glm::vec4(line.Start, 1.0f));
 					const glm::vec3 worldEnd = line.WorldSpace ? line.End : glm::vec3(worldTransform * glm::vec4(line.End, 1.0f));
-					Renderer2D::DrawLine(worldStart, worldEnd, line._Color, static_cast<int>(entity));
+					Renderer2D::DrawLine(worldStart, worldEnd, line._Color, registry.GetPickingID(entity));
 				}
 				renderedLine = true;
 			}

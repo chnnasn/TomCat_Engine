@@ -523,6 +523,11 @@ namespace {
 
 int main()
 {
+#ifdef TC_PLATFORM_WINDOWS
+	// The rollback fixture deliberately loads an invalid DLL. Report the
+	// loader error to the test even when CTest starts us with dialogs enabled.
+	::SetErrorMode(::GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+#endif
 	TomCat::Log::Init();
 	try
 	{

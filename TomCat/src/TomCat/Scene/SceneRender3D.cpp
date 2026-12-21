@@ -75,7 +75,7 @@ namespace TomCat {
 			TC_PROFILE_SCOPE("Scene 3D Meshes");
             auto& scene=*this;
             auto& registry=m_Registry;
-            auto visible = [&](entt::entity raw) {
+            auto visible = [&](ekit::Entity raw) {
                 Entity e(raw, &scene);
                 return editor ? scene.IsVisibleInEditorScene(e) : scene.IsActiveInHierarchy(e);
             };
@@ -239,12 +239,12 @@ namespace TomCat {
                 rw.FresnelPower = w.FresnelPower;
                 rw.RefractionStrength = w.RefractionStrength;
                 rw.Time = m_OpenWorldTime;
-                rw.EntityID = static_cast<int>(static_cast<uint32_t>(raw));
+                rw.EntityID = registry.GetPickingID(raw);
                 Renderer3D::SubmitWaterSurface(rw);
             }
 
             const glm::vec3 camPos = Renderer3D::GetCameraPosition();
-            std::unordered_set<entt::entity> suppressedByProxy;
+            std::unordered_set<ekit::Entity> suppressedByProxy;
             OpenWorldSystems::EvaluateAndSubmitDistantProxies(scene, editor, camPos, suppressedByProxy);
 
             // Static Portal + PVS culling for indoor rooms when PortalRoomComponent entities exist
@@ -289,7 +289,7 @@ namespace TomCat {
                     }
 
                     std::vector<PvsStaticCluster> clusters;
-                    std::unordered_map<uint64_t, entt::entity> clusterToEntity;
+                    std::unordered_map<uint64_t, ekit::Entity> clusterToEntity;
                     auto meshView = registry.view<ID, Transform, MeshComponent>();
                     for (auto raw : meshView) {
                         const auto& mc = meshView.get<MeshComponent>(raw);

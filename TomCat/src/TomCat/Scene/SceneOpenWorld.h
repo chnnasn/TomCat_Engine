@@ -55,7 +55,7 @@ namespace TomCat {
 			Scene& scene,
 			bool editor,
 			const glm::vec3& cameraPos,
-			std::unordered_set<entt::entity>& outSuppressed);
+			std::unordered_set<ekit::Entity>& outSuppressed);
 
 		// Submits GPU-instanced, frustum- and distance-culled FoliageComponent layers with wind sway.
 		static void SubmitFoliage(

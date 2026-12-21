@@ -3,12 +3,14 @@
 A **C++20 game engine for 2D and 3D development**, with a visual editor, a project hub,
 and a standalone game runtime.
 
-TomCat brings 2D/3D scene composition, asset management, C# gameplay scripting, Box2D 2D physics,
+TomCat brings 2D/3D scene composition, asset management, C# gameplay scripting, Butter 2D physics,
 Jolt 3D physics, and GPU skeletal animation into one development environment. Its engine library
 provides the OpenGL/Vulkan RHI renderer, ECS scene model, and runtime systems; the Editor exposes
 those systems through visual authoring tools, while the Player runs packaged games independently.
 
-**C++20 · OpenGL / Vulkan · ImGui · Box2D · Jolt Physics · .NET 10 · Windows / Linux x64 · MIT**
+**C++20 · OpenGL / Vulkan · ImGui · ekit · Butter · Jolt Physics · .NET 10 · Windows / Linux x64 · MIT**
+
+[ekit and Butter integration notes (Chinese)](docs/EKIT_BUTTER.zh-CN.md)
 
 **Languages**: English | [简体中文](README.zh-CN.md)
 
@@ -20,7 +22,9 @@ Initial Linux x86_64 support is part of `main` as of [9a9a303a](https://github.c
 
 ## Current Branch Purpose
 
-**main — Feature integration baseline**
+**codex/ekit-butter — ECS and 2D physics integration based on main**
+
+This branch uses ekit for entities and components, Butter for 2D physics and Jolt for 3D. Rebuild native modules against ABI 3. The mainline and release information below describes the baseline.
 
 `main` integrates Windows desktop development, initial Linux support and the experimental Web target. The current published tag is `v0.8.0`; `v0.6.0` remains the fixed snapshot from 2026-10-03.
 
@@ -144,7 +148,7 @@ Watch the block land, then operate Pause, Step and Stop.
 - **3D rendering & model import**: shared OpenGL/Vulkan RHI with six built-in primitives, OBJ/FBX/glTF/GLB import (`modelScale`, `flipUVs`, `importAnimations`, tangent frames, embedded textures, LOD chains, shared model vertex buffers), GPU-driven indirect culling/instancing, PBR metallic/roughness `.tcmat` materials & `MaterialInstance3D`, baked IBL, HDR skies, directional/point/spot lights, cascaded shadow maps, HDR post-processing (SSAO, bloom, tone mapping, FXAA), Toon/Unlit shading, stylized outline & fog, and custom 3D `.glsl` shaders
 - **3D skeletal animation & VFX**: GPU skinning via dynamic `RGBA32F` bone palette texture (up to 65,535 bones), `SkinnedMesh`, `Animator3D` (Play, CrossFade, `OnFrame`, `AlwaysUpdate`, `BoundsPadding`; the skeletal binding of the unified `Animator` component), `AnimationStateMachine`, AvatarMask-style overlay layers (`SetLayerClip`), procedural bone overrides (`SetBoneRotationOverride`, `AimBoneAt`), `BoneAttachment` sockets, plus `ParticleSystem3D` (the 3D binding of the unified `ParticleSystem` component), `TrailRenderer3D`, and `LineRenderer`
 - **2D & 3D physics**:
-  - **2D (Box2D)**: project-configurable gravity & fixed timestep, explicit/implicit static bodies, Box/Circle/`TilemapCollider2D`, triggers, collision matrix, ray/AABB queries, `DistanceJoint2D`, `RevoluteJoint2D`, and `WeldJoint2D`
+  - **2D (Butter)**: project-configurable gravity & fixed timestep, explicit/implicit static bodies, Box/Circle/`TilemapCollider2D`, triggers, collision matrix, ray/AABB queries, `DistanceJoint2D`, `RevoluteJoint2D`, and `WeldJoint2D`
   - **3D (Jolt Physics)**: `Rigidbody3D`, Box/Sphere/Capsule/Mesh colliders, `CharacterController3D`, triggers, collision/trigger callbacks, `Physics3D` raycast/shape-cast/overlap queries, Physics 3D Project Settings & layer matrix, and Scene collider gizmos
 - **Scene system**: ECS entities, hierarchy, stable UUIDs, strict YAML serialization (schema v11), ordered Build Settings, asynchronous reads with activation control, additive ownership in a shared runtime world, persistent roots, and explicit unloading
 - **Asset identity workflow**: stable `AssetHandle` references, `.tcmeta` schema-v2 sidecars, ImporterRegistry, SHA-256 artifact keys, derived-data cache, dependency tracking, and background ImportCoordinator with debounced content monitoring, reverse-dependent reimport, and main-thread publication
@@ -164,7 +168,7 @@ Watch the block land, then operate Pause, Step and Stop.
 - Development platforms: **Windows x64** and initial **Linux x86_64** support targeting Ubuntu 24.04; Linux desktop interaction and physical devices still require acceptance testing.
 - Windows rendering: **Vulkan 1.2** by default when supported (with `DEVICE_LOCAL` resident static vertex/index buffer caching and deduplicated submission retention), with automatic **OpenGL 4.6** fallback (or OpenGL 4.5 if 4.6 is unavailable); see [RHI and Vulkan setup and limitations](docs/RHI_VULKAN.zh-CN.md). Linux supports **Vulkan 1.2** and **OpenGL 4.5+** on X11/XWayland. Native Wayland remains future work.
 - Experimental browser target: **WebGL2 + SharedArrayBuffer/Workers**; see [Web setup and limitations](Web/README.md). Managed C# runs through the .NET browser-wasm host, and resident audio uses WebAudio. Streaming audio, custom cooked SPIR-V shaders and multisample framebuffers remain unsupported.
-- Engine scope covers **both 2D and 3D**: Box2D 2D physics, Jolt Physics 3D, GPU skeletal animation (up to 65,535 bones), PBR & stylized Toon/custom-shader 3D rendering, 3D VFX (`ParticleSystem3D`/`TrailRenderer3D`/`LineRenderer`), and full C# scripting across OpenGL and Vulkan. See the [3D guide](docs/OPENGL_3D.zh-CN.md).
+- Engine scope covers **both 2D and 3D**: Butter 2D physics, Jolt Physics 3D, GPU skeletal animation (up to 65,535 bones), PBR & stylized Toon/custom-shader 3D rendering, 3D VFX (`ParticleSystem3D`/`TrailRenderer3D`/`LineRenderer`), and full C# scripting across OpenGL and Vulkan. See the [3D guide](docs/OPENGL_3D.zh-CN.md).
 - Source development requires the **.NET 10 SDK** to build TomCat itself. Packaged Windows Editors carry a pinned private SDK for game-script compilation. Linux source builds discover the SDK through `DOTNET_ROOT_X64`, `DOTNET_ROOT` or PATH; a complete Linux Editor distribution remains separate work.
 - Exported Players carry a private .NET runtime and do not require a global .NET SDK. Windows exports include the required C++ runtime DLLs; Linux exports are ELF executables that require compatible system graphics, audio and runtime libraries.
 - Native managed dependencies and NuGet content assets remain unsupported; not every NuGet package is compatible. C# debugging uses an external IDE attached to the Editor; scripts are recompiled and updated after stopping Play. Play Mode hot replacement is unsupported. See [production capabilities and limits](docs/P1_PRODUCTION.md).

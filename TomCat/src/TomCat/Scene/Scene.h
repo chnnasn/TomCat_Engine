@@ -1,7 +1,7 @@
 #pragma once
 #include "TomCat/Core/Base.h"
 #include "TomCat/Core/FrameTask.h"
-#include "entt.hpp"
+#include "TomCat/Scene/SceneWorld.h"
 #include "TomCat/Core/TimeStep.h"
 #include "TomCat/Core/UUID.h"
 #include "TomCat/Asset/Asset.h"
@@ -25,10 +25,7 @@
 #include <vector>
 
 
-class b2World;
-class b2Body;
-class b2Fixture;
-class b2Joint;
+namespace TomCat::Physics2D { class World; class Body; class Fixture; class Joint; }
 
 namespace TomCat {
     enum class RuntimeUIVisibilityMode : uint8_t;
@@ -69,7 +66,7 @@ namespace TomCat {
 		float Fraction = 0.0f;
 		bool IsTrigger = false;
 		// Bit corresponding to EntityMetadata::Layer, not the fixture's raw
-		// Box2D categoryBits value.
+		// Butter categoryBits value.
 		uint16_t CollisionLayer = 0;
 	};
 
@@ -78,12 +75,12 @@ namespace TomCat {
 		UUID EntityID{ 0 };
 		bool IsTrigger = false;
 		// Bit corresponding to EntityMetadata::Layer, not the fixture's raw
-		// Box2D categoryBits value.
+		// Butter categoryBits value.
 		uint16_t CollisionLayer = 0;
 	};
 
 	// Cumulative counters for runtime physics definition synchronization. These
-	// count definition snapshot scans and Box2D mutations, rather than simulation
+	// count definition snapshot scans and Butter mutations, rather than simulation
 	// steps, so regressions can distinguish safe-point coalescing from object work.
 	struct RuntimePhysicsSyncStatistics
 	{
@@ -170,9 +167,9 @@ namespace TomCat {
 		// Module SDK access to component storage. Module components live in the
 		// same registry as built-ins; the built-in OnComponentAdded hooks do not
 		// run for module-defined types.
-		entt::registry& GetRegistry() { return m_Registry; }
-		[[nodiscard]] const entt::registry& GetRegistry() const { return m_Registry; }
-		[[nodiscard]] const entt::registry& GetConstRegistry() const { return m_Registry; }
+		TomCat::SceneWorld& GetRegistry() { return m_Registry; }
+		[[nodiscard]] const TomCat::SceneWorld& GetRegistry() const { return m_Registry; }
+		[[nodiscard]] const TomCat::SceneWorld& GetConstRegistry() const { return m_Registry; }
 		// Serialization-order UUIDs of every live entity.
 		[[nodiscard]] const std::vector<UUID>& GetEntityOrder() const { return m_EntityOrder; }
 
@@ -303,7 +300,7 @@ namespace TomCat {
 		// after an Inspector edit directly mutates components on a running scene.
 		void NotifyRuntimeComponentEdited();
 		// Prefab commits enqueue a complete UUID batch. Delivery occurs only after
-		// managed callbacks / Box2D locked regions have returned to a Scene safe
+		// managed callbacks / Butter locked regions have returned to a Scene safe
 		// point, allowing ScriptEngine to attach dynamic managed instances safely.
 		void SetRuntimeEntityBatchCreatedCallback(
 			RuntimeEntityBatchCreatedCallback callback);
@@ -333,7 +330,7 @@ namespace TomCat {
 		// layerMask addresses EntityMetadata::Layer slots (bit N selects layer N).
 		std::optional<RaycastHit2D> Raycast2D(const glm::vec2& start, const glm::vec2& end,
 			uint16_t layerMask = 0xFFFF, bool includeTriggers = true);
-		// Returns at most one result per entity from Box2D's broad-phase AABB query;
+		// Returns at most one result per entity from Butter's broad-phase AABB query;
 		// a solid fixture is preferred when an entity also has a sensor. Rotated
 		// fixture bounds can be conservative. layerMask addresses
 		// EntityMetadata::Layer slots (bit N selects layer N).
@@ -354,16 +351,16 @@ namespace TomCat {
 		void SetPhysics3DSettings(const Physics3DSettings& settings);
 		const Physics3DSettings& GetPhysics3DSettings() const { return m_Physics3DSettings; }
 		// After editing physics fields through a native component reference, invalidate for the
-		// next query or call SyncRuntimePhysics3D to apply the changes immediately. EnTT patch
+		// next query or call SyncRuntimePhysics3D to apply the changes immediately. SceneWorld patch
 		// signals already invalidate. Mesh source and controller enable changes are polled.
 		void SyncRuntimePhysics3D();
 		void InvalidatePhysics3DSync();
 		// After a later write through a retained Transform&, call this before drawing or querying.
 		// SetWorldTransform, SetLocalTransform and registry.patch<Transform> notify automatically.
-		void MarkEntityTransformDirty(entt::entity entity, bool includePhysics3D = true, bool includeRender3D = true);
-		void MarkEntityVisibilityDirty(entt::entity entity);
-		void MarkEntityPhysics3DDirty(entt::entity entity, bool propagateChildren = false);
-		void MarkEntityRender3DDirty(entt::entity entity, bool propagateChildren = false);
+		void MarkEntityTransformDirty(ekit::Entity entity, bool includePhysics3D = true, bool includeRender3D = true);
+		void MarkEntityVisibilityDirty(ekit::Entity entity);
+		void MarkEntityPhysics3DDirty(ekit::Entity entity, bool propagateChildren = false);
+		void MarkEntityRender3DDirty(ekit::Entity entity, bool propagateChildren = false);
 		void MarkAllPhysics3DDirty();
 		void MarkAllRender3DDirty();
 		void MarkRender3DMaterialDirty();
@@ -372,10 +369,10 @@ namespace TomCat {
 		SceneRenderCache& GetRenderCache() { return m_RenderCache; }
 		Physics3DWorld* GetPhysics3DWorld() { return m_Physics3DWorld.get(); }
 		const Physics3DWorld* GetPhysics3DWorld() const { return m_Physics3DWorld.get(); }
-		void ConsumePhysics3DDirty(bool& outFullResync, std::vector<entt::entity>& outDirty, std::vector<UUID>& outDestroyed);
+		void ConsumePhysics3DDirty(bool& outFullResync, std::vector<ekit::Entity>& outDirty, std::vector<UUID>& outDestroyed);
 		bool HasPendingPhysics3DDirty() const { return m_Physics3DSyncRequired || m_Physics3DFullResyncRequired || !m_DirtyPhysics3DEntities.empty() || !m_DestroyedPhysics3DUUIDs.empty(); }
-		void ConsumeRender3DDirty(bool& outFullResync, bool& outMaterialsDirty, std::vector<entt::entity>& outDirty, std::vector<entt::entity>& outDestroyed,
-			std::unordered_set<entt::entity>* outSurfaceChanges = nullptr);
+		void ConsumeRender3DDirty(bool& outFullResync, bool& outMaterialsDirty, std::vector<ekit::Entity>& outDirty, std::vector<ekit::Entity>& outDestroyed,
+			std::unordered_set<ekit::Entity>* outSurfaceChanges = nullptr);
 		bool HasPendingRender3DDirty() const { return m_Render3DFullResyncRequired || m_Render3DMaterialsDirty || !m_DirtyRender3DEntities.empty() || !m_DestroyedRender3DEntities.empty(); }
 
 		CollisionListenerHandle AddCollisionEnter3DListener(CollisionEnter3DCallback callback);
@@ -436,7 +433,7 @@ namespace TomCat {
 		bool TeleportCharacter3D(UUID entityID, const glm::vec3& position);
 
 		// Edit mode derives outlines from authoring components. Runtime mode reads
-		// the actual Box2D fixtures, making this suitable for exact debug overlays.
+		// the actual Butter fixtures, making this suitable for exact debug overlays.
 		std::vector<ColliderDebugShape> GetColliderDebugShapes(bool useRuntimeFixtures) const;
 
 		Entity DuplicateEntity(Entity entity);
@@ -473,7 +470,7 @@ namespace TomCat {
 		bool RebuildRuntimePhysicsWorld(bool preserveState);
 		void ResetRuntimePhysicsPointers();
 		void ArmRuntimeScriptBatchCallback();
-		b2Body* FindRuntimeBody(UUID entityID) const;
+		Physics2D::Body* FindRuntimeBody(UUID entityID) const;
 		// Resolves the Grid2D layout owner a tilemap renders with, readable
 		// from const definition scans. The tilemap's own stride is used when no
 		// parent carries a Grid2D.
@@ -484,15 +481,15 @@ namespace TomCat {
 		void StopRuntimePhysics3D();
 		void EnsurePhysics3DSynced();
 		void ConnectPhysics3DSignals(bool connect);
-		void OnPhysics3DComponentChanged(entt::registry&, entt::entity);
+		void OnPhysics3DComponentChanged(TomCat::SceneWorld&, ekit::Entity);
 		void ConnectRender3DSignals(bool connect);
-		void QueueRender3DChange(entt::entity entity, bool propagateChildren, bool surfaceChanged);
-		void RecordRender3DDestroyed(entt::entity entity);
+		void QueueRender3DChange(ekit::Entity entity, bool propagateChildren, bool surfaceChanged);
+		void RecordRender3DDestroyed(ekit::Entity entity);
 		void RecordPhysics3DDestroyed(UUID entityUUID);
 		void CollapsePendingRender3DIfOversized();
-		void OnRender3DComponentChanged(entt::registry&, entt::entity);
-		void OnRender3DComponentDestroyed(entt::registry&, entt::entity);
-		void OnRender3DTransformOrVisibilityChanged(entt::registry&, entt::entity);
+		void OnRender3DComponentChanged(TomCat::SceneWorld&, ekit::Entity);
+		void OnRender3DComponentDestroyed(TomCat::SceneWorld&, ekit::Entity);
+		void OnRender3DTransformOrVisibilityChanged(TomCat::SceneWorld&, ekit::Entity);
 		void StepRuntimePhysics3D(float dt);
 		void StepRuntimeAdvancedPhysics3D(float stepDt);
 		bool DispatchPendingCollisionEvents3D();
@@ -532,14 +529,14 @@ namespace TomCat {
 		SceneRenderCache m_RenderCache;
         SceneChunkCache m_ChunkCache;
 		UUID m_EditorPreviewEntity{0};
-		entt::registry m_Registry;
+		TomCat::SceneWorld m_Registry;
 		std::string m_SceneName = "Untitled";
 		uint32_t m_ViewportWidth = 0, m_ViewportHeight = 0;
 		glm::vec2 m_RuntimeUIViewportOrigin{ 0.0f };
 		float m_RuntimeUIDPIScale = 1.0f;
 		glm::vec2 m_RuntimeUIScreenToFramebufferScale{ 1.0f };
 
-		b2World* m_PhysicsWorld = nullptr;
+		Physics2D::World* m_PhysicsWorld = nullptr;
 		SceneContactFilter2D* m_ContactFilter = nullptr;
 		SceneContactListener* m_ContactListener = nullptr;
 		bool m_RuntimeRunning = false;
@@ -555,15 +552,15 @@ namespace TomCat {
 		std::unordered_map<CollisionListenerHandle, CollisionExit2DCallback> m_CollisionExitListeners;
 		std::unordered_map<CollisionListenerHandle, TriggerEnter2DCallback> m_TriggerEnterListeners;
 		std::unordered_map<CollisionListenerHandle, TriggerExit2DCallback> m_TriggerExitListeners;
-		std::unordered_map<UUID, b2Body*> m_RuntimeBodies;
-		std::unordered_map<UUID, b2Fixture*> m_RuntimeBoxFixtures;
-		std::unordered_map<UUID, b2Fixture*> m_RuntimeCircleFixtures;
+		std::unordered_map<UUID, Physics2D::Body*> m_RuntimeBodies;
+		std::unordered_map<UUID, Physics2D::Fixture*> m_RuntimeBoxFixtures;
+		std::unordered_map<UUID, Physics2D::Fixture*> m_RuntimeCircleFixtures;
 		// Merged tilemap rects create several fixtures on one body, so the
 		// runtime ownership map keeps a vector per tilemap entity.
-		std::unordered_map<UUID, std::vector<b2Fixture*>> m_RuntimeTilemapFixtures;
-		std::unordered_map<UUID, b2Joint*> m_RuntimeDistanceJoints;
-		std::unordered_map<UUID, b2Joint*> m_RuntimeRevoluteJoints;
-		std::unordered_map<UUID, b2Joint*> m_RuntimeWeldJoints;
+		std::unordered_map<UUID, std::vector<Physics2D::Fixture*>> m_RuntimeTilemapFixtures;
+		std::unordered_map<UUID, Physics2D::Joint*> m_RuntimeDistanceJoints;
+		std::unordered_map<UUID, Physics2D::Joint*> m_RuntimeRevoluteJoints;
+		std::unordered_map<UUID, Physics2D::Joint*> m_RuntimeWeldJoints;
 		RuntimePhysicsDefinitions m_RuntimePhysicsDefinitions;
 		struct RuntimePhysicsPose
 		{
@@ -629,14 +626,14 @@ namespace TomCat {
 		bool m_Render3DFullResyncRequired = true;
 		bool m_Render3DMaterialsDirty = false;
 		uint64_t m_LastPhysics3DImportRevision = ~uint64_t(0);
-		std::vector<entt::entity> m_DirtyPhysics3DEntities;
-		std::vector<entt::entity> m_DirtyPhysics3DMarks;
+		std::vector<ekit::Entity> m_DirtyPhysics3DEntities;
+		std::vector<ekit::Entity> m_DirtyPhysics3DMarks;
 		std::vector<UUID> m_DestroyedPhysics3DUUIDs;
-		std::vector<entt::entity> m_DirtyRender3DEntities;
-		std::unordered_set<entt::entity> m_Render3DSurfaceChanges;
-		std::vector<entt::entity> m_DirtyRender3DMarks;
-		std::vector<entt::entity> m_DestroyedRender3DEntities;
-		std::vector<entt::entity> m_AnimActorsScratch;
+		std::vector<ekit::Entity> m_DirtyRender3DEntities;
+		std::unordered_set<ekit::Entity> m_Render3DSurfaceChanges;
+		std::vector<ekit::Entity> m_DirtyRender3DMarks;
+		std::vector<ekit::Entity> m_DestroyedRender3DEntities;
+		std::vector<ekit::Entity> m_AnimActorsScratch;
 		std::unordered_set<uint64_t> m_AnimDirectedScratch;
 		std::unordered_set<uint64_t> m_AnimSocketsScratch;
 		std::unordered_map<CollisionListenerHandle, CollisionEnter3DCallback> m_CollisionEnter3DListeners;
@@ -646,7 +643,7 @@ namespace TomCat {
 		std::unordered_map<CollisionListenerHandle, TriggerStay3DCallback> m_TriggerStay3DListeners;
 		std::unordered_map<CollisionListenerHandle, TriggerExit3DCallback> m_TriggerExit3DListeners;
 		std::vector<DebugLine3D> m_DebugLines;
-		std::unordered_map<UUID, entt::entity> m_EntityMap;
+		std::unordered_map<UUID, ekit::Entity> m_EntityMap;
 		std::unordered_map<UUID, UUID> m_ParentMap;
 		std::unordered_map<UUID, std::vector<UUID>> m_ChildrenMap;
 		std::vector<UUID> m_EntityOrder;

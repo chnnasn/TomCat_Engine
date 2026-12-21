@@ -360,7 +360,7 @@ namespace TomCat {
 		Scene& scene,
 		bool editor,
 		const glm::vec3& cameraPos,
-		std::unordered_set<entt::entity>& outSuppressed)
+		std::unordered_set<ekit::Entity>& outSuppressed)
 	{
 		outSuppressed.clear();
 		auto& registry = scene.GetRegistry();
@@ -432,7 +432,7 @@ namespace TomCat {
 				dp.DetailWasReady = ready;
 				if (!swap.DrawProxy) continue;
 				for (UUID id : dp.RuntimeSources)
-					if (auto e = scene.FindEntityByUUID(id)) outSuppressed.insert(static_cast<entt::entity>(e));
+					if (auto e = scene.FindEntityByUUID(id)) outSuppressed.insert(static_cast<ekit::Entity>(e));
 			}
 			else if (!dp.RuntimeProxyMesh && !dp.RuntimeProxyModel && !uint64_t(dp.ProxyMeshHandle))
 				BuildDistantProxyMesh(scene, entity);
@@ -444,7 +444,7 @@ namespace TomCat {
 				std::vector<Entity> descendants;
 				CollectDescendants(scene, entity, descendants);
 				for (Entity child : descendants)
-					outSuppressed.insert(static_cast<entt::entity>(child));
+					outSuppressed.insert(static_cast<ekit::Entity>(child));
 			}
 
 			Renderer3D::Surface surface;
@@ -461,9 +461,9 @@ namespace TomCat {
 			}
 			Renderer3D::SetSurface(surface);
 			if (dp.RuntimeProxyModel)
-				Renderer3D::DrawModel(dp.RuntimeProxyModel, world, static_cast<int>(raw), dp.ProxyColor);
+				Renderer3D::DrawModel(dp.RuntimeProxyModel, world, registry.GetPickingID(raw), dp.ProxyColor);
 			else
-				Renderer3D::DrawMesh(dp.RuntimeProxyMesh, world, nullptr, dp.ProxyColor, false, static_cast<int>(raw));
+				Renderer3D::DrawMesh(dp.RuntimeProxyMesh, world, nullptr, dp.ProxyColor, false, registry.GetPickingID(raw));
 		}
 		Renderer3D::SetSurface({});
 	}
@@ -571,9 +571,9 @@ namespace TomCat {
 				const glm::mat4 instWorld = parentWorld * localM;
 
 				if (fc.ModelAsset)
-					Renderer3D::DrawModel(fc.ModelAsset, instWorld, static_cast<int>(raw), fc.Color, fc.AlbedoTexture);
+					Renderer3D::DrawModel(fc.ModelAsset, instWorld, registry.GetPickingID(raw), fc.Color, fc.AlbedoTexture);
 				else
-					Renderer3D::DrawMesh(fc.MeshAsset, instWorld, fc.AlbedoTexture, fc.Color, fc.AlbedoTexture != nullptr, static_cast<int>(raw));
+					Renderer3D::DrawMesh(fc.MeshAsset, instWorld, fc.AlbedoTexture, fc.Color, fc.AlbedoTexture != nullptr, registry.GetPickingID(raw));
 				++fc.VisibleInLastFrame;
 			}
 		}

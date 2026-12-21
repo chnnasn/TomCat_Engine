@@ -16,7 +16,7 @@ Linux 初步支持已于 2026-10-22 通过 [9a9a303a](https://github.com/chnnasn
 # 已检出 main；以下命令在仓库根目录执行
 git submodule update --init --recursive \
   TomCat/vendor/GLFW TomCat/vendor/glm TomCat/vendor/spdlog \
-  TomCat/vendor/Box2D TomCat/vendor/ImGuizmo TomCat/vendor/Assimp
+  TomCat/vendor/Butter TomCat/vendor/ImGuizmo TomCat/vendor/Assimp
 sudo apt-get update
 sudo apt-get install -y build-essential cmake ninja-build pkg-config python3 \
   libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \

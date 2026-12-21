@@ -10,7 +10,7 @@
 
 namespace TomCat {
 
-	// Box2D exposes 16-bit category and mask fields, so project physics layers
+	// The 2D adapter exposes 16-bit category and mask fields, so project physics layers
 	// intentionally use 16 stable slots rather than Unity's 32-slot limit.
 	inline constexpr std::size_t Physics2DLayerCount = 16;
 	// Fixed timestep bounds shared by validation, the runtime clamp, and the

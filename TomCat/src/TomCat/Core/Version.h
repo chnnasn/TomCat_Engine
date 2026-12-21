@@ -30,9 +30,9 @@ namespace TomCat::Version {
 	inline constexpr uint32_t NativeApiCurrent = 1;
 	inline constexpr uint32_t ManagedApiCurrent = 7;
 	inline constexpr uint32_t ScriptManifestCurrent = 1;
-	// Removing ComponentDescriptor's migration callbacks changes the native
-	// descriptor layout passed across the module boundary. Rebuild modules.
-	inline constexpr uint32_t ModuleAbiCurrent = 2;
+	// Entity now carries the full ekit handle and Scene exposes SceneWorld.
+	// Rebuild native modules before passing these types across a DLL boundary.
+	inline constexpr uint32_t ModuleAbiCurrent = 3;
 
 	static_assert(ProjectFormatOldest <= ProjectFormatCurrent);
 	static_assert(SceneFormatOldest <= SceneFormatCurrent);

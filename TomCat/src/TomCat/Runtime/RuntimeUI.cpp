@@ -714,7 +714,7 @@ namespace TomCat {
 										uvMax.x = glm::mix(geometry.UVMin.x, geometry.UVMax.x, fill);
 										DrawClippedUIQuad(filled, elementTransform->second,
 											clipRegions->second, texture, geometry.UVMin, uvMax, color,
-											static_cast<int>(static_cast<entt::entity>(entity)));
+											entity.GetPickingID());
 									}
 								}
 								else if (image.FillMethod == UIImageFillMethod::Vertical)
@@ -727,14 +727,14 @@ namespace TomCat {
 										uvMax.y = glm::mix(geometry.UVMin.y, geometry.UVMax.y, fill);
 										DrawClippedUIQuad(filled, elementTransform->second,
 											clipRegions->second, texture, geometry.UVMin, uvMax, color,
-											static_cast<int>(static_cast<entt::entity>(entity)));
+											entity.GetPickingID());
 									}
 								}
 								else if (image.FillMethod == UIImageFillMethod::Radial360)
 								{
 									DrawClippedRadial360UIQuad(geometry.Rect, elementTransform->second,
 										clipRegions->second, texture, geometry.UVMin, geometry.UVMax,
-										color, fill, static_cast<int>(static_cast<entt::entity>(entity)));
+										color, fill, entity.GetPickingID());
 								}
 								else if (image.ImageType == UIImageType::Sliced
 									&& image.FillMethod == UIImageFillMethod::None)
@@ -747,7 +747,7 @@ namespace TomCat {
 										DrawClippedUIQuad(patch.Rect,
 											elementTransform->second, clipRegions->second,
 											texture, patch.UVMin, patch.UVMax, color,
-											static_cast<int>(static_cast<entt::entity>(entity)));
+											entity.GetPickingID());
 									}
 								}
 								else
@@ -755,7 +755,7 @@ namespace TomCat {
 									DrawClippedUIQuad(geometry.Rect,
 										elementTransform->second, clipRegions->second,
 										texture, geometry.UVMin, geometry.UVMax, color,
-										static_cast<int>(static_cast<entt::entity>(entity)));
+										entity.GetPickingID());
 								}
 							}
 						}
@@ -776,9 +776,9 @@ namespace TomCat {
 					trackColor.a *= groupAlpha;
 					accent.a *= groupAlpha;
 					DrawClippedUIQuad(rectangle->second, elementTransform->second, clipRegions->second,
-						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, trackColor, static_cast<int>(static_cast<entt::entity>(entity)));
+						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, trackColor, entity.GetPickingID());
 					DrawClippedUIQuad(fill, elementTransform->second, clipRegions->second,
-						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, accent, static_cast<int>(static_cast<entt::entity>(entity)));
+						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, accent, entity.GetPickingID());
 				}
 				if (entity.HasComponent<UIText>() || entity.HasComponent<UIInputField>())
 				{
@@ -839,7 +839,7 @@ namespace TomCat {
 									const UIRect selection{ rectangle->second.X + std::min(caretX, anchorX) - horizontalOffset,
 										bottom, std::abs(caretX - anchorX), caretLayout.Height };
 									DrawClippedUIQuad(selection, elementTransform->second, inputClipRegions,
-										{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, selectionColor, static_cast<int>(static_cast<entt::entity>(entity)));
+										{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, selectionColor, entity.GetPickingID());
 								}
 								caretRectangle = UIRect{ rectangle->second.X + caretX - horizontalOffset,
 									bottom, std::max(1.0f, scale), caretLayout.Height };
@@ -850,7 +850,7 @@ namespace TomCat {
                                     const float x1 = caretLayout.Carets.contains(end) ? caretLayout.Carets.at(end).x : caretX;
                                     glm::vec4 preeditColor = text.Color;
                                     preeditColor.a *= groupAlpha;
-                                    DrawClippedUIQuad({rectangle->second.X+std::min(x0,x1)-horizontalOffset,bottom,std::max(1.f,std::abs(x1-x0)),std::max(1.f,scale)},elementTransform->second,inputClipRegions,{}, {0,0},{1,1},preeditColor,static_cast<int>(static_cast<entt::entity>(entity)));
+                                    DrawClippedUIQuad({rectangle->second.X+std::min(x0,x1)-horizontalOffset,bottom,std::max(1.f,std::abs(x1-x0)),std::max(1.f,scale)},elementTransform->second,inputClipRegions,{}, {0,0},{1,1},preeditColor,entity.GetPickingID());
                                 }
 							}
 						}
@@ -861,14 +861,14 @@ namespace TomCat {
 					DrawScreenText(text, rectangle->second,
 						clipRegions->second, layout.Scales.at(id),
 						elementTransform->second,
-						static_cast<int>(static_cast<entt::entity>(entity)), horizontalOffset,
+						entity.GetPickingID(), horizontalOffset,
 						!entity.HasComponent<UIInputField>(), groupAlpha);
 					if (caretRectangle)
 					{
 						glm::vec4 caretColor = text.Color;
 						caretColor.a *= groupAlpha;
 						DrawClippedUIQuad(*caretRectangle, elementTransform->second, inputClipRegions,
-							{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, caretColor, static_cast<int>(static_cast<entt::entity>(entity)));
+							{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, caretColor, entity.GetPickingID());
 					}
 				}
 			}
@@ -879,7 +879,7 @@ namespace TomCat {
 		struct LayoutBuilder
 		{
 			Scene& SceneValue;
-			entt::registry& Registry;
+			TomCat::SceneWorld& Registry;
 			RuntimeUILayoutSnapshot& Snapshot;
 			RuntimeUIVisibilityMode Visibility;
 			bool WriteRuntimeRectangles = true;
@@ -1290,7 +1290,7 @@ namespace TomCat {
 
 		struct ExtendedInteraction { bool Handled = false; bool OwnsKeyboard = false; };
 
-		ExtendedInteraction UpdateExtendedControls(Scene& scene, entt::registry& registry,
+		ExtendedInteraction UpdateExtendedControls(Scene& scene, TomCat::SceneWorld& registry,
 			const RuntimeUILayoutSnapshot& layout, RuntimeUIInputFrame& input,
 			bool enabled, bool wrapNavigation)
 		{
@@ -1477,13 +1477,13 @@ namespace TomCat {
 			return result;
 		}
 
-		bool WouldCaptureGameplayInput(Scene& scene, entt::registry& registry,
+		bool WouldCaptureGameplayInput(Scene& scene, TomCat::SceneWorld& registry,
 			uint32_t viewportWidth, uint32_t viewportHeight, float dpi,
 			const RuntimeUIInputFrame& input)
 		{
 			UIEventSystem* eventSystem = nullptr;
 			uint64_t eventSystemID = (std::numeric_limits<uint64_t>::max)();
-			for (const entt::entity value : registry.view<UIEventSystem, ID>())
+			for (const ekit::Entity value : registry.view<UIEventSystem, ID>())
 			{
 				Entity entity(value, &scene);
 				auto& candidate = registry.get<UIEventSystem>(value);
@@ -2112,7 +2112,7 @@ namespace TomCat {
 		// passing a setter. Only layout-relevant state participates; text, color and
 		// focus changes do not invalidate geometry. Reuse avoids recursive layout,
 		// sorting and allocation of the maps/clip stacks, not this safety scan.
-		void CaptureLayoutInputs(Scene& scene, entt::registry& registry,
+		void CaptureLayoutInputs(Scene& scene, TomCat::SceneWorld& registry,
 			uint32_t width, uint32_t height, float dpi, RuntimeUIVisibilityMode visibility,
 			std::vector<uint64_t>& out)
 		{
@@ -2127,7 +2127,7 @@ namespace TomCat {
 				const auto* canvas = registry.try_get<Canvas>(value);
 				if (!rect && !canvas) continue;
 				Entity entity(value, &scene);
-				scalar(entt::to_integral(value)); scalar(entity.GetUUID());
+				scalar(value.RawValue()); scalar(entity.GetUUID());
 				scalar(IsVisible(scene, entity, visibility));
 				const auto& children = scene.GetChildrenUUIDs(entity);
 				scalar(children.size());
@@ -2171,11 +2171,10 @@ namespace TomCat {
 	}
 
 	std::shared_ptr<const RuntimeUILayoutSnapshot> RuntimeUISystem::AcquireLayout(Scene& scene,
-		entt::registry& registry, uint32_t width, uint32_t height, float dpi,
+		TomCat::SceneWorld& registry, uint32_t width, uint32_t height, float dpi,
 		RuntimeUIVisibilityMode visibility)
 	{
-		auto* cache = registry.ctx().find<LayoutCache>();
-		if (!cache) cache = &registry.ctx().emplace<LayoutCache>();
+		auto* cache = &registry.resource<LayoutCache>();
 		CaptureLayoutInputs(scene, registry, width, height, dpi, visibility, cache->Scratch);
 		if (cache->Owner == &scene && cache->Snapshot && cache->Inputs == cache->Scratch)
 			return cache->Snapshot;
@@ -2189,14 +2188,14 @@ namespace TomCat {
 	}
 
 	RuntimeUILayoutSnapshot RuntimeUISystem::BuildLayout(Scene& scene,
-		entt::registry& registry, uint32_t width, uint32_t height, float dpi,
+		TomCat::SceneWorld& registry, uint32_t width, uint32_t height, float dpi,
 		RuntimeUIVisibilityMode visibility)
 	{
 		return *AcquireLayout(scene, registry, width, height, dpi, visibility);
 	}
 
 	RuntimeUILayoutSnapshot RuntimeUISystem::BuildLayoutUncached(Scene& scene,
-		entt::registry& registry, uint32_t viewportWidth, uint32_t viewportHeight,
+		TomCat::SceneWorld& registry, uint32_t viewportWidth, uint32_t viewportHeight,
 		float dpi, RuntimeUIVisibilityMode visibility)
 	{
 		s_LayoutBuildCount.fetch_add(1, std::memory_order_relaxed);
@@ -2208,7 +2207,7 @@ namespace TomCat {
 			return snapshot;
 		struct CanvasItem { Entity Value; int32_t Order = 0; uint64_t ID = 0; };
 		std::vector<CanvasItem> canvases;
-		for (const entt::entity value : registry.view<Canvas, ID>())
+		for (const ekit::Entity value : registry.view<Canvas, ID>())
 		{
 			Entity entity(value, &scene);
 			const Canvas& canvas = registry.get<Canvas>(value);
@@ -2276,13 +2275,13 @@ namespace TomCat {
 	}
 
 	RuntimeUILayoutSnapshot RuntimeUISystem::BuildEditorLayout(Scene& scene,
-		entt::registry& registry, RuntimeUIVisibilityMode visibility)
+		TomCat::SceneWorld& registry, RuntimeUIVisibilityMode visibility)
 	{
 		RuntimeUILayoutSnapshot snapshot;
 		snapshot.DPI = 96.0f;
 		struct CanvasItem { Entity Value; int32_t Order = 0; uint64_t ID = 0; };
 		std::vector<CanvasItem> canvases;
-		for (const entt::entity value : registry.view<Canvas, ID>())
+		for (const ekit::Entity value : registry.view<Canvas, ID>())
 		{
 			Entity entity(value, &scene);
 			const Canvas& canvas = registry.get<Canvas>(value);
@@ -2380,7 +2379,7 @@ namespace TomCat {
 			output.UVMin, output.UVMax);
 	}
 
-	void RuntimeUISystem::Reset(entt::registry& registry)
+	void RuntimeUISystem::Reset(TomCat::SceneWorld& registry)
 	{
         for (const auto entity : registry.view<UIInputField>())
             if (registry.get<UIInputField>(entity).RuntimeFocused) { Input::SetRuntimeIMEEnabled(false); break; }
@@ -2400,7 +2399,7 @@ namespace TomCat {
 			field.RuntimeLastInputFrame = 0;
 		}
 
-		for (const entt::entity entity : registry.view<UIButton>())
+		for (const ekit::Entity entity : registry.view<UIButton>())
 		{
 			auto& button = registry.get<UIButton>(entity);
 			button.RuntimeHovered = false;
@@ -2409,7 +2408,7 @@ namespace TomCat {
 			button.RuntimeClickedThisFrame = false;
 			button.RuntimeClickSerial = 0;
 		}
-		for (const entt::entity entity : registry.view<RectTransform>())
+		for (const ekit::Entity entity : registry.view<RectTransform>())
 		{
 			auto& rectangle = registry.get<RectTransform>(entity);
 			rectangle.RuntimeRect = glm::vec4(0.0f);
@@ -2526,7 +2525,7 @@ namespace TomCat {
 		s_GameplayInputCaptured.store(captured, std::memory_order_release);
 	}
 
-	void RuntimeUISystem::Update(Scene& scene, entt::registry& registry,
+	void RuntimeUISystem::Update(Scene& scene, TomCat::SceneWorld& registry,
 		uint32_t viewportWidth, uint32_t viewportHeight, float dpi,
 		glm::vec2 viewportOrigin, glm::vec2 screenToFramebufferScale)
 	{
@@ -2654,7 +2653,7 @@ namespace TomCat {
 
 	}
 
-	void RuntimeUISystem::UpdateWithInput(Scene& scene, entt::registry& registry,
+	void RuntimeUISystem::UpdateWithInput(Scene& scene, TomCat::SceneWorld& registry,
 		uint32_t viewportWidth, uint32_t viewportHeight, float dpi,
 		const RuntimeUIInputFrame& sourceInput)
 	{
@@ -2673,7 +2672,7 @@ namespace TomCat {
 		const auto& layout = *layoutSnapshot;
 		UIEventSystem* eventSystem = nullptr;
 		uint64_t eventSystemID = (std::numeric_limits<uint64_t>::max)();
-		for (const entt::entity value : registry.view<UIEventSystem, ID>())
+		for (const ekit::Entity value : registry.view<UIEventSystem, ID>())
 		{
 			Entity entity(value, &scene);
 			auto& candidate = registry.get<UIEventSystem>(value);
@@ -2685,7 +2684,7 @@ namespace TomCat {
 				eventSystemID = id;
 			}
 		}
-		for (const entt::entity value : registry.view<UIButton>())
+		for (const ekit::Entity value : registry.view<UIButton>())
 		{
 			auto& button = registry.get<UIButton>(value);
 			button.RuntimeHovered = false;
@@ -2696,7 +2695,7 @@ namespace TomCat {
 			eventSystem && eventSystem->WrapNavigation);
 		if (!eventSystem)
 		{
-			for (const entt::entity value : registry.view<UIButton>())
+			for (const ekit::Entity value : registry.view<UIButton>())
 			{
 				auto& button = registry.get<UIButton>(value);
 				button.RuntimePressed = false;
@@ -2709,7 +2708,7 @@ namespace TomCat {
 		}
 		if (!input.WindowFocused)
 		{
-			for (const entt::entity value : registry.view<UIButton>())
+			for (const ekit::Entity value : registry.view<UIButton>())
 				registry.get<UIButton>(value).RuntimePressed = false;
 			PublishDisplayGameplayInputCapture(scene, false);
 			ClearPointerCapture();
@@ -2732,12 +2731,12 @@ namespace TomCat {
 				continue;
 			buttons.push_back({ entity, layout.Rectangles.at(id) });
 		}
-		for (const entt::entity value : registry.view<UIButton>())
+		for (const ekit::Entity value : registry.view<UIButton>())
 		{
 			const auto found = std::find_if(buttons.begin(), buttons.end(),
 				[value](const Candidate& item)
 				{
-					return static_cast<entt::entity>(item.Value) == value;
+					return static_cast<ekit::Entity>(item.Value) == value;
 				});
 			if (found == buttons.end())
 			{
@@ -2999,10 +2998,10 @@ namespace TomCat {
 			dpi, input);
 	}
 
-	void RuntimeUISystem::RenderWorldText(Scene& scene, entt::registry& registry,
+	void RuntimeUISystem::RenderWorldText(Scene& scene, TomCat::SceneWorld& registry,
 		RuntimeUIVisibilityMode visibility)
 	{
-		for (const entt::entity value : registry.view<Transform, TextRenderer>())
+		for (const ekit::Entity value : registry.view<Transform, TextRenderer>())
 		{
 			Entity entity(value, &scene);
 			auto& text = registry.get<TextRenderer>(value);
@@ -3030,7 +3029,7 @@ namespace TomCat {
 				Renderer2D::DrawTexturedQuadRegion(world * local,
 					font->GetTexture(), glyph.UVMin, glyph.UVMax,
 					RichTextColorAt(markup, glyph.SourceBegin, text.Color),
-					static_cast<int>(value));
+					registry.GetPickingID(value));
 			}
 		}
 	}
@@ -3041,7 +3040,7 @@ namespace TomCat {
 		RenderWorldText(scene, scene.m_Registry, visibility);
 	}
 
-	void RuntimeUISystem::RenderScreen(Scene& scene, entt::registry& registry,
+	void RuntimeUISystem::RenderScreen(Scene& scene, TomCat::SceneWorld& registry,
 		uint32_t viewportWidth, uint32_t viewportHeight, float dpi,
 		RuntimeUIVisibilityMode visibility)
 	{
@@ -3063,7 +3062,7 @@ namespace TomCat {
 	}
 
 	void RuntimeUISystem::RenderEditorCanvas(Scene& scene,
-		entt::registry& registry, const glm::mat4& editorViewProjection,
+		TomCat::SceneWorld& registry, const glm::mat4& editorViewProjection,
 		RuntimeUIVisibilityMode visibility)
 	{
 		const RuntimeUILayoutSnapshot layout = BuildEditorLayout(scene, registry,
@@ -3179,7 +3178,7 @@ namespace TomCat {
 			? entity.GetComponent<UIButton>().RuntimeClickSerial : 0;
 	}
 
-	bool RuntimeUISystem::FocusButton(Scene& scene, entt::registry& registry,
+	bool RuntimeUISystem::FocusButton(Scene& scene, TomCat::SceneWorld& registry,
 		Entity entity)
 	{
 		if (!entity || !entity.HasComponent<UIButton>())
@@ -3187,8 +3186,8 @@ namespace TomCat {
 		auto& target = entity.GetComponent<UIButton>();
 		if (!target.Enabled || !target.Interactable || !IsCanvasGroupInteractable(scene, entity) || !scene.IsActiveInHierarchy(entity))
 			return false;
-		for (const entt::entity value : registry.view<UIButton>())
-			registry.get<UIButton>(value).RuntimeFocused = value == static_cast<entt::entity>(entity);
+		for (const ekit::Entity value : registry.view<UIButton>())
+			registry.get<UIButton>(value).RuntimeFocused = value == static_cast<ekit::Entity>(entity);
 		return true;
 	}
 
@@ -3500,7 +3499,7 @@ namespace TomCat {
 		RuntimeUIVisibilityMode visibility)
 	{
 		auto& registry = scene.GetRegistry();
-		for (const entt::entity value : registry.view<Canvas, ID>())
+		for (const ekit::Entity value : registry.view<Canvas, ID>())
 		{
 			Entity entity(value, &scene);
 			const Canvas& canvas = registry.get<Canvas>(value);

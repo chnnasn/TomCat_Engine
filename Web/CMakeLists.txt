@@ -18,12 +18,6 @@ add_compile_definitions(TC_PLATFORM_WEB=1 GLFW_INCLUDE_NONE YAML_CPP_STATIC_DEFI
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/WebPersistence.js" TC_WEB_PERSISTENCE_SOURCE)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/WebPersistenceJs.h.in"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/WebPersistenceJs.h" @ONLY)
-set(BOX2D_BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
-set(BOX2D_BUILD_TESTBED OFF CACHE BOOL "" FORCE)
-set(BOX2D_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-add_subdirectory("${TC_VENDOR}/Box2D" box2d EXCLUDE_FROM_ALL)
-target_compile_definitions(box2d PUBLIC B2_USER_SETTINGS)
-target_include_directories(box2d PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 file(GLOB TC_YAML "${TC_VENDOR}/yaml-cpp/src/*.cpp")
 add_library(tc_yaml STATIC ${TC_YAML})
 target_include_directories(tc_yaml PUBLIC "${TC_VENDOR}/yaml-cpp/include")
@@ -59,9 +53,9 @@ add_library(tc_player_core STATIC ${TC_SOURCES} ${gl_sources} ${TC_ASTC} ${TC_ET
 target_include_directories(tc_player_core PUBLIC
   "${TC_VENDOR}/etc2comp/EtcLib/Etc" "${TC_VENDOR}/etc2comp/EtcLib/EtcCodec"
   "${TC_SRC}" "${TC_ROOT}/Player/TomCatPlayer/src"
-  "${TC_VENDOR}/spdlog/include" "${TC_VENDOR}/glm" "${TC_VENDOR}/entt/include"
+  "${TC_VENDOR}/spdlog/include" "${TC_VENDOR}/glm" "${TC_VENDOR}/ekit/include" "${TC_VENDOR}/Butter/include"
   "${TC_VENDOR}/meshoptimizer" "${TC_VENDOR}/stb_image" "${TC_VENDOR}/ImGui" "${TC_VENDOR}/ImGuizmo")
-target_link_libraries(tc_player_core PUBLIC box2d tc_jolt tc_yaml)
+target_link_libraries(tc_player_core PUBLIC tc_jolt tc_yaml)
 
 add_executable(tomcat_player
   "${TC_SRC}/platform/Web/WebPlayer.cpp"
@@ -126,7 +120,7 @@ target_link_options(tomcat_editor PRIVATE ${TC_WEB_LINK_OPTIONS}
 # Static entrypoint archive consumed by Managed/TomCat.WebHost. The .NET
 # browser-wasm linker owns the final module so native and managed function tables
 # share one WebAssembly memory. Pass this archive plus tc_player_core/tc_yaml,
-# Box2D, and tc_jolt archives through the TomCatWeb*Archive properties when publishing the host.
+# and tc_jolt archives through the TomCatWeb*Archive properties when publishing the host.
 add_library(tomcat_managed_web_entrypoints STATIC
   "${TC_SRC}/platform/Web/WebPlayer.cpp"
   "${TC_SRC}/platform/Web/WebPersistence.cpp"

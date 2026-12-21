@@ -60,7 +60,7 @@ namespace TomCat {
             std::vector<size_t> m_Unbounded;
         };
         struct SpriteEntry : Footprint {
-            entt::entity Entity = entt::null;
+            ekit::Entity Entity = ekit::Entity::Null;
             UUID Handle{0};
             CachedRenderPose Pose;
         };
@@ -84,7 +84,7 @@ namespace TomCat {
         std::vector<SpriteEntry> Sprites;
         ChunkGrid SpriteGrid;
         uint64_t GeometryRevision = 0, TextureRevision = 0;
-        std::unordered_map<entt::entity, TileIndex> Maps;
+        std::unordered_map<ekit::Entity, TileIndex> Maps;
         std::vector<Sprite> VisibleSprites;
         std::vector<Cell> VisibleCells;
     };
@@ -135,7 +135,7 @@ namespace TomCat {
         return data.VisibleSprites;
     }
 
-    const std::vector<SceneChunkCache::Cell>& SceneChunkCache::SelectTiles(entt::entity entity,
+    const std::vector<SceneChunkCache::Cell>& SceneChunkCache::SelectTiles(ekit::Entity entity,
         const Tilemap2D& map, const Grid2D* grid, const glm::mat4& localVP, Renderer2D::SceneRenderDiagnostics& stats)
     {
         auto& data = *m_Data;
@@ -184,7 +184,7 @@ namespace TomCat {
         return data.VisibleCells;
     }
 
-    void SceneChunkCache::PruneTilemaps(const entt::registry& registry)
+    void SceneChunkCache::PruneTilemaps(const TomCat::SceneWorld& registry)
     {
         std::erase_if(m_Data->Maps, [&](const auto& entry) {
             return !registry.valid(entry.first) || !registry.all_of<Tilemap2D>(entry.first);

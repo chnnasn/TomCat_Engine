@@ -218,9 +218,9 @@ namespace TomCat {
         auto& registry = scene.m_Registry;
         bool fullResync = false;
         bool materialsDirty = false;
-        std::vector<entt::entity> dirtyEntities;
-        std::vector<entt::entity> destroyedEntities;
-        std::unordered_set<entt::entity> surfaceChanges;
+        std::vector<ekit::Entity> dirtyEntities;
+        std::vector<ekit::Entity> destroyedEntities;
+        std::unordered_set<ekit::Entity> surfaceChanges;
         scene.ConsumeRender3DDirty(fullResync, materialsDirty, dirtyEntities, destroyedEntities, &surfaceChanges);
 
         if (!m_Initialized) {
@@ -305,8 +305,8 @@ namespace TomCat {
             }
         };
 
-        auto allocateSlot = [&](entt::entity raw) -> size_t {
-            const uint32_t idx = static_cast<uint32_t>(entt::to_entity(raw));
+        auto allocateSlot = [&](ekit::Entity raw) -> size_t {
+            const uint32_t idx = static_cast<uint32_t>(raw.GetIndex());
             if (idx >= m_EntityToSlot.size()) m_EntityToSlot.resize(static_cast<size_t>(idx) + 1, ~size_t(0));
             size_t slot = m_EntityToSlot[idx];
             if (slot < m_Proxies.size() && m_Proxies[slot].Occupied && m_Proxies[slot].Entity == raw)
@@ -334,7 +334,7 @@ namespace TomCat {
             if (p.Leaf >= 0) (p.Dynamic ? m_Dynamic : m_Static).InvalidateLeaf(p.Leaf);
             SetActiveDynamicSlot(slot, false);
             UnlinkProxyAssets(slot);
-            const uint32_t idx = static_cast<uint32_t>(entt::to_entity(p.Entity));
+            const uint32_t idx = static_cast<uint32_t>(p.Entity.GetIndex());
             if (idx < m_EntityToSlot.size() && m_EntityToSlot[idx] == slot)
                 m_EntityToSlot[idx] = ~size_t(0);
             p = {};
@@ -352,7 +352,7 @@ namespace TomCat {
             m_Unbounded.clear();
             m_ActiveMeshCount = 0;
 
-            auto seed = [&](entt::entity raw, MeshComponent& mesh, bool skinned, float padding) {
+            auto seed = [&](ekit::Entity raw, MeshComponent& mesh, bool skinned, float padding) {
                 const size_t slot = allocateSlot(raw);
                 auto& p = m_Proxies[slot];
                 p.Skinned = skinned;
@@ -412,8 +412,8 @@ namespace TomCat {
         bool dynamicTreeDirty = false;
         bool unboundedDirty = false;
 
-        for (entt::entity raw : destroyedEntities) {
-            const uint32_t idx = static_cast<uint32_t>(entt::to_entity(raw));
+        for (ekit::Entity raw : destroyedEntities) {
+            const uint32_t idx = static_cast<uint32_t>(raw.GetIndex());
             if (idx < m_EntityToSlot.size()) {
                 const size_t slot = m_EntityToSlot[idx];
                 if (slot < m_Proxies.size() && m_Proxies[slot].Occupied && m_Proxies[slot].Entity == raw)
@@ -421,11 +421,11 @@ namespace TomCat {
             }
         }
 
-        std::unordered_set<entt::entity> seen;
-        std::vector<entt::entity> toProcess;
+        std::unordered_set<ekit::Entity> seen;
+        std::vector<ekit::Entity> toProcess;
         toProcess.reserve(dirtyEntities.size() + m_ActiveDynamicSlots.size());
         seen.reserve(toProcess.capacity());
-        auto enqueue = [&](entt::entity raw) {
+        auto enqueue = [&](ekit::Entity raw) {
             if (seen.insert(raw).second) toProcess.push_back(raw);
         };
         for (auto raw : dirtyEntities) enqueue(raw);
@@ -433,7 +433,7 @@ namespace TomCat {
             if (slot < m_Proxies.size() && m_Proxies[slot].Occupied) enqueue(m_Proxies[slot].Entity);
 
         for (auto raw : toProcess) {
-            const uint32_t idx = static_cast<uint32_t>(entt::to_entity(raw));
+            const uint32_t idx = static_cast<uint32_t>(raw.GetIndex());
             size_t existingSlot = (idx < m_EntityToSlot.size()) ? m_EntityToSlot[idx] : ~size_t(0);
             if (existingSlot < m_Proxies.size() && (!m_Proxies[existingSlot].Occupied || m_Proxies[existingSlot].Entity != raw))
                 existingSlot = ~size_t(0);
@@ -782,10 +782,10 @@ namespace TomCat {
                     auto texture = instanced ? nullptr : (mesh.AlbedoTexture ? mesh.AlbedoTexture : (override ? nullptr : part.DiffuseTexture));
                     const Ref<Mesh>& drawMesh = (j < mesh.MorphedSubmeshes.size() && mesh.MorphedSubmeshes[j]) ? mesh.MorphedSubmeshes[j] : part.Mesh;
                     Renderer3D::DrawMesh(drawMesh, p.Pose.World, texture, override ? mesh.Color : mesh.Color * part.DiffuseColor,
-                        bool(texture), static_cast<int>(p.Entity));
+                        bool(texture), registry.GetPickingID(p.Entity));
                 }
             } else {
-                SubmitGeometry(scene, mesh, mesh.MeshAsset, p.Pose.World, static_cast<int>(p.Entity));
+                SubmitGeometry(scene, mesh, mesh.MeshAsset, p.Pose.World, registry.GetPickingID(p.Entity));
             }
         }
 
@@ -847,7 +847,7 @@ namespace TomCat {
             const bool doubleSided = material && material->DoubleSided;
             inst.Emission = glm::vec4(material ? material->Emission : glm::vec3(comp.Emission) * comp.EmissionIntensity,
                 doubleSided ? 1.f : 0.f);
-            inst.Entity = {static_cast<int>(p.Entity), PackEntityReceiveAndMaterial(comp.ReceiveShadows, matIndex, material.get()), 0, 0};
+            inst.Entity = {registry.GetPickingID(p.Entity), PackEntityReceiveAndMaterial(comp.ReceiveShadows, matIndex, material.get()), 0, 0};
             RenderBounds bounds = p.World;
             if (!comp.Model && p.Geometry == meshPtr) {
                 bounds = p.World;
@@ -1207,12 +1207,12 @@ namespace TomCat {
         interior.erase(std::unique(interior.begin(), interior.end()), interior.end());
     }
 
-    void SceneRenderCache::SubmitMeshes(Scene& scene, bool editor, const std::unordered_set<entt::entity>* suppressed) {
+    void SceneRenderCache::SubmitMeshes(Scene& scene, bool editor, const std::unordered_set<ekit::Entity>* suppressed) {
         Refresh(scene, editor);
         auto preview=editor ? EditorMeshPreview::current : nullptr;
-        if(preview && (preview->owner!=&scene || !scene.m_Registry.valid(entt::entity(preview->entity))))
+        if(preview && (preview->owner!=&scene || !scene.m_Registry.valid(scene.m_Registry.FindPickingEntity(preview->entity))))
             preview=nullptr;
-        const bool terrainPreview=preview && scene.m_Registry.all_of<Terrain>(entt::entity(preview->entity));
+        const bool terrainPreview=preview && scene.m_Registry.all_of<Terrain>(scene.m_Registry.FindPickingEntity(preview->entity));
         const bool editing=preview && !preview->fallbackOnly;
         Renderer3D::SetGpuSceneCache(&m_GpuScene);
         Renderer3D::SetShadowCacheScope(m_CacheToken, editor, m_ShadowGlobalDirty || editing, m_ShadowDirtyBounds);
@@ -1238,7 +1238,7 @@ namespace TomCat {
             }
             Ref<Mesh> geometry;
             Ref<Model> unused;
-            const bool selected=preview && preview->entity==uint32_t(raw);
+            const bool selected=preview && preview->entity==uint32_t(scene.m_Registry.GetPickingID(raw));
             if(!selected || preview->fallbackOnly)
                 assets.ResolveSharedMeshResource(t.Data,geometry,unused,true);
             if(selected && !geometry) geometry=preview->mesh;
@@ -1262,15 +1262,15 @@ namespace TomCat {
                 }
                 surface.Material = t.RenderState->ResolveLayers(t);
                 Renderer3D::SetSurface(surface);
-                if (t.DynamicLOD && t.RenderState->Submit(world,editor,scene.GetViewportHeight(),color,int(raw),t.PixelError)) continue;
+                if (t.DynamicLOD && t.RenderState->Submit(world,editor,scene.GetViewportHeight(),color,scene.m_Registry.GetPickingID(raw),t.PixelError)) continue;
             } else if (!selected) t.RenderState.reset();
             Renderer3D::SetSurface(surface);
             Renderer3D::DrawMesh(geometry,world,
-                color,glm::vec4(1),bool(color),static_cast<int>(raw));
+                color,glm::vec4(1),bool(color),scene.m_Registry.GetPickingID(raw));
         }
         const MeshComponent* target=nullptr;
         if(preview && !terrainPreview && preview->mesh)
-            target=scene.m_Registry.try_get<MeshComponent>(entt::entity(preview->entity));
+            target=scene.m_Registry.try_get<MeshComponent>(scene.m_Registry.FindPickingEntity(preview->entity));
         if(!target) preview=nullptr;
 
         if (preview) {
@@ -1309,7 +1309,7 @@ namespace TomCat {
         std::sort(m_Candidates.begin(), m_Candidates.end());
         m_Stats.SubmittedCandidates += m_Candidates.size();
         for (size_t i : m_Candidates)
-            if ((!preview || uint32_t(m_Proxies[i].Entity)!=preview->entity)
+            if ((!preview || uint32_t(scene.m_Registry.GetPickingID(m_Proxies[i].Entity))!=preview->entity)
                 && (!suppressed || suppressed->find(m_Proxies[i].Entity) == suppressed->end()))
                 SubmitProxySlot(scene, i);
     }

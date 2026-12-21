@@ -5,9 +5,9 @@
 // registers components, asset importers and editor commands through the host
 // API table handed to its TomCatModuleMain export.
 //
-// Compatibility contract (ABI 2):
+// Compatibility contract (ABI 3):
 //   * Modules are built against the same engine headers, the same MSVC
-//     toolchain and the same entt/yaml-cpp revisions as the host binary. The
+//     toolchain and the same ekit/yaml-cpp revisions as the host binary. The
 //     host verifies a nonempty manifest EngineBuildID before loading the
 //     library. An omitted/empty ID is unpinned and is the module author's
 //     responsibility. The module validates the host's ModuleAbiVersion in

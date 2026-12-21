@@ -549,7 +549,7 @@ namespace TomCat {
 			KinematicMotion Kinematic;
 			bool WasActiveBeforeStep = true;
 			size_t NonStaticIndex = ~size_t(0);
-			entt::entity RawEntity = entt::null;
+			ekit::Entity RawEntity = ekit::Entity::Null;
 			uint64_t RigidbodyHash = 0;
 
 			bool HasKinematicTarget() const
@@ -863,8 +863,8 @@ namespace TomCat {
 		std::unique_ptr<ContactListenerImpl> ContactListener;
 
 		std::unordered_map<uint64_t, BodyRecord> Bodies;
-		std::vector<std::pair<entt::entity, MeshColliderSource>> MeshSources;
-		std::vector<std::pair<entt::entity, bool>> ControllerEnabledStates;
+		std::vector<std::pair<ekit::Entity, MeshColliderSource>> MeshSources;
+		std::vector<std::pair<ekit::Entity, bool>> ControllerEnabledStates;
 		std::vector<UUID> FollowingStaticBodies;
 		std::unordered_map<uint64_t, CharacterRecord> Characters;
 		struct PoseWrite
@@ -908,12 +908,12 @@ namespace TomCat {
 		std::unordered_set<uint64_t> FollowingStaticSet;
 		std::unordered_map<uint64_t, uint64_t> ChildToOwnerBody;
 		std::unordered_map<uint64_t, std::vector<uint64_t>> OwnerToChildren;
-		std::unordered_map<uint64_t, std::unordered_set<entt::entity>> MeshAssetToEntities;
-		std::unordered_map<entt::entity, uint64_t> EntityToMeshAsset;
-		std::unordered_map<uint64_t, std::unordered_set<entt::entity>> BodyUUIDToJointEntities;
-		std::unordered_map<entt::entity, std::vector<uint64_t>> JointEntityToBodyUUIDs;
-		std::unordered_map<entt::entity, size_t> MeshSourceIndex;
-		std::unordered_map<entt::entity, size_t> ControllerSourceIndex;
+		std::unordered_map<uint64_t, std::unordered_set<ekit::Entity>> MeshAssetToEntities;
+		std::unordered_map<ekit::Entity, uint64_t> EntityToMeshAsset;
+		std::unordered_map<uint64_t, std::unordered_set<ekit::Entity>> BodyUUIDToJointEntities;
+		std::unordered_map<ekit::Entity, std::vector<uint64_t>> JointEntityToBodyUUIDs;
+		std::unordered_map<ekit::Entity, size_t> MeshSourceIndex;
+		std::unordered_map<ekit::Entity, size_t> ControllerSourceIndex;
 		bool MeshSourcesOrdered = false;
 
 		std::mutex RawEventMutex;
@@ -957,17 +957,17 @@ namespace TomCat {
 
 		void SetOwnerChildren(uint64_t ownerUUID, const std::vector<uint64_t>& children);
 
-		void SetEntityMeshAsset(entt::entity raw, uint64_t handle);
+		void SetEntityMeshAsset(ekit::Entity raw, uint64_t handle);
 
-		void SetJointEndpoints(entt::entity jointEntity, std::vector<uint64_t> endpoints);
+		void SetJointEndpoints(ekit::Entity jointEntity, std::vector<uint64_t> endpoints);
 
-		void UpsertMeshSource(entt::entity raw, const MeshColliderSource& src);
+		void UpsertMeshSource(ekit::Entity raw, const MeshColliderSource& src);
 
-		void RemoveMeshSource(entt::entity raw);
+		void RemoveMeshSource(ekit::Entity raw);
 
-		void UpsertControllerSource(entt::entity raw, bool enabled);
+		void UpsertControllerSource(ekit::Entity raw, bool enabled);
 
-		void RemoveControllerSource(entt::entity raw);
+		void RemoveControllerSource(ekit::Entity raw);
 
 		explicit Impl(const Physics3DSettings& settings);
 
@@ -1078,9 +1078,9 @@ namespace TomCat {
 		JPH::BodyID CreateBodyDeferredOrImmediate(const JPH::BodyCreationSettings& settings,
 			JPH::EActivation activation, PendingBodyBatch& batch);
 
-		void SyncEntitySourceSnapshots(Scene& scene, entt::entity raw);
+		void SyncEntitySourceSnapshots(Scene& scene, ekit::Entity raw);
 
-		bool ReconcileBodyEntity(Scene& scene, entt::entity raw, PendingBodyBatch& batch,
+		bool ReconcileBodyEntity(Scene& scene, ekit::Entity raw, PendingBodyBatch& batch,
 			std::vector<ColliderDesc>& descs, std::vector<CollectedShape>& solidShapes,
 			std::vector<CollectedShape>& triggerShapes, std::vector<uint64_t>& childScratch,
 			std::unordered_set<uint64_t>* outDesired = nullptr);
@@ -1089,13 +1089,13 @@ namespace TomCat {
 
 		static void ClearCharacterState(CharacterController3D& cc);
 
-		void ReconcileCharacterEntity(Scene& scene, entt::entity raw, std::unordered_set<uint64_t>* outDesired = nullptr);
+		void ReconcileCharacterEntity(Scene& scene, ekit::Entity raw, std::unordered_set<uint64_t>* outDesired = nullptr);
 
 		void SyncCharacters(Scene& scene);
 
 		JPH::Body* LockBodyForConstraint(uint64_t uuid, bool allowWorldFallback, uint32_t& outRawID);
 
-		bool ReconcileJointsForEntity(Scene& scene, entt::entity raw);
+		bool ReconcileJointsForEntity(Scene& scene, ekit::Entity raw);
 
 		void SyncJoints(Scene& scene);
 

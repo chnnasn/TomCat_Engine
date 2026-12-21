@@ -168,7 +168,7 @@ namespace TomCat {
 			if (candidate == 0)
 				return false;
 			const auto view = m_Shared.Context->GetConstRegistry().view<const CSharpScripts>();
-			for (const entt::entity entityHandle : view)
+			for (const ekit::Entity entityHandle : view)
 			{
 				const auto& existingScripts =
 					view.get<const CSharpScripts>(entityHandle).Scripts;
@@ -4030,7 +4030,7 @@ namespace TomCat {
 
 			ImGui::TextDisabled("Non-uniform scale uses max(abs(X), abs(Y)).");
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-				ImGui::SetTooltip("Box2D circles cannot become ellipses. The largest absolute world X/Y scale keeps the fixture circular.");
+				ImGui::SetTooltip("Circle colliders cannot become ellipses. The largest absolute world X/Y scale keeps the fixture circular.");
 			changed |= DrawColliderMaterialProperties(component.Density,
 				component.Friction, component.Restitution);
 			if (changed)
@@ -4153,7 +4153,7 @@ namespace TomCat {
 				}
 			}
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-				ImGui::SetTooltip("Box2D damping ratio in the range 0 to 1.");
+				ImGui::SetTooltip("Joint damping ratio in the range 0 to 1.");
 
 			if (InspectorUI::Checkbox("Collide Connected", &component.CollideConnected))
 				changed = true;
@@ -4352,7 +4352,7 @@ namespace TomCat {
 				}
 			}
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-				ImGui::SetTooltip("Box2D damping ratio in the range 0 to 1.");
+				ImGui::SetTooltip("Joint damping ratio in the range 0 to 1.");
 
 			if (InspectorUI::Checkbox("Collide Connected", &component.CollideConnected))
 				changed = true;

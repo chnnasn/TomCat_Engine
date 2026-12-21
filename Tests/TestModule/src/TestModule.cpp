@@ -151,7 +151,14 @@ TC_MODULE_EXPORT uint32_t TC_MODULE_CALL TomCatModuleMain(
 		}
 		// Module components use the registry directly: Scene::OnComponentAdded
 		// hooks exist for built-in components only.
-		entity.GetScene()->GetRegistry().emplace<ModuleWeather>(entity);
+		auto& registry = entity.GetScene()->GetRegistry();
+		if (!registry.all_of<TomCat::ID, TomCat::Transform>(entity)
+			|| registry.any_of<ModuleWeather>(entity))
+		{
+			error = "Module and host disagree on component identity";
+			return false;
+		}
+		registry.emplace<ModuleWeather>(entity);
 		return true;
 	};
 	descriptor.Remove = [](TomCat::Entity entity, std::string& error)

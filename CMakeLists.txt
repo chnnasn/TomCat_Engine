@@ -51,7 +51,7 @@ endif()
 
 set(TC_SRC "${CMAKE_CURRENT_SOURCE_DIR}/TomCat/src")
 set(TC_VENDOR "${CMAKE_CURRENT_SOURCE_DIR}/TomCat/vendor")
-foreach(dependency GLFW glm spdlog Box2D ImGuizmo Assimp)
+foreach(dependency GLFW glm spdlog Butter ImGuizmo Assimp)
     if(NOT EXISTS "${TC_VENDOR}/${dependency}/.git")
         message(FATAL_ERROR "Initialize TomCat/vendor/${dependency} with git submodule update --init --recursive TomCat/vendor/${dependency}")
     endif()
@@ -128,10 +128,6 @@ if(MSVC)
     add_compile_options(/bigobj)
 endif()
 
-file(GLOB_RECURSE TC_BOX2D CONFIGURE_DEPENDS "${TC_VENDOR}/Box2D/src/*.cpp")
-add_library(tc_box2d STATIC ${TC_BOX2D})
-target_include_directories(tc_box2d PUBLIC "${TC_VENDOR}/Box2D/include" PRIVATE "${TC_VENDOR}/Box2D/src")
-
 file(GLOB_RECURSE TC_JOLT CONFIGURE_DEPENDS "${TC_VENDOR}/JoltPhysics/Jolt/*.cpp")
 add_library(tc_jolt STATIC ${TC_JOLT})
 target_include_directories(tc_jolt PUBLIC "${TC_VENDOR}/JoltPhysics")
@@ -178,7 +174,7 @@ set_source_files_properties(${TC_ASTC} PROPERTIES COMPILE_DEFINITIONS
 add_library(TomCat STATIC ${TC_SOURCES} ${TC_VENDOR_EMBEDDED})
 target_include_directories(TomCat PUBLIC
     "${TC_SRC}" "${TC_VENDOR}" "${TC_VENDOR}/spdlog/include" "${TC_VENDOR}/glm"
-    "${TC_VENDOR}/entt/include" "${TC_VENDOR}/meshoptimizer" "${TC_VENDOR}/stb_image"
+    "${TC_VENDOR}/ekit/include" "${TC_VENDOR}/Butter/include" "${TC_VENDOR}/meshoptimizer" "${TC_VENDOR}/stb_image"
     PRIVATE "${TC_VENDOR}/etc2comp/EtcLib/Etc" "${TC_VENDOR}/etc2comp/EtcLib/EtcCodec")
 
 if(UNIX)
@@ -189,7 +185,7 @@ if(UNIX)
         "$<$<CONFIG:Dist>:TC_DIST>"
         "$<$<AND:$<NOT:$<CONFIG:Debug>>,$<NOT:$<CONFIG:Release>>,$<NOT:$<CONFIG:Dist>>>:TC_RELEASE>"
         PRIVATE _GNU_SOURCE)
-    target_link_libraries(TomCat PUBLIC tc_box2d tc_jolt tc_yaml tc_glad tc_imgui glfw assimp::assimp
+    target_link_libraries(TomCat PUBLIC tc_jolt tc_yaml tc_glad tc_imgui glfw assimp::assimp
         Threads::Threads OpenGL::GL OpenAL::OpenAL Vulkan::Vulkan ${CMAKE_DL_LIBS}
         PkgConfig::SHADERC glslang::SPIRV glslang::glslang SPIRV-Tools-opt SPIRV-Tools-static
         spirv-cross-glsl spirv-cross-core)
@@ -211,7 +207,7 @@ elseif(WIN32)
         target_precompile_headers(TomCat PRIVATE "${TC_SRC}/tcpch.h")
     endif()
     target_link_libraries(TomCat PUBLIC
-        tc_box2d tc_jolt tc_yaml tc_glad tc_imgui glfw assimp::assimp
+        tc_jolt tc_yaml tc_glad tc_imgui glfw assimp::assimp
         opengl32 delayimp
         "${TC_VULKAN_SDK_LIB}/vulkan-1.lib"
         "$<$<CONFIG:Debug>:${TC_VULKAN_SDK_LIB}/shaderc_sharedd.lib>"
@@ -539,8 +535,8 @@ if(BUILD_TESTING)
         add_library(TestModule SHARED ${tc_test_module_sources})
         target_include_directories(TestModule PRIVATE
             "${TC_SRC}" "${TC_VENDOR}" "${TC_VENDOR}/spdlog/include"
-            "${TC_VENDOR}/Box2D/include" "${TC_VENDOR}/glm"
-            "${TC_VENDOR}/entt/include" "${TC_VENDOR}/yaml-cpp/include")
+            "${TC_VENDOR}/Butter/include" "${TC_VENDOR}/glm"
+            "${TC_VENDOR}/ekit/include" "${TC_VENDOR}/yaml-cpp/include")
         target_compile_definitions(TestModule PRIVATE
             TC_PLATFORM_WINDOWS
             YAML_CPP_STATIC_DEFINE

@@ -36,18 +36,8 @@
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-// Box2D
-#include "box2d/b2_world.h"
-#include "box2d/b2_body.h"
-#include "box2d/b2_circle_shape.h"
-#include "box2d/b2_contact.h"
-#include "box2d/b2_fixture.h"
-#include "box2d/b2_distance_joint.h"
-#include "box2d/b2_joint.h"
-#include "box2d/b2_polygon_shape.h"
-#include "box2d/b2_revolute_joint.h"
-#include "box2d/b2_weld_joint.h"
-#include "box2d/b2_world_callbacks.h"
+// Butter
+#include "TomCat/Physics/Physics2D.h"
 
 namespace TomCat {
 	using namespace SceneDetail;
@@ -82,12 +72,12 @@ namespace TomCat {
 					sine * scaledOffset.x + cosine * scaledOffset.y);
 		}
 
-		bool TryResolveEntityLayerBit(Scene* scene, b2Fixture* fixture,
+		bool TryResolveEntityLayerBit(Scene* scene, Physics2D::Fixture* fixture,
 			UUID& entityID, uint16_t& layerBit)
 		{
 			if (!scene || !fixture)
 				return false;
-			b2Body* body = fixture->GetBody();
+			Physics2D::Body* body = fixture->GetBody();
 			const uint64_t rawUUID = body
 				? static_cast<uint64_t>(body->GetUserData().pointer)
 				: 0;
@@ -106,7 +96,7 @@ namespace TomCat {
 			return true;
 		}
 
-		class ClosestRaycastCallback2D final : public b2RayCastCallback
+		class ClosestRaycastCallback2D final : public Physics2D::RayCastCallback
 		{
 		public:
 			ClosestRaycastCallback2D(Scene* scene, uint16_t layerMask, bool includeTriggers)
@@ -114,8 +104,8 @@ namespace TomCat {
 			{
 			}
 
-			float ReportFixture(b2Fixture* fixture, const b2Vec2& point,
-				const b2Vec2& normal, float fraction) override
+			float ReportFixture(Physics2D::Fixture* fixture, const Physics2D::Vec2& point,
+				const Physics2D::Vec2& normal, float fraction) override
 			{
 				if (!fixture || (!m_IncludeTriggers && fixture->IsSensor()))
 					return -1.0f;
@@ -138,7 +128,7 @@ namespace TomCat {
 			bool m_IncludeTriggers = true;
 		};
 
-		class AABBQueryCallback2D final : public b2QueryCallback
+		class AABBQueryCallback2D final : public Physics2D::QueryCallback
 		{
 		public:
 			AABBQueryCallback2D(Scene* scene, uint16_t layerMask, bool includeTriggers)
@@ -146,7 +136,7 @@ namespace TomCat {
 			{
 			}
 
-			bool ReportFixture(b2Fixture* fixture) override
+			bool ReportFixture(Physics2D::Fixture* fixture) override
 			{
 				if (!fixture || (!m_IncludeTriggers && fixture->IsSensor()))
 					return true;
@@ -420,7 +410,7 @@ namespace TomCat {
 			|| m_PhysicsWorld->IsLocked())
 			return result;
 
-		b2AABB bounds;
+		Physics2D::AABB bounds;
 		bounds.lowerBound.Set(std::min(lowerBound.x, upperBound.x),
 			std::min(lowerBound.y, upperBound.y));
 		bounds.upperBound.Set(std::max(lowerBound.x, upperBound.x),
@@ -454,8 +444,8 @@ namespace TomCat {
 		if (!IsFinite(force) || !SynchronizeRuntimePhysicsDefinitions(true)
 			|| !m_PhysicsWorld || m_PhysicsWorld->IsLocked())
 			return false;
-		b2Body* body = FindRuntimeBody(entityID);
-		if (!body || body->GetType() != b2_dynamicBody)
+		Physics2D::Body* body = FindRuntimeBody(entityID);
+		if (!body || body->GetType() != Physics2D::dynamicBody)
 			return false;
 		body->ApplyForceToCenter({ force.x, force.y }, wake);
 		return true;
@@ -468,8 +458,8 @@ namespace TomCat {
 			|| !SynchronizeRuntimePhysicsDefinitions(true)
 			|| !m_PhysicsWorld || m_PhysicsWorld->IsLocked())
 			return false;
-		b2Body* body = FindRuntimeBody(entityID);
-		if (!body || body->GetType() != b2_dynamicBody)
+		Physics2D::Body* body = FindRuntimeBody(entityID);
+		if (!body || body->GetType() != Physics2D::dynamicBody)
 			return false;
 		body->ApplyForce({ force.x, force.y }, { worldPoint.x, worldPoint.y }, wake);
 		return true;
@@ -480,8 +470,8 @@ namespace TomCat {
 		if (!IsFinite(impulse) || !SynchronizeRuntimePhysicsDefinitions(true)
 			|| !m_PhysicsWorld || m_PhysicsWorld->IsLocked())
 			return false;
-		b2Body* body = FindRuntimeBody(entityID);
-		if (!body || body->GetType() != b2_dynamicBody)
+		Physics2D::Body* body = FindRuntimeBody(entityID);
+		if (!body || body->GetType() != Physics2D::dynamicBody)
 			return false;
 		body->ApplyLinearImpulseToCenter({ impulse.x, impulse.y }, wake);
 		return true;
@@ -494,8 +484,8 @@ namespace TomCat {
 			|| !SynchronizeRuntimePhysicsDefinitions(true)
 			|| !m_PhysicsWorld || m_PhysicsWorld->IsLocked())
 			return false;
-		b2Body* body = FindRuntimeBody(entityID);
-		if (!body || body->GetType() != b2_dynamicBody)
+		Physics2D::Body* body = FindRuntimeBody(entityID);
+		if (!body || body->GetType() != Physics2D::dynamicBody)
 			return false;
 		body->ApplyLinearImpulse({ impulse.x, impulse.y },
 			{ worldPoint.x, worldPoint.y }, wake);
@@ -507,8 +497,8 @@ namespace TomCat {
 		if (!IsFinite(velocity) || !SynchronizeRuntimePhysicsDefinitions(true)
 			|| !m_PhysicsWorld || m_PhysicsWorld->IsLocked())
 			return false;
-		b2Body* body = FindRuntimeBody(entityID);
-		if (!body || body->GetType() == b2_staticBody)
+		Physics2D::Body* body = FindRuntimeBody(entityID);
+		if (!body || body->GetType() == Physics2D::staticBody)
 			return false;
 		body->SetLinearVelocity({ velocity.x, velocity.y });
 		return true;
@@ -519,10 +509,10 @@ namespace TomCat {
 		if (!SynchronizeRuntimePhysicsDefinitions(true) || !m_PhysicsWorld
 			|| m_PhysicsWorld->IsLocked())
 			return std::nullopt;
-		b2Body* body = FindRuntimeBody(entityID);
+		Physics2D::Body* body = FindRuntimeBody(entityID);
 		if (!body)
 			return std::nullopt;
-		const b2Vec2 velocity = body->GetLinearVelocity();
+		const Physics2D::Vec2 velocity = body->GetLinearVelocity();
 		return glm::vec2(velocity.x, velocity.y);
 	}
 
@@ -535,7 +525,7 @@ namespace TomCat {
 			if (!m_PhysicsWorld)
 				return result;
 
-			for (b2Body* body = m_PhysicsWorld->GetBodyList(); body; body = body->GetNext())
+			for (Physics2D::Body* body = m_PhysicsWorld->GetBodyList(); body; body = body->GetNext())
 			{
 				const uint64_t rawUUID = static_cast<uint64_t>(body->GetUserData().pointer);
 				if (rawUUID == 0)
@@ -551,30 +541,30 @@ namespace TomCat {
 				if (m_Registry.all_of<Transform>(entityIt->second))
 					z = m_Registry.get<Transform>(entityIt->second)._Translation.z;
 
-				for (b2Fixture* fixture = body->GetFixtureList(); fixture; fixture = fixture->GetNext())
+				for (Physics2D::Fixture* fixture = body->GetFixtureList(); fixture; fixture = fixture->GetNext())
 				{
-					const b2Shape* shape = fixture->GetShape();
+					const Physics2D::Shape* shape = fixture->GetShape();
 					if (!shape)
 						continue;
 
-					if (shape->GetType() == b2Shape::e_polygon)
+					if (shape->GetType() == Physics2D::Shape::e_polygon)
 					{
-						const auto* polygon = static_cast<const b2PolygonShape*>(shape);
+						const auto* polygon = static_cast<const Physics2D::PolygonShape*>(shape);
 						if (polygon->m_count != 4)
 							continue;
 
-						b2Vec2 vertices[4];
+						Physics2D::Vec2 vertices[4];
 						for (int32_t index = 0; index < 4; ++index)
-							vertices[index] = b2Mul(body->GetTransform(), polygon->m_vertices[index]);
-						const b2Vec2 edgeX = vertices[1] - vertices[0];
-						const b2Vec2 edgeY = vertices[2] - vertices[1];
+							vertices[index] = Physics2D::Mul(body->GetTransform(), polygon->m_vertices[index]);
+						const Physics2D::Vec2 edgeX = vertices[1] - vertices[0];
+						const Physics2D::Vec2 edgeY = vertices[2] - vertices[1];
 						const float width = edgeX.Length();
 						const float height = edgeY.Length();
 						if (!std::isfinite(width) || !std::isfinite(height)
-							|| width <= b2_epsilon || height <= b2_epsilon)
+							|| width <= Physics2D::epsilon || height <= Physics2D::epsilon)
 							continue;
 
-						const b2Vec2 center = 0.25f * (vertices[0] + vertices[1] + vertices[2] + vertices[3]);
+						const Physics2D::Vec2 center = 0.25f * (vertices[0] + vertices[1] + vertices[2] + vertices[3]);
 						const float rotation = std::atan2(edgeX.y, edgeX.x);
 						ColliderDebugShape debugShape;
 						debugShape.Type = ColliderDebugShapeType::Box;
@@ -589,13 +579,13 @@ namespace TomCat {
 							rotation, { width, height });
 						result.push_back(debugShape);
 					}
-					else if (shape->GetType() == b2Shape::e_circle)
+					else if (shape->GetType() == Physics2D::Shape::e_circle)
 					{
-						const auto* circle = static_cast<const b2CircleShape*>(shape);
-						const b2Vec2 center = b2Mul(body->GetTransform(), circle->m_p);
+						const auto* circle = static_cast<const Physics2D::CircleShape*>(shape);
+						const Physics2D::Vec2 center = Physics2D::Mul(body->GetTransform(), circle->m_p);
 						const float radius = circle->m_radius;
 						if (!std::isfinite(center.x) || !std::isfinite(center.y)
-							|| !std::isfinite(radius) || radius <= b2_epsilon)
+							|| !std::isfinite(radius) || radius <= Physics2D::epsilon)
 							continue;
 
 						ColliderDebugShape debugShape;
@@ -618,7 +608,7 @@ namespace TomCat {
 
 		const auto boxView = m_Registry.view<ID, Transform, BoxCollider2D>();
 		result.reserve(boxView.size_hint());
-		for (entt::entity entity : boxView)
+		for (ekit::Entity entity : boxView)
 		{
 			const auto& transform = boxView.get<Transform>(entity);
 			const auto& collider = boxView.get<BoxCollider2D>(entity);
@@ -632,7 +622,7 @@ namespace TomCat {
 			const glm::vec2 center = TransformColliderOffset2D(transform, collider.Offset);
 			if (!std::isfinite(center.x) || !std::isfinite(center.y)
 				|| !std::isfinite(halfSize.x) || !std::isfinite(halfSize.y)
-				|| halfSize.x <= b2_epsilon || halfSize.y <= b2_epsilon)
+				|| halfSize.x <= Physics2D::epsilon || halfSize.y <= Physics2D::epsilon)
 				continue;
 
 			ColliderDebugShape debugShape;
@@ -651,7 +641,7 @@ namespace TomCat {
 
 		const auto circleView = m_Registry.view<ID, Transform, CircleCollider2D>();
 		result.reserve(result.size() + circleView.size_hint());
-		for (entt::entity entity : circleView)
+		for (ekit::Entity entity : circleView)
 		{
 			const auto& transform = circleView.get<Transform>(entity);
 			const auto& collider = circleView.get<CircleCollider2D>(entity);
@@ -665,7 +655,7 @@ namespace TomCat {
 			const float radius = collider.Radius * radiusScale;
 			const glm::vec2 center = TransformColliderOffset2D(transform, collider.Offset);
 			if (!std::isfinite(center.x) || !std::isfinite(center.y)
-				|| !std::isfinite(radius) || radius <= b2_epsilon)
+				|| !std::isfinite(radius) || radius <= Physics2D::epsilon)
 				continue;
 
 			ColliderDebugShape debugShape;

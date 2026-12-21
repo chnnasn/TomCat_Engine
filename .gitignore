@@ -104,3 +104,6 @@ Editor/TomCatInut/Packages/cache/
 dist/
 
 /Web/tests/node_modules/
+
+# Local submodule left behind when switching from the Box2D branch.
+/TomCat/vendor/Box2D/

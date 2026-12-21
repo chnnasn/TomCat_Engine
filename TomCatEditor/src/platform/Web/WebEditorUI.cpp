@@ -299,7 +299,7 @@ void WebEditorUI::DrawViewport() {
     const int x=int((mouse.x-origin.x)/size.x*spec.Width);
     const int y=int((origin.y+size.y-mouse.y)/size.y*spec.Height);
     const int pixel=m_Framebuffer->ReadPixel(1,x,y);
-    Entity entity = pixel < 0 ? Entity{} : Entity(entt::entity(pixel),m_Context.get());
+    Entity entity = pixel < 0 ? Entity{} : Entity(m_Context->GetRegistry().FindPickingEntity(pixel),m_Context.get());
     m_Hierarchy.SetSelectedEntity(entity); m_Session.SelectFromUI(entity ? uint64_t(entity.GetUUID()) : 0);
   }
   m_Framebuffer->Bind(); m_Viewport.RenderSceneColliderOverlays(); m_Framebuffer->Unbind();

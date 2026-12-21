@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文 · 状态记录核对：2026-12-07 · [文档索引](../docs/README.md)
 
 此目标在浏览器中运行已有的 `PlayerRuntimeLayer`、Cooked TCPAK 读取器、
-场景运行时、Renderer2D、Box2D 和 TomCat C# 脚本 ABI。最终模块由 .NET
+场景运行时、Renderer2D、Butter 和 TomCat C# 脚本 ABI。最终模块由 .NET
 `browser-wasm` 链接，Emscripten C++ 引擎静态库与托管代码共享同一块 WASM 内存。
 站点产物内含 .NET 运行时与 Roslyn 编译器，Player 和 Web Editor 用户无需安装本地 .NET。
 
@@ -22,7 +22,7 @@
 未找到时会定位 `wasm-tools` 提供的 Windows Emscripten SDK。从仓库根目录执行：
 
 ```powershell
-git submodule update --init TomCat/vendor/Box2D TomCat/vendor/glm TomCat/vendor/spdlog TomCat/vendor/ImGuizmo
+git submodule update --init TomCat/vendor/Butter TomCat/vendor/glm TomCat/vendor/spdlog TomCat/vendor/ImGuizmo
 powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Build-WebManaged.ps1
 ```
 
@@ -218,7 +218,7 @@ Sprite 选择赋值、场景像素拾取、ImGuizmo 拖拽、撤销/重做、停
 ## 移植边界
 
 - GLES3 替代桌面 DSA Buffer/Texture 操作，Framebuffer 为单采样；内置 Shader 使用 GLSL ES 300 和 16 个纹理槽。
-- Box2D 用户设置在 wasm32 中保留完整 64 位实体 UUID；Box2D 及其调用方必须使用相同的 `B2_USER_SETTINGS` 定义。
+- Butter 适配层使用显式 64 位字段保存实体 UUID，避免在 wasm32 平台截断。
 - 键盘、指针、焦点、滚轮和标准浏览器手柄映射接入现有输入快照队列；尚未验收真实手柄硬件。
 - C# 支持 TomCat 的纯托管依赖封装；原生 NuGet 资产、自定义 MSBuild 任务和平台原生库仍会被拒绝。
 - 托管 TCPAK 载荷必须使用 `portable` RID，`win-x64` 载荷会被拒绝；同时校验 ABI、清单、TFM、哈希和大小。

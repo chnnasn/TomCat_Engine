@@ -37,18 +37,8 @@
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-// Box2D
-#include "box2d/b2_world.h"
-#include "box2d/b2_body.h"
-#include "box2d/b2_circle_shape.h"
-#include "box2d/b2_contact.h"
-#include "box2d/b2_fixture.h"
-#include "box2d/b2_distance_joint.h"
-#include "box2d/b2_joint.h"
-#include "box2d/b2_polygon_shape.h"
-#include "box2d/b2_revolute_joint.h"
-#include "box2d/b2_weld_joint.h"
-#include "box2d/b2_world_callbacks.h"
+// Butter
+#include "TomCat/Physics/Physics2D.h"
 
 namespace TomCat {
 	using namespace SceneDetail;
@@ -259,10 +249,10 @@ namespace TomCat {
 
 	namespace {
 
-		void InitializeSpriteAnimations(Scene& scene, entt::registry& registry)
+		void InitializeSpriteAnimations(Scene& scene, TomCat::SceneWorld& registry)
 		{
 			auto view = registry.view<SpriteAnimator, SpriteRenderer>();
-			for (const entt::entity entity : view)
+			for (const ekit::Entity entity : view)
 			{
 				auto [animator, renderer] =
 					view.get<SpriteAnimator, SpriteRenderer>(entity);
@@ -273,11 +263,11 @@ namespace TomCat {
 			}
 		}
 
-		void UpdateSpriteAnimations(Scene& scene, entt::registry& registry,
+		void UpdateSpriteAnimations(Scene& scene, TomCat::SceneWorld& registry,
 			double deltaSeconds)
 		{
 			auto view = registry.view<SpriteAnimator, SpriteRenderer>();
-			for (const entt::entity entity : view)
+			for (const ekit::Entity entity : view)
 			{
 				if (!scene.IsActiveInHierarchy(Entity(entity, &scene)))
 					continue;
@@ -287,15 +277,15 @@ namespace TomCat {
 			}
 		}
 
-		void ResetSpriteAnimations(entt::registry& registry)
+		void ResetSpriteAnimations(TomCat::SceneWorld& registry)
 		{
-			for (const entt::entity entity : registry.view<SpriteAnimator>())
+			for (const ekit::Entity entity : registry.view<SpriteAnimator>())
 				SpriteAnimatorRuntime::Reset(registry.get<SpriteAnimator>(entity));
 		}
 
-		void InitializeParticleSystems(Scene& scene, entt::registry& registry)
+		void InitializeParticleSystems(Scene& scene, TomCat::SceneWorld& registry)
 		{
-			for (const entt::entity entity : registry.view<ParticleSystem2D>())
+			for (const ekit::Entity entity : registry.view<ParticleSystem2D>())
 			{
 				auto& system = registry.get<ParticleSystem2D>(entity);
 				ParticleSystem2DRuntime::Reset(system);
@@ -305,10 +295,10 @@ namespace TomCat {
 			}
 		}
 
-		void UpdateParticleSystems(Scene& scene, entt::registry& registry,
+		void UpdateParticleSystems(Scene& scene, TomCat::SceneWorld& registry,
 			float deltaSeconds)
 		{
-			for (const entt::entity entity : registry.view<ParticleSystem2D>())
+			for (const ekit::Entity entity : registry.view<ParticleSystem2D>())
 			{
 				if (!scene.IsActiveInHierarchy(Entity(entity, &scene)))
 					continue;
@@ -317,12 +307,12 @@ namespace TomCat {
 			}
 		}
 
-		void ResetParticleSystems(entt::registry& registry)
+		void ResetParticleSystems(TomCat::SceneWorld& registry)
 		{
-			for (const entt::entity entity : registry.view<ParticleSystem2D>())
+			for (const ekit::Entity entity : registry.view<ParticleSystem2D>())
 				ParticleSystem2DRuntime::Reset(
 					registry.get<ParticleSystem2D>(entity));
-			for (const entt::entity entity : registry.view<ParticleSystemComponent>())
+			for (const ekit::Entity entity : registry.view<ParticleSystemComponent>())
 			{
 				auto& ps = registry.get<ParticleSystemComponent>(entity);
 				ps.Runtime.EditorPreviewActive = false;
@@ -523,9 +513,9 @@ namespace TomCat {
 			SpriteAnimatorRuntime::ApplySpriteOutput(*clip, frameIdx, renderer);
 		}
 
-		void InitializeUnifiedAnimators(Scene& scene, entt::registry& registry)
+		void InitializeUnifiedAnimators(Scene& scene, TomCat::SceneWorld& registry)
 		{
-			for (const entt::entity entity : registry.view<AnimatorComponent>())
+			for (const ekit::Entity entity : registry.view<AnimatorComponent>())
 			{
 				auto& anim = registry.get<AnimatorComponent>(entity);
 				anim.Runtime = {};
@@ -554,9 +544,9 @@ namespace TomCat {
 			}
 		}
 
-		void UpdateUnifiedSpriteAnimators(Scene& scene, entt::registry& registry, double deltaSeconds)
+		void UpdateUnifiedSpriteAnimators(Scene& scene, TomCat::SceneWorld& registry, double deltaSeconds)
 		{
-			for (const entt::entity entity : registry.view<AnimatorComponent, SpriteRenderer>())
+			for (const ekit::Entity entity : registry.view<AnimatorComponent, SpriteRenderer>())
 			{
 				auto& anim = registry.get<AnimatorComponent>(entity);
 				if (anim.BindingKind != AnimatorTargetKind::Sprite || !anim.Enabled)
@@ -586,15 +576,15 @@ namespace TomCat {
 			}
 		}
 
-		void ResetUnifiedAnimators(entt::registry& registry)
+		void ResetUnifiedAnimators(TomCat::SceneWorld& registry)
 		{
-			for (const entt::entity entity : registry.view<AnimatorComponent>())
+			for (const ekit::Entity entity : registry.view<AnimatorComponent>())
 				registry.get<AnimatorComponent>(entity).Runtime = {};
 		}
 
-		void InitializeUnifiedParticleSystems(Scene& scene, entt::registry& registry)
+		void InitializeUnifiedParticleSystems(Scene& scene, TomCat::SceneWorld& registry)
 		{
-			for (const entt::entity entity : registry.view<ParticleSystemComponent>())
+			for (const ekit::Entity entity : registry.view<ParticleSystemComponent>())
 			{
 				auto& ps = registry.get<ParticleSystemComponent>(entity);
 				ps.Runtime.EditorPreviewActive = false;
@@ -604,9 +594,9 @@ namespace TomCat {
 			}
 		}
 
-		void UpdateUnifiedParticleSystems(Scene& scene, entt::registry& registry, float deltaSeconds)
+		void UpdateUnifiedParticleSystems(Scene& scene, TomCat::SceneWorld& registry, float deltaSeconds)
 		{
-			for (const entt::entity entity : registry.view<ParticleSystemComponent>())
+			for (const ekit::Entity entity : registry.view<ParticleSystemComponent>())
 			{
 				Entity e(entity, &scene);
 				if (!scene.IsActiveInHierarchy(e))
@@ -620,11 +610,11 @@ namespace TomCat {
 			}
 		}
 
-		void UpdateParticlePreviews(Scene& scene, entt::registry& registry,
+		void UpdateParticlePreviews(Scene& scene, TomCat::SceneWorld& registry,
 			float deltaSeconds)
 		{
 			const float previewDelta = std::clamp(deltaSeconds, 0.0f, 0.1f);
-			for (const entt::entity entity : registry.view<ParticleSystem2D>())
+			for (const ekit::Entity entity : registry.view<ParticleSystem2D>())
 			{
 				auto& system = registry.get<ParticleSystem2D>(entity);
 				if (!system.RuntimeInitialized
@@ -632,7 +622,7 @@ namespace TomCat {
 					continue;
 				ParticleSystem2DRuntime::Update(system, previewDelta);
 			}
-			for (const entt::entity entity : registry.view<ParticleSystemComponent>())
+			for (const ekit::Entity entity : registry.view<ParticleSystemComponent>())
 			{
 				Entity e(entity, &scene);
 				auto& ps = registry.get<ParticleSystemComponent>(entity);
@@ -976,7 +966,7 @@ namespace TomCat {
 	bool Scene::StartRuntimeScripts()
 	{
 		bool hasManagedScripts = false;
-		for (const entt::entity entity : m_Registry.view<CSharpScripts>())
+		for (const ekit::Entity entity : m_Registry.view<CSharpScripts>())
 		{
 			if (!m_Registry.get<CSharpScripts>(entity).Scripts.empty())
 			{
@@ -1018,8 +1008,8 @@ void Scene::SynchronizeRuntimeTransforms()
 			if (!rb2d.Enabled || !rb2d.RuntimeBody)
 				continue;
 
-			b2Body* body = static_cast<b2Body*>(rb2d.RuntimeBody);
-			const b2Vec2& position = body->GetPosition();
+			Physics2D::Body* body = static_cast<Physics2D::Body*>(rb2d.RuntimeBody);
+			const Physics2D::Vec2& position = body->GetPosition();
 			glm::vec3 translation = transform._Translation;
 			glm::vec3 rotation = transform._Rotation;
 			const glm::vec3 scale = transform._Scale;
@@ -1061,7 +1051,7 @@ void Scene::SynchronizeRuntimeTransforms()
 		if (!m_RuntimeRunning || !m_PhysicsWorld)
 			return false;
 		// Managed callbacks may add, remove, replace, or directly edit physics
-		// components. Reconcile again before entering Box2D's locked Step region.
+		// components. Reconcile again before entering Butter's locked Step region.
 		if (!SynchronizeRuntimePhysicsDefinitions())
 			return false;
 		// Materialize bodies/joints before dynamic managed OnCreate. Scripts may
@@ -1084,7 +1074,7 @@ void Scene::SynchronizeRuntimeTransforms()
 			auto poseIt = m_RuntimePhysicsPoses.find(uuid);
 			if (poseIt == m_RuntimePhysicsPoses.end())
 			{
-				const b2Vec2 position = body->GetPosition();
+				const Physics2D::Vec2 position = body->GetPosition();
 				poseIt = m_RuntimePhysicsPoses.emplace(uuid, RuntimePhysicsPose{
 					{ position.x, position.y }, { position.x, position.y },
 					body->GetAngle(), body->GetAngle() }).first;
@@ -1094,7 +1084,7 @@ void Scene::SynchronizeRuntimeTransforms()
 		}
 		m_ContactListener->BeginStep();
 		{
-			TC_PROFILE_SCOPE("Physics Box2D Step");
+			TC_PROFILE_SCOPE("Physics Butter Step");
 			m_PhysicsWorld->Step(GetFixedTimestep(), velocityIterations, positionIterations);
 		}
 		m_ContactListener->EndStep();
@@ -1103,7 +1093,7 @@ void Scene::SynchronizeRuntimeTransforms()
 		{
 			if (!body)
 				continue;
-			const b2Vec2 position = body->GetPosition();
+			const Physics2D::Vec2 position = body->GetPosition();
 			auto& pose = m_RuntimePhysicsPoses[uuid];
 			pose.CurrentPosition = { position.x, position.y };
 			pose.CurrentAngle = body->GetAngle();
@@ -1116,7 +1106,7 @@ void Scene::SynchronizeRuntimeTransforms()
 		// Accept the pose written by physics before invoking user callbacks. A
 		// callback-side teleport then differs from this snapshot on the next step.
 		// If hierarchy propagation moved an implicit/static physics entity whose
-		// Box2D body was not written back, leave the old hash in place so the next
+		// Butter body was not written back, leave the old hash in place so the next
 		// boundary rebuilds that body at its new ECS pose.
 		bool runtimePosesMatchScene = true;
 		for (const auto& [uuid, body] : m_RuntimeBodies)
@@ -1128,9 +1118,9 @@ void Scene::SynchronizeRuntimeTransforms()
 				break;
 			}
 			const auto& transform = entity.ReadComponent<Transform>();
-			const b2Vec2 position = body->GetPosition();
+			const Physics2D::Vec2 position = body->GetPosition();
 			const float angleDelta = std::remainder(transform._Rotation.z - body->GetAngle(),
-				2.0f * b2_pi);
+				2.0f * Physics2D::pi);
 			if (std::abs(transform._Translation.x - position.x) > 1.0e-5f
 				|| std::abs(transform._Translation.y - position.y) > 1.0e-5f
 				|| std::abs(angleDelta) > 1.0e-5f)

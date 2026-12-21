@@ -1,7 +1,7 @@
 #pragma once
 #include "TomCat/Core/Base.h"
 #include "TomCat/Renderer/Renderer2D.h"
-#include "entt.hpp"
+#include "TomCat/Scene/SceneWorld.h"
 
 namespace TomCat {
     class Scene;
@@ -12,13 +12,13 @@ namespace TomCat {
     public:
         SceneChunkCache();
         ~SceneChunkCache();
-        struct Sprite { entt::entity Entity; glm::mat4 World; };
+        struct Sprite { ekit::Entity Entity; glm::mat4 World; };
         struct Cell { size_t Index; glm::mat4 Local; };
         const std::vector<Sprite>& SelectSprites(Scene& scene, const glm::mat4& vp,
             bool editor, Renderer2D::SceneRenderDiagnostics& diagnostics);
-        const std::vector<Cell>& SelectTiles(entt::entity entity, const Tilemap2D& map,
+        const std::vector<Cell>& SelectTiles(ekit::Entity entity, const Tilemap2D& map,
             const Grid2D* grid, const glm::mat4& localVP, Renderer2D::SceneRenderDiagnostics& diagnostics);
-        void PruneTilemaps(const entt::registry& registry);
+        void PruneTilemaps(const TomCat::SceneWorld& registry);
     private:
         struct Data;
         Scope<Data> m_Data;

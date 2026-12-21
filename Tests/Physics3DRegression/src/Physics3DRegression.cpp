@@ -1952,12 +1952,12 @@ static void TestRecycledColliderAndJointRemoval()
 	body.AddComponent<BoxCollider3D>();
 	body.AddComponent<FixedJoint3D>().ConnectedAnchor = {0, 4, 0};
 	Check(scene.OnRuntimeStart(), "Could not start joint removal scene");
-	const auto old = entt::entity(original);
+	const auto old = ekit::Entity(original);
 	scene.DestroyEntity(original);
 	auto replacement = scene.CreateEntity("Replacement");
 	SetPose(replacement, {10, 0, 0});
 	replacement.AddComponent<BoxCollider3D>();
-	Check(entt::to_entity(old) == entt::to_entity(entt::entity(replacement)), "Expected recycled entity index");
+	Check(old.GetIndex() == ekit::Entity(replacement).GetIndex(), "Expected recycled entity index");
 	Check(scene.CheckSphere3D({10,0,0}, .1f) && !scene.CheckSphere3D({0,0,0}, .1f),
 		"Collider replacement was lost or left a ghost body");
 	body.RemoveComponent<FixedJoint3D>();

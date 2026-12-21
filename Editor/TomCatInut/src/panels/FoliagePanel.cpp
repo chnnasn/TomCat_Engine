@@ -80,7 +80,7 @@ namespace TomCat {
 			fc.Instances.push_back(fi);
 		}
 		fc.SyncEncodedFromInstances();
-		scene->MarkEntityRender3DDirty(static_cast<entt::entity>(e), true);
+		scene->MarkEntityRender3DDirty(static_cast<ekit::Entity>(e), true);
 	}
 
 	void FoliagePanel::History(Scene* scene, bool forward)

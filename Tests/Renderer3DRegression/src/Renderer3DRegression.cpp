@@ -805,7 +805,7 @@ static void TestCachedVisibilityTransitions(const Ref<Framebuffer>& buffer)
             buffer->ClearAttachment(1, -1);
             Renderer3D::ResetStats();
             scene.OnRenderRuntime();
-            Check(buffer->ReadPixel(1, 64, 64) == static_cast<int>(entt::entity(expected)), message);
+            Check(buffer->ReadPixel(1, 64, 64) == expected.GetPickingID(), message);
         };
         checkPick(front, "Initial opaque foreground missing");
         auto mat = front.GetComponent<MeshComponent>().InstanceMaterials[0];
@@ -825,17 +825,17 @@ static void TestCachedVisibilityTransitions(const Ref<Framebuffer>& buffer)
         checkPick(front, "Camera inside closed mesh lost its interior faces");
         camera.GetComponent<Transform>()._Translation.z = 0.f;
         checkPick(front, "Exterior faces missing after leaving mesh");
-        const auto old = entt::entity(front);
+        const auto old = ekit::Entity(front);
         scene.DestroyEntity(front);
         auto replacement = scene.CreateEntity("Replacement");
-        Check(entt::to_entity(old) == entt::to_entity(entt::entity(replacement)), "Expected recycled mesh index");
+        Check(old.GetIndex() == ekit::Entity(replacement).GetIndex(), "Expected recycled mesh index");
         replacement.AddComponent<MeshComponent>().PrimitiveType = 1;
         replacement.GetComponent<Transform>()._Translation.z = 3.f;
         checkPick(replacement, "Recycled mesh entity was lost during refresh");
-        auto& rawPose = scene.GetRegistry().get<Transform>(entt::entity(replacement));
+        auto& rawPose = scene.GetRegistry().get<Transform>(ekit::Entity(replacement));
         checkPick(replacement, "Registry access changed the visible mesh");
         rawPose._Translation.x = -200.f;
-        scene.GetRegistry().patch<Transform>(entt::entity(replacement));
+        scene.GetRegistry().patch<Transform>(ekit::Entity(replacement));
         const auto hit = scene.GetRenderCache().Raycast(scene, {0,0,0}, {0,0,1}, 20.f);
         Check(hit && hit->EntityID == rear.GetUUID(), "Mesh raycast used the stale retained registry transform");
         checkPick(rear, "Render after mesh raycast used stale bounds");
@@ -2639,7 +2639,7 @@ static void TestLightmapAndOpenWorldGPU(const Ref<Framebuffer>& hdrBuffer)
     std::vector<uint8_t> lmPixels;
     Check(hdrBuffer->ReadColorAttachment(0, lmPixels), "Baked lightmap GPU readback failed");
     auto sampleEntityRGB = [&](Entity ent) -> glm::vec3 {
-        const int targetId = static_cast<int>(static_cast<entt::entity>(ent));
+        const int targetId = ent.GetPickingID();
         glm::vec3 sum(0.0f); float cnt = 0.0f;
         for (int y = 0; y < 128; ++y) {
             for (int x = 0; x < 128; ++x) {

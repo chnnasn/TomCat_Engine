@@ -3,7 +3,7 @@
 English | [简体中文](README.zh-CN.md) · Status records reviewed 2026-12-07 · [All documentation](../docs/README.en.md)
 
 This target runs the existing `PlayerRuntimeLayer`, cooked TCPAK reader, scene
-runtime, Renderer2D, Box2D and TomCat's C# scripting ABI in a browser. The final
+runtime, Renderer2D, Butter and TomCat's C# scripting ABI in a browser. The final
 module is owned by .NET `browser-wasm`; the Emscripten C++ engine archives are
 linked into that module so native and managed function tables share one memory.
 The downloaded site contains the .NET runtime and Roslyn compiler. Player and
@@ -31,7 +31,7 @@ clients. The script uses `emcmake` on PATH when available; otherwise it locates
 the Windows Emscripten SDK supplied by `wasm-tools`. Run from the repository root:
 
 ```powershell
-git submodule update --init TomCat/vendor/Box2D TomCat/vendor/glm TomCat/vendor/spdlog TomCat/vendor/ImGuizmo
+git submodule update --init TomCat/vendor/Butter TomCat/vendor/glm TomCat/vendor/spdlog TomCat/vendor/ImGuizmo
 powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Build-WebManaged.ps1
 ```
 
@@ -297,8 +297,7 @@ Chinese IME composition or all desktop panel widgets.
 
 - GLES3 replacements for desktop DSA buffer/texture operations and single-sample
   framebuffers; embedded engine shaders use GLSL ES 300 and 16 texture slots.
-- Box2D user settings preserve full 64-bit entity UUIDs on wasm32. Both Box2D and
-  consumers must use the same `B2_USER_SETTINGS` definition.
+- The Butter adapter stores entity UUIDs in explicit 64-bit fields on wasm32.
 - Keyboard, pointer, focus, scroll and standard browser gamepad mapping feed the
   existing input snapshot queue. Gamepad hardware has not been acceptance-tested.
 - C# supports TomCat's pure-managed dependency envelope. Native NuGet assets,

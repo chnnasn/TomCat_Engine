@@ -102,17 +102,17 @@ namespace TomCat {
 		m_Render3DMaterialsDirty = true;
 	}
 
-	void Scene::MarkEntityPhysics3DDirty(entt::entity entity, bool propagateChildren)
+	void Scene::MarkEntityPhysics3DDirty(ekit::Entity entity, bool propagateChildren)
 	{
-		if (m_SuppressPhysics3DSyncInvalidation || entity == entt::null)
+		if (m_SuppressPhysics3DSyncInvalidation || entity == ekit::Entity::Null)
 			return;
 		m_Physics3DSyncRequired = true;
 		if (m_Physics3DFullResyncRequired)
 			return;
-		auto markOne = [&](entt::entity e) {
-			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+		auto markOne = [&](ekit::Entity e) {
+			const uint32_t idx = static_cast<uint32_t>(e.GetIndex());
 			if (idx >= m_DirtyPhysics3DMarks.size())
-				m_DirtyPhysics3DMarks.resize(static_cast<size_t>(idx) + 1, entt::null);
+				m_DirtyPhysics3DMarks.resize(static_cast<size_t>(idx) + 1, ekit::Entity::Null);
 			if (m_DirtyPhysics3DMarks[idx] != e)
 			{
 				m_DirtyPhysics3DMarks[idx] = e;
@@ -138,23 +138,23 @@ namespace TomCat {
 		}
 	}
 
-	void Scene::MarkEntityRender3DDirty(entt::entity entity, bool propagateChildren)
+	void Scene::MarkEntityRender3DDirty(ekit::Entity entity, bool propagateChildren)
 	{
 		QueueRender3DChange(entity, propagateChildren, true);
 	}
 
-	void Scene::QueueRender3DChange(entt::entity entity, bool propagateChildren, bool surfaceChanged)
+	void Scene::QueueRender3DChange(ekit::Entity entity, bool propagateChildren, bool surfaceChanged)
 	{
-		if (entity == entt::null || m_Render3DFullResyncRequired)
+		if (entity == ekit::Entity::Null || m_Render3DFullResyncRequired)
 			return;
 		CollapsePendingRender3DIfOversized();
 		if (m_Render3DFullResyncRequired)
 			return;
-		auto markOne = [&](entt::entity e) {
-			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+		auto markOne = [&](ekit::Entity e) {
+			const uint32_t idx = static_cast<uint32_t>(e.GetIndex());
 			if (surfaceChanged) m_Render3DSurfaceChanges.insert(e);
 			if (idx >= m_DirtyRender3DMarks.size())
-				m_DirtyRender3DMarks.resize(static_cast<size_t>(idx) + 1, entt::null);
+				m_DirtyRender3DMarks.resize(static_cast<size_t>(idx) + 1, ekit::Entity::Null);
 			if (m_DirtyRender3DMarks[idx] != e)
 			{
 				m_DirtyRender3DMarks[idx] = e;
@@ -180,7 +180,7 @@ namespace TomCat {
 		}
 	}
 
-	void Scene::MarkEntityTransformDirty(entt::entity entity, bool includePhysics3D, bool includeRender3D)
+	void Scene::MarkEntityTransformDirty(ekit::Entity entity, bool includePhysics3D, bool includeRender3D)
 	{
 		if (includeRender3D)
 			QueueRender3DChange(entity, true, false);
@@ -188,30 +188,30 @@ namespace TomCat {
 			MarkEntityPhysics3DDirty(entity, true);
 	}
 
-	void Scene::MarkEntityVisibilityDirty(entt::entity entity)
+	void Scene::MarkEntityVisibilityDirty(ekit::Entity entity)
 	{
 		QueueRender3DChange(entity, true, false);
 		MarkEntityPhysics3DDirty(entity, true);
 	}
 
-	void Scene::ConsumePhysics3DDirty(bool& outFullResync, std::vector<entt::entity>& outDirty, std::vector<UUID>& outDestroyed)
+	void Scene::ConsumePhysics3DDirty(bool& outFullResync, std::vector<ekit::Entity>& outDirty, std::vector<UUID>& outDestroyed)
 	{
 		outFullResync = m_Physics3DFullResyncRequired;
 		outDirty.clear();
 		outDestroyed.clear();
-		for (entt::entity e : m_DirtyPhysics3DEntities)
+		for (ekit::Entity e : m_DirtyPhysics3DEntities)
 		{
-			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+			const uint32_t idx = static_cast<uint32_t>(e.GetIndex());
 			if (idx < m_DirtyPhysics3DMarks.size())
-				m_DirtyPhysics3DMarks[idx] = entt::null;
+				m_DirtyPhysics3DMarks[idx] = ekit::Entity::Null;
 		}
 		outDirty.swap(m_DirtyPhysics3DEntities);
 		outDestroyed.swap(m_DestroyedPhysics3DUUIDs);
 		m_Physics3DFullResyncRequired = false;
 	}
 
-	void Scene::ConsumeRender3DDirty(bool& outFullResync, bool& outMaterialsDirty, std::vector<entt::entity>& outDirty, std::vector<entt::entity>& outDestroyed,
-		std::unordered_set<entt::entity>* outSurfaceChanges)
+	void Scene::ConsumeRender3DDirty(bool& outFullResync, bool& outMaterialsDirty, std::vector<ekit::Entity>& outDirty, std::vector<ekit::Entity>& outDestroyed,
+		std::unordered_set<ekit::Entity>* outSurfaceChanges)
 	{
 		if (outSurfaceChanges) outSurfaceChanges->swap(m_Render3DSurfaceChanges);
 		m_Render3DSurfaceChanges.clear();
@@ -219,11 +219,11 @@ namespace TomCat {
 		outMaterialsDirty = m_Render3DMaterialsDirty;
 		outDirty.clear();
 		outDestroyed.clear();
-		for (entt::entity e : m_DirtyRender3DEntities)
+		for (ekit::Entity e : m_DirtyRender3DEntities)
 		{
-			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+			const uint32_t idx = static_cast<uint32_t>(e.GetIndex());
 			if (idx < m_DirtyRender3DMarks.size())
-				m_DirtyRender3DMarks[idx] = entt::null;
+				m_DirtyRender3DMarks[idx] = ekit::Entity::Null;
 		}
 		outDirty.swap(m_DirtyRender3DEntities);
 		outDestroyed.swap(m_DestroyedRender3DEntities);
@@ -231,17 +231,17 @@ namespace TomCat {
 		m_Render3DMaterialsDirty = false;
 	}
 
-	void Scene::OnPhysics3DComponentChanged(entt::registry&, entt::entity entity)
+	void Scene::OnPhysics3DComponentChanged(TomCat::SceneWorld&, ekit::Entity entity)
 	{
 		MarkEntityPhysics3DDirty(entity, true);
 	}
 
-	void Scene::OnRender3DComponentChanged(entt::registry&, entt::entity entity)
+	void Scene::OnRender3DComponentChanged(TomCat::SceneWorld&, ekit::Entity entity)
 	{
 		MarkEntityRender3DDirty(entity, false);
 	}
 
-	void Scene::OnRender3DComponentDestroyed(entt::registry&, entt::entity entity)
+	void Scene::OnRender3DComponentDestroyed(TomCat::SceneWorld&, ekit::Entity entity)
 	{
 		RecordRender3DDestroyed(entity);
 		MarkEntityRender3DDirty(entity, false);
@@ -262,11 +262,11 @@ namespace TomCat {
 		if (m_DirtyRender3DEntities.size() + m_DestroyedRender3DEntities.size()
 			+ m_Render3DSurfaceChanges.size() <= kMaxPendingRender3DChanges)
 			return;
-		for (entt::entity e : m_DirtyRender3DEntities)
+		for (ekit::Entity e : m_DirtyRender3DEntities)
 		{
-			const uint32_t idx = static_cast<uint32_t>(entt::to_entity(e));
+			const uint32_t idx = static_cast<uint32_t>(e.GetIndex());
 			if (idx < m_DirtyRender3DMarks.size())
-				m_DirtyRender3DMarks[idx] = entt::null;
+				m_DirtyRender3DMarks[idx] = ekit::Entity::Null;
 		}
 		m_DirtyRender3DEntities.clear();
 		m_DestroyedRender3DEntities.clear();
@@ -274,7 +274,7 @@ namespace TomCat {
 		m_Render3DFullResyncRequired = true;
 	}
 
-	void Scene::RecordRender3DDestroyed(entt::entity entity)
+	void Scene::RecordRender3DDestroyed(ekit::Entity entity)
 	{
 		if (m_Render3DFullResyncRequired)
 			return;
@@ -292,7 +292,7 @@ namespace TomCat {
 		m_DestroyedPhysics3DUUIDs.push_back(entityUUID);
 	}
 
-	void Scene::OnRender3DTransformOrVisibilityChanged(entt::registry&, entt::entity entity)
+	void Scene::OnRender3DTransformOrVisibilityChanged(TomCat::SceneWorld&, ekit::Entity entity)
 	{
 		QueueRender3DChange(entity, true, false);
 	}
@@ -424,7 +424,7 @@ namespace TomCat {
 		m_Physics3DSyncRequired = true;
 		m_Physics3DFullResyncRequired = true;
 		m_DirtyPhysics3DEntities.clear();
-		std::fill(m_DirtyPhysics3DMarks.begin(), m_DirtyPhysics3DMarks.end(), entt::null);
+		std::fill(m_DirtyPhysics3DMarks.begin(), m_DirtyPhysics3DMarks.end(), ekit::Entity::Null);
 		m_DestroyedPhysics3DUUIDs.clear();
 		m_LastPhysics3DImportRevision = ~uint64_t(0);
 		if (m_Physics3DWorld)

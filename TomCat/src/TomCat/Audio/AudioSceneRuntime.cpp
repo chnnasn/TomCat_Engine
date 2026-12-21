@@ -153,7 +153,7 @@ namespace TomCat {
 		// none of the audio backends invoke script callbacks or mutate this storage.
 		// Do not walk every non-audio entity when a validation Scene is discarded.
 		auto sources = scene.m_Registry.view<AudioSource>();
-		for (const entt::entity handle : sources)
+		for (const ekit::Entity handle : sources)
 		{
 			DestroySource(Entity(handle, &scene));
 			sources.get<AudioSource>(handle).RuntimeAutoPlayEvaluated = false;

@@ -19,7 +19,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Initialize portable dependencies
         # ImGui and yaml-cpp are vendored as regular tracked files, not submodules.
-        run: git submodule update --init --recursive TomCat/vendor/GLFW TomCat/vendor/glm TomCat/vendor/spdlog TomCat/vendor/Box2D TomCat/vendor/ImGuizmo TomCat/vendor/Assimp
+        run: git submodule update --init --recursive TomCat/vendor/GLFW TomCat/vendor/glm TomCat/vendor/spdlog TomCat/vendor/Butter TomCat/vendor/ImGuizmo TomCat/vendor/Assimp
       - name: Install Linux dependencies
         run: |
           sudo apt-get update

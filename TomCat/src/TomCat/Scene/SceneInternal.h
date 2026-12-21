@@ -14,20 +14,16 @@
 #include <vector>
 #include <glm/glm.hpp>
 
-#include "box2d/b2_world.h"
-#include "box2d/b2_body.h"
-#include "box2d/b2_contact.h"
-#include "box2d/b2_fixture.h"
-#include "box2d/b2_world_callbacks.h"
+#include "TomCat/Physics/Physics2D.h"
 
 // Private to the Scene*.cpp translation units. Do not include from public headers.
 
 namespace TomCat {
-	static_assert(sizeof(b2BodyUserData::pointer) >= sizeof(uint64_t),
-		"Box2D body user data must be able to store a complete entity UUID value");
-	static_assert(sizeof(b2JointUserData::pointer) >= sizeof(uint64_t));
+	static_assert(sizeof(Physics2D::BodyUserData::pointer) >= sizeof(uint64_t),
+		"Butter body user data must be able to store a complete entity UUID value");
+	static_assert(sizeof(Physics2D::JointUserData::pointer) >= sizeof(uint64_t));
 
-	class SceneContactListener final : public b2ContactListener
+	class SceneContactListener final : public Physics2D::ContactListener
 	{
 	public:
 		enum class PendingType
@@ -66,13 +62,13 @@ namespace TomCat {
 			EntityPair Pair;
 		};
 
-		void BeginContact(b2Contact* contact) override
+		void BeginContact(Physics2D::Contact* contact) override
 		{
 			const std::optional<EntityPair> pair = GetEntityPair(contact);
 			if (!pair)
 				return;
 
-			// Box2D may report the same contact more than once during continuous
+			// Butter may report the same contact more than once during continuous
 			// collision processing. Count each concrete contact only once.
 			if (!m_ContactPairs.emplace(contact, *pair).second)
 				return;
@@ -86,7 +82,7 @@ namespace TomCat {
 			}
 		}
 
-		void EndContact(b2Contact* contact) override
+		void EndContact(Physics2D::Contact* contact) override
 		{
 			auto contactIt = m_ContactPairs.find(contact);
 			if (contactIt == m_ContactPairs.end())
@@ -187,11 +183,11 @@ namespace TomCat {
 			m_StepSawEnd.clear();
 		}
 
-		void SeedExistingContacts(b2World* world)
+		void SeedExistingContacts(Physics2D::World* world)
 		{
 			if (!world)
 				return;
-			for (b2Contact* contact = world->GetContactList(); contact;
+			for (Physics2D::Contact* contact = world->GetContactList(); contact;
 				contact = contact->GetNext())
 			{
 				if (!contact->IsTouching())
@@ -268,13 +264,13 @@ namespace TomCat {
 				m_StepTouched.push_back(pair);
 		}
 
-		static std::optional<EntityPair> GetEntityPair(b2Contact* contact)
+		static std::optional<EntityPair> GetEntityPair(Physics2D::Contact* contact)
 		{
 			if (!contact || !contact->GetFixtureA() || !contact->GetFixtureB())
 				return std::nullopt;
 
-			b2Body* bodyA = contact->GetFixtureA()->GetBody();
-			b2Body* bodyB = contact->GetFixtureB()->GetBody();
+			Physics2D::Body* bodyA = contact->GetFixtureA()->GetBody();
+			Physics2D::Body* bodyB = contact->GetFixtureB()->GetBody();
 			if (!bodyA || !bodyB)
 				return std::nullopt;
 
@@ -287,7 +283,7 @@ namespace TomCat {
 				contact->GetFixtureA()->IsSensor() || contact->GetFixtureB()->IsSensor() };
 		}
 
-		std::unordered_map<const b2Contact*, EntityPair> m_ContactPairs;
+		std::unordered_map<const Physics2D::Contact*, EntityPair> m_ContactPairs;
 		std::unordered_map<EntityPair, size_t, EntityPairHash> m_ActivePairCounts;
 		std::vector<PendingEvent> m_PendingEvents;
 		bool m_InStep = false;
@@ -299,7 +295,7 @@ namespace TomCat {
 		std::unordered_set<EntityPair, EntityPairHash> m_RebuildCarryActive;
 	};
 
-	class SceneContactFilter2D final : public b2ContactFilter
+	class SceneContactFilter2D final : public Physics2D::ContactFilter
 	{
 	public:
 		explicit SceneContactFilter2D(Scene* scene)
@@ -307,10 +303,10 @@ namespace TomCat {
 		{
 		}
 
-		bool ShouldCollide(b2Fixture* fixtureA, b2Fixture* fixtureB) override
+		bool ShouldCollide(Physics2D::Fixture* fixtureA, Physics2D::Fixture* fixtureB) override
 		{
 			// Fixture category/mask filtering remains an independent first gate.
-			if (!b2ContactFilter::ShouldCollide(fixtureA, fixtureB))
+			if (!Physics2D::ContactFilter::ShouldCollide(fixtureA, fixtureB))
 				return false;
 			if (!m_Scene || !fixtureA || !fixtureB
 				|| !fixtureA->GetBody() || !fixtureB->GetBody())

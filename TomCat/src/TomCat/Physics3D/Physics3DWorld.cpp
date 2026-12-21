@@ -200,14 +200,14 @@ namespace TomCat {
 		m_Impl->HasCompletedInitialSync = false;
 
 		auto& registry = scene.m_Registry;
-		for (entt::entity e : registry.view<Rigidbody3D>())
+		for (ekit::Entity e : registry.view<Rigidbody3D>())
 			registry.get<Rigidbody3D>(e).RuntimeBodyID = 0xFFFFFFFFu;
-		for (entt::entity e : registry.view<CharacterController3D>())
+		for (ekit::Entity e : registry.view<CharacterController3D>())
 			Impl::ClearCharacterState(registry.get<CharacterController3D>(e));
-		for (entt::entity e : registry.view<FixedJoint3D>()) registry.get<FixedJoint3D>(e).RuntimeJoint = 0;
-		for (entt::entity e : registry.view<HingeJoint3D>()) registry.get<HingeJoint3D>(e).RuntimeJoint = 0;
-		for (entt::entity e : registry.view<DistanceJoint3D>()) registry.get<DistanceJoint3D>(e).RuntimeJoint = 0;
-		for (entt::entity e : registry.view<BallSocketJoint3D>()) registry.get<BallSocketJoint3D>(e).RuntimeJoint = 0;
+		for (ekit::Entity e : registry.view<FixedJoint3D>()) registry.get<FixedJoint3D>(e).RuntimeJoint = 0;
+		for (ekit::Entity e : registry.view<HingeJoint3D>()) registry.get<HingeJoint3D>(e).RuntimeJoint = 0;
+		for (ekit::Entity e : registry.view<DistanceJoint3D>()) registry.get<DistanceJoint3D>(e).RuntimeJoint = 0;
+		for (ekit::Entity e : registry.view<BallSocketJoint3D>()) registry.get<BallSocketJoint3D>(e).RuntimeJoint = 0;
 	}
 
 }

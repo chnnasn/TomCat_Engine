@@ -36,18 +36,8 @@
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-// Box2D
-#include "box2d/b2_world.h"
-#include "box2d/b2_body.h"
-#include "box2d/b2_circle_shape.h"
-#include "box2d/b2_contact.h"
-#include "box2d/b2_fixture.h"
-#include "box2d/b2_distance_joint.h"
-#include "box2d/b2_joint.h"
-#include "box2d/b2_polygon_shape.h"
-#include "box2d/b2_revolute_joint.h"
-#include "box2d/b2_weld_joint.h"
-#include "box2d/b2_world_callbacks.h"
+// Butter
+#include "TomCat/Physics/Physics2D.h"
 
 namespace TomCat {
 	using namespace SceneDetail;
@@ -731,7 +721,7 @@ namespace TomCat {
 
 	bool Scene::HasAuthoredPrimaryCamera() const
 	{
-		for (const entt::entity handle : m_Registry.view<C_Camera>())
+		for (const ekit::Entity handle : m_Registry.view<C_Camera>())
 		{
 			if (m_Registry.get<C_Camera>(handle).Primary)
 				return true;
@@ -742,7 +732,7 @@ namespace TomCat {
 	bool Scene::HasActiveCanvas()
 	{
 		auto view = m_Registry.view<Canvas>();
-		for (const entt::entity handle : view)
+		for (const ekit::Entity handle : view)
 		{
 			Entity entity(handle, this);
 			if (view.get<Canvas>(handle).Enabled && IsActiveInHierarchy(entity))
@@ -765,7 +755,7 @@ namespace TomCat {
 
 		if (primary)
 		{
-			for (const entt::entity handle : m_Registry.view<C_Camera>())
+			for (const ekit::Entity handle : m_Registry.view<C_Camera>())
 				m_Registry.get<C_Camera>(handle).Primary = false;
 		}
 		entity.GetComponent<C_Camera>().Primary = primary;

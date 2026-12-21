@@ -2,11 +2,13 @@
 
 一款面向 **2D 与 3D 游戏开发的 C++20 开源引擎**，包含可视化编辑器、项目中心与独立游戏运行时。
 
-TomCat 将 2D/3D 场景搭建、资源管理、C# 游戏逻辑、Box2D 2D 物理、Jolt 3D 物理与 GPU 骨骼动画集成在同一个开发环境中。
+TomCat 将 2D/3D 场景搭建、资源管理、C# 游戏逻辑、Butter 2D 物理、Jolt 3D 物理与 GPU 骨骼动画集成在同一个开发环境中。
 引擎库提供 OpenGL/Vulkan 共用 RHI 渲染、ECS 场景模型与运行时系统，Editor 提供对应的可视化编辑工具，
 Player 则负责脱离编辑器运行打包后的游戏。
 
-**C++20 · OpenGL / Vulkan · ImGui · Box2D · Jolt Physics · .NET 10 · Windows / Linux x64 · MIT**
+**C++20 · OpenGL / Vulkan · ImGui · ekit · Butter · Jolt Physics · .NET 10 · Windows / Linux x64 · MIT**
+
+[ekit 与 Butter 集成方案及验收记录](docs/EKIT_BUTTER.zh-CN.md)
 
 **语言**：[English](README.md) | 简体中文
 
@@ -18,7 +20,9 @@ Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.
 
 ## 当前分支的作用
 
-**main — 功能集成主线**
+**codex/ekit-butter — 基于 main 的 ECS 和 2D 物理集成分支**
+
+本分支使用 ekit 管理实体和组件，Butter 负责 2D 物理，Jolt 继续负责 3D。原生模块需要按 ABI 3 重新编译。下方主线和历史发布说明仅用于介绍基线。
 
 `main` 集成 Windows 桌面开发、Linux 初步支持和实验性 Web 目标。当前发布标签是 `v0.8.0`，`v0.6.0` 仍是 2026-10-03 的固定快照。
 
@@ -142,7 +146,7 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
 - **3D 渲染与模型导入**：OpenGL/Vulkan 共用 RHI，支持六种内置图元、OBJ/FBX/glTF/GLB 导入（`modelScale`/`flipUVs`/`importAnimations`、切线空间、内嵌贴图、LOD 链与子网格共享顶点缓冲）、GPU 驱动间接裁剪/实例化、PBR `.tcmat` 材质与 `MaterialInstance3D`、烘焙 IBL、HDR 天空、方向光/点光/聚光灯、级联阴影、HDR 后处理（SSAO/Bloom/ToneMap/FXAA）、Toon/Unlit 着色、风格化描边/雾效及自定义 3D `.glsl` 着色器
 - **3D 骨骼动画与特效**：动态 `RGBA32F` 骨骼调色板纹理 GPU 蒙皮（最高支持 65,535 骨骼）、`SkinnedMesh`、`Animator3D`（Play、CrossFade、`OnFrame`、`AlwaysUpdate`、`BoundsPadding`；统一 `Animator` 组件的骨骼绑定）、`AnimationStateMachine`、分层叠加动画（`SetLayerClip`）、程序化骨骼覆盖（`SetBoneRotationOverride`、`AimBoneAt`）、`BoneAttachment` 挂点，以及 `ParticleSystem3D`（统一 `ParticleSystem` 组件的 3D 绑定）、`TrailRenderer3D`、`LineRenderer`
 - **2D 与 3D 物理**：
-  - **2D（Box2D）**：项目可配置重力与固定时间步、显式/隐式静态刚体、Box/Circle/`TilemapCollider2D`、Trigger、碰撞矩阵、Raycast/AABB 查询、`DistanceJoint2D`、`RevoluteJoint2D` 与 `WeldJoint2D`
+  - **2D（Butter）**：项目可配置重力与固定时间步、显式/隐式静态刚体、Box/Circle/`TilemapCollider2D`、Trigger、碰撞矩阵、Raycast/AABB 查询、`DistanceJoint2D`、`RevoluteJoint2D` 与 `WeldJoint2D`
   - **3D（Jolt Physics）**：`Rigidbody3D`、Box/Sphere/Capsule/Mesh 碰撞体、`CharacterController3D`、Trigger、碰撞/触发回调、`Physics3D` 射线/形状投射与重叠查询、Physics 3D 项目设置与层碰撞矩阵、Scene 碰撞体辅助线
 - **场景系统**：ECS 实体、父子层级、稳定 UUID、严格 YAML 场景序列化（schema v11）、有序 Build Settings、异步读取/激活控制、共享运行世界的叠加场景、持久根对象与显式卸载
 - **资产身份工作流**：稳定 `AssetHandle` 引用、`.tcmeta` schema-v2 Sidecar、ImporterRegistry、SHA-256 ArtifactKey、派生数据缓存、依赖跟踪，以及支持去抖内容监控、反向依赖重导和主线程发布的后台 ImportCoordinator
@@ -162,7 +166,7 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
 - 开发平台：**Windows x64**，以及以 Ubuntu 24.04 为目标的 **Linux x86_64 初步支持**；Linux 桌面交互与真实设备仍需验收。
 - Windows 渲染后端：默认优先 **Vulkan 1.2**（支持 `DEVICE_LOCAL` 静态顶点/索引常驻显存缓存与提交保活去重），不支持时自动回退 **OpenGL 4.6**（不可用时尝试 OpenGL 4.5）；配置和限制见 [RHI 与 Vulkan](docs/RHI_VULKAN.zh-CN.md)。
 - 实验性浏览器目标需要 **WebGL2 + SharedArrayBuffer/Workers**，详见 [Web 构建与限制](Web/README.zh-CN.md)。托管 C# 通过 .NET browser-wasm 宿主运行；常驻音频通过 WebAudio 输出，流式音频、自定义 Cooked SPIR-V Shader 和多重采样 Framebuffer 尚不支持。
-- 引擎功能范围已覆盖 **2D 与 3D**：包含 Box2D 2D 物理、Jolt 3D 物理、最高 65,535 骨骼的 GPU 骨骼动画、PBR 与风格化 Toon/自定义着色器 3D 渲染、3D 特效（`ParticleSystem3D`/`TrailRenderer3D`/`LineRenderer`）以及完整的 2D/3D C# 脚本，使用 OpenGL/Vulkan 共用 RHI，见 [3D 使用说明](docs/OPENGL_3D.zh-CN.md)。
+- 引擎功能范围已覆盖 **2D 与 3D**：包含 Butter 2D 物理、Jolt 3D 物理、最高 65,535 骨骼的 GPU 骨骼动画、PBR 与风格化 Toon/自定义着色器 3D 渲染、3D 特效（`ParticleSystem3D`/`TrailRenderer3D`/`LineRenderer`）以及完整的 2D/3D C# 脚本，使用 OpenGL/Vulkan 共用 RHI，见 [3D 使用说明](docs/OPENGL_3D.zh-CN.md)。
 - 从源码构建 TomCat 本身需要 **.NET 10 SDK**；Windows 打包 Editor 自带固定私有 SDK。Linux 源码构建通过 `DOTNET_ROOT_X64`、`DOTNET_ROOT` 或 PATH 查找 SDK。
 - 导出的 Player 携带私有 .NET Runtime，无需全局 .NET SDK。Windows 导出包含所需 C++ 运行库；Linux 导出为 ELF 程序，仍依赖兼容的系统图形、音频和运行库。
 - Linux 在 X11/XWayland 下支持 **Vulkan 1.2** 和 **OpenGL 4.5+**。Wayland 原生后端和完整 Editor 发行包仍待完成，见 [Linux 范围](docs/LINUX.zh-CN.md#边界)。

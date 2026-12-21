@@ -851,7 +851,7 @@ namespace TomCat {
 			rec.SensorBodyID = JPH::BodyID();
 		}
 		if (Entity e = scene.FindEntityByUUID(UUID(uuid)); e && e.HasComponent<Rigidbody3D>())
-			scene.m_Registry.get<Rigidbody3D>(entt::entity(e)).RuntimeBodyID = 0xFFFFFFFFu;
+			scene.m_Registry.get<Rigidbody3D>(ekit::Entity(e)).RuntimeBodyID = 0xFFFFFFFFu;
 	}
 
 	void Physics3DWorld::Impl::FlushPendingBodyBatch(PendingBodyBatch& batch)
@@ -932,7 +932,7 @@ namespace TomCat {
 
 	// Reconcile a single entity's explicit Rigidbody3D or implicit static body.
 	// Returns true if the entity's Jolt BodyID was created, rebuilt, or destroyed.
-	bool Physics3DWorld::Impl::ReconcileBodyEntity(Scene& scene, entt::entity raw, PendingBodyBatch& batch,
+	bool Physics3DWorld::Impl::ReconcileBodyEntity(Scene& scene, ekit::Entity raw, PendingBodyBatch& batch,
 		std::vector<ColliderDesc>& descs, std::vector<CollectedShape>& solidShapes,
 		std::vector<CollectedShape>& triggerShapes, std::vector<uint64_t>& childScratch,
 		std::unordered_set<uint64_t>* outDesired)
@@ -1315,14 +1315,14 @@ namespace TomCat {
 		ChildToOwnerBody.clear();
 		OwnerToChildren.clear();
 
-		for (entt::entity raw : registry.view<ID, Transform, Rigidbody3D>())
+		for (ekit::Entity raw : registry.view<ID, Transform, Rigidbody3D>())
 		{
 			++Stats.ScannedEntities;
 			ReconcileBodyEntity(scene, raw, batch, descs, solidShapes, triggerShapes, childScratch, &desired);
 		}
 
 		auto scanImplicit = [&](auto tagView) {
-			for (entt::entity raw : tagView)
+			for (ekit::Entity raw : tagView)
 			{
 				const uint64_t uuid = uint64_t(registry.get<ID>(raw).id);
 				if (desired.contains(uuid))

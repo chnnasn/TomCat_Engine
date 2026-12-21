@@ -798,7 +798,7 @@ namespace TomCat {
 		}
         std::vector<Entity> cameraEntities;
 		Entity selectedCamera;
-		for (const entt::entity value
+		for (const ekit::Entity value
 			: m_Context.Scene->GetConstRegistry().view<const Transform, const C_Camera, const ID>())
 		{
 			Entity entity(value, m_Context.Scene.get());
@@ -860,8 +860,7 @@ namespace TomCat {
 				if (id && m_Context.Scene->FindEntityByUUID(UUID(id)))
 					geometry.Target=glm::vec3(m_Context.Scene->GetRuntimeRenderTransform(UUID(id))[3]);
 			}
-			geometry.EntityID = static_cast<int>(
-				static_cast<entt::entity>(entity));
+			geometry.EntityID = entity.GetPickingID();
 			geometry.Selected = isSelected;
 			geometry.Projection = camera.GetProjectionType();
 			// Full visible height (the gizmo sizes against the view height,
@@ -1036,7 +1035,7 @@ namespace TomCat {
 		RenderCommand::SetDepthTest(false);
 		Renderer2D::BeginScene(m_Context.Camera.GetRenderView());
 		std::vector<Entity> canvasEntities;
-		for (const entt::entity value : m_Context.Scene->GetConstRegistry().view<const Canvas, const ID>())
+		for (const ekit::Entity value : m_Context.Scene->GetConstRegistry().view<const Canvas, const ID>())
 		{
 			Entity canvas(value, m_Context.Scene.get());
 			if (!selectedCanvas || selectedCanvas != canvas)
@@ -1048,8 +1047,7 @@ namespace TomCat {
 			canvasEntities.push_back(selectedCanvas);
 		for (Entity canvas : canvasEntities)
 		{
-			const int entityID = static_cast<int>(
-				static_cast<entt::entity>(canvas));
+			const int entityID = canvas.GetPickingID();
 			const bool isSelected = selectedCanvas && selectedCanvas == canvas;
 			if (!canvas.GetComponent<Canvas>().Enabled
 				|| !m_Context.Scene->IsVisibleInEditorScene(canvas))

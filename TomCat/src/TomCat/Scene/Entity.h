@@ -2,7 +2,7 @@
 #include "TomCat/Core/UUID.h"
 #include "Scene.h"
 #include "Components.h"
-#include"entt.hpp"
+#include "TomCat/Scene/SceneWorld.h"
 
 namespace TomCat {
 
@@ -12,7 +12,7 @@ namespace TomCat {
 	public:
 		Entity() = default;
 
-		Entity(entt::entity handle,Scene* scene);
+		Entity(ekit::Entity handle,Scene* scene);
 		Entity(const Entity& other) = default;
 
 		template<typename T, typename... Args>
@@ -97,11 +97,13 @@ namespace TomCat {
 			m_Scene->m_Registry.remove<T>(m_EntityHandle);
 		}
 
-		operator bool() const { return m_EntityHandle != entt::null; }
+		operator bool() const { return m_Scene && m_Scene->m_Registry.valid(m_EntityHandle); }
 
-		operator entt::entity() const { return m_EntityHandle; }
+		operator ekit::Entity() const { return m_EntityHandle; }
 
-		operator uint32_t() const { return (uint32_t)m_EntityHandle; }
+		int GetPickingID() const { return m_Scene ? m_Scene->m_Registry.GetPickingID(m_EntityHandle) : -1; }
+		explicit operator int() const { return GetPickingID(); }
+		operator uint32_t() const { return static_cast<uint32_t>(GetPickingID()); }
 
 		UUID GetUUID() const { return GetComponent<ID>().id; }
 
@@ -149,7 +151,7 @@ namespace TomCat {
 			return !(*this == other);
 		}
 	private:
-		entt::entity m_EntityHandle{ entt::null };
+		ekit::Entity m_EntityHandle{ ekit::Entity::Null };
 		Scene* m_Scene = nullptr;
 
 		friend class Scene;

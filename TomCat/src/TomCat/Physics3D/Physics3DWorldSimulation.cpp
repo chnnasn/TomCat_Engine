@@ -162,7 +162,7 @@ namespace TomCat {
 		if (!entity || !entity.HasComponent<CharacterController3D>() || !rec.Character)
 			return;
 
-		auto& cc = scene.m_Registry.get<CharacterController3D>(entt::entity(entity));
+		auto& cc = scene.m_Registry.get<CharacterController3D>(ekit::Entity(entity));
 		auto& ch = *rec.Character;
 		const glm::vec3 startPos = ToGlm(ch.GetPosition());
 

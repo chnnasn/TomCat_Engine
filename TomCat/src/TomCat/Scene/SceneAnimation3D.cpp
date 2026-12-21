@@ -2111,7 +2111,7 @@ namespace TomCat {
 		}
 
 		struct Anim3DJob { SkinnedMeshComponent* Mesh = nullptr; Animator3DComponent* Anim = nullptr; };
-		struct UnifiedJob { entt::entity Raw = entt::null; SkinnedMeshComponent* Mesh = nullptr; AnimatorComponent* Anim = nullptr; bool Done = false; };
+		struct UnifiedJob { ekit::Entity Raw = ekit::Entity::Null; SkinnedMeshComponent* Mesh = nullptr; AnimatorComponent* Anim = nullptr; bool Done = false; };
 		thread_local std::vector<Anim3DJob> legacyJobs;
 		thread_local std::vector<UnifiedJob> unifiedJobs;
 		legacyJobs.clear();
@@ -2298,8 +2298,8 @@ namespace TomCat {
 				? FindEntityByUUID(bind.Target) : GetParent(socket);
 			if (!target || !target.HasComponent<SkinnedMeshComponent>())
 				continue;
-			const auto* a3d = m_Registry.try_get<Animator3DComponent>(static_cast<entt::entity>(target));
-			const auto* unified = m_Registry.try_get<AnimatorComponent>(static_cast<entt::entity>(target));
+			const auto* a3d = m_Registry.try_get<Animator3DComponent>(static_cast<ekit::Entity>(target));
+			const auto* unified = m_Registry.try_get<AnimatorComponent>(static_cast<ekit::Entity>(target));
 			const bool alwaysUpdate = (unified && unified->BindingKind == AnimatorTargetKind::Skeletal && unified->AlwaysUpdate)
 				|| (a3d && a3d->AlwaysUpdate);
 			if (!alwaysUpdate && !m_AnimSocketsScratch.contains(target.GetUUID()))
@@ -2496,7 +2496,7 @@ namespace TomCat {
 				Renderer3D::SetSurface(surface);
 				const Ref<Mesh>& drawMesh = (i < mesh.MorphedSubmeshes.size() && mesh.MorphedSubmeshes[i]) ? mesh.MorphedSubmeshes[i] : part.Mesh;
 				Renderer3D::DrawMesh(drawMesh, world, override ? nullptr : part.DiffuseTexture,
-					override ? mesh.Color : mesh.Color * part.DiffuseColor, part.UseTexture, int(raw));
+					override ? mesh.Color : mesh.Color * part.DiffuseColor, part.UseTexture, m_Registry.GetPickingID(raw));
 				++i;
 			}
 		}

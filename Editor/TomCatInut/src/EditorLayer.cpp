@@ -774,7 +774,7 @@ namespace TomCat {
 		auto resolvePickedEntity = [this](int pixelData) -> Entity {
 			if (pixelData < 0 || !m_ActiveScene)
 				return {};
-			const auto entity = static_cast<entt::entity>(pixelData);
+			const auto entity = m_ActiveScene->GetRegistry().FindPickingEntity(pixelData);
 			if (!m_ActiveScene->GetRegistry().valid(entity))
 				return {};
 			return Entity(entity, m_ActiveScene.get());
@@ -1151,8 +1151,8 @@ namespace TomCat {
 							m_Framebuffer->Unbind();
 							m_LastHoverPick = { true, ++m_HoverPickSeq, m_PickSceneToken, spec.Width, spec.Height, clickX, clickY, pixelData };
 						}
-						if (pixelData >= 0 && m_ActiveScene->GetRegistry().valid(static_cast<entt::entity>(pixelData)))
-							clickedEntity = Entity(static_cast<entt::entity>(pixelData), m_ActiveScene.get());
+						if (const auto hit = m_ActiveScene->GetRegistry().FindPickingEntity(pixelData))
+							clickedEntity = Entity(hit, m_ActiveScene.get());
 						else
 							clickedEntity = {};
 						m_HoveredEntity = clickedEntity;

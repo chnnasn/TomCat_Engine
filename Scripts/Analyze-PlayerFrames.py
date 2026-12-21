@@ -9,7 +9,8 @@ from pathlib import Path
 # Pick the deepest measured stage at each point on the main thread so a text
 # layout nested inside rendering contributes only once to the frame total.
 STAGES = {
-    "Managed Update", "Managed FixedUpdate", "Physics Box2D Step", "Runtime UI Update",
+    "Managed Update", "Managed FixedUpdate", "Physics Butter Step", "Runtime UI Update",
+    "Physics Box2D Step",  # Baseline traces recorded before the Butter migration.
     "Text layout", "Texture upload queue", "Scene Runtime Render", "Audio Update",
     "Present / VSync wait",
 }

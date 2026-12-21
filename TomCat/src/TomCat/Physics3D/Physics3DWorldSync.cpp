@@ -3,7 +3,7 @@
 
 namespace TomCat {
 
-	void Physics3DWorld::Impl::SetEntityMeshAsset(entt::entity raw, uint64_t handle)
+	void Physics3DWorld::Impl::SetEntityMeshAsset(ekit::Entity raw, uint64_t handle)
 	{
 		auto oldIt = EntityToMeshAsset.find(raw);
 		if (oldIt != EntityToMeshAsset.end())
@@ -25,7 +25,7 @@ namespace TomCat {
 		}
 	}
 
-	void Physics3DWorld::Impl::SetJointEndpoints(entt::entity jointEntity, std::vector<uint64_t> endpoints)
+	void Physics3DWorld::Impl::SetJointEndpoints(ekit::Entity jointEntity, std::vector<uint64_t> endpoints)
 	{
 		if (auto oldIt = JointEntityToBodyUUIDs.find(jointEntity); oldIt != JointEntityToBodyUUIDs.end())
 		{
@@ -47,7 +47,7 @@ namespace TomCat {
 		JointEntityToBodyUUIDs[jointEntity] = std::move(endpoints);
 	}
 
-	void Physics3DWorld::Impl::UpsertMeshSource(entt::entity raw, const MeshColliderSource& src)
+	void Physics3DWorld::Impl::UpsertMeshSource(ekit::Entity raw, const MeshColliderSource& src)
 	{
 		if (auto it = MeshSourceIndex.find(raw); it != MeshSourceIndex.end())
 		{
@@ -59,7 +59,7 @@ namespace TomCat {
 		MeshSourcesOrdered = false;
 	}
 
-	void Physics3DWorld::Impl::RemoveMeshSource(entt::entity raw)
+	void Physics3DWorld::Impl::RemoveMeshSource(ekit::Entity raw)
 	{
 		auto it = MeshSourceIndex.find(raw);
 		if (it == MeshSourceIndex.end())
@@ -74,7 +74,7 @@ namespace TomCat {
 		MeshSourcesOrdered = false;
 	}
 
-	void Physics3DWorld::Impl::UpsertControllerSource(entt::entity raw, bool enabled)
+	void Physics3DWorld::Impl::UpsertControllerSource(ekit::Entity raw, bool enabled)
 	{
 		if (auto it = ControllerSourceIndex.find(raw); it != ControllerSourceIndex.end())
 		{
@@ -85,7 +85,7 @@ namespace TomCat {
 		ControllerEnabledStates.emplace_back(raw, enabled);
 	}
 
-	void Physics3DWorld::Impl::RemoveControllerSource(entt::entity raw)
+	void Physics3DWorld::Impl::RemoveControllerSource(ekit::Entity raw)
 	{
 		auto it = ControllerSourceIndex.find(raw);
 		if (it == ControllerSourceIndex.end())
@@ -135,7 +135,7 @@ namespace TomCat {
 		DisabledPairsDirty = true;
 	}
 
-	void Physics3DWorld::Impl::SyncEntitySourceSnapshots(Scene& scene, entt::entity raw)
+	void Physics3DWorld::Impl::SyncEntitySourceSnapshots(Scene& scene, ekit::Entity raw)
 	{
 		auto& registry = scene.m_Registry;
 		if (!registry.valid(raw))
@@ -171,7 +171,7 @@ namespace TomCat {
 		cc.CollisionFlags = 0;
 	}
 
-	void Physics3DWorld::Impl::ReconcileCharacterEntity(Scene& scene, entt::entity raw, std::unordered_set<uint64_t>* outDesired)
+	void Physics3DWorld::Impl::ReconcileCharacterEntity(Scene& scene, ekit::Entity raw, std::unordered_set<uint64_t>* outDesired)
 	{
 		auto& registry = scene.m_Registry;
 		if (!registry.valid(raw) || !registry.all_of<ID, Transform>(raw))
@@ -285,7 +285,7 @@ namespace TomCat {
 	{
 		auto& registry = scene.m_Registry;
 		std::unordered_set<uint64_t> desired;
-		for (entt::entity raw : registry.view<ID, Transform, CharacterController3D>())
+		for (ekit::Entity raw : registry.view<ID, Transform, CharacterController3D>())
 		{
 			++Stats.ScannedEntities;
 			ReconcileCharacterEntity(scene, raw, &desired);
@@ -299,7 +299,7 @@ namespace TomCat {
 					BodyMetaMap.Erase(it->second.InnerBodyID.GetIndexAndSequenceNumber());
 				it = Characters.erase(it);
 				if (Entity entity = scene.FindEntityByUUID(UUID(removedUUID)); entity && entity.HasComponent<CharacterController3D>())
-					ClearCharacterState(registry.get<CharacterController3D>(entt::entity(entity)));
+					ClearCharacterState(registry.get<CharacterController3D>(ekit::Entity(entity)));
 				RemoveEntityContactsOnDestroy(removedUUID);
 			}
 			else
@@ -322,7 +322,7 @@ namespace TomCat {
 		return lock.Succeeded() ? &lock.GetBody() : nullptr;
 	}
 
-	bool Physics3DWorld::Impl::ReconcileJointsForEntity(Scene& scene, entt::entity raw)
+	bool Physics3DWorld::Impl::ReconcileJointsForEntity(Scene& scene, ekit::Entity raw)
 	{
 		auto& registry = scene.m_Registry;
 		if (!registry.valid(raw) || !registry.all_of<ID, Transform>(raw))
@@ -619,15 +619,15 @@ namespace TomCat {
 		auto& registry = scene.m_Registry;
 		JointEntityToBodyUUIDs.clear();
 		BodyUUIDToJointEntities.clear();
-		std::unordered_set<entt::entity> jointEntities;
-		for (entt::entity raw : registry.view<ID, Transform, FixedJoint3D>()) jointEntities.insert(raw);
-		for (entt::entity raw : registry.view<ID, Transform, HingeJoint3D>()) jointEntities.insert(raw);
-		for (entt::entity raw : registry.view<ID, Transform, DistanceJoint3D>()) jointEntities.insert(raw);
-		for (entt::entity raw : registry.view<ID, Transform, BallSocketJoint3D>()) jointEntities.insert(raw);
+		std::unordered_set<ekit::Entity> jointEntities;
+		for (ekit::Entity raw : registry.view<ID, Transform, FixedJoint3D>()) jointEntities.insert(raw);
+		for (ekit::Entity raw : registry.view<ID, Transform, HingeJoint3D>()) jointEntities.insert(raw);
+		for (ekit::Entity raw : registry.view<ID, Transform, DistanceJoint3D>()) jointEntities.insert(raw);
+		for (ekit::Entity raw : registry.view<ID, Transform, BallSocketJoint3D>()) jointEntities.insert(raw);
 
 		std::unordered_set<uint64_t> desiredUUIDs;
 		bool anyChanged = false;
-		for (entt::entity raw : jointEntities)
+		for (ekit::Entity raw : jointEntities)
 		{
 			++Stats.ScannedEntities;
 			desiredUUIDs.insert(uint64_t(registry.get<ID>(raw).id));
@@ -663,18 +663,17 @@ namespace TomCat {
 			const auto colliders = registry.view<const MeshCollider3D>();
 			if (colliders.size() != m_Impl->MeshSources.size())
 				return true;
-			const auto* meshStorage = registry.storage<MeshComponent>();
 			if (m_Impl->MeshSourcesOrdered)
 			{
 				size_t index = 0;
 				const auto* entries = m_Impl->MeshSources.data();
-				for (auto [raw, collider] : colliders.each())
+				for (auto raw : colliders)
 				{
+					const auto& collider = registry.get<MeshCollider3D>(raw);
 					const auto& entry = entries[index++];
 					if (raw != entry.first)
 						return true;
-					const MeshComponent* mesh = (!uint64_t(collider.MeshHandle) && meshStorage && meshStorage->contains(raw))
-						? &meshStorage->get(raw) : nullptr;
+					const MeshComponent* mesh = (!uint64_t(collider.MeshHandle)) ? registry.try_get<MeshComponent>(raw) : nullptr;
 					if (ReadMeshColliderSource(collider, mesh) != entry.second)
 						return true;
 				}
@@ -686,8 +685,7 @@ namespace TomCat {
 					if (!registry.valid(cachedEntity) || !colliders.contains(cachedEntity))
 						return true;
 					const auto& collider = colliders.get<const MeshCollider3D>(cachedEntity);
-					const MeshComponent* mesh = (!uint64_t(collider.MeshHandle) && meshStorage && meshStorage->contains(cachedEntity))
-						? &meshStorage->get(cachedEntity) : nullptr;
+					const MeshComponent* mesh = (!uint64_t(collider.MeshHandle)) ? registry.try_get<MeshComponent>(cachedEntity) : nullptr;
 					if (ReadMeshColliderSource(collider, mesh) != previous)
 						return true;
 				}
@@ -703,16 +701,15 @@ namespace TomCat {
 		}
 		if (!m_Impl->NonStaticBodyUUIDs.empty())
 		{
-			const auto* rbStorage = registry.storage<Rigidbody3D>();
 			for (uint64_t uuid : m_Impl->NonStaticBodyUUIDs)
 			{
 				auto it = m_Impl->Bodies.find(uuid);
-				if (it == m_Impl->Bodies.end() || it->second.RawEntity == entt::null)
+				if (it == m_Impl->Bodies.end() || it->second.RawEntity == ekit::Entity::Null)
 					continue;
-				const entt::entity raw = it->second.RawEntity;
-				if (!registry.valid(raw) || !rbStorage || !rbStorage->contains(raw))
+				const ekit::Entity raw = it->second.RawEntity;
+				if (!registry.valid(raw) || !registry.all_of<Rigidbody3D>(raw))
 					return true;
-				if (ComputeRigidbodyConfigHash(rbStorage->get(raw)) != it->second.RigidbodyHash)
+				if (ComputeRigidbodyConfigHash(registry.get<Rigidbody3D>(raw)) != it->second.RigidbodyHash)
 					return true;
 			}
 		}
@@ -725,7 +722,7 @@ namespace TomCat {
 		auto& registry = scene.m_Registry;
 
 		bool sceneFullResync = false;
-		std::vector<entt::entity> dirtyEntities;
+		std::vector<ekit::Entity> dirtyEntities;
 		std::vector<UUID> destroyedUUIDs;
 		scene.ConsumePhysics3DDirty(sceneFullResync, dirtyEntities, destroyedUUIDs);
 
@@ -800,9 +797,9 @@ namespace TomCat {
 				for (uint64_t uuid : m_Impl->NonStaticBodyUUIDs)
 				{
 					auto it = m_Impl->Bodies.find(uuid);
-					if (it == m_Impl->Bodies.end() || it->second.RawEntity == entt::null)
+					if (it == m_Impl->Bodies.end() || it->second.RawEntity == ekit::Entity::Null)
 						continue;
-					const entt::entity raw = it->second.RawEntity;
+					const ekit::Entity raw = it->second.RawEntity;
 					if (!registry.valid(raw))
 					{
 						destroyedUUIDs.push_back(UUID(uuid));
@@ -824,8 +821,9 @@ namespace TomCat {
 			m_Impl->MeshSourceIndex.clear();
 			m_Impl->MeshAssetToEntities.clear();
 			m_Impl->EntityToMeshAsset.clear();
-			for (auto [raw, collider] : registry.view<const MeshCollider3D>().each())
+			for (auto raw : registry.view<const MeshCollider3D>())
 			{
+				const auto& collider = registry.get<MeshCollider3D>(raw);
 				const auto src = ReadMeshColliderSource(collider, registry.try_get<MeshComponent>(raw));
 				m_Impl->UpsertMeshSource(raw, src);
 				m_Impl->SetEntityMeshAsset(raw, src.Handle);
@@ -857,8 +855,8 @@ namespace TomCat {
 		{
 			++m_Impl->Stats.IncrementalSyncs;
 			std::unordered_set<uint64_t> changedBodyUUIDs;
-			std::unordered_set<entt::entity> affectedEntities;
-			std::unordered_set<entt::entity> affectedJointEntities;
+			std::unordered_set<ekit::Entity> affectedEntities;
+			std::unordered_set<ekit::Entity> affectedJointEntities;
 
 			auto enqueueSubtreeColliders = [&](Entity root) {
 				std::vector<UUID> stack;
@@ -870,7 +868,7 @@ namespace TomCat {
 					stack.pop_back();
 					if (Entity child = scene.FindEntityByUUID(childUUID))
 					{
-						affectedEntities.insert(entt::entity(child));
+						affectedEntities.insert(ekit::Entity(child));
 						const auto& grand = scene.GetChildrenUUIDsByUUIDRef(childUUID);
 						stack.insert(stack.end(), grand.begin(), grand.end());
 					}
@@ -899,7 +897,7 @@ namespace TomCat {
 				if (auto ownerIt = m_Impl->ChildToOwnerBody.find(uuid); ownerIt != m_Impl->ChildToOwnerBody.end())
 				{
 					if (Entity ownerEnt = scene.FindEntityByUUID(UUID(ownerIt->second)))
-						affectedEntities.insert(entt::entity(ownerEnt));
+						affectedEntities.insert(ekit::Entity(ownerEnt));
 					m_Impl->ChildToOwnerBody.erase(ownerIt);
 				}
 				auto removeJointByUUID = [&](std::unordered_map<uint64_t, Impl::JointRecord>& map) {
@@ -918,7 +916,7 @@ namespace TomCat {
 				{
 					// Removing an owner also removes its links from every remote endpoint.
 					const auto owners = revIt->second;
-					for (entt::entity je : owners)
+					for (ekit::Entity je : owners)
 					{
 						if (registry.valid(je))
 							affectedJointEntities.insert(je);
@@ -933,7 +931,7 @@ namespace TomCat {
 			{
 				for (size_t i = 0; i < m_Impl->MeshSources.size();)
 				{
-					const entt::entity e = m_Impl->MeshSources[i].first;
+					const ekit::Entity e = m_Impl->MeshSources[i].first;
 					if (!registry.valid(e) || !registry.all_of<MeshCollider3D>(e))
 					{
 						m_Impl->RemoveMeshSource(e);
@@ -943,7 +941,7 @@ namespace TomCat {
 				}
 				for (size_t i = 0; i < m_Impl->ControllerEnabledStates.size();)
 				{
-					const entt::entity e = m_Impl->ControllerEnabledStates[i].first;
+					const ekit::Entity e = m_Impl->ControllerEnabledStates[i].first;
 					if (!registry.valid(e) || !registry.all_of<CharacterController3D>(e))
 						m_Impl->RemoveControllerSource(e);
 					else ++i;
@@ -951,7 +949,7 @@ namespace TomCat {
 			}
 
 			// 2. Expand dirty entities to owning rigidbody/controller and compound descendants
-			for (entt::entity raw : dirtyEntities)
+			for (ekit::Entity raw : dirtyEntities)
 			{
 				if (!registry.valid(raw))
 					continue;
@@ -963,10 +961,10 @@ namespace TomCat {
 				if (auto ownerIt = m_Impl->ChildToOwnerBody.find(uuid); ownerIt != m_Impl->ChildToOwnerBody.end())
 				{
 					if (Entity oldOwner = scene.FindEntityByUUID(UUID(ownerIt->second)))
-						affectedEntities.insert(entt::entity(oldOwner));
+						affectedEntities.insert(ekit::Entity(oldOwner));
 				}
 				if (Entity newOwner = m_Impl->NearestPhysicsAncestor(scene, entity))
-					affectedEntities.insert(entt::entity(newOwner));
+					affectedEntities.insert(ekit::Entity(newOwner));
 				if (registry.any_of<Rigidbody3D, CharacterController3D>(raw)
 					|| m_Impl->OwnerToChildren.contains(uuid)
 					|| m_Impl->Characters.contains(uuid))
@@ -978,7 +976,7 @@ namespace TomCat {
 			m_Impl->Stats.SyncedDirtyEntities += affectedEntities.size();
 
 			// 3. Reconcile affected characters first (enabled controller takes precedence over Rigidbody3D)
-			for (entt::entity raw : affectedEntities)
+			for (ekit::Entity raw : affectedEntities)
 			{
 				if (!registry.valid(raw)) continue;
 				if (registry.all_of<CharacterController3D>(raw)
@@ -995,7 +993,7 @@ namespace TomCat {
 			std::vector<Impl::CollectedShape> solidShapes;
 			std::vector<Impl::CollectedShape> triggerShapes;
 			std::vector<uint64_t> childScratch;
-			for (entt::entity raw : affectedEntities)
+			for (ekit::Entity raw : affectedEntities)
 			{
 				if (!registry.valid(raw)) continue;
 				if (m_Impl->ReconcileBodyEntity(scene, raw, batch, descs, solidShapes, triggerShapes, childScratch))
@@ -1015,13 +1013,13 @@ namespace TomCat {
 			{
 				if (auto revIt = m_Impl->BodyUUIDToJointEntities.find(bodyUUID); revIt != m_Impl->BodyUUIDToJointEntities.end())
 				{
-					for (entt::entity je : revIt->second)
+					for (ekit::Entity je : revIt->second)
 						if (registry.valid(je))
 							affectedJointEntities.insert(je);
 				}
 			}
 			bool anyJointChanged = false;
-			for (entt::entity je : affectedJointEntities)
+			for (ekit::Entity je : affectedJointEntities)
 				anyJointChanged |= m_Impl->ReconcileJointsForEntity(scene, je);
 			if (anyJointChanged || m_Impl->DisabledPairsDirty)
 				m_Impl->RefreshDisabledPairs();

@@ -43,8 +43,8 @@ function Assert-TomCatFileSha256 {
 
 function Get-TomCatReleaseDependencies {
     return @(
-        [ordered]@{ Name = 'Box2D'; Version = ''; License = 'MIT'; Notice = 'TomCat\vendor\Box2D\LICENSE'; Mode = 'Full' },
-        [ordered]@{ Name = 'EnTT'; Version = ''; License = 'MIT'; Notice = 'TomCat\vendor\entt\LICENSE.txt'; Mode = 'Full' },
+        [ordered]@{ Name = 'Butter'; Version = '616e9130e151b016c3638fc905b1485d57ebf9ec'; License = 'MIT'; Notice = 'TomCat\vendor\Butter\LICENSE'; Mode = 'Full' },
+        [ordered]@{ Name = 'ekit'; Version = '3c1a98aead23dfae96c0f62ec838922180ffdcdd'; License = 'MIT'; Notice = 'TomCat\vendor\ekit\LICENSE'; Mode = 'Full' },
         [ordered]@{ Name = 'GLFW'; Version = ''; License = 'Zlib'; Notice = 'TomCat\vendor\GLFW\LICENSE.md'; Mode = 'Full' },
         [ordered]@{ Name = 'GLM'; Version = ''; License = 'NOASSERTION'; Notice = 'TomCat\vendor\glm\copying.txt'; Mode = 'Full' },
         [ordered]@{ Name = 'Dear ImGui'; Version = ''; License = 'MIT'; Notice = 'TomCat\vendor\ImGui\LICENSE.txt'; Mode = 'Full' },

@@ -36,21 +36,24 @@
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-// Box2D
-#include "box2d/b2_world.h"
-#include "box2d/b2_body.h"
-#include "box2d/b2_circle_shape.h"
-#include "box2d/b2_contact.h"
-#include "box2d/b2_fixture.h"
-#include "box2d/b2_distance_joint.h"
-#include "box2d/b2_joint.h"
-#include "box2d/b2_polygon_shape.h"
-#include "box2d/b2_revolute_joint.h"
-#include "box2d/b2_weld_joint.h"
-#include "box2d/b2_world_callbacks.h"
+// Butter
+#include "TomCat/Physics/Physics2D.h"
+#include <mutex>
 
 namespace TomCat {
 	using namespace SceneDetail;
+
+	ekit::ComponentTypeId SceneWorld::ResolveType(const char* name)
+	{
+		// Own the name, since its originating DLL can be unloaded and reloaded.
+		static std::mutex mutex;
+		static std::unordered_map<std::string, ekit::ComponentTypeId> ids;
+		std::lock_guard lock(mutex);
+		auto [it, inserted] = ids.try_emplace(name);
+		if (inserted)
+			it->second = ekit::detail::NextComponentTypeId().fetch_add(1);
+		return it->second;
+	}
 
 	Scene::Scene()
 	{
@@ -62,7 +65,7 @@ namespace TomCat {
 		if (m_Physics2DSettings == settings)
 			return;
 		m_Physics2DSettings = settings;
-		// Existing Box2D contacts must be re-evaluated after a matrix change.
+		// Existing Butter contacts must be re-evaluated after a matrix change.
 		// Reuse the normal safe definition boundary instead of mutating a locked world.
 		if (m_RuntimeRunning)
 		{
@@ -79,17 +82,17 @@ namespace TomCat {
 	}
 
 	template<typename Component>
-	static void CopyComponent(entt::registry& dst, entt::registry& src, const std::unordered_map<UUID, entt::entity>& enttMap)
+	static void CopyComponent(TomCat::SceneWorld& dst, TomCat::SceneWorld& src, const std::unordered_map<UUID, ekit::Entity>& entityMap)
 	{
 		auto view = src.view<Component>();
 		for (auto e : view)
 		{
 			UUID uuid = src.get<ID>(e).id;
-			TC_Core_Assert(enttMap.find(uuid) != enttMap.end());
-			entt::entity dstEnttID = enttMap.at(uuid);
+			TC_Core_Assert(entityMap.find(uuid) != entityMap.end());
+			ekit::Entity dstHandle = entityMap.at(uuid);
 
 			auto& component = src.get<Component>(e);
-			dst.emplace_or_replace<Component>(dstEnttID, component);
+			dst.emplace_or_replace<Component>(dstHandle, component);
 		}
 	}
 
@@ -173,8 +176,8 @@ namespace TomCat {
 		newScene->m_Physics2DSettings = other->m_Physics2DSettings;
 		newScene->m_Physics3DSettings = other->m_Physics3DSettings;
 
-		std::unordered_map<UUID, entt::entity> enttMap;
-		enttMap.reserve(other->m_EntityOrder.size());
+		std::unordered_map<UUID, ekit::Entity> entityMap;
+		entityMap.reserve(other->m_EntityOrder.size());
 		newScene->m_EntityMap.reserve(other->m_EntityOrder.size());
 		newScene->m_EntityOrder.reserve(other->m_EntityOrder.size());
 		// Names only need to be unique among siblings (Godot/Unity semantics).
@@ -199,13 +202,13 @@ namespace TomCat {
 			const std::string name = siblingNames.MakeUnique(sourceEntity.GetName());
 			siblingNames.Add(name);
 			Entity newEntity = newScene->CreateEntityIdentity(uuid, name);
-			enttMap[uuid] = (entt::entity)newEntity;
+			entityMap[uuid] = (ekit::Entity)newEntity;
 		}
 
 		// ComponentCodecs is the single copy policy consumed by Scene, Duplicate and
 		// Prefab. Registered components therefore join every copy path without a
 		// new Scene.cpp type list.
-		for (const auto& [uuid, destinationHandle] : enttMap)
+		for (const auto& [uuid, destinationHandle] : entityMap)
 		{
 			Entity sourceEntity = other->FindEntityByUUID(uuid);
 			Entity destinationEntity(destinationHandle, newScene.get());
@@ -225,9 +228,9 @@ namespace TomCat {
 			if (sourceParentIt == other->m_ParentMap.end())
 				continue;
 			const UUID parentUUID = sourceParentIt->second;
-			auto childIt = enttMap.find(childUUID);
-			auto parentIt = enttMap.find(parentUUID);
-			if (childIt == enttMap.end() || parentIt == enttMap.end())
+			auto childIt = entityMap.find(childUUID);
+			auto parentIt = entityMap.find(parentUUID);
+			if (childIt == entityMap.end() || parentIt == entityMap.end())
 				continue;
 
 			newScene->m_ParentMap[childUUID] = parentUUID;
@@ -275,7 +278,7 @@ namespace TomCat {
 		entity.AddComponent<Transform>();
 		auto& tag = entity.AddComponent<Tag>();
 		tag._Tag = name;
-		m_EntityMap.emplace(uuid, (entt::entity)entity);
+		m_EntityMap.emplace(uuid, (ekit::Entity)entity);
 		m_EntityOrder.push_back(uuid);
 		MarkEntityPhysics3DDirty(entity.m_EntityHandle, false);
 		return entity;
@@ -400,7 +403,7 @@ namespace TomCat {
 			|| entity.HasComponent<Rigidbody2D>() || entity.HasComponent<BoxCollider2D>()
 			|| entity.HasComponent<CircleCollider2D>() || entity.HasComponent<DistanceJoint2D>()
 			|| entity.HasComponent<RevoluteJoint2D>() || entity.HasComponent<WeldJoint2D>();
-		for (entt::entity jointEntity : m_Registry.view<DistanceJoint2D>())
+		for (ekit::Entity jointEntity : m_Registry.view<DistanceJoint2D>())
 		{
 			auto& joint = m_Registry.get<DistanceJoint2D>(jointEntity);
 			if (joint.ConnectedEntity == entityUUID)
@@ -412,7 +415,7 @@ namespace TomCat {
 				affectsRuntimePhysics = true;
 			}
 		}
-		for (entt::entity jointEntity : m_Registry.view<RevoluteJoint2D>())
+		for (ekit::Entity jointEntity : m_Registry.view<RevoluteJoint2D>())
 		{
 			auto& joint = m_Registry.get<RevoluteJoint2D>(jointEntity);
 			if (joint.ConnectedEntity == entityUUID)
@@ -422,7 +425,7 @@ namespace TomCat {
 				affectsRuntimePhysics = true;
 			}
 		}
-		for (entt::entity jointEntity : m_Registry.view<WeldJoint2D>())
+		for (ekit::Entity jointEntity : m_Registry.view<WeldJoint2D>())
 		{
 			auto& joint = m_Registry.get<WeldJoint2D>(jointEntity);
 			if (joint.ConnectedEntity == entityUUID)
@@ -432,22 +435,22 @@ namespace TomCat {
 				affectsRuntimePhysics = true;
 			}
 		}
-		for (entt::entity jointEntity : m_Registry.view<FixedJoint3D>())
+		for (ekit::Entity jointEntity : m_Registry.view<FixedJoint3D>())
 		{
 			auto& joint = m_Registry.get<FixedJoint3D>(jointEntity);
 			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; MarkEntityPhysics3DDirty(jointEntity, false); }
 		}
-		for (entt::entity jointEntity : m_Registry.view<HingeJoint3D>())
+		for (ekit::Entity jointEntity : m_Registry.view<HingeJoint3D>())
 		{
 			auto& joint = m_Registry.get<HingeJoint3D>(jointEntity);
 			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; MarkEntityPhysics3DDirty(jointEntity, false); }
 		}
-		for (entt::entity jointEntity : m_Registry.view<DistanceJoint3D>())
+		for (ekit::Entity jointEntity : m_Registry.view<DistanceJoint3D>())
 		{
 			auto& joint = m_Registry.get<DistanceJoint3D>(jointEntity);
 			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; MarkEntityPhysics3DDirty(jointEntity, false); }
 		}
-		for (entt::entity jointEntity : m_Registry.view<BallSocketJoint3D>())
+		for (ekit::Entity jointEntity : m_Registry.view<BallSocketJoint3D>())
 		{
 			auto& joint = m_Registry.get<BallSocketJoint3D>(jointEntity);
 			if (joint.ConnectedEntity == entityUUID) { joint.ConnectedEntity = UUID(0); joint.RuntimeJoint = 0; MarkEntityPhysics3DDirty(jointEntity, false); }
@@ -462,12 +465,12 @@ namespace TomCat {
 			m_Physics3DSyncRequired = true;
 		RecordRender3DDestroyed(entity.m_EntityHandle);
 
-		// Defer Box2D destruction to the next safe synchronization point. This
+		// Defer Butter destruction to the next safe synchronization point. This
 		// avoids invalidating joints implicitly (DestroyBody destroys every attached
 		// joint) and also keeps all world mutation outside a locked Step callback.
 		// Keep the owned body in m_RuntimeBodies until the next synchronization.
 		// The ECS identity may disappear now, but the map is the authoritative
-		// handle needed to destroy that Box2D object (and its fixtures) safely.
+		// handle needed to destroy that Butter object (and its fixtures) safely.
 		m_SuspendedRuntimeBodyStates.erase(entityUUID);
 		if (affectsRuntimePhysics)
 			m_HasRuntimePhysicsDefinition = false;
@@ -550,7 +553,7 @@ namespace TomCat {
 	Entity Scene::GetPrimaryCameraEntity()
 	{
 		auto view = m_Registry.view<C_Camera>();
-		for (const entt::entity handle : view)
+		for (const ekit::Entity handle : view)
 		{
 			const auto& camera = view.get<C_Camera>(handle);
 			Entity entity(handle, this);
@@ -577,7 +580,7 @@ namespace TomCat {
 			return references;
 
 		auto view = m_Registry.view<ID, SpriteRenderer>();
-		for (const entt::entity entity : view)
+		for (const ekit::Entity entity : view)
 		{
 			const auto& sprite = view.get<SpriteRenderer>(entity);
 			if (sprite.SpriteHandle != handle)
@@ -606,7 +609,7 @@ namespace TomCat {
 			}
 		}
 
-        auto record=[&](entt::entity raw,AssetHandle asset,const std::string& property) {
+        auto record=[&](ekit::Entity raw,AssetHandle asset,const std::string& property) {
             if(asset!=handle) return;
             AssetReference ref;ref.ReferencedAsset=handle;
             ref.PropertyPath="Entity "+std::to_string(uint64_t(m_Registry.get<ID>(raw).id))+"."+property;
@@ -665,7 +668,7 @@ namespace TomCat {
         }
         auto scriptsView = m_Registry.view<ID, CSharpScripts>();
 		auto animatorView = m_Registry.view<ID, SpriteAnimator>();
-		for (const entt::entity entity : animatorView)
+		for (const ekit::Entity entity : animatorView)
 		{
 			const uint64_t entityID = static_cast<uint64_t>(
 				animatorView.get<ID>(entity).id);
@@ -688,7 +691,7 @@ namespace TomCat {
 			}
 		}
 		auto audioView = m_Registry.view<ID, AudioSource>();
-		for (const entt::entity entity : audioView)
+		for (const ekit::Entity entity : audioView)
 		{
 			const auto& source = audioView.get<AudioSource>(entity);
 			if (source.Clip != handle)
@@ -701,7 +704,7 @@ namespace TomCat {
 			references.push_back(std::move(reference));
 		}
 
-		for (const entt::entity entity : scriptsView)
+		for (const ekit::Entity entity : scriptsView)
 		{
 			const uint64_t entityID = static_cast<uint64_t>(scriptsView.get<ID>(entity).id);
 			const auto& scripts = scriptsView.get<CSharpScripts>(entity).Scripts;
