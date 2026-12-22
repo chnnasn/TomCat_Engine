@@ -12,6 +12,8 @@
 #include "../../../Editor/TomCatInut/src/EditorTileGrid.h"
 #include "TomCat/Core/Application.h"
 #include "TomCat/Core/Input.h"
+#include "TomCat/Core/ApplicationPaths.h"
+#include "TomCat/Asset/SpriteAsset.h"
 #include "TomCat/Core/KeyCodes.h"
 #include "TomCat/Core/MouseCodes.h"
 #include "TomCat/Core/Log.h"
@@ -814,6 +816,7 @@ static int CaptureAssetAuthoringVisuals(const std::filesystem::path& outDirArg) 
 
 int main(int argc, char** argv) {
     Log::Init();
+    ApplicationPaths::SetRuntimePackageRoot(std::filesystem::absolute(argv[0]).parent_path());
     try { CheckInspectorNumbers(); }
     catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }
     if (argc == 2 && std::string(argv[1]) == "--numeric-controls") return 0;
@@ -863,6 +866,97 @@ int main(int argc, char** argv) {
         auto project=Project::Inspect(fixture.Root/"Project.tcproj");
         Require(project && project->IsValid(),"Could not open inspector fixture");
         panel.SetProject(project);
+        if (!capture) {
+            HierarchyPanelShared shared;
+            shared.Project=project;
+            shared.Context=CreateRef<Scene>();
+            auto grid=shared.Context->CreateEntity("Grid");
+            grid.AddComponent<Grid2D>();
+            auto map=shared.Context->CreateEntity("Tilemap");
+            map.AddComponent<Tilemap2D>();
+            shared.Context->SetParent(map,grid);
+            SceneAuthoringEditorsPanel editor(shared);
+            bool open=true;
+            auto frame=[&](const char* name,const char* activate=nullptr) {
+                application.GetImGuiLayer()->Begin();
+                auto* window=ImGui::FindWindowByName(name);
+                if (window) {
+                    ImGui::SetWindowSize(window,{700,700});
+                    ImGui::SetWindowPos(window,ImGui::GetMainViewport()->Pos);
+                    if (activate) {
+                        auto id=window->GetID(activate);
+                        GImGui->NavActivateId=GImGui->NavActivateDownId=GImGui->NavActivatePressedId=id;
+                    }
+                }
+                if (!strcmp(name,"Animator")) editor.OnAnimatorGraphImGuiRender(&open);
+                else if (!strcmp(name,"Timeline")) editor.DrawTimeline(open,true);
+                else editor.OnTilePaletteImGuiRender(&open);
+                application.GetImGuiLayer()->End();
+            };
+            frame("Tile Palette");
+            frame("Animator");
+            frame("Timeline");
+            shared.SelectionContext=grid;
+            frame("Timeline");
+            Require(!grid.HasComponent<TimelineDirector>(),"Timeline mutated selection on open");
+            frame("Timeline","Create");
+            Require(grid.HasComponent<TimelineDirector>() && uint64_t(grid.ReadComponent<TimelineDirector>().Timeline),"Create did not bind Timeline");
+            frame("Timeline","Lock");
+            shared.SelectionContext=map;
+            frame("Timeline","Create");
+            Require(!map.HasComponent<TimelineDirector>(),"Lock switched Timeline target");
+            frame("Animator","New Controller");
+            frame("Animator");
+            frame("Tile Palette","Select");
+            Require(editor.TileBrushTarget()==map,"No Scene brush target");
+            shared.SelectionContext=grid;
+            frame("Tile Palette");
+            Require(editor.TileBrushTarget()==map,"Brush lost target on selection change");
+            shared.SelectionContext={};
+            frame("Tile Palette");
+            Require(editor.TileBrushTarget()==map,"Brush lost target on deselect");
+            for (const auto& sprite : GetBuiltInSpriteAssets()) {
+                auto texture=Texture2D::Create(GetBuiltInSpriteAssetPath(sprite.Handle));
+                Require(texture && texture->IsLoaded(),"Built-in sprite could not be decoded");
+            }
+            TilePaletteAsset palette;
+            palette.Tiles.push_back({{-1,2},AssetHandle(BuiltInSquareSpriteHandleValue)});
+            std::string text, error;
+            Require(TilePaletteAssetCodec::Encode(palette,text,error),"Encode brush palette");
+            const auto path=fixture.Root/"Assets/Test.tctilepalette";
+            std::ofstream(path)<<text;
+            Require(editor.OpenAuthoringAsset(AssetManager::Get().ImportAsset(path),AssetType::TilePalette),"Open brush palette");
+            frame("Tile Palette","Paint");
+            Require(editor.TileBrushTarget()==map,"Document disconnected from Scene target");
+            int actions=0;
+            shared.SceneModified=[&](SceneModificationPhase phase){ if (phase==SceneModificationPhase::Instant) ++actions; };
+            auto stroke=[&](bool press, std::optional<glm::ivec2> hit) {
+                ImGui::GetIO().AddMouseButtonEvent(0,press);
+                application.GetImGuiLayer()->Begin();
+                Require(press ? ImGui::IsMouseClicked(0) : ImGui::IsMouseReleased(0),"Brush mouse event not delivered");
+                editor.UpdateTileStroke(true,hit);
+                application.GetImGuiLayer()->End();
+            };
+            stroke(true,glm::ivec2(0,0));
+            stroke(false,std::nullopt);
+            Require(actions==0 && map.ReadComponent<Tilemap2D>().Cells.empty(),"Cancelled stroke modified scene");
+            stroke(true,glm::ivec2(-2,1));
+            stroke(false,glm::ivec2(2,1));
+            Require(actions==1 && map.ReadComponent<Tilemap2D>().Cells.size()==5,"Paint stroke must commit once without gaps");
+            frame("Tile Palette","Erase");
+            stroke(true,glm::ivec2(0,1));
+            stroke(false,glm::ivec2(0,1));
+            Require(actions==2 && map.ReadComponent<Tilemap2D>().Cells.size()==4,"Eraser stroke");
+            editor.SwitchDocumentProject(fixture.Root,fixture.Root/"OtherProject");
+            frame("Tile Palette","Paint");
+            Require(!editor.TileBrushTarget(),"Previous project brush leaked into new project");
+            editor.SwitchDocumentProject(fixture.Root/"OtherProject",fixture.Root);
+            frame("Tile Palette","Select");
+            Require(editor.TileBrushTarget()==map,"Sole Tilemap not resolved after switching projects");
+            map.RemoveComponent<Tilemap2D>();
+            Require(!editor.TileBrushTarget(),"Deleted Tilemap retained input");
+            std::cout << "Animator / Timeline / Tile Palette contexts: PASS\n";
+        }
         {
             HierarchyPanelShared shared;
             shared.Project=project;

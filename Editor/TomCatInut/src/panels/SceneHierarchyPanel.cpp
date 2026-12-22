@@ -30,6 +30,9 @@ namespace TomCat {
 
 	void SceneHierarchyPanel::SetProject(const Ref<Project>& project)
 	{
+		m_Authors.SwitchDocumentProject(
+			m_Shared.Project ? m_Shared.Project->GetProjectDirectory() : std::filesystem::path{},
+			project ? project->GetProjectDirectory() : std::filesystem::path{});
 		m_Shared.Project = project;
 		if (m_Shared.Context && m_Shared.Project)
 		{

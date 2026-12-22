@@ -2436,6 +2436,49 @@ namespace TomCat {
 	}
 
 
+	void SceneAuthoringEditorsPanel::SwitchDocumentProject(const std::filesystem::path& previous,
+		const std::filesystem::path& next)
+	{
+		if (previous == next) return;
+		ClearSceneState();
+		m_MontagePreview.reset();
+		m_TimelinePreview.reset();
+		m_PreviewPlaying = false;
+		m_Brush = {};
+		m_EditPalette = false;
+		m_TileMessage.clear();
+		m_AnimatorMessage.clear();
+		m_TimelineMessage.clear();
+		m_ParameterFilter.fill(0);
+		m_AnimationClipAssetEditor.PreviewPlaying = false;
+		m_AnimatorControllerAssetEditor.PreviewMotion = false;
+		std::erase_if(m_Timelines, [](const auto& entry){ return !entry.second.Dirty; });
+		std::erase_if(m_Montages, [](const auto& entry){ return !entry.second.Dirty; });
+		for (auto& [id,draft] : m_Timelines) { draft.Director=0; draft.DragMode=0; }
+		for (auto& [id,draft] : m_Montages) { draft.Actor=0; draft.Playing=false; }
+		if (!previous.empty() && (m_AnimationClipAssetEditor.Dirty || m_AnimatorControllerAssetEditor.Dirty ||
+			m_TilePaletteAssetEditor.Dirty || !m_Timelines.empty() || !m_Montages.empty()))
+		{
+			auto& saved=m_ProjectDrafts[previous];
+			if (m_AnimationClipAssetEditor.Dirty) saved.Clip=std::move(m_AnimationClipAssetEditor);
+			if (m_AnimatorControllerAssetEditor.Dirty) saved.Controller=std::move(m_AnimatorControllerAssetEditor);
+			if (m_TilePaletteAssetEditor.Dirty) saved.Palette=std::move(m_TilePaletteAssetEditor);
+			if (m_Timelines.contains(m_TimelineHandle)) saved.Timeline=m_TimelineHandle;
+			if (m_Montages.contains(m_MontageHandle)) saved.Montage=m_MontageHandle;
+			saved.Timelines=std::move(m_Timelines);
+			saved.Montages=std::move(m_Montages);
+		}
+		ProjectDrafts restored;
+		if (auto node=m_ProjectDrafts.extract(next); node) restored=std::move(node.mapped());
+		m_AnimationClipAssetEditor=std::move(restored.Clip);
+		m_AnimatorControllerAssetEditor=std::move(restored.Controller);
+		m_TilePaletteAssetEditor=std::move(restored.Palette);
+		m_Timelines=std::move(restored.Timelines);
+		m_Montages=std::move(restored.Montages);
+		m_TimelineHandle=restored.Timeline;
+		m_MontageHandle=restored.Montage;
+	}
+
 	void SceneAuthoringEditorsPanel::OnSceneContextChanging()
 	{
 		// Runtime sprite overrides armed by timeline preview belong to the

@@ -104,6 +104,7 @@ namespace TomCat {
 		// Facade lifecycle hooks. OnSceneContextChanging must run while
 		// m_Shared.Context still refers to the outgoing scene.
 		void OnSceneContextChanging();
+		void SwitchDocumentProject(const std::filesystem::path& previous, const std::filesystem::path& next);
 		void OnSceneContextChanged(bool contextChanged);
 		void ClearSceneState();
 		void ResetRenamePopupState();
@@ -261,6 +262,18 @@ namespace TomCat {
 			std::string Message;
 		};
 
+		// Keep only unsaved work while visiting another project. Asset handles
+		// and Scene UUIDs have meaning only in their originating project.
+		struct ProjectDrafts
+		{
+			AnimationClipAssetEditorState Clip;
+			AnimatorControllerAssetEditorState Controller;
+			TilePaletteAssetEditorState Palette;
+			std::unordered_map<uint64_t,TimelineDraft> Timelines;
+			std::unordered_map<uint64_t,MontageDraft> Montages;
+			uint64_t Timeline = 0, Montage = 0;
+		};
+		std::unordered_map<std::filesystem::path,ProjectDrafts> m_ProjectDrafts;
 		void DrawAnimationClipAssetEditor();
 		void DrawAnimatorControllerAssetEditor();
 		void DrawTilePaletteAssetEditor();
