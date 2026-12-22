@@ -1270,9 +1270,9 @@ namespace TomCat {
 			changed = true;
 		}
 		const char* layouts[] = {
-			"Rectangle", "Isometric", "Isometric Z As Y", "Hexagon"
+			"Rectangle", "Isometric", "Isometric Z as Y", "Hexagonal - Pointed-Top", "Hexagonal - Flat-Top"
 		};
-		int layoutIndex = std::clamp(static_cast<int>(grid.Layout), 0, 3);
+		int layoutIndex = std::clamp(static_cast<int>(grid.Layout), 0, 4);
 		if (InspectorUI::Combo("Cell Layout", &layoutIndex, layouts,
 			static_cast<int>(std::size(layouts))))
 		{

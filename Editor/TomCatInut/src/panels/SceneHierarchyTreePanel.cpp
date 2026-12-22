@@ -680,10 +680,22 @@ namespace TomCat {
 			}
 			if (ImGui::BeginMenu("Tilemap"))
 			{
-				if (ImGui::MenuItem("Rectangular"))
+				using Layout = GridCellLayout2D;
+				struct Preset { const char* Name; Layout Kind; glm::vec2 Size; };
+				const Preset presets[] = {
+					{ "Hexagonal - Flat-Top", Layout::HexagonFlatTop, {1, .8660254f} },
+					{ "Hexagonal - Pointed-Top", Layout::Hexagon, {.8660254f, 1} },
+					{ "Isometric", Layout::Isometric, {1, .5f} },
+					{ "Isometric Z as Y", Layout::IsometricZAsY, {1, .5f} },
+					{ "Rectangular", Layout::Rectangle, {1, 1} }
+				};
+				for (const auto& preset : presets)
 				{
+					if (!ImGui::MenuItem(preset.Name)) continue;
 					Entity grid = m_Shared.Context->CreateEntity("Grid");
-					grid.AddComponent<Grid2D>();
+					auto& config = grid.AddComponent<Grid2D>();
+					config.Layout = preset.Kind;
+					config.CellSize = preset.Size;
 					if (parentForNewObject)
 						m_Shared.Context->SetParent(grid, parentForNewObject);
 					else

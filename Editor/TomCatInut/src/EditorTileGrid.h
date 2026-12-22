@@ -6,13 +6,16 @@
 #include <ImGui/imgui.h>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace TomCat::EditorTileGrid {
 
 // Draw on the Scene image, without submitting pickable geometry or accessing
 // the sparse cell list. Grid-only selections have no Tilemap to enumerate.
-inline int Draw(Entity selected, const glm::mat4& vp, glm::vec2 topLeft, glm::vec2 bottomRight)
+inline int Draw(Entity selected, const glm::mat4& vp, glm::vec2 topLeft, glm::vec2 bottomRight,
+    std::optional<glm::ivec2>* hit = nullptr)
 {
+    if (hit) hit->reset();
     if (!selected || (!selected.HasComponent<Grid2D>() && !selected.HasComponent<Tilemap2D>()))
         return 0;
     auto& scene = *selected.GetScene();
@@ -24,13 +27,14 @@ inline int Draw(Entity selected, const glm::mat4& vp, glm::vec2 topLeft, glm::ve
     const Grid2D* grid = owner && owner.HasComponent<Grid2D>() ? &owner.ReadComponent<Grid2D>() : nullptr;
     const Tilemap2D empty;
     const auto& map = isMap ? selected.ReadComponent<Tilemap2D>() : empty;
-    const bool hex = grid && grid->Layout == GridCellLayout2D::Hexagon;
+    const bool flat = grid && grid->Layout == GridCellLayout2D::HexagonFlatTop;
+    const bool hex = flat || (grid && grid->Layout == GridCellLayout2D::Hexagon);
 
     // Work in units of the runtime cell lattice. For staggered hex rows,
     // using two rows gives the vertical axis without an odd-row offset.
     auto center = [&](int x,int y) {
         TilemapCell cell;
-        cell.Coordinate = {x,y};
+        cell.Coordinate = flat ? glm::ivec2(y,x) : glm::ivec2(x,y);
         return glm::vec3(Tilemap2DRuntime::GetCellTransform(map,cell,grid)[3]);
     };
     const glm::dmat4 clip = glm::dmat4(vp) * glm::dmat4(scene.GetRuntimeRenderTransform(selected.GetUUID()));
@@ -122,6 +126,36 @@ inline int Draw(Entity selected, const glm::mat4& vp, glm::vec2 topLeft, glm::ve
                 a[axis]=b[axis]=i*step-.5;
                 line(a,b,std::fmod(i,5.)==0);
             }
+        }
+    }
+    if (hit) {
+        const auto mouse = ImGui::GetMousePos();
+        const auto uv = (glm::vec2(mouse.x,mouse.y)-topLeft)/size;
+        const auto p = inverse * glm::dvec3(2*uv.x-1,1-2*uv.y,1);
+        const auto world = origin*p.z + dx*p.x + dy*p.y;
+        if (uv.x>=0 && uv.x<1 && uv.y>=0 && uv.y<1 && p.z>=limit &&
+            std::abs(world.z)<=world.w && std::max(std::abs(p.x),std::abs(p.y))<1e8*p.z) {
+            const auto point = glm::dvec2(p)/p.z;
+            // Nearest staggered center in regular hex space, before any swizzle.
+            double best = 1e10;
+            glm::dvec2 c{};
+            int row = int(std::round(point.y));
+            for (int y=row-int(hex);y<=row+int(hex);++y) {
+                const double shift = hex && (y&1) ? .5 : 0;
+                const int x = int(std::round(point.x-shift));
+                const glm::dvec2 centerPoint(x+shift,y);
+                const auto delta = point-centerPoint;
+                const double dist = delta.x*delta.x + .75*delta.y*delta.y;
+                if (dist>=best) continue;
+                best=dist;
+                c=centerPoint;
+                *hit=flat ? glm::ivec2(y,x) : glm::ivec2(x,y);
+            }
+            const glm::dvec2 honeycomb[]={{0,2./3},{.5,1./3},{.5,-1./3},{0,-2./3},{-.5,-1./3},{-.5,1./3}};
+            const glm::dvec2 square[]={{-.5,-.5},{.5,-.5},{.5,.5},{-.5,.5}};
+            auto* outline=hex ? honeycomb : square;
+            const int n=hex ? 6 : 4;
+            for (int i=0;i<n;++i) line(c+outline[i],c+outline[(i+1)%n],true);
         }
     }
     draw->PopClipRect();

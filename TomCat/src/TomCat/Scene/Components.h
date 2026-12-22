@@ -718,7 +718,8 @@ namespace TomCat {
 		Rectangle = 0,
 		Isometric,
 		IsometricZAsY,
-		Hexagon
+		Hexagon, // pointed top, staggered rows (serialized value 3)
+		HexagonFlatTop // staggered columns
 	};
 
 	enum class GridCellSwizzle2D : int32_t

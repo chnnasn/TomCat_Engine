@@ -3131,7 +3131,7 @@ namespace TomCat {
 					[](Entity entity, const PropertyValue& value, std::string& error)
 					{
 						const int32_t layout = std::get<int32_t>(value);
-						if (layout < 0 || layout > 3)
+						if (layout < 0 || layout > static_cast<int32_t>(GridCellLayout2D::HexagonFlatTop))
 						{
 							error = "Grid2D.Layout is invalid";
 							return false;

@@ -142,6 +142,10 @@ namespace TomCat {
 					position = { (x - y) * stride.x * 0.5f,
 						(x + y) * stride.y * 0.5f, 0.0f };
 					break;
+                case GridCellLayout2D::HexagonFlatTop:
+                    position = { x * stride.x * 0.75f,
+                        (y + ((cell.Coordinate.x & 1) ? 0.5f : 0.0f)) * stride.y, 0.0f };
+                    break;
 				case GridCellLayout2D::Hexagon:
 					position = { (x + ((cell.Coordinate.y & 1) ? 0.5f : 0.0f))
 						* stride.x, y * stride.y * 0.75f, 0.0f };

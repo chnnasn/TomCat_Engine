@@ -216,6 +216,21 @@ static void CheckTileGrid(Application& app, const std::filesystem::path& screens
         Require(parentLines==18,"Empty parent Grid must show 10 vertical and 8 horizontal lines");
         Require(overlay(map,vp,off)==18,"Empty Tilemap lost its parent Grid");
         Require(overlay(standalone,vp,off)==10,"Standalone Tilemap did not use its stride");
+        const auto savedMouse = ImGui::GetIO().MousePos;
+        for (int kind=0; kind<=4; ++kind) {
+            layout.Layout=GridCellLayout2D(kind);
+            for (glm::ivec2 cell : {glm::ivec2{-3,-1},glm::ivec2{0,0},glm::ivec2{1,3}}) {
+                TilemapCell sample;
+                sample.Coordinate=cell;
+                const auto clip=vp*Tilemap2DRuntime::GetCellTransform(map.ReadComponent<Tilemap2D>(),sample,&layout)[3];
+                ImGui::GetIO().MousePos={off.x+(clip.x+1)*368,off.y+(1-clip.y)*103.5f};
+                std::optional<glm::ivec2> hit;
+                EditorTileGrid::Draw(map,vp,off,off+glm::vec2(736,207),&hit);
+                Require(hit && *hit==cell,"Tilemap Scene pick disagrees with runtime transform");
+            }
+        }
+        ImGui::GetIO().MousePos=savedMouse;
+        layout={};
         scene->SetEditorHidden(grid,true);
         Require(overlay(map,vp,off)==0,"Hidden Grid still draws over Scene");
         scene->SetEditorHidden(grid,false);
