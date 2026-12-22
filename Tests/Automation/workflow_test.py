@@ -167,10 +167,17 @@ public sealed class AutomationProbe : MonoBehaviour
     set_value(instance, 'TomCat.SpriteRenderer', 'Color', [.2,.3,.4,1])
     c.call('prefab_action', entity_id=instance, action='apply')
     assert prefab_path.read_bytes() != original_prefab
+    applied_prefab = prefab_path.read_bytes()
+    # A concurrent source edit must not be overwritten by scene history.
+    external_prefab = applied_prefab + b'\n# external change\n'
+    prefab_path.write_bytes(external_prefab)
+    c.fails('history_undo', 'UNDO_UNAVAILABLE')
+    assert prefab_path.read_bytes() == external_prefab
+    prefab_path.write_bytes(applied_prefab)
     c.call('history_undo')
     assert prefab_path.read_bytes() == original_prefab
     c.call('history_redo')
-    assert prefab_path.read_bytes() != original_prefab
+    assert prefab_path.read_bytes() == applied_prefab
     c.call('prefab_update', entity_id=instance, revert=True)
     c.call('entity_delete', entity_id=instance)
     c.call('history_undo')
@@ -248,9 +255,11 @@ public sealed class AutomationProbe : MonoBehaviour
     c.call('scene_save')
     result = c.call('build_player', development=False)
     output = Path(result['output_directory'])
-    exe = next(output.glob('*.exe'))
-    package = next(output.rglob('*.tcpak'))
-    subprocess.run([str(exe), '--validate-package', str(package)], cwd=output, timeout=120, check=True)
+    # The root exe is the launcher. Validate with the runtime next to Game.tcpak.
+    package, = output.glob('*_Data/Game.tcpak')
+    exe = package.parent / 'TomCatPlayer.exe'
+    assert exe.is_file() and any(output.glob('*.exe'))
+    subprocess.run([str(exe), '--validate-package', str(package)], cwd=package.parent, timeout=120, check=True)
     print('PASS create -> author -> compile -> attach -> prefab -> save -> input/steps/assert -> stop -> build', result, flush=True)
 
 

@@ -2751,22 +2751,57 @@ namespace TomCat {
         if (metadata && ImGui::SmallButton("Select source") && m_Shared.AssetReveal) m_Shared.AssetReveal(link.Source);
         if (ImGui::TreeNode("Overrides"))
         {
-            static UUID cachedRoot{0}; static Scene* cachedScene=nullptr; static double refreshed=0;
-            static std::vector<std::string> paths;
-            static std::vector<PrefabPropertyOverride> properties;
-            static std::string error;
-            if(cachedRoot!=entity.GetUUID() || cachedScene!=m_Shared.Context.get() || (m_Shared.PrefabOverridesDirty && ImGui::GetTime()-refreshed>0.5))
+            auto& view=m_Overrides;
+            if (view.Root!=entity.GetUUID()) view=OverrideView{};
+            auto& paths=view.Paths;
+            auto& properties=view.Properties;
+            const bool refresh=ImGui::SmallButton("Refresh differences") || view.Root!=entity.GetUUID()
+                || (m_Shared.PrefabOverridesDirty && ImGui::GetTime()-view.Refreshed>0.5);
+            if (refresh)
             {
-                cachedRoot=entity.GetUUID(); cachedScene=m_Shared.Context.get(); refreshed=ImGui::GetTime(); m_Shared.PrefabOverridesDirty=false;
-                PrefabLinkedInstance::GetOverridePaths(m_Shared.Context,entity.GetUUID(),paths,error);
-                if(error.empty()) PrefabLinkedInstance::GetPropertyOverrides(m_Shared.Context,entity.GetUUID(),properties,error);
+                view.Root=entity.GetUUID();
+                view.Refreshed=ImGui::GetTime();
+                m_Shared.PrefabOverridesDirty=false;
+                paths.clear(); properties.clear(); view.Error.clear();
+                if (!PrefabLinkedInstance::GetOverridePaths(m_Shared.Context,view.Root,paths,view.Error)
+                    || !PrefabLinkedInstance::GetPropertyOverrides(m_Shared.Context,view.Root,properties,view.Error))
+                {
+                    paths.clear(); properties.clear();
+                    if (view.Error.empty()) view.Error="Could not compare this instance. Refresh to retry.";
+                }
             }
-            if(ImGui::SmallButton("Refresh differences")) m_Shared.PrefabOverridesDirty=true;
-            if(!error.empty()) ImGui::TextWrapped("%s",error.c_str());
-            if(paths.empty()) ImGui::TextDisabled("No overrides. This instance matches its source.");
-            else
+            const bool canEdit=metadata && !metadata->IsMissing && view.Error.empty()
+                && m_Shared.PrefabCreationAllowed && m_Shared.PrefabAction && !m_Shared.PrefabOverridesDirty;
+            if (!view.Error.empty()) ImGui::TextWrapped("%s",view.Error.c_str());
+            else if (!metadata || metadata->IsMissing) ImGui::TextWrapped("Source missing. Restore the prefab before applying changes.");
+            else if (m_Shared.PrefabOverridesDirty) ImGui::TextDisabled("Updating differences...");
+            else if(paths.empty()) ImGui::TextDisabled("No overrides. This instance matches its source.");
+            if (!paths.empty())
             {
                 ImGui::Text("%zu changed paths",paths.size());
+                ImGui::SetNextItemWidth(-1);
+                if (ImGui::InputTextWithHint("##FilterOverrides","Filter properties...",view.Search.data(),view.Search.size()) || refresh)
+                {
+                    view.Matches.clear();
+                    for (size_t i=0;i<properties.size();++i)
+                        if (properties[i].Path.find(view.Search.data())!=std::string::npos) view.Matches.push_back(i);
+                    view.Selected=view.Matches.empty() ? -1 : 0;
+                }
+                if (view.Matches.empty()) ImGui::TextDisabled("No matching properties.");
+                else if (ImGui::BeginListBox("##Overrides",ImVec2(-1,ImGui::GetTextLineHeightWithSpacing()*6)))
+                {
+                    ImGuiListClipper clip;
+                    clip.Begin(static_cast<int>(view.Matches.size()));
+                    while (clip.Step()) for (int i=clip.DisplayStart;i<clip.DisplayEnd;++i)
+                    {
+                        const auto& path=properties[view.Matches[i]].Path;
+                        ImGui::PushID(i);
+                        if (ImGui::Selectable(path.c_str(),i==view.Selected)) view.Selected=i;
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",path.c_str());
+                        ImGui::PopID();
+                    }
+                    ImGui::EndListBox();
+                }
                 auto text=[](const PropertyValue& value) {
                     return std::visit([](const auto& item)->std::string {
                         using T=std::decay_t<decltype(item)>;
@@ -2776,23 +2811,29 @@ namespace TomCat {
                         else { std::string result; for(int i=0;i<item.length();++i) { if(i) result+=", "; result+=std::to_string(item[i]); } return result; }
                     },value);
                 };
-                ImGui::BeginChild("PropertyOverrides",ImVec2(0,230),true);
-                for(size_t i=0;i<properties.size();++i)
+                if (view.Selected>=0 && size_t(view.Selected)<view.Matches.size())
                 {
-                    const auto& item=properties[i]; ImGui::PushID(static_cast<int>(i));
+                    const auto& item=properties[view.Matches[view.Selected]]; ImGui::PushID(view.Selected);
                     ImGui::TextWrapped("%s",item.Path.c_str());
                     ImGui::TextWrapped("Source: %s",text(item.Before).c_str());
                     ImGui::TextWrapped("Instance: %s",text(item.After).c_str());
-                    ImGui::BeginDisabled(!m_Shared.PrefabCreationAllowed || !m_Shared.PrefabAction);
+                    ImGui::BeginDisabled(!canEdit);
                     auto queue=[&](int action) { m_Shared.PendingPrefabRoot=entity.GetUUID(); m_Shared.PendingPrefabAction=action; m_Shared.PendingPrefabEntity=item.EntityID; m_Shared.PendingPrefabComponent=item.ComponentID; m_Shared.PendingPrefabProperty=item.PropertyID; };
                     if(ImGui::SmallButton("Apply property")) queue(5);
                     ImGui::SameLine(); if(ImGui::SmallButton("Revert property")) queue(6);
                     ImGui::EndDisabled(); ImGui::Separator(); ImGui::PopID();
                 }
-                if(ImGui::TreeNode("All changes (including structure)")) { for(const auto& path:paths) ImGui::TextWrapped("%s",path.c_str()); ImGui::TreePop(); }
-                ImGui::EndChild();
+                if(ImGui::TreeNode("All changes (including structure)"))
+                {
+                    ImGui::BeginChild("##Paths",ImVec2(0,ImGui::GetTextLineHeightWithSpacing()*6),true,ImGuiWindowFlags_HorizontalScrollbar);
+                    ImGuiListClipper clip;
+                    clip.Begin(static_cast<int>(paths.size()));
+                    while (clip.Step()) for (int i=clip.DisplayStart;i<clip.DisplayEnd;++i) ImGui::TextUnformatted(paths[i].c_str());
+                    ImGui::EndChild();
+                    ImGui::TreePop();
+                }
             }
-            ImGui::BeginDisabled(!m_Shared.PrefabCreationAllowed || !m_Shared.PrefabAction);
+            ImGui::BeginDisabled(!canEdit);
             if (ImGui::Button("Update")) { m_Shared.PendingPrefabRoot = entity.GetUUID(); m_Shared.PendingPrefabAction = 0; }
             ImGui::SameLine();
             if (ImGui::Button("Apply All")) ImGui::OpenPopup("ApplyPrefabOverrides");
@@ -4855,6 +4896,7 @@ namespace TomCat {
 
 	void SceneInspectorPanel::OnSceneContextChanged()
 	{
+        m_Overrides=OverrideView{};
 		m_InspectorAssetPath.clear();
 		m_LockedInspectorAssetPath.clear();
 		m_InspectorLocked = false;
@@ -4864,6 +4906,7 @@ namespace TomCat {
 
 	void SceneInspectorPanel::ClearSceneState()
 	{
+        m_Overrides=OverrideView{};
 		m_TilemapBrushStates.clear();
 	}
 

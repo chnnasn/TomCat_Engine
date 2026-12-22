@@ -4,6 +4,7 @@
 // and tilemap brush state, extracted from SceneHierarchyPanel.
 
 #include "HierarchyPanelShared.h"
+#include "TomCat/Scene/Serialization/PrefabLink.h"
 #include "SceneAuthoringEditorsPanel.h"
 #include "TomCat/Scene/Components.h"
 #include "TomCat/Scene/Advanced2D.h"
@@ -38,7 +39,19 @@ namespace TomCat {
 		bool AcceptCSharpScriptDrop(Entity entity);
 
 	private:
-		struct TilemapBrushState
+        struct OverrideView
+        {
+            UUID Root{0};
+            double Refreshed=0;
+            std::vector<std::string> Paths;
+            std::vector<PrefabPropertyOverride> Properties;
+            std::string Error;
+            std::array<char,128> Search{};
+            std::vector<size_t> Matches;
+            int Selected=-1;
+        } m_Overrides;
+
+        struct TilemapBrushState
 		{
 			glm::ivec2 Coordinate{ 0, 0 };
 			AssetHandle SpriteHandle = AssetHandle(0);

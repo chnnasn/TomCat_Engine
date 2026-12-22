@@ -66,8 +66,11 @@ namespace TomCat {
 		const bool contextChanged = m_Shared.Context != context;
 		if (contextChanged || clearSelection)
 		{
-			m_Shared.MultiSelection.clear();
-			m_Tree.OnSceneContextReset();
+            // A queued override belongs to the old registry even if the new scene reuses its UUID.
+            m_Shared.PendingPrefabRoot=UUID(0);
+            m_Shared.PrefabOverridesDirty=true;
+            m_Shared.MultiSelection.clear();
+            m_Tree.OnSceneContextReset();
 			m_Shared.SelectionAnchor = UUID(0);
 		}
 		if (contextChanged && m_Shared.Context)
