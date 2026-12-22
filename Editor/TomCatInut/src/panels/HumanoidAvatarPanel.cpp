@@ -1,4 +1,5 @@
 #include "panels/HumanoidAvatarPanel.h"
+#include "SceneHierarchyDetail.h"
 #include "TomCat/Editor/EditorControls.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Scene/AvatarBinding.h"
@@ -119,25 +120,26 @@ namespace TomCat {
                 EditorUI::Combo("Limb",&draft.Limb,limbs,4);
                 auto& goal=avatar.Goals[draft.Limb];
                 EditorUI::SliderFloat("Influence",&goal.Weight,0.f,1.f);
-                EditorUI::DragFloat3("Local goal",&goal.Target.x,.01f,-1000.f,1000.f);
-                EditorUI::DragFloat3("Pole",&goal.Pole.x,.01f,-1000.f,1000.f);
-                std::array<char, 32> entBuf{};
-                if (goal.TargetEntityId != 0) std::snprintf(entBuf.data(), entBuf.size(), "%llu", static_cast<unsigned long long>(goal.TargetEntityId));
-                if (EditorUI::InputText("Target Entity ID", entBuf.data(), entBuf.size(), ImGuiInputTextFlags_CharsDecimal)) {
-                    goal.TargetEntityId = entBuf[0] ? std::strtoull(entBuf.data(), nullptr, 10) : 0ULL;
-                }
-                if (goal.TargetEntityId != 0) {
+                ImGui::PushID(draft.Limb);
+                EditorUI::Label("Target");
+                HierarchyDetail::DrawCinematicEntity(*e.GetScene(),goal.TargetEntityId,TimelineAsset::Kind::Transform);
+                ImGui::PopID();
+                if (goal.TargetEntityId) {
                     EditorUI::DragFloat3("Local offset",&goal.LocalOffset.x,.01f,-100.f,100.f);
+                    const auto target=e.GetScene()->FindEntityByUUID(UUID(goal.TargetEntityId));
+                    if (!target || !e.GetScene()->IsActiveInHierarchy(target))
+                        ImGui::TextWrapped("Target missing or inactive. IK will pause until it is available.");
                     if (ImGui::SmallButton("Clear target entity")) goal.TargetEntityId = 0;
-                }
+                } else EditorUI::DragFloat3("Local goal",&goal.Target.x,.01f,-1000.f,1000.f);
+                EditorUI::DragFloat3("Pole",&goal.Pole.x,.01f,-1000.f,1000.f);
                 EditorUI::Checkbox("Scene handle",&draft.MoveGoal);
                 if (draft.MoveGoal) EditorUI::Checkbox("Move pole",&draft.EditPole);
                 PoseSolver::Pose pose;
                 for (const auto& bone:rig.Bones) pose.push_back(bone.Rest);
                 const int tip=avatar.Mappings[size_t(HumanoidBone::LeftHand)+3*draft.Limb].SourceBoneIndex;
-                if (tip>=0 && ImGui::Button("Use rest position"))
+                if (!goal.TargetEntityId && tip>=0 && size_t(tip)<pose.size() && ImGui::Button("Use rest position"))
                     goal.Target=PoseSolver::Global(rig,pose,tip).Translation;
-                ImGui::TextDisabled("Rest pose residual   %.1f mm",1000.f*SolveAvatarGoals(avatar,rig,pose));
+                if (!goal.TargetEntityId) ImGui::TextDisabled("Rest pose residual   %.1f mm",1000.f*SolveAvatarGoals(avatar,rig,pose));
                 ImGui::TextWrapped("Use the move tool in Scene. Escape cancels a drag. Apply saves all draft changes together.");
                 ImGui::EndTabItem();
             }
@@ -244,8 +246,11 @@ namespace TomCat {
         if (it==m_Drafts.end() || !it->second.MoveGoal) return false;
         auto& draft=it->second;
         auto& goal=draft.Avatar.Goals[draft.Limb];
-        auto& point=draft.EditPole ? goal.Pole : goal.Target;
-        auto world=e.ReadComponent<Transform>().GetTransform();
+        const bool bound=!draft.EditPole && goal.TargetEntityId!=0;
+        auto& point=draft.EditPole ? goal.Pole : (bound ? goal.LocalOffset : goal.Target);
+        const auto reference=bound ? e.GetScene()->FindEntityByUUID(UUID(goal.TargetEntityId)) : e;
+        if (!reference || !reference.HasComponent<Transform>()) { draft.Dragging=false; return false; }
+        auto world=reference.ReadComponent<Transform>().GetTransform();
         if (!(std::abs(glm::determinant(world))>1e-7f)) return true;
         glm::mat4 handle(1);
         handle[3]=world*glm::vec4(point,1);
