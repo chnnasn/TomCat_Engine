@@ -1,4 +1,5 @@
 #include "TerrainSurfaceTool.h"
+#include "TerrainRoad.h"
 #include "../EditorViewportHandles.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Asset/TextureArtifact.h"
@@ -33,7 +34,8 @@ namespace TomCat {
             "Smooth Height",
             "Stamp Terrain",
             "Paint Texture",
-            "Paint Holes"
+            "Paint Holes",
+            "Grade Road"
         };
         constexpr const char* kInitModeNames[] = { "Continue Boundary", "Flat", "Heightmap" };
         constexpr const char* kResLabels[] = { "65 x 65", "129 x 129", "257 x 257", "513 x 513" };
@@ -465,6 +467,7 @@ namespace TomCat {
     }
 
     void TerrainSurfaceTool::End(bool cancel) {
+        roadPreview=false;
         if (!strokeActive || !data) return;
         const bool committed = data->EndStroke(cancel);
         strokeActive = false;
@@ -855,10 +858,9 @@ namespace TomCat {
     void TerrainSurfaceTool::DrawPaintTab() {
         const int curIdx = static_cast<int>(paintTool);
         if (EditorUI::BeginCombo("Brush Tool", kPaintToolNames[curIdx])) {
-            for (int i = 0; i < 6; ++i) {
+            for (int i = 0; i < static_cast<int>(std::size(kPaintToolNames)); ++i) {
                 const bool sel = (i == curIdx);
-                const std::string itemLabel = (sel ? "v  " : "   ") + std::string(kPaintToolNames[i]);
-                if (ImGui::Selectable(itemLabel.c_str(), sel)) {
+                if (ImGui::Selectable(kPaintToolNames[i], sel)) {
                     End();
                     paintTool = static_cast<PaintTool>(i);
                 }
@@ -911,7 +913,27 @@ namespace TomCat {
             }
             EditorUI::DragFloat("Stamp Height", &stampHeightMeters, 0.5f, 1.0f, data->MaxHeightMeters(), "%.1f m");
             EditorUI::SliderFloat("Rotation", &stampRotationDeg, 0.0f, 360.0f, "%.0f deg");
-        } else if (paintTool == PaintTool::PaintTexture) {
+        } else if (paintTool == PaintTool::Road) {
+            WrappedHint("Drag between endpoints. Release to apply or Esc to cancel.");
+        }
+
+        // Keep the controls used during a stroke above the optional material editor.
+        if (DrawSectionHeader("Brush", true)) {
+            const bool road = paintTool == PaintTool::Road;
+            EditorUI::SliderFloat(road ? "Half Width" : "Radius", &radius, data->Spacing, 160.0f, "%.1f m");
+            if (paintTool != PaintTool::PaintHoles)
+                EditorUI::SliderFloat("Strength", &strength, 0.01f, 1.0f, "%.2f");
+            if (road) {
+                EditorUI::DragFloat("Max Cut/Fill", &roadCutFill, 0.1f, 0.f, data->MaxHeightMeters(),
+                    "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Limit height change per stroke. Zero allows unrestricted grading.");
+            }
+            if (paintTool != PaintTool::Stamp && paintTool != PaintTool::PaintHoles)
+                EditorUI::SliderFloat("Falloff", &falloff, 0.05f, 0.95f, "%.2f");
+        }
+
+        if (paintTool == PaintTool::PaintTexture || paintTool == PaintTool::Road) {
             const uint32_t activeCount = data->GetActiveLayerCount();
             char layersHeader[48];
             std::snprintf(layersHeader, sizeof(layersHeader), "Layers  (%u / %u)###TerrainLayers", activeCount, TerrainSurfaceV2::MaxLayers);
@@ -921,18 +943,15 @@ namespace TomCat {
                 const float avail = std::max(1.0f, ImGui::GetContentRegionAvail().x);
                 const float chipH = ImGui::GetFrameHeight();
                 const float gap = 4.0f * s;
-                const int cols = avail >= 320.0f * s ? 4 : (avail >= 210.0f * s ? 3 : 2);
-                const float chipW = std::max(1.0f, (avail - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols));
+                const int cols = std::clamp(static_cast<int>((avail + gap) / (100.f*s + gap)), 1, 4);
+                const float chipW = std::floor((avail - gap * (cols - 1)) / cols);
 
                 for (uint32_t i = 0; i < activeCount; ++i) {
                     if (i % cols != 0) ImGui::SameLine(0.0f, gap);
-                    const bool sel = (static_cast<int>(i) == layer);
                     ImGui::PushID(static_cast<int>(i));
-                    if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-                    if (ImGui::Button("##layerChip", ImVec2(chipW, chipH)))
+                    if (ImGui::Selectable("##layer", static_cast<int>(i) == layer, 0, ImVec2(chipW, chipH)))
                         layer = static_cast<int>(i);
-                    if (sel) ImGui::PopStyleColor();
-
+                    const bool sel = static_cast<int>(i) == layer;
                     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
                     auto* draw = ImGui::GetWindowDrawList();
                     const auto& col = data->Layers[i].DefaultAlbedo;
@@ -944,8 +963,10 @@ namespace TomCat {
                     const ImVec2 textMax(b.x - pad, b.y);
                     const char* txt = data->Layers[i].Name.c_str();
                     ImGui::RenderTextEllipsis(draw, textMin, textMax, textMax.x, textMax.x, txt, nullptr, nullptr);
+                    if (ImGui::IsItemHovered() && ImGui::CalcTextSize(txt).x > textMax.x - textMin.x)
+                        ImGui::SetTooltip("%s", txt);
                     if (sel)
-                        draw->AddRect(a, b, ImGui::GetColorU32(ImGuiCol_CheckMark), EditorStyle::CornerRadius * s, 0, 1.5f * s);
+                        draw->AddLine(a, ImVec2(a.x, b.y), ImGui::GetColorU32(ImGuiCol_CheckMark), 2.f*s);
                     ImGui::PopID();
                 }
 
@@ -967,6 +988,11 @@ namespace TomCat {
                     removeLayerFallback = (layer == 0) ? 1 : 0;
                 }
 
+            }
+
+            layer = std::clamp(layer, 0, static_cast<int>(data->GetActiveLayerCount()) - 1);
+            if (DrawSectionHeader("Layer Properties", false)) {
+                ImGui::PushID(layer);
                 auto& activeLayer = data->Layers[static_cast<size_t>(layer)];
                 std::array<char, 64> nameBuf{};
                 std::snprintf(nameBuf.data(), nameBuf.size(), "%s", activeLayer.Name.c_str());
@@ -979,7 +1005,7 @@ namespace TomCat {
                 if (EditorUI::SliderFloat("Roughness", &activeLayer.DefaultRoughness, 0.04f, 1.0f, "%.2f"))
                     changed = true;
                 DrawLayerTextureSlot("Roughness Map", activeLayer.Roughness, "Linear");
-                if (EditorUI::DragFloat("Tiling", &activeLayer.TilingScale, 0.25f, 0.5f, 128.0f, "%.1f m"))
+                if (EditorUI::DragFloat("Tiling", &activeLayer.TilingScale, 0.25f, 0.5f, 128.0f, "%.1f m", ImGuiSliderFlags_AlwaysClamp))
                     changed = true;
                 if (EditorUI::Color3("Tint", &activeLayer.DefaultAlbedo.x))
                     changed = textureDirty = redraw = true;
@@ -1001,16 +1027,8 @@ namespace TomCat {
                         }
                     }
                 }
+                ImGui::PopID();
             }
-        }
-
-        if (DrawSectionHeader("Brush", true)) {
-            EditorUI::SliderFloat("Size", &radius, data->Spacing, 160.0f, "%.1f m");
-            EditorUI::SliderFloat("Strength", &strength, 0.01f, 1.0f, "%.2f");
-        }
-
-        if (DrawSectionHeader("Advanced", false)) {
-            EditorUI::SliderFloat("Falloff", &falloff, 0.05f, 0.95f, "%.2f");
         }
     }
 
@@ -1158,9 +1176,8 @@ namespace TomCat {
         }
 
         // Top Terrain Data reference field (read-only author data handle)
-        EditorUI::Label("Terrain Data");
         const std::string dataLabel = v2Dir.empty() ? "None" : PathToUTF8(v2Dir.stem());
-        EditorUI::ReferenceButton((dataLabel + "##terrainData").c_str(), ImVec2(-1.0f, ImGui::GetFrameHeight()));
+        ReadOnlyRow("Terrain Data", dataLabel.c_str());
         if (ImGui::IsItemHovered() && !v2Dir.empty())
             ImGui::SetTooltip("%s", PathToUTF8(v2Dir).c_str());
 
@@ -1206,6 +1223,8 @@ namespace TomCat {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.42f, 0.36f, 1.0f));
             ImGui::TextWrapped("%s", error.c_str());
             ImGui::PopStyleColor();
+        } else if (changed) {
+            WrappedHint("Unsaved terrain changes");
         } else if (!statusMessage.empty()) {
             WrappedHint(statusMessage.c_str());
         }
@@ -1453,6 +1472,31 @@ namespace TomCat {
             }
             prev = p;
             valid = ok;
+        }
+
+        if (paintTool==PaintTool::Road) {
+            const glm::vec3 end=hit.Point-data->LocalOrigin;
+            if (ImGui::IsMouseClicked(0)) { roadStart=end; roadPreview=true; }
+            if (!roadPreview) return;
+            const glm::vec3 delta=end-roadStart;
+            const float span=glm::length(glm::vec2(delta.x,delta.z));
+            if (span>0.001f) {
+                const glm::vec3 edge=glm::vec3(-delta.z,0,delta.x)*(radius/span);
+                for (float side : {-1.f,0.f,1.f}) {
+                    const glm::vec3 offset=data->LocalOrigin+side*edge+glm::vec3(0,0.12f,0);
+                    glm::vec2 a,b;
+                    if (view.WorldToScreen(glm::vec3(preview.world*glm::vec4(roadStart+offset,1)),a)
+                        && view.WorldToScreen(glm::vec3(preview.world*glm::vec4(end+offset,1)),b))
+                        draw->AddLine({a.x,a.y},{b.x,b.y},ImGui::GetColorU32(ImGuiCol_CheckMark),2*EditorUI::Scale());
+                }
+                ImGui::SetTooltip("%.1f m  |  target grade %+.1f%%",span,100.f*delta.y/span);
+                if (ImGui::IsMouseReleased(0) && GradeTerrainRoad(*data,roadStart,end,radius,strength,falloff,
+                    static_cast<uint32_t>(std::clamp(layer,0,int(data->GetActiveLayerCount())-1)),roadCutFill)) {
+                    changed=true;
+                    ResetPreview();
+                }
+            }
+            return;
         }
 
         if (ImGui::IsMouseClicked(0)) {

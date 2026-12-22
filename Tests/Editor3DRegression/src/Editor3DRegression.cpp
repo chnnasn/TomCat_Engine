@@ -1,10 +1,12 @@
 #include "../../../Editor/TomCatInut/src/panels/ContentBrowserPanel.h"
 #include "../../../Editor/TomCatInut/src/panels/AssetAuthoringPanel.h"
 #include "../../../Editor/TomCatInut/src/panels/TerrainSurfaceTool.h"
+#include "../../../Editor/TomCatInut/src/panels/TerrainRoad.h"
 #include "TomCat/Asset/MeshColliderAsset.h"
 #include "TomCat/Asset/PhysicsAsset.h"
 #include "TomCat/Asset/SoundGraphAsset.h"
 #include "TomCat/Renderer/RendererAPI.h"
+#include "TomCat/Renderer/Texture.h"
 #include "platform/Vulkan/VulkanContext.h"
 #include "../../../Editor/TomCatInut/src/EditorViewportHandles.h"
 #include "TomCat/Core/Application.h"
@@ -389,6 +391,16 @@ static int CaptureTerrainVisuals(const std::filesystem::path& outDirArg) {
         TerrainHeightmapDecodeOptions decOpt;
         std::string ioErr;
         Require(TerrainHeightmapIO::DecodeHeightmapBytes(png16, ".png", decOpt, decoded, ioErr), ioErr.c_str());
+        // Heightmaps decode top-down. The next material must still use bottom-up UVs.
+        {
+            const uint8_t rows[] = {255,0,0,255, 0,0,255,255};
+            const auto png = EncodePngRGBA(1, 2, rows);
+            const auto texture = Texture2D::Create(png.data(), png.size(), "orientation.png");
+            Require(texture && texture->GetRendererID(), "Orientation test texture missing");
+            uint8_t gpu[8]{};
+            glGetTextureImage(texture->GetRendererID(), 0, GL_RGBA, GL_UNSIGNED_BYTE, sizeof(gpu), gpu);
+            Require(gpu[2] == 255 && gpu[4] == 255, "Albedo vertically inverted after heightmap import");
+        }
         TerrainHeightmapImportOptions impOpt;
         impOpt.Scope = TerrainHeightmapScope::WholeTerrain;
         impOpt.MinHeightMeters = 0.0f;
@@ -430,6 +442,16 @@ static int CaptureTerrainVisuals(const std::filesystem::path& outDirArg) {
         { 310.0f, 240.0f, 410.0f }, { -20.0f, 35.0f, -10.0f },
         "Responsive Check: 520 px Wide Inspector");
 
+    tool.SetPaintTool(TerrainSurfaceTool::PaintTool::Road);
+    tool.SetRoadPreviewSettingsForTest(1,16,4);
+    Require(GradeTerrainRoad(*surfV2,{-168,surfV2->SampleHeightBilinear(-168,118),118},
+        {164,surfV2->SampleHeightBilinear(164,146),146},16,1,.32f,1,4),"Grade road across tiles");
+    tool.MarkMutatedForTest();
+    for (int width:{280,360,520})
+        renderAndCapture("road_"+std::to_string(width)+".png",float(width),
+            {310,240,410},{-20,35,-10},"Terrain / Grade Road");
+    tool.History(false);
+
     // 5. Batch expand to 7x7 (49 tiles, 1,792 x 1,792 m, single Terrain entity) + Settings tab at 360px.
     surfV2->BatchExpand(-3, -3, 3, 3, TerrainTileInitMode::ContinueBoundary, 0.0f, true);
     tool.MarkMutatedForTest();
@@ -441,7 +463,7 @@ static int CaptureTerrainVisuals(const std::filesystem::path& outDirArg) {
     panel.SetProject(nullptr);
     RHI::RenderDevice::Get().WaitIdle();
     Require(RHI::RenderDevice::Get().ValidationErrors() == 0, "Terrain visual capture produced validation errors");
-    std::cout << "CaptureTerrainVisuals passed (6 screenshots written to " << outDir.string() << ")\n";
+    std::cout << "CaptureTerrainVisuals passed (9 screenshots written to " << outDir.string() << ")\n";
     return 0;
 }
 

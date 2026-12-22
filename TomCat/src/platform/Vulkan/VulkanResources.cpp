@@ -118,7 +118,8 @@ void VulkanTexture2D::Load(const void* encoded, size_t size) {
     } else {
         if (size > INT_MAX) return;
         int width = 0, height = 0;
-        stbi_set_flip_vertically_on_load(1);
+        // A prior heightmap decode can leave a thread override that masks the global flag.
+        stbi_set_flip_vertically_on_load_thread(1);
         auto pixels = std::unique_ptr<stbi_uc, decltype(&stbi_image_free)>(
             stbi_load_from_memory(bytes.data(), static_cast<int>(size), &width, &height, nullptr, STBI_rgb_alpha), stbi_image_free);
         if (!pixels || width <= 0 || height <= 0) return;

@@ -116,7 +116,8 @@ namespace TomCat {
 		}
 
 		int width = 0, height = 0;
-		stbi_set_flip_vertically_on_load(1);
+		// A prior heightmap decode can leave a thread override that masks the global flag.
+		stbi_set_flip_vertically_on_load_thread(1);
 		stbi_uc* data = nullptr;
 		{
 			TC_PROFILE_SCOPE("stbi_load_from_memory - OpenGLTexture2D");

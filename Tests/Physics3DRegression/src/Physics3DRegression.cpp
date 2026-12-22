@@ -2,6 +2,7 @@
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Scene/TerrainSurfaceData.h"
 #include "TomCat/Scene/TerrainSurfaceV2.h"
+#include "../../../Editor/TomCatInut/src/panels/TerrainRoad.h"
 #include "TomCat/Scene/TerrainHeightmapIO.h"
 #include "TomCat/Scene/CharacterAnimationAdvanced.h"
 #include "TomCat/Scene/AvatarBinding.h"
@@ -2285,6 +2286,29 @@ static void TestMorphImportAndRuntimeAdvancedPhysicsScene()
 		<< "m, speed=" << vcAfter.CurrentSpeed << "m/s)\n";
 }
 
+static void TestTerrainRoad()
+{
+    using namespace TomCat;
+    TerrainSurfaceV2 t;
+    t.InitializeSingleTile(0,0,64,4.f);
+    Check(t.AddChunk(-1,0,TerrainTileInitMode::ContinueBoundary),"road neighbor");
+    t.SetHoleCell(1,1,true);
+    const auto before=t.ComputeStateHash();
+    const auto depth=t.GetUndoDepth();
+    Check(!GradeTerrainRoad(t,{0,0,0},{0,1,0},8,1,.5f,0),"zero length road");
+    Check(GradeTerrainRoad(t,{-16,10,16},{16,18,16},8,1,.5f,1),"road stamp");
+    Check(t.GetHeightCm(0,4)==1400 && t.GetHeightCm(-4,4)==1000 && t.GetHeightCm(4,4)==1800
+        && t.GetHeightCm(0,7)==0 && t.GetLayerWeights(0,4)[1]==255 && t.IsHoleCell(1,1),"road slope, bounds, layer or holes");
+    const auto after=t.ComputeStateHash();
+    Check(t.GetUndoDepth()==depth+1 && t.Undo() && t.ComputeStateHash()==before
+        && t.Redo() && t.ComputeStateHash()==after,"road undo/redo");
+    Check(GradeTerrainRoad(t,{0,40,0},{0,40,32},8,1,.5f,1,2.f)
+        && t.GetHeightCm(0,4)==1600 && t.GetHeightCm(0,1)==200,"road fill limit");
+    Check(GradeTerrainRoad(t,{0,0,0},{0,0,32},8,1,.5f,1,1.f)
+        && t.GetHeightCm(0,4)==1500 && t.GetHeightCm(0,1)==100,"road cut limit");
+    std::cout << "PASS TestTerrainRoad" << std::endl;
+}
+
 static void TestSingleTerrainSparseExpansionAndHeightmapIO()
 {
 	// 1. Start from single tile (0,0), check unique cardinal '+' slots, expand to negative 4-tile, L-shape, and 7x7.
@@ -3212,6 +3236,7 @@ int main(int argc, char** argv)
 	run("TestMeshColliderNoGhostBounce", TestMeshColliderNoGhostBounce);
     run("TestTerrainCollider",TestTerrainCollider);
     run("TestTerrainV2SplatmapLodAndHoles",TestTerrainV2SplatmapLodAndHoles);
+    run("TestTerrainRoad",TestTerrainRoad);
     run("TestSingleTerrainSparseExpansionAndHeightmapIO",TestSingleTerrainSparseExpansionAndHeightmapIO);
     run("TestCharacterAnimationWorkflowP1",TestCharacterAnimationWorkflowP1);
     run("TestBeaconValleySingleTerrainMigration",TestBeaconValleySingleTerrainMigration);

@@ -28,7 +28,8 @@ namespace TomCat {
             Smooth = 2,
             Stamp = 3,
             PaintTexture = 4,
-            PaintHoles = 5
+            PaintHoles = 5,
+            Road = 6
         };
 
         Entity Create(Scene& scene, const std::filesystem::path& assets);
@@ -49,6 +50,9 @@ namespace TomCat {
         void SetActiveTab(ToolTab tab) { End(); activeTab = tab; }
         void SetPaintTool(PaintTool tool) { End(); paintTool = tool; }
         glm::ivec2 GetSelectedTile() const { return selectedTile; }
+        void SetRoadPreviewSettingsForTest(int paintLayer,float halfWidth,float limit) {
+            layer=paintLayer; radius=halfWidth; strength=1; roadCutFill=limit;
+        }
         void SetSelectedTile(glm::ivec2 coord) { selectedTile = coord; }
         void MarkMutatedForTest() { changed = geometryDirty = textureDirty = redraw = true; SyncPendingSettingsFromData(); }
 
@@ -107,6 +111,9 @@ namespace TomCat {
         glm::vec2 last{}, lastMouse{};
         double lastTime = 0;
         bool connected = false;
+        float roadCutFill=4.f;
+        bool roadPreview=false;
+        glm::vec3 roadStart{};
 
         void End(bool cancel = false);
         bool Load(Entity e);
