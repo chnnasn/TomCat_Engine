@@ -579,7 +579,7 @@ namespace TomCat {
 		}
 		if (m_ShowTilePalettePanel && ShouldRenderDockPanel("Tile Palette"))
 		{
-			m_SceneHierarchyPanel.OnTilePaletteImGuiRender(&m_ShowTilePalettePanel);
+			m_SceneHierarchyPanel.OnTilePaletteImGuiRender(&m_ShowTilePalettePanel, m_SceneState == SceneState::Edit);
 			if (m_SceneHierarchyPanel.IsTilePaletteFocused())
 				m_EditorPanelCycleIndex = 9;
 		}
@@ -993,18 +993,28 @@ namespace TomCat {
 		}
 		// Gizmos
 		Entity selectedEntity = m_SceneHierarchyPanel.GetSelectedEntity();
+		const bool tileMode = m_ShowTilePalettePanel && m_SceneState == SceneState::Edit && !sculpting;
+		Entity brushTarget = tileMode ? m_SceneHierarchyPanel.TileBrushTarget() : Entity{};
+		Entity gridOwner = brushTarget ? brushTarget : selectedEntity;
+		std::optional<glm::ivec2> hit;
+		const auto& io = ImGui::GetIO();
+		const bool acceptBrush = sceneVisible && brushTarget && m_ViewportCanvasHovered && !io.AppFocusLost &&
+			!IsSceneOrientationGizmoPointerInside() && !io.KeyAlt && !m_ViewportCameraDragOwned &&
+			!ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::GetDragDropPayload();
 		if (sceneVisible && m_SceneState == SceneState::Edit && m_ActiveScene &&
-			selectedEntity && selectedEntity.GetScene() == m_ActiveScene.get())
-			EditorTileGrid::Draw(selectedEntity, m_EditorCamera.GetViewProjection(),
-				m_ViewportBounds[0], m_ViewportBounds[1]);
+			gridOwner && gridOwner.GetScene() == m_ActiveScene.get())
+			EditorTileGrid::Draw(gridOwner, m_EditorCamera.GetViewProjection(),
+				m_ViewportBounds[0], m_ViewportBounds[1], acceptBrush ? &hit : nullptr);
+		if (m_SceneHierarchyPanel.UpdateTileStroke(tileMode, hit))
+			m_SceneViewDirty = true;
 		bool usesRectTransformHandles = false;
-		if (sceneVisible && !sculpting)
+		if (sceneVisible && !sculpting && !brushTarget)
 			usesRectTransformHandles = m_Viewport.UI_RectTransformHandles();
 		else
 			m_Viewport.ResetRectTransformEditState();
 
 		bool submittedWorldGizmo = false;
-		if (sceneVisible && !sculpting && selectedEntity && m_ActiveScene
+		if (sceneVisible && !sculpting && !brushTarget && selectedEntity && m_ActiveScene
 			&& m_ActiveScene->IsVisibleInEditorScene(selectedEntity)
 			&& m_GizmoType != -1 && !m_SceneHierarchyPanel.IsEditingCollider()
 			&& !usesRectTransformHandles
@@ -1085,7 +1095,7 @@ namespace TomCat {
 			CommitSceneTransaction();
 		}
 
-		if (sceneVisible && !sculpting)
+		if (sceneVisible && !sculpting && !brushTarget)
 			m_Viewport.UI_ColliderEditHandles();
 		else
 			m_Viewport.ResetColliderEditState();
@@ -1140,6 +1150,7 @@ namespace TomCat {
 			m_ViewportFocused = false;
 			m_ViewportCanvasHovered = false;
 			m_ViewportCameraDragOwned = false;
+			m_SceneHierarchyPanel.UpdateTileStroke(false, std::nullopt);
 			m_SceneOrientationGizmoHovered = false;
 			m_SceneOrientationGizmoBounds[0] = {};
 			m_SceneOrientationGizmoBounds[1] = {};

@@ -46,7 +46,10 @@ namespace TomCat {
 		}
 		void OnAnimatorGraphImGuiRender(bool* open = nullptr, bool edit = true);
 		void OnAnimationImGuiRender(bool* open = nullptr);
-		void OnTilePaletteImGuiRender(bool* open = nullptr);
+		void SetTileTarget(Entity entity);
+		Entity TileBrushTarget();
+		bool UpdateTileStroke(bool enabled, std::optional<glm::ivec2> hit);
+		void OnTilePaletteImGuiRender(bool* open = nullptr, bool edit = true);
 		// Advances the Animation preview timeline outside the ImGui pass. The
 		// timeline used to advance while the Animation window was drawn, so
 		// playback stalled as soon as another panel took the focus. Driving it
@@ -250,6 +253,7 @@ namespace TomCat {
 			AssetHandle Handle = AssetHandle(0);
 			std::filesystem::path Path;
 			TilePaletteAsset Asset;
+			std::string Baseline;
 			glm::ivec2 DraftCoordinate{ 0, 0 };
 			AssetHandle DraftSprite = AssetHandle(0);
 			bool Loaded = false;
@@ -260,6 +264,7 @@ namespace TomCat {
 		void DrawAnimationClipAssetEditor();
 		void DrawAnimatorControllerAssetEditor();
 		void DrawTilePaletteAssetEditor();
+		bool ApplyTileTool(Entity target);
 		AssetHandle CreateDocument(AssetType type, std::string& message);
 		void DrawControllerSidebar(bool loaded);
 		std::array<char, 128> m_ParameterFilter{};
@@ -281,12 +286,15 @@ namespace TomCat {
 		std::array<char, 128> m_AnimatorRenameBuffer{};
 		std::unordered_map<uint64_t, AnimatorGraphEditorState> m_AnimatorGraphStates;
 		std::unordered_map<uint64_t, AnimationTimelineState> m_AnimationTimelineStates;
-		std::unordered_map<uint64_t, TilePaletteState> m_TilePaletteStates;
+		TilePaletteState m_Brush;
+		uint64_t m_TileTarget = 0, m_TileSelection = 0;
+		bool m_BrushArmed = false, m_EditPalette = false, m_Contiguous = true;
+		bool m_FindInitialTilemap = true;
+		std::vector<glm::ivec2> m_Stroke;
+		std::string m_TileMessage;
 		AnimationClipAssetEditorState m_AnimationClipAssetEditor;
 		AnimatorControllerAssetEditorState m_AnimatorControllerAssetEditor;
 		TilePaletteAssetEditorState m_TilePaletteAssetEditor;
-		AssetHandle m_ActiveTilePaletteHandle = AssetHandle(0);
-		TilePaletteAsset m_ActiveTilePalette;
 		bool m_AnimatorGraphFocused = false;
 		bool m_AnimationFocused = false;
 		bool m_TilePaletteFocused = false;

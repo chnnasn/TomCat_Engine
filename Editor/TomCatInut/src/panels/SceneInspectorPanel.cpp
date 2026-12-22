@@ -1305,7 +1305,10 @@ namespace TomCat {
 					"this Grid layout generates no runtime fixtures.");
 		}
 		if (ImGui::Button("Open Tile Palette", ImVec2(-1.0f, 0.0f)))
+		{
+			m_Authors.SetTileTarget(entity);
 			m_Authors.m_TilePaletteOpenRequested = true;
+		}
 		bool gridChanged = false;
         if (grid)
             ImGui::TextWrapped("Cell size and gap come from the parent Grid 2D.");

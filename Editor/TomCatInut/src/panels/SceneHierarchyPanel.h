@@ -67,7 +67,9 @@ namespace TomCat {
 			m_Authors.UpdateAnimationPreviews(deltaSeconds, animationPanelOpen);
 		}
 		bool IsAnimationPreviewActive() const { return m_Authors.IsAnimationPreviewActive(); }
-		void OnTilePaletteImGuiRender(bool* open = nullptr) { m_Authors.OnTilePaletteImGuiRender(open); }
+		void OnTilePaletteImGuiRender(bool* open = nullptr, bool edit = true) { m_Authors.OnTilePaletteImGuiRender(open, edit); }
+		Entity TileBrushTarget() { return m_Authors.TileBrushTarget(); }
+		bool UpdateTileStroke(bool enabled, std::optional<glm::ivec2> hit) { return m_Authors.UpdateTileStroke(enabled, hit); }
 		bool OpenAuthoringAsset(AssetHandle handle, AssetType type) { return m_Authors.OpenAuthoringAsset(handle, type); }
 		bool ConsumeAnimatorGraphOpenRequest() { return m_Authors.ConsumeAnimatorGraphOpenRequest(); }
 		bool ConsumeAnimationOpenRequest() { return m_Authors.ConsumeAnimationOpenRequest(); }

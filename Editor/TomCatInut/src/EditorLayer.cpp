@@ -1113,6 +1113,8 @@ namespace TomCat {
 
 		if (e.GetMouseButton() == Mouse::ButtonLeft)
 		{
+            if (m_ViewportCanvasHovered && m_SceneState == SceneState::Edit &&
+				m_ShowTilePalettePanel && m_SceneHierarchyPanel.TileBrushTarget()) return true;
             if(m_ViewportCanvasHovered && m_SceneState==SceneState::Edit && (m_TerrainPanel.Voxel.Active() || m_Surface.Active() || (m_ShowFoliagePanel && m_FoliagePanel.Active()))) return true;
 			if (m_ViewportState.UIRectHandleHovered || m_ViewportState.UIRectDragActive)
 				return true;

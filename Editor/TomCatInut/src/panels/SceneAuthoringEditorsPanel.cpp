@@ -186,6 +186,13 @@ namespace TomCat {
 			TilePaletteAsset decoded;
 			editor.Loaded = ReadAuthoringAssetDocument(path, document, error)
 				&& TilePaletteAssetCodec::Decode(document, decoded, error);
+			editor.Baseline = document;
+			m_Brush.SpriteHandle = editor.Loaded && !decoded.Tiles.empty()
+				? decoded.Tiles.front().SpriteHandle : AssetHandle(0);
+			m_Stroke.clear();
+			m_BrushArmed = false;
+			m_EditPalette = decoded.Tiles.empty();
+			editor.DraftCoordinate = {};
 			if (editor.Loaded)
 			{
 				editor.Asset = std::move(decoded);
@@ -296,6 +303,13 @@ namespace TomCat {
 			return false;
 		}
 		editor.Path = currentPath;
+		std::string baseline;
+		if (!WritableCinematicAsset(currentPath) || !ReadAuthoringAssetDocument(currentPath,baseline,error)
+			|| baseline != editor.Baseline)
+		{
+			editor.Message = "Read-only or changed on disk. Revert to reload.";
+			return false;
+		}
 		if (!editor.Loaded || !TilePaletteAssetCodec::Encode(editor.Asset,
 			document, error) || !FileSystem::WriteFileAtomically(editor.Path,
 			document, error))
@@ -311,8 +325,7 @@ namespace TomCat {
 		}
 		editor.Handle = imported;
 		editor.Dirty = false;
-		if (m_ActiveTilePaletteHandle == imported)
-			m_ActiveTilePalette = editor.Asset;
+		editor.Baseline = document;
 		editor.Message = AssetManager::Get().Refresh()
 			? "Saved and refreshed." : "Saved; the registry refresh reported errors.";
 		return true;
@@ -1009,70 +1022,30 @@ namespace TomCat {
 	{
 		auto& editor = m_TilePaletteAssetEditor;
 		auto& asset = editor.Asset;
-		ImGui::Text("Tile Palette: %s%s", PathToUTF8(editor.Path.filename()).c_str(),
-			editor.Dirty ? " *" : "");
-		if (!editor.Loaded)
-		{
-			ImGui::TextWrapped("Could not load asset: %s", editor.Message.c_str());
-			if (ImGui::Button("Close Asset")) editor = {};
-			return;
-		}
-		ImGui::TextDisabled(editor.Dirty ? "Unsaved changes - Save to write this asset" : "All changes saved");
-        if (ImGui::Button("Save")) SaveTilePaletteAsset();
-		ImGui::SameLine();
-		if (ImGui::Button("Revert"))
-		{
-			editor.Dirty = false;
-			OpenAuthoringAsset(editor.Handle, AssetType::TilePalette);
-		}
-		ImGui::SameLine();
-		ImGui::BeginDisabled(editor.Dirty);
-		const bool closeAsset = ImGui::Button("Close Asset") && !editor.Dirty;
-		ImGui::EndDisabled();
-		if (closeAsset)
-		{
-			editor = {};
-			return;
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("Use for Painting"))
-		{
-			m_ActiveTilePaletteHandle = editor.Handle;
-			m_ActiveTilePalette = editor.Asset;
-			if (m_Shared.SelectionContext && m_Shared.SelectionContext.HasComponent<Tilemap2D>()
-				&& !editor.Asset.Tiles.empty())
-			{
-				m_TilePaletteStates[static_cast<uint64_t>(m_Shared.SelectionContext.GetUUID())]
-					.SpriteHandle = editor.Asset.Tiles.front().SpriteHandle;
-			}
-			editor.Message = "Active painting palette selected.";
-		}
-		if (!editor.Message.empty())
-		{
-			ImGui::SameLine();
-			ImGui::TextDisabled("%s", editor.Message.c_str());
-		}
 		if (InspectorUI::DragFloat2("Cell Size", glm::value_ptr(asset.CellSize), 0.05f,
 			0.001f, 1000000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
 		if (InspectorUI::DragFloat2("Cell Gap", glm::value_ptr(asset.CellGap), 0.05f,
 			-1000000.0f, 1000000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) editor.Dirty = true;
-		DrawAnimatorSectionLabel("Palette Tiles");
-		std::optional<size_t> remove;
-		for (size_t index = 0; index < asset.Tiles.size(); ++index)
+		if (ImGui::TreeNode("Palette Tiles"))
 		{
-			TilePaletteEntry& tile = asset.Tiles[index];
-			ImGui::PushID(static_cast<int>(index));
-			if (InspectorUI::InputInt2("Coordinate", &tile.Coordinate.x)) editor.Dirty = true;
-			if (DrawAnimatorSpriteField("PaletteEntrySprite", tile.SpriteHandle))
+			std::optional<size_t> remove;
+			for (size_t index = 0; index < asset.Tiles.size(); ++index)
+			{
+				TilePaletteEntry& tile = asset.Tiles[index];
+				ImGui::PushID(static_cast<int>(index));
+				if (InspectorUI::InputInt2("Coordinate", &tile.Coordinate.x)) editor.Dirty = true;
+				if (DrawAnimatorSpriteField("PaletteEntrySprite", tile.SpriteHandle))
+					editor.Dirty = true;
+				if (ImGui::SmallButton("Remove Tile")) remove = index;
+				ImGui::Separator();
+				ImGui::PopID();
+			}
+			if (remove)
+			{
+				asset.Tiles.erase(asset.Tiles.begin() + static_cast<std::ptrdiff_t>(*remove));
 				editor.Dirty = true;
-			if (ImGui::SmallButton("Remove Tile")) remove = index;
-			ImGui::Separator();
-			ImGui::PopID();
-		}
-		if (remove)
-		{
-			asset.Tiles.erase(asset.Tiles.begin() + static_cast<std::ptrdiff_t>(*remove));
-			editor.Dirty = true;
+			}
+			ImGui::TreePop();
 		}
 		InspectorUI::InputInt2("New Coordinate", &editor.DraftCoordinate.x);
 		ImGui::TextUnformatted("New Tile Sprite");
@@ -1091,7 +1064,8 @@ namespace TomCat {
 		{
 			asset.Tiles.push_back({ editor.DraftCoordinate, editor.DraftSprite });
 			editor.DraftSprite = AssetHandle(0);
-			editor.DraftCoordinate.x++;
+			if (editor.DraftCoordinate.x < INT_MAX) ++editor.DraftCoordinate.x;
+			m_TileMessage.clear();
 			editor.Dirty = true;
 		}
 		if (duplicate) ImGui::TextDisabled("That palette coordinate is already occupied.");
@@ -1714,289 +1688,7 @@ namespace TomCat {
 		m_Shared.FinishModificationGesture();
 	}
 
-	void SceneAuthoringEditorsPanel::OnTilePaletteImGuiRender(bool* open)
-	{
-		m_TilePaletteFocused = false;
-		if (open && !*open)
-			return;
-		PrepareEditorToolWindow(ImVec2(860,620),ImVec2(420,300));
-        const bool visible = BeginEditorWindow("Tile Palette", open);
-		m_TilePaletteDocked = ImGui::IsWindowDocked();
-		m_TilePaletteFocused = visible
-			&& ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-		if (!visible)
-		{
-			ImGui::End();
-			return;
-		}
-		if (static_cast<uint64_t>(m_TilePaletteAssetEditor.Handle) != 0)
-		{
-			DrawTilePaletteAssetEditor();
-			ImGui::End();
-			return;
-		}
-		if (!m_Shared.SelectionContext || !m_Shared.SelectionContext.HasComponent<Tilemap2D>())
-		{
-			ImGui::TextDisabled("Select a Tilemap 2D entity to paint.");
-			ImGui::End();
-			return;
-		}
-
-		Entity entity = m_Shared.SelectionContext;
-		Tilemap2D& tilemap = entity.GetComponent<Tilemap2D>();
-		TilePaletteState& palette = m_TilePaletteStates[
-			static_cast<uint64_t>(entity.GetUUID())];
-		static constexpr const char* toolLabels[] = {
-			"Select", "Move", "Paint", "Box", "Eyedropper", "Erase", "Fill",
-			"Collision"
-		};
-		for (int tool = 0; tool < 8; ++tool)
-		{
-			const float toolWidth = ImGui::CalcTextSize(toolLabels[tool]).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-			if (tool > 0 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + toolWidth < ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
-			if (ImGui::Selectable(toolLabels[tool],
-				static_cast<int>(palette.Tool) == tool, 0, ImVec2(toolWidth, 0.0f)))
-				palette.Tool = static_cast<TilePaletteTool>(tool);
-		}
-		ImGui::Separator();
-		ImGui::Text("Active Tilemap: %s", entity.GetName().c_str());
-		InspectorUI::InputInt2("Cell", &palette.Coordinate.x);
-		if (palette.Tool == TilePaletteTool::Box)
-			InspectorUI::InputInt2("Box End", &palette.BoxEnd.x);
-		if (palette.Tool == TilePaletteTool::Move)
-			InspectorUI::InputInt2("Move To", &palette.MoveDestination.x);
-		DrawColorField("Tint", glm::value_ptr(palette.Tint));
-		if (palette.Tool == TilePaletteTool::Select
-			|| palette.Tool == TilePaletteTool::Eyedropper)
-		{
-			if (const TilemapCell* picked = Tilemap2DRuntime::FindCell(tilemap,
-				palette.Coordinate))
-			{
-				ImGui::TextDisabled("Cell Collision: %s",
-					picked->Collision == TilemapCollisionMode2D::Solid ? "Solid"
-					: picked->Collision == TilemapCollisionMode2D::OneWay
-						? "One Way" : "None");
-			}
-		}
-		const char* collisionModes[] = { "None", "Solid", "One Way" };
-		int collisionMode = std::clamp(static_cast<int>(palette.Collision), 0, 2);
-		if (InspectorUI::Combo("Collision", &collisionMode, collisionModes, 3))
-			palette.Collision = static_cast<TilemapCollisionMode2D>(collisionMode);
-		if (entity.HasComponent<TilemapCollider2D>())
-		{
-			Entity gridEntity = m_Shared.Context->GetParent(entity);
-			const Grid2D* grid = gridEntity && gridEntity.HasComponent<Grid2D>()
-				? &gridEntity.GetComponent<Grid2D>() : nullptr;
-			if (!Tilemap2DRuntime::SupportsCollisionMerging(grid))
-				ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f),
-					"Tilemap Collider 2D merges Rectangle grids only; "
-					"this Grid layout generates no runtime fixtures.");
-		}
-
-		std::vector<std::pair<AssetHandle, std::string>> sprites;
-		if (static_cast<uint64_t>(m_ActiveTilePaletteHandle) != 0)
-		{
-			const AssetMetadata* paletteMetadata = AssetManager::Get().GetRegistry()
-				.GetMetadata(m_ActiveTilePaletteHandle);
-			ImGui::TextDisabled("Palette: %s", paletteMetadata
-				? PathToUTF8(paletteMetadata->FilePath.filename()).c_str() : "Missing");
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Clear Palette"))
-			{
-				m_ActiveTilePaletteHandle = AssetHandle(0);
-				m_ActiveTilePalette = {};
-			}
-			for (const TilePaletteEntry& tile : m_ActiveTilePalette.Tiles)
-			{
-				const std::string label = AnimatorSpriteLabel(tile.SpriteHandle)
-					+ " [" + std::to_string(tile.Coordinate.x) + ", "
-					+ std::to_string(tile.Coordinate.y) + "]";
-				if (std::none_of(sprites.begin(), sprites.end(),
-					[&](const auto& item) { return item.first == tile.SpriteHandle; }))
-					sprites.emplace_back(tile.SpriteHandle, label);
-			}
-		}
-		else
-		{
-			for (const BuiltInSpriteAsset& builtIn : GetBuiltInSpriteAssets())
-				sprites.emplace_back(builtIn.Handle, std::string(builtIn.Name));
-			for (const auto& [handle, metadata] :
-				AssetManager::Get().GetRegistry().GetAssets())
-			{
-				if (!IsSpriteAsset(metadata) || metadata.IsMissing)
-					continue;
-				sprites.emplace_back(handle, PathToUTF8(metadata.FilePath.filename()));
-				for (const AssetSubAsset& child : metadata.SubAssets)
-					if (child.Type == AssetType::Texture2D)
-						sprites.emplace_back(child.Handle, child.Name);
-			}
-		}
-		std::sort(sprites.begin(), sprites.end(), [](const auto& left, const auto& right)
-		{
-			return LowerASCII(left.second) < LowerASCII(right.second);
-		});
-		ImGui::TextDisabled("PALETTE SPRITES");
-		if (ImGui::BeginChild("TilePaletteSprites", ImVec2(0.0f, 260.0f), true))
-		{
-			const float tileWidth = 72.0f;
-			const int columns = std::max(1, static_cast<int>(
-				ImGui::GetContentRegionAvail().x / (tileWidth + ImGui::GetStyle().ItemSpacing.x)));
-			int column = 0;
-			for (const auto& [handle, label] : sprites)
-			{
-				const std::string spriteID = "TilePaletteSprite##"
-					+ std::to_string(static_cast<uint64_t>(handle));
-				ImGui::PushID(spriteID.c_str());
-				if (DrawSpritePaletteTile(handle, label.c_str(),
-					palette.SpriteHandle == handle, tileWidth))
-					palette.SpriteHandle = handle;
-				ImGui::PopID();
-				if (++column % columns != 0) ImGui::SameLine();
-			}
-		}
-		ImGui::EndChild();
-
-		const TilemapCell* selectedCell = Tilemap2DRuntime::FindCell(tilemap,
-			palette.Coordinate);
-		const int64_t boxMinX = std::min<int64_t>(palette.Coordinate.x,
-			palette.BoxEnd.x);
-		const int64_t boxMaxX = std::max<int64_t>(palette.Coordinate.x,
-			palette.BoxEnd.x);
-		const int64_t boxMinY = std::min<int64_t>(palette.Coordinate.y,
-			palette.BoxEnd.y);
-		const int64_t boxMaxY = std::max<int64_t>(palette.Coordinate.y,
-			palette.BoxEnd.y);
-		const uint64_t boxWidth = static_cast<uint64_t>(boxMaxX - boxMinX + 1);
-		const uint64_t boxHeight = static_cast<uint64_t>(boxMaxY - boxMinY + 1);
-		const bool boxAreaValid = boxWidth <= 65536 && boxHeight <= 65536
-			&& boxWidth * boxHeight <= 65536;
-		const bool missingPaintSprite = (palette.Tool == TilePaletteTool::Paint
-			|| palette.Tool == TilePaletteTool::Box
-			|| palette.Tool == TilePaletteTool::Fill)
-			&& static_cast<uint64_t>(palette.SpriteHandle) == 0;
-		// The collision brush can sweep the box defined for Box when its end
-		// differs from the start; otherwise it paints the single cell.
-		const bool collisionToolBoxes = palette.Tool == TilePaletteTool::Collision
-			&& palette.BoxEnd != palette.Coordinate;
-		ImGui::BeginDisabled(missingPaintSprite
-			|| ((palette.Tool == TilePaletteTool::Box || collisionToolBoxes)
-				&& !boxAreaValid));
-		if (ImGui::Button("Apply Tool", ImVec2(-1.0f, 0.0f)))
-		{
-			bool changed = false;
-			auto paintCell = [&](glm::ivec2 coordinate)
-			{
-				TilemapCell cell;
-				cell.Coordinate = coordinate;
-				cell.SpriteHandle = palette.SpriteHandle;
-				cell.Tint = palette.Tint;
-				cell.Collision = palette.Collision;
-				changed |= Tilemap2DRuntime::SetCell(tilemap, std::move(cell));
-			};
-			switch (palette.Tool)
-			{
-				case TilePaletteTool::Select:
-				case TilePaletteTool::Eyedropper:
-					if (selectedCell)
-					{
-						palette.SpriteHandle = selectedCell->SpriteHandle;
-						palette.Tint = selectedCell->Tint;
-						palette.Collision = selectedCell->Collision;
-					}
-					break;
-				case TilePaletteTool::Move:
-					if (selectedCell)
-					{
-						TilemapCell moved = *selectedCell;
-						changed = Tilemap2DRuntime::EraseCell(tilemap,
-							palette.Coordinate);
-						moved.Coordinate = palette.MoveDestination;
-						changed |= Tilemap2DRuntime::SetCell(tilemap, std::move(moved));
-					}
-					break;
-				case TilePaletteTool::Paint:
-					paintCell(palette.Coordinate);
-					break;
-				case TilePaletteTool::Box:
-				{
-					for (int64_t y = boxMinY; y <= boxMaxY; ++y)
-						for (int64_t x = boxMinX; x <= boxMaxX; ++x)
-							paintCell({ static_cast<int>(x), static_cast<int>(y) });
-					break;
-				}
-				case TilePaletteTool::Erase:
-					changed = Tilemap2DRuntime::EraseCell(tilemap, palette.Coordinate);
-					break;
-				case TilePaletteTool::Collision:
-				{
-					// Collision-only brush: existing visual data is preserved,
-					// and a cell may exist with no sprite at all (handle 0
-					// renders nothing but still participates in merging).
-					auto applyCollision = [&](glm::ivec2 coordinate)
-					{
-						TilemapCell cell;
-						if (const TilemapCell* source
-							= Tilemap2DRuntime::FindCell(tilemap, coordinate))
-							cell = *source;
-						cell.Coordinate = coordinate;
-						cell.Collision = palette.Collision;
-						changed |= Tilemap2DRuntime::SetCell(tilemap,
-							std::move(cell));
-					};
-					if (collisionToolBoxes)
-					{
-						for (int64_t y = boxMinY; y <= boxMaxY; ++y)
-							for (int64_t x = boxMinX; x <= boxMaxX; ++x)
-								applyCollision({ static_cast<int>(x),
-									static_cast<int>(y) });
-					}
-					else
-						applyCollision(palette.Coordinate);
-					break;
-				}
-				case TilePaletteTool::Fill:
-				{
-					const AssetHandle replaced = selectedCell
-						? selectedCell->SpriteHandle : AssetHandle(0);
-					if (static_cast<uint64_t>(replaced) == 0)
-					{
-						paintCell(palette.Coordinate);
-						break;
-					}
-					std::vector<glm::ivec2> queue{ palette.Coordinate };
-					std::unordered_set<int64_t> visited;
-					auto key = [](glm::ivec2 value)
-					{
-						return static_cast<int64_t>((static_cast<uint64_t>(
-							static_cast<uint32_t>(value.x)) << 32)
-							^ static_cast<uint32_t>(value.y));
-					};
-					for (size_t cursor = 0; cursor < queue.size() && queue.size() < 65536; ++cursor)
-					{
-						const glm::ivec2 coordinate = queue[cursor];
-						if (!visited.insert(key(coordinate)).second) continue;
-						const TilemapCell* cell = Tilemap2DRuntime::FindCell(tilemap, coordinate);
-						if (!cell || cell->SpriteHandle != replaced) continue;
-						paintCell(coordinate);
-						queue.push_back(coordinate + glm::ivec2(1, 0));
-						queue.push_back(coordinate + glm::ivec2(-1, 0));
-						queue.push_back(coordinate + glm::ivec2(0, 1));
-						queue.push_back(coordinate + glm::ivec2(0, -1));
-					}
-					break;
-				}
-			}
-			if (changed) m_Shared.MarkModified(true);
-		}
-		ImGui::EndDisabled();
-		if (palette.Tool == TilePaletteTool::Box && !boxAreaValid)
-			ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f),
-				"Box is limited to 65,536 cells.");
-		ImGui::TextDisabled("%zu occupied cells", tilemap.Cells.size());
-		ImGui::End();
-		m_Shared.FinishModificationGesture();
-	}
-
+#include "TilePaletteEditor.inl"
 
 	void SceneAuthoringEditorsPanel::DrawSpriteAnimatorGraph(SpriteAnimator& animator,
 		Entity entity,
@@ -2771,8 +2463,10 @@ namespace TomCat {
 	{
 		m_AnimatorGraphStates.clear();
 		m_AnimationTimelineStates.clear();
-		m_TilePaletteStates.clear();
-		m_AnimatorSelection = m_TimelineSelection = 0;
+		m_TileTarget = m_TileSelection = m_AnimatorSelection = m_TimelineSelection = 0;
+		m_FindInitialTilemap = true;
+		m_BrushArmed = false;
+		m_Stroke.clear();
 		m_TimelineLocked = m_AnimatorLocked = false;
 	}
 
