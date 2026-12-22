@@ -1294,12 +1294,11 @@ namespace TomCat {
 	void SceneInspectorPanel::DrawTilemap2DInspector(Tilemap2D& tilemap,
 		Entity entity)
 	{
-		if (entity.HasComponent<TilemapCollider2D>())
-		{
-			Entity parent = m_Shared.Context
-				? m_Shared.Context->GetParent(entity) : Entity{};
-			const Grid2D* grid = parent && parent.HasComponent<Grid2D>()
-				? &parent.GetComponent<Grid2D>() : nullptr;
+        Entity parent = m_Shared.Context ? m_Shared.Context->GetParent(entity) : Entity{};
+        const Grid2D* grid = parent && parent.HasComponent<Grid2D>()
+            ? &parent.ReadComponent<Grid2D>() : nullptr;
+        if (entity.HasComponent<TilemapCollider2D>())
+        {
 			if (!Tilemap2DRuntime::SupportsCollisionMerging(grid))
 				ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f),
 					"Tilemap Collider 2D merges Rectangle grids only; "
@@ -1308,7 +1307,10 @@ namespace TomCat {
 		if (ImGui::Button("Open Tile Palette", ImVec2(-1.0f, 0.0f)))
 			m_Authors.m_TilePaletteOpenRequested = true;
 		bool gridChanged = false;
-		glm::vec2 cellSize = tilemap.CellSize;
+        if (grid)
+            ImGui::TextWrapped("Cell size and gap come from the parent Grid 2D.");
+        ImGui::BeginDisabled(grid != nullptr);
+        glm::vec2 cellSize = grid ? grid->CellSize : tilemap.CellSize;
 		if (InspectorUI::DragFloat2("Cell Size", glm::value_ptr(cellSize), 0.05f,
 			0.0001f, 0.0f, "%.3f"))
 		{
@@ -1322,7 +1324,7 @@ namespace TomCat {
 				gridChanged = true;
 			}
 		}
-		glm::vec2 cellGap = tilemap.CellGap;
+		glm::vec2 cellGap = grid ? grid->CellGap : tilemap.CellGap;
 		if (InspectorUI::DragFloat2("Cell Gap", glm::value_ptr(cellGap), 0.01f))
 		{
 			if (std::isfinite(cellGap.x) && std::isfinite(cellGap.y)
@@ -1332,6 +1334,7 @@ namespace TomCat {
 				gridChanged = true;
 			}
 		}
+        ImGui::EndDisabled();
 		if (entity.HasComponent<TilemapRenderer2D>())
 		{
 			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));

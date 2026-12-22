@@ -1,4 +1,5 @@
 #include "EditorLayer.h"
+#include "EditorTileGrid.h"
 #include "TomCat/Lighting/LightmapBaker.h"
 #include "TomCat/Scene/SceneOpenWorld.h"
 #include "EditorStartupWindow.h"
@@ -992,6 +993,10 @@ namespace TomCat {
 		}
 		// Gizmos
 		Entity selectedEntity = m_SceneHierarchyPanel.GetSelectedEntity();
+		if (sceneVisible && m_SceneState == SceneState::Edit && m_ActiveScene &&
+			selectedEntity && selectedEntity.GetScene() == m_ActiveScene.get())
+			EditorTileGrid::Draw(selectedEntity, m_EditorCamera.GetViewProjection(),
+				m_ViewportBounds[0], m_ViewportBounds[1]);
 		bool usesRectTransformHandles = false;
 		if (sceneVisible && !sculpting)
 			usesRectTransformHandles = m_Viewport.UI_RectTransformHandles();

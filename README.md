@@ -311,6 +311,7 @@ The [v0.7.0 release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.
 - [x] TTF/OTF/TTC Font import, primary/fallback/emoji runtime glyph chains and world Text, plus Canvas/RectTransform/Image/Text/Button/EventSystem/LayoutGroup UI with anchors, pivot, layout, clipping, raycast targeting, DPI scaling, mouse/keyboard/gamepad control, and per-interaction gameplay-input consumption
 - [x] Automatic transparent-region/grid atlas slicing, deterministic atlas packing, packed TGA export, and a visual Animator graph editor
 - [x] Sparse Tilemap2D authoring, deterministic fixed-step ParticleSystem2D simulation, and global/point 2D lighting for sprites, tiles, and particles
+  - Select a Grid or Tilemap in Edit mode to see the grid in Scene, even on an empty map. A Tilemap uses its immediate parent Grid's cell size and gap when present, or its own settings otherwise. The lines stay out of the Game view.
 
 ### Engine Systems and Tooling
 

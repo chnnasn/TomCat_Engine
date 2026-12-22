@@ -298,6 +298,7 @@ vendor/            第三方 SDK 子模块（如 VulkanSDK-Windows）
 - [x] TTF/OTF/TTC Font 导入、主字体/Fallback/Emoji 运行时字形链与世界空间 Text，以及支持 Anchor、Pivot、布局、裁剪、射线目标、DPI 缩放、鼠标/键盘/手柄控制和逐次交互 Gameplay 输入消费的 Canvas/RectTransform/Image/Text/Button/EventSystem/LayoutGroup UI
 - [x] 自动透明区域/网格 Atlas Slicing、确定性 Atlas Packing、打包 TGA 导出与可视化 Animator Graph 编辑器
 - [x] 稀疏 Tilemap2D 编辑、确定性固定步 ParticleSystem2D 模拟，以及作用于 Sprite、Tile 和粒子的全局/点状 2D 光照
+  - 在编辑模式的 Scene 中选中 Grid 或 Tilemap 即可查看空地图网格。子 Tilemap 的尺寸和间距由直接父级 Grid 控制，独立 Tilemap 使用自身参数。网格仅供编辑，不进入 Game 画面。
 
 ### 引擎系统与工具链
 

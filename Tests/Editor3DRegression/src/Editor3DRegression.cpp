@@ -9,6 +9,7 @@
 #include "TomCat/Renderer/Texture.h"
 #include "platform/Vulkan/VulkanContext.h"
 #include "../../../Editor/TomCatInut/src/EditorViewportHandles.h"
+#include "../../../Editor/TomCatInut/src/EditorTileGrid.h"
 #include "TomCat/Core/Application.h"
 #include "TomCat/Core/Log.h"
 #include <platform/Window/HighPerformanceGpu.h>
@@ -173,6 +174,82 @@ static void CheckInspectorNumbers() {
     key(ImGuiKey_Escape);
     Require(offset==-0.0000001,"Formatting near zero lost double precision");
     std::cout << "Inspector numeric interaction regression: PASS\n";
+}
+
+static void CheckTileGrid(Application& app, const std::filesystem::path& screenshot) {
+    auto scene = CreateRef<Scene>();
+    auto grid = scene->CreateEntity("Grid");
+    auto& layout = grid.AddComponent<Grid2D>();
+    auto map = scene->CreateEntity("Tilemap");
+    map.AddComponent<Tilemap2D>().CellSize = {7,7}; // ignored under a Grid
+    map.AddComponent<TilemapRenderer2D>();
+    scene->SetParent(map,grid);
+    auto standalone = scene->CreateEntity("Legacy Tilemap");
+    standalone.AddComponent<Tilemap2D>().CellGap = {1,1};
+    auto unrelated = scene->CreateEntity("Unrelated");
+    // Keep the +/-5 boundaries of the two-unit standalone cells inside the
+    // frame, independent of rounding when inverting a float projection.
+    const auto vp = glm::ortho(-5.25f,5.25f,-4.f,4.f,-10.f,10.f);
+    auto* ui = app.GetImGuiLayer();
+    for (int frame=0;frame<2;++frame) {
+        ui->Begin();
+        const auto pos = ImGui::GetMainViewport()->Pos;
+        ImGui::SetNextWindowPos(pos);
+        ImGui::SetNextWindowSize({768,1024});
+        ImGui::Begin("Grid overlay regression",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);
+        auto* draw = ImGui::GetWindowDrawList();
+        auto panel = [&](int index,const char* caption) {
+            glm::vec2 p(pos.x+16,pos.y+44+index*248);
+            draw->AddText(ImGui::GetFont(),16.f,{p.x,p.y-28},IM_COL32_WHITE,caption);
+            draw->AddRectFilled({p.x,p.y},{p.x+736,p.y+207},IM_COL32(43,49,56,255));
+            return p;
+        };
+        auto overlay = [&](Entity entity,const glm::mat4& matrix,glm::vec2 p) {
+            return EditorTileGrid::Draw(entity,matrix,p,p+glm::vec2(736,207));
+        };
+        const glm::vec2 off(-1200,-800);
+        layout = {};
+        Require(overlay(unrelated,vp,off)==0,"Grid leaked to unrelated selection");
+        const auto parentLines=overlay(grid,vp,off);
+        if (parentLines!=18)
+            std::cerr << "Grid lines=" << parentLines << ", font size=" << ImGui::GetFontSize() << '\n';
+        Require(parentLines==18,"Empty parent Grid must show 10 vertical and 8 horizontal lines");
+        Require(overlay(map,vp,off)==18,"Empty Tilemap lost its parent Grid");
+        Require(overlay(standalone,vp,off)==10,"Standalone Tilemap did not use its stride");
+        scene->SetEditorHidden(grid,true);
+        Require(overlay(map,vp,off)==0,"Hidden Grid still draws over Scene");
+        scene->SetEditorHidden(grid,false);
+        layout.CellSize={.0001f,.0001f};
+        Require(overlay(map,vp,off)<=512,"Zoomed-out grid submitted too many lines");
+        layout = {};
+        layout.Swizzle=GridCellSwizzle2D::XZY;
+        Require(overlay(map,vp,off)==0,"Edge-on grid must not project invalid lines");
+        layout = {};
+        const auto wide=glm::ortho(-14.2f,14.2f,-4.f,4.f,-10.f,10.f);
+        Require(overlay(grid,wide,panel(0,"Grid  /  Rectangle"))>0,"Missing rectangular grid");
+        layout.Layout=GridCellLayout2D::Isometric;
+        layout.CellSize={2,1};
+        Require(overlay(map,wide,panel(1,"Tilemap  /  Isometric"))>0,"Missing isometric grid");
+        layout.Layout=GridCellLayout2D::Hexagon;
+        layout.CellSize={1,1.1547f};
+        Require(overlay(map,wide,panel(2,"Tilemap  /  Hexagon"))>0,"Missing hex grid");
+        layout = {};
+        const auto camera=glm::perspective(glm::radians(40.f),736.f/207,0.1f,200.f)
+            * glm::lookAt(glm::vec3(3,-6,5),glm::vec3(0),glm::vec3(0,0,1));
+        Require(overlay(map,camera,panel(3,"Tilemap  /  Perspective"))>0,"Missing perspective grid");
+        ImGui::End();
+        ui->End();
+    }
+    if (!screenshot.empty()) {
+        std::vector<uint8_t> pixels(768*1024*4);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,0);
+        glReadPixels(0,0,768,1024,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        const auto png=EncodePngRGBABottomUp(768,1024,pixels);
+        std::ofstream out(screenshot,std::ios::binary);
+        out.write(reinterpret_cast<const char*>(png.data()),png.size());
+        Require(!png.empty() && out.good(),"Could not save grid screenshot");
+    }
+    std::cout << "Scene Grid / Tilemap overlay regression: PASS\n";
 }
 
 static int CaptureTerrainVisuals(const std::filesystem::path& outDirArg) {
@@ -689,6 +766,8 @@ int main(int argc, char** argv) {
         catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }
     }
     try {
+        const auto gridShot = argc==3 && std::string_view(argv[1])=="--capture-grid-ui"
+            ? std::filesystem::absolute(argv[2]) : std::filesystem::path{};
         struct Fixture {
             std::filesystem::path Original=std::filesystem::current_path();
             std::filesystem::path Root=std::filesystem::temp_directory_path()/("tomcat_inspector_"+std::to_string(uint64_t(UUID())));
@@ -715,8 +794,10 @@ int main(int argc, char** argv) {
         props.EditorStyling=capture;
         Application application(props,true);
         ImGui::GetIO().IniFilename=nullptr;
-        // Fit the material controls in the hidden viewport regardless of desktop DPI.
+        // Fit the grid and material controls in the hidden viewport regardless of desktop DPI.
         ImGui::GetIO().FontGlobalScale=.5f;
+        CheckTileGrid(application,gridShot);
+        if (!gridShot.empty()) return 0;
         ContentBrowserPanel panel;
         auto project=Project::Inspect(fixture.Root/"Project.tcproj");
         Require(project && project->IsValid(),"Could not open inspector fixture");
