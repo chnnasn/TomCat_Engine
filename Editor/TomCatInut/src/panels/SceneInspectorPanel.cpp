@@ -1351,9 +1351,7 @@ namespace TomCat {
 		ImGui::TextDisabled("PAINT BRUSH");
 		TilemapBrushState& brush = m_TilemapBrushStates[
 			static_cast<uint64_t>(entity.GetUUID())];
-        DrawProperty("Coordinate");
-		ImGui::InputInt2("##Coordinate", &brush.Coordinate.x);
-        ImGui::Columns(1);
+		InspectorUI::InputInt2("Coordinate##Coordinate", &brush.Coordinate.x);
 		ImGui::TextUnformatted("Palette Sprite");
 		ImGui::SetNextItemWidth(-1.0f);
 		DrawAnimatorSpriteField("TilemapBrushSprite", brush.SpriteHandle);
@@ -3081,43 +3079,31 @@ namespace TomCat {
 
 			if (camera.GetProjectionType() == SceneCamera::ProjectionType::Perspective)
 			{
-				DrawProperty("Vertical FOV", columnWidth);
 				float value = glm::degrees(camera.GetPerspectiveVerticalFOV());
-				if (InspectorUI::DragFloat("##VerticalFOV", &value) && camera.SetPerspectiveVerticalFOV(glm::radians(value))) m_Shared.MarkModified();
-				ImGui::Columns(1);
-				DrawProperty("Near", columnWidth);
+				if (InspectorUI::DragFloat("Vertical FOV##VerticalFOV", &value) && camera.SetPerspectiveVerticalFOV(glm::radians(value))) m_Shared.MarkModified();
 				value = camera.GetPerspectiveNearClip();
-				if (InspectorUI::DragFloat("##PerspectiveNear", &value, 0.01f,
+				if (InspectorUI::DragFloat("Near##PerspectiveNear", &value, 0.01f,
 					0.0f, 0.0f, "%.3f")
 					&& camera.SetPerspectiveNearClip(value)) m_Shared.MarkModified();
-				ImGui::Columns(1);
-				DrawProperty("Far", columnWidth);
 				value = camera.GetPerspectiveFarClip();
-				if (InspectorUI::DragFloat("##PerspectiveFar", &value, 0.1f,
+				if (InspectorUI::DragFloat("Far##PerspectiveFar", &value, 0.1f,
 					0.0f, 0.0f, "%.3f")
 					&& camera.SetPerspectiveFarClip(value)) m_Shared.MarkModified();
-				ImGui::Columns(1);
 			}
 			else
 			{
-				DrawProperty("Size", columnWidth);
 				float value = camera.GetOrthographicSize();
-				if (InspectorUI::DragFloat("##OrthoSize", &value) && camera.SetOrthographicSize(value)) m_Shared.MarkModified();
+				if (InspectorUI::DragFloat("Size##OrthoSize", &value) && camera.SetOrthographicSize(value)) m_Shared.MarkModified();
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("Half height (Unity/Godot semantics):\nthe view spans this many world units above and below the camera.\nFull height = 2 x Size.");
-				ImGui::Columns(1);
-				DrawProperty("Near", columnWidth);
 				value = camera.GetOrthographicNearClip();
-				if (InspectorUI::DragFloat("##OrthoNear", &value, 0.01f,
+				if (InspectorUI::DragFloat("Near##OrthoNear", &value, 0.01f,
 					0.0f, 0.0f, "%.3f")
 					&& camera.SetOrthographicNearClip(value)) m_Shared.MarkModified();
-				ImGui::Columns(1);
-				DrawProperty("Far", columnWidth);
 				value = camera.GetOrthographicFarClip();
-				if (InspectorUI::DragFloat("##OrthoFar", &value, 0.01f,
+				if (InspectorUI::DragFloat("Far##OrthoFar", &value, 0.01f,
 					0.0f, 0.0f, "%.3f")
 					&& camera.SetOrthographicFarClip(value)) m_Shared.MarkModified();
-				ImGui::Columns(1);
 			}
 
 			DrawProperty("Fixed Aspect Ratio", columnWidth);
@@ -3444,9 +3430,8 @@ namespace TomCat {
 				m_Shared.MarkModified();
 			ImGui::Columns(1);
 
-			DrawProperty("Tiling Factor", columnWidth);
 			float tilingFactor = component.TilingFactor;
-			if (InspectorUI::DragFloat("##TilingFactor", &tilingFactor, 0.1f, 0.0f, 100.0f,
+			if (InspectorUI::DragFloat("Tiling Factor##TilingFactor", &tilingFactor, 0.1f, 0.0f, 100.0f,
 				"%.3f", ImGuiSliderFlags_AlwaysClamp))
 			{
 				if (!std::isfinite(tilingFactor))
@@ -3458,7 +3443,6 @@ namespace TomCat {
 					m_Shared.MarkModified();
 				}
 			}
-			ImGui::Columns(1);
 		}, onModified);
 		});
 
@@ -3533,11 +3517,9 @@ namespace TomCat {
             }
             auto vectorField = [](const char* label, glm::vec2& value, float speed, bool normalized) {
                 ImGui::PushID(label);
-                DrawProperty(label);
-                const bool edited = InspectorUI::DragFloat2("##Value", glm::value_ptr(value), speed,
+                const bool edited = InspectorUI::DragFloat2(label, glm::value_ptr(value), speed,
                     0.0f, normalized ? 1.0f : 0.0f, "%.3f",
                     normalized ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None);
-                ImGui::Columns(1);
                 ImGui::PopID();
                 return edited;
             };
@@ -3591,10 +3573,8 @@ namespace TomCat {
 				? transformComponent._LocalScale : transformComponent._Scale;
 			float rotationZ = glm::degrees(rotation.z);
 			glm::vec2 scaleXY(scale.x, scale.y);
-			DrawProperty("Rotation Z");
-            bool transformEdited = InspectorUI::DragFloat("##RotationZ", &rotationZ, 0.1f,
+            bool transformEdited = InspectorUI::DragFloat("Rotation Z##RotationZ", &rotationZ, 0.1f,
 				0.0f, 0.0f, "%.2f deg");
-            ImGui::Columns(1);
             transformEdited |= vectorField("Scale", scaleXY, 0.01f, false);
 			if (transformEdited && std::isfinite(rotationZ)
 				&& std::isfinite(scaleXY.x) && std::isfinite(scaleXY.y))
@@ -3697,31 +3677,26 @@ namespace TomCat {
 				m_Shared.MarkModified();
 			ImGui::Columns(1);
 
-			DrawProperty("Start", columnWidth);
 			glm::vec3 start = component.Start;
-			if (InspectorUI::DragFloat3("##Start", glm::value_ptr(start), 0.1f) &&
+			if (InspectorUI::DragFloat3("Start##Start", glm::value_ptr(start), 0.1f) &&
 				std::isfinite(start.x) && std::isfinite(start.y) && std::isfinite(start.z) &&
 				start != component.Start)
 			{
 				component.Start = start;
 				m_Shared.MarkModified();
 			}
-			ImGui::Columns(1);
 
-			DrawProperty("End", columnWidth);
 			glm::vec3 end = component.End;
-			if (InspectorUI::DragFloat3("##End", glm::value_ptr(end), 0.1f) &&
+			if (InspectorUI::DragFloat3("End##End", glm::value_ptr(end), 0.1f) &&
 				std::isfinite(end.x) && std::isfinite(end.y) && std::isfinite(end.z) &&
 				end != component.End)
 			{
 				component.End = end;
 				m_Shared.MarkModified();
 			}
-			ImGui::Columns(1);
 
-			DrawProperty("Width", columnWidth);
 			float width = component.Width;
-			if (InspectorUI::DragFloat("##Width", &width, 0.1f, 0.0f, 0.0f, "%.3f"))
+			if (InspectorUI::DragFloat("Width##Width", &width, 0.1f, 0.0f, 0.0f, "%.3f"))
 			{
 				if (!std::isfinite(width))
 					width = component.Width;
@@ -3732,7 +3707,6 @@ namespace TomCat {
 					m_Shared.MarkModified();
 				}
 			}
-			ImGui::Columns(1);
 		}, onModified);
 		});
 

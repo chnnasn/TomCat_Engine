@@ -64,11 +64,12 @@ inline void Label(const char* text)
 {
     const float width = LabelWidth(ImGui::GetContentRegionAvail().x);
     ImGui::AlignTextToFramePadding();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    p.y += ImGui::GetStyle().FramePadding.y;
     const char* end = ImGui::FindRenderedTextEnd(text);
     const ImVec2 limit(p.x + width - ImGui::GetStyle().ItemInnerSpacing.x, p.y + ImGui::GetTextLineHeight());
     ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), p, limit, limit.x, limit.x, text, end, nullptr);
-    ImGui::Dummy(ImVec2(width, ImGui::GetTextLineHeight()));
+    ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
     if (ImGui::IsItemHovered() && ImGui::CalcTextSize(text, end).x > limit.x - p.x)
         ImGui::SetTooltip("%.*s", int(end - text), text);
     ImGui::SameLine(0, 0);
@@ -102,48 +103,183 @@ inline bool BeginCombo(const char* label, const char* preview, ImGuiComboFlags f
     const std::string id = label[0] == '#' ? label : std::string("###") + label;
     return ImGui::BeginCombo(id.c_str(), preview, flags);
 }
-inline void AlignDragValue(ImGuiDataType type,const void* value,const char* format)
+// A number has two separate hit targets. Keep the typed scalar throughout the
+// interaction, even when its display format rounds or appends units.
+struct Number {
+    ImGuiDataType type;
+    void* value;
+    float speed;
+    const void* minimum;
+    const void* maximum;
+    const char* format;
+    ImGuiSliderFlags flags;
+
+    // Match the actual formatter (including precision, exponents and units).
+    // Only normalize the displayed string. Never round the property itself.
+    template<typename T> void FormatFloat(char (&text)[64], T v) const
+    {
+        ImGui::DataTypeFormatString(text,sizeof(text),type,&v,format);
+        if (!std::signbit(v) || v <= T(-1)) return;
+        char negativeZero[64];
+        const T minusZero = -T(0);
+        ImGui::DataTypeFormatString(negativeZero,sizeof(negativeZero),type,&minusZero,format);
+        if (std::strcmp(text,negativeZero)==0) {
+            const T zero = T(0);
+            ImGui::DataTypeFormatString(text,sizeof(text),type,&zero,format);
+        }
+    }
+
+    bool EditResult(ImGuiID id, const ImGuiDataTypeTempStorage& before, bool changed) const
+    {
+        // InputText's Escape restores formatted text, which can lose precision.
+        // There is only one active input per ImGui context.
+        struct Snapshot { ImGuiContext* context; ImGuiID id; ImGuiDataTypeTempStorage bytes; };
+        static thread_local Snapshot start{};
+        if (ImGui::IsItemActivated()) start = {GImGui, id, before};
+        const auto size = ImGui::DataTypeGetInfo(type)->Size;
+        if (start.context == GImGui && start.id == id && ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+            && (GImGui->ActiveId == id || GImGui->ActiveIdPreviousFrame == id)) {
+            std::memcpy(value, &start.bytes, size);
+            if (GImGui->ActiveId == id) ImGui::ClearActiveID();
+            start = {};
+            return std::memcmp(value, &before, size) != 0;
+        }
+        if (!changed) return false;
+        if ((type == ImGuiDataType_Float && !std::isfinite(*static_cast<float*>(value))) ||
+            (type == ImGuiDataType_Double && !std::isfinite(*static_cast<double*>(value)))) {
+            std::memcpy(value, &before, size);
+            return false;
+        }
+        if ((flags & ImGuiSliderFlags_AlwaysClamp) && minimum && maximum &&
+            ImGui::DataTypeCompare(type,minimum,maximum) <= 0)
+            ImGui::DataTypeClamp(type,value,minimum,maximum);
+        return std::memcmp(value, &before, size) != 0;
+    }
+
+    bool Caption(const char* text, float width, bool axis = false) const
+    {
+        const float height = ImGui::GetFrameHeight();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const ImGuiID id = ImGui::GetID("##Scrub");
+        ImGui::InvisibleButton("##Scrub", ImVec2(std::max(1.f,width), height));
+        if (!ImGui::IsItemVisible() && GImGui->ActiveId != id) { ImGui::SameLine(0,0); return false; }
+        const bool active = ImGui::IsItemActive(), hover = ImGui::IsItemHovered();
+        if (active || hover) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        const char* end = ImGui::FindRenderedTextEnd(text);
+        const float right = p.x + width - (axis ? 0 : ImGui::GetStyle().ItemInnerSpacing.x);
+        const ImVec2 origin(p.x, p.y + ImGui::GetStyle().FramePadding.y);
+        if (active || hover || axis)
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(active || hover ? ImGuiCol_CheckMark : ImGuiCol_TextDisabled));
+        ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), origin, ImVec2(right, p.y+height),
+            right, right, text, end, nullptr);
+        if (active || hover || axis) ImGui::PopStyleColor();
+        if (hover && ImGui::CalcTextSize(text,end).x > right-p.x)
+            ImGui::SetTooltip("%.*s", int(end-text), text);
+        ImGui::SameLine(0,0);
+        if (!active && GImGui->ActiveIdPreviousFrame != id) return false;
+        ImGuiDataTypeTempStorage before{};
+        std::memcpy(&before,value,ImGui::DataTypeGetInfo(type)->Size);
+        const bool dragged = active && ImGui::DragBehavior(id,type,value,speed,minimum,maximum,format,flags);
+        if (dragged) ImGui::MarkItemEdited(id);
+        return EditResult(id,before,dragged);
+    }
+
+    bool Box(const char* name, const void* step=nullptr, const void* fast=nullptr, ImGuiInputTextFlags input=0) const
+    {
+        const ImGuiID id = ImGui::GetID(name);
+        ImGuiDataTypeTempStorage before{};
+        std::memcpy(&before,value,ImGui::DataTypeGetInfo(type)->Size);
+        if (flags & ImGuiSliderFlags_NoInput) input |= ImGuiInputTextFlags_ReadOnly;
+        if (input & ImGuiInputTextFlags_ReadOnly) step = nullptr;
+        const bool mixed = (GImGui->CurrentItemFlags & ImGuiItemFlags_MixedValue) != 0;
+        bool changed;
+        const bool floating = type==ImGuiDataType_Float || type==ImGuiDataType_Double;
+        if (mixed || (floating && !step)) {
+            char buf[64]{};
+            if (!mixed) {
+                if (type==ImGuiDataType_Float) FormatFloat(buf,*static_cast<const float*>(value));
+                else FormatFloat(buf,*static_cast<const double*>(value));
+            }
+            input |= ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_NoMarkEdited;
+            input |= floating ? ImGuiInputTextFlags_CharsScientific : ImGuiInputTextFlags_CharsDecimal;
+            changed = ImGui::InputTextWithHint(name, mixed ? "\xe2\x80\x94" : nullptr, buf, sizeof(buf), input)
+                && ImGui::DataTypeApplyFromText(buf,type,value,format);
+            if (changed) ImGui::MarkItemEdited(id);
+        } else {
+            changed = ImGui::InputScalar(name,type,value,step,fast,format,input);
+        }
+        if (GImGui->ActiveId == id && ImGui::IsItemVisible()) {
+            const auto& r = GImGui->LastItemData.Rect;
+            ImVec2 end = r.Max;
+            if (step && !mixed) end.x -= 2*(ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x);
+            ImGui::GetWindowDrawList()->AddRect(r.Min,end,ImGui::GetColorU32(ImGuiCol_CheckMark),
+                ImGui::GetStyle().FrameRounding,0,Scale());
+        }
+        return EditResult(id,before,changed);
+    }
+
+    // Tables and inline toolbars already allocate the full cell width.
+    bool CompactRow(const char* caption) const
+    {
+        const float w = ImGui::CalcItemWidth();
+        const float prefix = std::min(w*.4f, ImGui::CalcTextSize(caption).x + 6*Scale());
+        ImGui::PushID(caption);
+        ImGui::BeginGroup();
+        bool changed = Caption(caption,prefix,true);
+        ImGui::SetNextItemWidth(std::max(1.f,w-prefix));
+        changed |= Box("##Number");
+        ImGui::EndGroup();
+        ImGui::PopID();
+        return changed;
+    }
+
+    bool Row(const char* label, const void* step=nullptr, const void* fast=nullptr, ImGuiInputTextFlags input=0) const
+    {
+        if (label[0]=='#' && label[1]=='#') return Box(label,step,fast,input);
+        ImGui::PushOverrideID(ImGui::GetID(label));
+        ImGui::BeginGroup();
+        bool changed = false;
+        if (input & ImGuiInputTextFlags_ReadOnly) Label(label);
+        else changed = Caption(label,LabelWidth(ImGui::GetContentRegionAvail().x));
+        ImGui::SetNextItemWidth(-1);
+        changed |= Box("",step,fast,input);
+        ImGui::EndGroup();
+        ImGui::PopID();
+        return changed;
+    }
+};
+
+inline bool DragScalar(const char* label,ImGuiDataType type,void* value,float speed,
+    const void* minimum=nullptr,const void* maximum=nullptr,const char* format=nullptr,ImGuiSliderFlags flags=0)
 {
-    if(ImGui::GetCurrentWindow()->SkipItems || !ImGui::IsItemVisible()) return;
-    const auto& item=GImGui->LastItemData;
-    if(ImGui::TempInputIsActive(item.ID)) return;
-    char text[128]; ImGui::DataTypeFormatString(text,sizeof(text),type,value,format);
-    if(item.InFlags&ImGuiItemFlags_MixedValue) {text[0]='-';text[1]=0;}
-    const auto& padding=ImGui::GetStyle().FramePadding;
-    const auto a=item.Rect.Min,b=item.Rect.Max;
-    ImGui::RenderFrame(a,b,ImGui::GetColorU32(ImGui::IsItemActive()?ImGuiCol_FrameBgActive:
-        ImGui::IsItemHovered()?ImGuiCol_FrameBgHovered:ImGuiCol_FrameBg),true,ImGui::GetStyle().FrameRounding);
-    ImGui::RenderNavHighlight(item.Rect,item.ID);
-    ImGui::RenderTextClipped(ImVec2(a.x+padding.x,a.y),ImVec2(b.x-padding.x,b.y),text,nullptr,nullptr,ImVec2(0,0.5f));
+    if (!format) format = ImGui::DataTypeGetInfo(type)->PrintFmt;
+    return Number{type,value,speed,minimum,maximum,format,flags}.Row(label);
 }
+inline bool CompactFloat(const char* label,float* value,float speed,float minimum=0,float maximum=0,
+    const char* format="%.3f",ImGuiSliderFlags flags=0)
+{ return Number{ImGuiDataType_Float,value,speed,&minimum,&maximum,format,flags}.CompactRow(label); }
 inline bool DragFloat(const char* label,float* value,float speed=1,float minimum=0,float maximum=0,
     const char* format="%.6g",ImGuiSliderFlags flags=0)
-{ Field row(label); const bool changed=ImGui::DragFloat(row.id,value,speed,minimum,maximum,format,flags); AlignDragValue(ImGuiDataType_Float,value,format); return changed; }
+{ return DragScalar(label,ImGuiDataType_Float,value,speed,&minimum,&maximum,format,flags); }
 inline bool DragInt(const char* label,int* value,float speed=1,int minimum=0,int maximum=0,
     const char* format="%d",ImGuiSliderFlags flags=0)
-{ Field row(label); const bool changed=ImGui::DragInt(row.id,value,speed,minimum,maximum,format,flags); AlignDragValue(ImGuiDataType_S32,value,format); return changed; }
-template<class... Args> inline bool InputFloat(const char* label, Args... args)
-{ Field row(label); return ImGui::InputFloat(row.id, args...); }
-template<class... Args> inline bool InputInt(const char* label, Args... args)
-{ Field row(label); return ImGui::InputInt(row.id, args...); }
-template<class... Args> inline bool InputDouble(const char* label, Args... args)
-{ Field row(label); return ImGui::InputDouble(row.id, args...); }
-template<class... Args> inline bool InputScalar(const char* label, Args... args)
-{ Field row(label); return ImGui::InputScalar(row.id, args...); }
+{ return DragScalar(label,ImGuiDataType_S32,value,speed,&minimum,&maximum,format,flags); }
+inline bool InputScalar(const char* label,ImGuiDataType type,void* value,const void* step=nullptr,
+    const void* fast=nullptr,const char* format=nullptr,ImGuiInputTextFlags flags=0)
+{
+    if (!format) format=ImGui::DataTypeGetInfo(type)->PrintFmt;
+    const float speed = type==ImGuiDataType_Float || type==ImGuiDataType_Double ? .01f : 1.f;
+    return Number{type,value,speed,nullptr,nullptr,format,0}.Row(label,step,fast,flags);
+}
+inline bool InputFloat(const char* label,float* v,float step=0,float fast=0,const char* format="%.3f",ImGuiInputTextFlags flags=0)
+{ return InputScalar(label,ImGuiDataType_Float,v,step>0?&step:nullptr,fast>0?&fast:nullptr,format,flags); }
+inline bool InputDouble(const char* label,double* v,double step=0,double fast=0,const char* format="%.6f",ImGuiInputTextFlags flags=0)
+{ return InputScalar(label,ImGuiDataType_Double,v,step>0?&step:nullptr,fast>0?&fast:nullptr,format,flags); }
+inline bool InputInt(const char* label,int* v,int step=1,int fast=100,ImGuiInputTextFlags flags=0)
+{ return InputScalar(label,ImGuiDataType_S32,v,step>0?&step:nullptr,fast>0?&fast:nullptr,
+    flags & ImGuiInputTextFlags_CharsHexadecimal ? "%08X" : "%d",flags); }
 template<class... Args> inline bool InputText(const char* label, Args... args)
 { Field row(label); return ImGui::InputText(row.id, args...); }
-template<class... Args> inline bool InputInt2(const char* label, Args... args)
-{ Field row(label); return ImGui::InputInt2(row.id, args...); }
-template<class... Args> inline bool InputInt3(const char* label, Args... args)
-{ Field row(label); return ImGui::InputInt3(row.id, args...); }
-template<class... Args> inline bool InputInt4(const char* label, Args... args)
-{ Field row(label); return ImGui::InputInt4(row.id, args...); }
-template<class... Args> inline bool InputFloat2(const char* label, Args... args)
-{ Field row(label); return ImGui::InputFloat2(row.id, args...); }
-template<class... Args> inline bool InputFloat3(const char* label, Args... args)
-{ Field row(label); return ImGui::InputFloat3(row.id, args...); }
-template<class... Args> inline bool InputFloat4(const char* label, Args... args)
-{ Field row(label); return ImGui::InputFloat4(row.id, args...); }
 inline bool Toggle(const char* label, bool* value)
 {
     ImGui::BeginGroup();
@@ -160,28 +296,68 @@ inline bool Toggle(const char* label, bool* value)
 }
 inline bool Checkbox(const char* label, bool* value)
 { Field row(label); return Toggle(row.id,value); }
-inline bool Vector(const char* label, float* value, int count, float speed=0.1f,
-    float minimum=0, float maximum=0, const char* format="%.6g", ImGuiSliderFlags flags=0)
+// Keep the axis, not the whole vector, as the drag target. The whole
+// property name moves above the axes when its column would squeeze the inputs.
+template<typename T> inline bool Components(const char* label,T* v,int count,float speed,
+    const T* minimum,const T* maximum,const char* format,ImGuiSliderFlags flags,
+    ImGuiInputTextFlags input=0,const T* reset=nullptr, int* editedAxis=nullptr, unsigned mixedAxes=0)
 {
-    Field row(label);
-    ImGui::PushID(row.id);
+    constexpr bool integer = std::is_same_v<T,int>;
+    const bool labeled=label[0]!='#';
+    ImGui::PushID(label);
     ImGui::BeginGroup();
-    const float available = ImGui::CalcItemWidth();
-    const float gap = 4 * Scale(), axisWidth = ImGui::CalcTextSize("X").x + 3 * Scale();
-    const float width = std::max(12.0f, (available - (count-1)*gap) / count - axisWidth);
-    const char* axes[] = {"X", "Y", "Z", "W"};
-    bool changed = false;
-    for (int i=0;i<count;++i) {
+    const float gap=4*Scale(), axisWidth=ImGui::CalcTextSize("W").x+5*Scale();
+    if (labeled) {
+        const float w=ImGui::GetContentRegionAvail().x;
+        if (w-LabelWidth(w) < count*(axisWidth+42*Scale()+gap)) {
+            ImGui::TextUnformatted(label,ImGui::FindRenderedTextEnd(label));
+            ImGui::SetNextItemWidth(-1);
+        } else Label(label);
+    }
+    const float available=ImGui::CalcItemWidth();
+    const int columns = count==4 && available < 4*(axisWidth+36*Scale()+gap) ? 2 : count;
+    const float width=std::max(1.f,(available-(columns-1)*gap)/columns-axisWidth);
+    const char* axes[]={"X","Y","Z","W"};
+    bool changed=false;
+    for(int i=0;i<count;++i) {
         ImGui::PushID(i);
-        if(i) ImGui::SameLine(0,gap);
-        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", axes[i]);
-        ImGui::SameLine(0,3*Scale()); ImGui::SetNextItemWidth(width);
-        changed |= DragFloat("##Axis",value+i,speed,minimum,maximum,format,flags);
+        if(i%columns) ImGui::SameLine(0,gap);
+        const Number number{integer ? ImGuiDataType_S32 : ImGuiDataType_Float,v+i,speed,minimum,maximum,format,flags};
+        if(input & ImGuiInputTextFlags_ReadOnly) ImGui::BeginDisabled();
+        if (mixedAxes) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,(mixedAxes & (1u<<i))!=0);
+        bool edited = number.Caption(axes[i],axisWidth,true);
+        if(input & ImGuiInputTextFlags_ReadOnly) ImGui::EndDisabled();
+        ImGui::SetNextItemWidth(width);
+        edited |= number.Box("##Axis",nullptr,nullptr,input);
+        if (mixedAxes) ImGui::PopItemFlag();
+        if (edited && editedAxis) *editedAxis = i;
+        changed |= edited;
+        if (reset && ImGui::BeginPopupContextItem("AxisValue")) {
+            if (ImGui::MenuItem("Reset axis")) { v[i]=*reset; changed=true; }
+            ImGui::EndPopup();
+        }
         ImGui::PopID();
     }
-    ImGui::EndGroup(); ImGui::PopID();
+    ImGui::EndGroup();
+    ImGui::PopID();
     return changed;
 }
+inline bool Vector(const char* label, float* value, int count, float speed=0.1f,
+    float minimum=0, float maximum=0, const char* format="%.6g", ImGuiSliderFlags flags=0,
+    const float* reset=nullptr)
+{ return Components(label,value,count,speed,&minimum,&maximum,format,flags,0,reset); }
+inline bool InputInt2(const char* label,int* v,ImGuiInputTextFlags flags=0)
+{ return Components<int>(label,v,2,1,nullptr,nullptr,"%d",0,flags); }
+inline bool InputInt3(const char* label,int* v,ImGuiInputTextFlags flags=0)
+{ return Components<int>(label,v,3,1,nullptr,nullptr,"%d",0,flags); }
+inline bool InputInt4(const char* label,int* v,ImGuiInputTextFlags flags=0)
+{ return Components<int>(label,v,4,1,nullptr,nullptr,"%d",0,flags); }
+inline bool InputFloat2(const char* label,float* v,const char* format="%.3f",ImGuiInputTextFlags flags=0)
+{ return Components<float>(label,v,2,.01f,nullptr,nullptr,format,0,flags); }
+inline bool InputFloat3(const char* label,float* v,const char* format="%.3f",ImGuiInputTextFlags flags=0)
+{ return Components<float>(label,v,3,.01f,nullptr,nullptr,format,0,flags); }
+inline bool InputFloat4(const char* label,float* v,const char* format="%.3f",ImGuiInputTextFlags flags=0)
+{ return Components<float>(label,v,4,.01f,nullptr,nullptr,format,0,flags); }
 template<class... Args> inline bool DragFloat2(const char* label,float* v,Args... args) { return Vector(label,v,2,args...); }
 template<class... Args> inline bool DragFloat3(const char* label,float* v,Args... args) { return Vector(label,v,3,args...); }
 template<class... Args> inline bool DragFloat4(const char* label,float* v,Args... args) { return Vector(label,v,4,args...); }
@@ -202,8 +378,20 @@ template<class T> inline float SliderRatio(const void* value, const void* minimu
 inline bool SliderScalar(const char* label, ImGuiDataType type, void* value, const void* minimum,
     const void* maximum, const char* format=nullptr, ImGuiSliderFlags flags=0)
 {
-    Field row(label); ImGui::PushID(row.id); ImGui::BeginGroup();
+    ImGui::PushID(label); ImGui::BeginGroup();
     if (!format) format=ImGui::DataTypeGetInfo(type)->PrintFmt;
+    float speed=1.0f;
+    if (type==ImGuiDataType_Float)
+        speed=std::max(std::numeric_limits<float>::min(),(*static_cast<const float*>(maximum)-*static_cast<const float*>(minimum))/200.0f);
+    else if (type==ImGuiDataType_Double)
+        speed=static_cast<float>(std::clamp((*static_cast<const double*>(maximum)-*static_cast<const double*>(minimum))/200.0,
+            static_cast<double>(std::numeric_limits<float>::min()),static_cast<double>(std::numeric_limits<float>::max())));
+    const Number number{type,value,speed,minimum,maximum,format,flags};
+    bool changed=false;
+    if (label[0]!='#') {
+        changed=number.Caption(label,LabelWidth(ImGui::GetContentRegionAvail().x));
+        ImGui::SetNextItemWidth(-1);
+    }
     const float width=std::max(1.0f,ImGui::CalcItemWidth());
     const float gap=std::min(ImGui::GetStyle().ItemInnerSpacing.x,width*0.05f);
     const float numberWidth=std::min(72*Scale(),width*0.45f);
@@ -218,7 +406,7 @@ inline bool SliderScalar(const char* label, ImGuiDataType type, void* value, con
         ImGui::PushStyleColor(color,ImVec4(0,0,0,0));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0);
     ImGui::SetNextItemWidth(trackWidth);
-    bool changed=ImGui::SliderScalar("##Track",type,value,minimum,maximum,format,flags|ImGuiSliderFlags_NoInput);
+    changed |= ImGui::SliderScalar("##Track",type,value,minimum,maximum,format,flags|ImGuiSliderFlags_NoInput);
     ImGui::PopStyleVar(); ImGui::PopStyleColor(6);
     float t=0;
     switch(type) {
@@ -236,21 +424,7 @@ inline bool SliderScalar(const char* label, ImGuiDataType type, void* value, con
             ImGui::GetColorU32(ImGui::IsItemActive()?ImGuiCol_SliderGrabActive:
                 ImGui::IsItemHovered()?ImGuiCol_Text:ImGuiCol_TextDisabled));
     ImGui::SameLine(0,gap); ImGui::SetNextItemWidth(numberWidth);
-    // DragScalar keeps exact typed entry, mixed-value presentation and the same
-    // drag/activation lifecycle as the existing inspector transaction controls.
-    float speed=1.0f;
-    if (type==ImGuiDataType_Float)
-        speed=std::max(std::numeric_limits<float>::min(),(*static_cast<const float*>(maximum)-*static_cast<const float*>(minimum))/200.0f);
-    else if (type==ImGuiDataType_Double)
-        speed=static_cast<float>(std::clamp((*static_cast<const double*>(maximum)-*static_cast<const double*>(minimum))/200.0,
-            static_cast<double>(std::numeric_limits<float>::min()),static_cast<double>(std::numeric_limits<float>::max())));
-    changed |= ImGui::DragScalar("##Number",type,value,speed,minimum,maximum,format,flags);
-    AlignDragValue(type,value,format);
-    if (changed && (flags & ImGuiSliderFlags_AlwaysClamp)) {
-        const auto size=ImGui::DataTypeGetInfo(type)->Size;
-        if (ImGui::DataTypeCompare(type,value,minimum)<0) memcpy(value,minimum,size);
-        if (ImGui::DataTypeCompare(type,value,maximum)>0) memcpy(value,maximum,size);
-    }
+    changed |= number.Box("##Number");
     ImGui::EndGroup(); ImGui::PopID(); return changed;
 }
 inline bool SliderFloat(const char* label,float* value,float minimum,float maximum,
@@ -276,8 +450,9 @@ inline bool SliderVector(const char* label,float* value,int count,float minimum,
     const char* axes[]={"X","Y","Z","W"}; bool changed=false;
     for(int i=0;i<count;++i) {
         ImGui::PushID(i); if(i) ImGui::SameLine(0,gap);
-        ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s",axes[i]);
-        ImGui::SameLine(0,3*Scale()); ImGui::SetNextItemWidth(partWidth);
+        const Number axis{ImGuiDataType_Float,value+i,(maximum-minimum)/200.f,&minimum,&maximum,format,flags};
+        changed |= axis.Caption(axes[i],axisWidth,true);
+        ImGui::SetNextItemWidth(partWidth);
         changed |= SliderFloat("##Axis",value+i,minimum,maximum,format,flags);
         ImGui::PopID();
     }

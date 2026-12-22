@@ -1,4 +1,5 @@
 #include "panels/WorldPartitionPanel.h"
+#include "TomCat/Editor/EditorControls.h"
 
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Scene/Components.h"
@@ -220,9 +221,9 @@ namespace TomCat {
 		}
 		if (!isPlayMode)
 		{
-			ImGui::SliderInt("Active Radius", &m_Manifest.ActiveRadius, 0, 5);
+			EditorUI::SliderInt("Active Radius", &m_Manifest.ActiveRadius, 0, 5);
 			m_Manifest.RetainRadius = std::max(m_Manifest.RetainRadius, m_Manifest.ActiveRadius);
-			ImGui::SliderInt("Retain Radius", &m_Manifest.RetainRadius, m_Manifest.ActiveRadius, 8);
+			EditorUI::SliderInt("Retain Radius", &m_Manifest.RetainRadius, m_Manifest.ActiveRadius, 8);
 		}
 		ImGui::Separator();
 		if (m_SelectedCellIndex >= 0 && m_SelectedCellIndex < static_cast<int>(m_Manifest.Cells.size()))

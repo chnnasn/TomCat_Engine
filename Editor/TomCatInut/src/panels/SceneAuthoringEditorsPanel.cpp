@@ -1120,19 +1120,18 @@ namespace TomCat {
 							for (AnimatorParameter& parameter : animator.Parameters)
 							{
 								ImGui::PushID(&parameter);
-								ImGui::TextUnformatted(parameter.Name.c_str());
-								ImGui::SameLine(ImGui::GetContentRegionAvail().x - 36.0f);
-								switch (parameter.Type)
+								const char* caption = parameter.Name.empty() ? "Value" : parameter.Name.c_str();
+                                switch (parameter.Type)
 								{
 									case AnimatorParameterType::Bool:
 									case AnimatorParameterType::Trigger:
-										if (InspectorUI::Toggle("##Value", &parameter.BoolValue)) m_Shared.MarkModified();
+										if (InspectorUI::Checkbox(caption, &parameter.BoolValue)) m_Shared.MarkModified();
 										break;
 									case AnimatorParameterType::Int:
-										if (InspectorUI::InputInt("##Value", &parameter.IntValue)) m_Shared.MarkModified();
+										if (InspectorUI::InputInt(caption, &parameter.IntValue)) m_Shared.MarkModified();
 										break;
 									case AnimatorParameterType::Float:
-										if (InspectorUI::DragFloat("##Value", &parameter.FloatValue, 0.05f)) m_Shared.MarkModified();
+										if (InspectorUI::DragFloat(caption, &parameter.FloatValue, 0.05f)) m_Shared.MarkModified();
 										break;
 								}
 								ImGui::PopID();
@@ -1457,9 +1456,8 @@ namespace TomCat {
 		}
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("FPS");
-		ImGui::SameLine(); ImGui::SetNextItemWidth(64.0f * InspectorUI::Scale());
-		if (InspectorUI::DragFloat("##FPS", &timeline.FrameRate, 0.25f, 1.0f, 240.0f, "%.1f"))
+		ImGui::SetNextItemWidth(100.0f * InspectorUI::Scale());
+		if (InspectorUI::CompactFloat("FPS", &timeline.FrameRate, 0.25f, 1.0f, 240.0f, "%.1f"))
 			timeline.FrameRate = std::clamp(timeline.FrameRate, 1.0f, 240.0f);
 
 		if (clipIndex)

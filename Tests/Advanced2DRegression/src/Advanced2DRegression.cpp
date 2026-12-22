@@ -81,6 +81,17 @@ namespace {
         Require(TomCat::EditorProperties::SetAll(*maximum,{first,second},int32_t(150),error),"Valid batch was rejected");
         Require(first.GetComponent<TomCat::HealthComponent>().Maximum==150 && second.GetComponent<TomCat::HealthComponent>().Maximum==150,"Valid batch did not edit both targets");
         Require(error.empty(),"Successful batch retained stale error");
+
+        first.AddComponent<TomCat::BoxCollider3D>().Offset = {1,2,3};
+        second.AddComponent<TomCat::BoxCollider3D>().Offset = {4,5,6};
+        const auto* box = TomCat::ComponentRegistry::Get().Find(TomCat::UUID(TomCat::ComponentIds::BoxCollider3D));
+        const TomCat::PropertyDescriptor* offset = nullptr;
+        if (box) for (const auto& property : box->Properties) if (property.StableName=="Offset") offset=&property;
+        Require(offset && TomCat::EditorProperties::SetAll(*offset,{first,second},glm::vec3(7,2,3),error,0),
+            "Mixed X edit failed");
+        Require(first.GetComponent<TomCat::BoxCollider3D>().Offset == glm::vec3(7,2,3) &&
+            second.GetComponent<TomCat::BoxCollider3D>().Offset == glm::vec3(7,5,6),
+            "Mixed X edit overwrote other axes");
     }
 
 	void TestTilemapEditingAndTransform()

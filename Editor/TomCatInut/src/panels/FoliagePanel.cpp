@@ -1,4 +1,5 @@
 #include "panels/FoliagePanel.h"
+#include "TomCat/Editor/EditorControls.h"
 #include "../EditorViewportHandles.h"
 
 #include "TomCat/Scene/Components.h"
@@ -144,21 +145,21 @@ namespace TomCat {
 		ImGui::Separator();
 
 		int proto = static_cast<int>(m_Settings.PrototypeId);
-		if (ImGui::InputInt("Prototype ID", &proto))
+		if (EditorUI::InputInt("Prototype ID", &proto))
 			m_Settings.PrototypeId = static_cast<uint32_t>(std::max(0, proto));
-		ImGui::SliderFloat("Density (/100m^2)", &m_Settings.Density, 0.05f, 20.0f, "%.2f");
-		ImGui::SliderFloat("Brush Radius (m)", &m_Settings.Radius, 1.0f, 128.0f, "%.1f");
-		ImGui::SliderFloat("Min Spacing (m)", &m_Settings.MinSpacing, 0.25f, 32.0f, "%.2f");
-		ImGui::SliderFloat("Min Slope (deg)", &m_Settings.MinSlopeDeg, 0.0f, 89.0f, "%.1f");
-		ImGui::SliderFloat("Max Slope (deg)", &m_Settings.MaxSlopeDeg, 0.0f, 89.0f, "%.1f");
-		ImGui::DragFloat("Min Height (m)", &m_Settings.MinHeight, 0.5f, -500.0f, 600.0f);
-		ImGui::DragFloat("Max Height (m)", &m_Settings.MaxHeight, 0.5f, -500.0f, 600.0f);
-		ImGui::InputInt("Terrain Layer (-1=Any)", &m_Settings.RequiredLayer);
+		EditorUI::SliderFloat("Density (/100m^2)", &m_Settings.Density, 0.05f, 20.0f, "%.2f");
+		EditorUI::SliderFloat("Brush Radius (m)", &m_Settings.Radius, 1.0f, 128.0f, "%.1f");
+		EditorUI::SliderFloat("Min Spacing (m)", &m_Settings.MinSpacing, 0.25f, 32.0f, "%.2f");
+		EditorUI::SliderFloat("Min Slope (deg)", &m_Settings.MinSlopeDeg, 0.0f, 89.0f, "%.1f");
+		EditorUI::SliderFloat("Max Slope (deg)", &m_Settings.MaxSlopeDeg, 0.0f, 89.0f, "%.1f");
+		EditorUI::DragFloat("Min Height (m)", &m_Settings.MinHeight, 0.5f, -500.0f, 600.0f);
+		EditorUI::DragFloat("Max Height (m)", &m_Settings.MaxHeight, 0.5f, -500.0f, 600.0f);
+		EditorUI::InputInt("Terrain Layer (-1=Any)", &m_Settings.RequiredLayer);
 		int seed = static_cast<int>(m_Settings.Seed);
-		if (ImGui::InputInt("Seed", &seed))
+		if (EditorUI::InputInt("Seed", &seed))
 			m_Settings.Seed = static_cast<uint32_t>(std::max(0, seed));
-		ImGui::DragFloat2("Scale Range", &m_Settings.ScaleRange.x, 0.02f, 0.1f, 5.0f);
-		ImGui::Checkbox("Align To Normal", &m_Settings.AlignToNormal);
+		EditorUI::DragFloat2("Scale Range", &m_Settings.ScaleRange.x, 0.02f, 0.1f, 5.0f);
+		EditorUI::Checkbox("Align To Normal", &m_Settings.AlignToNormal);
 
 		ImGui::Separator();
 		if (ImGui::Button("Undo")) History(scene, false);

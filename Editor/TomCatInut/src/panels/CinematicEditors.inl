@@ -145,16 +145,16 @@ void SceneAuthoringEditorsPanel::DrawBlendTree(AnimatorControllerAsset::State& s
 			if (ImGui::Selectable((label.empty() ? "Select motion" : label.c_str()),editor.Leaf==c.Id)) editor.Leaf=c.Id;
 			ImGui::TableNextColumn();
 			ImGui::SetNextItemWidth(-1);
-			editor.Dirty|=ImGui::DragFloat("##Threshold",&c.Threshold,0.01f);
+			editor.Dirty|=InspectorUI::CompactFloat(tree.ParameterYId ? "X" : "T",&c.Threshold,0.01f);
 			if (tree.ParameterYId)
 			{
 				ImGui::TableNextColumn();
 				ImGui::SetNextItemWidth(-1);
-				editor.Dirty|=ImGui::DragFloat("##Y",&c.Y,0.01f);
+				editor.Dirty|=InspectorUI::CompactFloat("Y",&c.Y,0.01f);
 			}
 			ImGui::TableNextColumn();
 			ImGui::SetNextItemWidth(-1);
-			editor.Dirty|=ImGui::DragFloat("##Phase",&c.PhaseOffset,0.005f,0,0.9999f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+			editor.Dirty|=InspectorUI::CompactFloat("P",&c.PhaseOffset,0.005f,0,0.9999f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
 			ImGui::TableNextColumn();
 			float weight=weights[i];
 			ImGui::ProgressBar(weight,ImVec2(-1,ImGui::GetFrameHeight()));

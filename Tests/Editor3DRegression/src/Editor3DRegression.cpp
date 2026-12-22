@@ -62,6 +62,117 @@ static void Require(bool condition, const char* message) {
     if(!condition) throw std::runtime_error(message);
 }
 
+// Exercise real Dear ImGui focus, mouse ownership and text editing, without
+// relying on OS cursor injection or on a particular desktop DPI.
+static void CheckInspectorNumbers() {
+    ImGui::CreateContext();
+    struct Guard { ~Guard() { ImGui::DestroyContext(); } } guard;
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {720,640};
+    io.ConfigInputTrickleEventQueue = false;
+    io.Fonts->AddFontDefault();
+    io.Fonts->Build();
+    float scalar = 1.23456f, vector[] = {1,2,3}, slider = .5f;
+    ImS64 big = 9007199254740993LL;
+    float disabled = 7;
+    int integer = 5;
+    double offset = -0.0000001;
+    ImVec2 rows[7]{};
+    float labelWidth = 0;
+    auto frame = [&] {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0,0});
+        ImGui::SetNextWindowSize({520,480});
+        ImGui::Begin("Inspector", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        labelWidth = EditorUI::LabelWidth(ImGui::GetContentRegionAvail().x);
+        auto row = [&](int index) {
+            rows[index] = ImGui::GetCursorScreenPos();
+            rows[index].y += ImGui::GetFrameHeight()*.5f;
+        };
+        row(0); EditorUI::DragFloat("Distance", &scalar,.25f,0,0,"%.2f m");
+        row(1); EditorUI::DragFloat3("Position",vector,.5f);
+        row(2); EditorUI::SliderFloat("Strength",&slider,0,1,"%.2f");
+        row(3); EditorUI::InputScalar("Ticks",ImGuiDataType_S64,&big);
+        row(4); ImGui::BeginDisabled(); EditorUI::DragFloat("Locked",&disabled); ImGui::EndDisabled();
+        row(5); EditorUI::InputInt("Count",&integer);
+        row(6); EditorUI::InputDouble("Offset",&offset);
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame(); frame();
+    auto mouse = [&](int row,float x,bool down) {
+        io.AddMousePosEvent(rows[row].x+x,rows[row].y);
+        io.AddMouseButtonEvent(0,down);
+        frame();
+    };
+    auto drag = [&](int row,float x) {
+        mouse(row,x,true); mouse(row,x+12,true); mouse(row,x+12,false);
+    };
+    auto key = [&](ImGuiKey k) {
+        io.AddKeyEvent(k,true); frame(); io.AddKeyEvent(k,false); frame();
+    };
+    auto type = [&](int row,float x,const char* text) {
+        mouse(row,x,true); mouse(row,x,false);
+        Require(GImGui->ActiveId && GImGui->ActiveId == GImGui->InputTextState.ID,
+            "One click must focus the numeric text editor");
+        io.AddInputCharactersUTF8(text); frame();
+    };
+    const float box = labelWidth+36;
+    drag(0,box);
+    Require(scalar == 1.23456f, "Dragging inside number must only select text");
+    key(ImGuiKey_Escape);
+    type(0,box,"-3.75");
+    Require(scalar == -3.75f, "Single click did not replace a value with units");
+    key(ImGuiKey_Escape);
+    Require(scalar == 1.23456f, "Escape lost the original unrounded value");
+    type(0,box,"5.25"); key(ImGuiKey_Enter);
+    drag(0,12);
+    Require(scalar == 8.25f, "Dragging label must use original speed");
+    mouse(0,12,true); mouse(0,24,true);
+    key(ImGuiKey_Escape); mouse(0,24,false);
+    Require(scalar==8.25f, "Escape failed to cancel a label drag");
+    drag(1,labelWidth+4);
+    Require(vector[0]==7 && vector[1]==2 && vector[2]==3, "Axis drag changed wrong component");
+    type(1,box,"2.5"); key(ImGuiKey_Enter);
+    Require(vector[0]==2.5f && vector[1]==2 && vector[2]==3, "Axis input did not replace X");
+    drag(2,8);
+    Require(slider>.55f && slider<.57f, "Slider label scrubbing failed");
+    type(2,470,"3"); key(ImGuiKey_Enter);
+    Require(slider==1, "Slider number must enforce bounds");
+    mouse(2,labelWidth+12,true); mouse(2,labelWidth+12,false);
+    Require(slider<.2f, "Slider track no longer responds");
+    drag(3,12);
+    Require(big==9007199254741005LL, "Int64 label lost precision");
+    drag(4,12); drag(4,box);
+    Require(disabled==7, "Disabled number changed");
+    type(5,box,"23"); key(ImGuiKey_Enter); drag(5,12);
+    Require(integer==35, "Integer input or caption drag failed");
+    auto initialText = [&](int row,const char* expected) {
+        mouse(row,box,true); mouse(row,box,false);
+        Require(GImGui->InputTextState.ID == GImGui->ActiveId &&
+            std::string(GImGui->InputTextState.InitialTextA.Data)==expected,
+            "Incorrect numeric text after rounding near zero");
+    };
+    scalar = -0.0001f;
+    initialText(0,"0.00 m");
+    key(ImGuiKey_Enter);
+    Require(scalar==-0.0001f,"Formatting near zero changed the property");
+    scalar = -0.0f;
+    initialText(0,"0.00 m");
+    io.AddInputCharactersUTF8("-0."); frame();
+    io.AddInputCharactersUTF8("25"); frame();
+    key(ImGuiKey_Enter);
+    Require(scalar==-.25f,"Normalizing zero interrupted typing a negative fraction");
+    scalar = -.006f;
+    initialText(0,"-0.01 m");
+    key(ImGuiKey_Escape);
+    initialText(6,"0.000000");
+    key(ImGuiKey_Escape);
+    Require(offset==-0.0000001,"Formatting near zero lost double precision");
+    std::cout << "Inspector numeric interaction regression: PASS\n";
+}
+
 static int CaptureTerrainVisuals(const std::filesystem::path& outDirArg) {
     const auto outDir = std::filesystem::absolute(outDirArg);
     std::filesystem::create_directories(outDir);
@@ -544,6 +655,9 @@ static int CaptureAssetAuthoringVisuals(const std::filesystem::path& outDirArg) 
 
 int main(int argc, char** argv) {
     Log::Init();
+    try { CheckInspectorNumbers(); }
+    catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }
+    if (argc == 2 && std::string(argv[1]) == "--numeric-controls") return 0;
     if (argc == 3 && std::string(argv[1]) == "--capture-terrain-ui") {
         try { return CaptureTerrainVisuals(argv[2]); }
         catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }

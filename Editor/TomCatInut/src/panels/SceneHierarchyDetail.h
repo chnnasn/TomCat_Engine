@@ -481,19 +481,26 @@ namespace HierarchyDetail {
 		if (orphan)
 			label += " (Orphan)";
 
-		const bool table = ImGui::BeginTable("FieldRow", 2, ImGuiTableFlags_SizingStretchProp);
+        const bool numeric = IsScriptFieldValueCompatible(field.Type,field.Value) &&
+            ((field.Type == ScriptFieldType::Int32 && !(metadata && metadata->TypeName == "TomCat.LayerMask")) ||
+             field.Type == ScriptFieldType::Int64 || field.Type == ScriptFieldType::Float ||
+             field.Type == ScriptFieldType::Double || field.Type == ScriptFieldType::Vector2 ||
+             field.Type == ScriptFieldType::Vector3 || field.Type == ScriptFieldType::Vector4);
+		const bool table = !numeric && ImGui::BeginTable("FieldRow", 2, ImGuiTableFlags_SizingStretchProp);
 		if (table) {
 			ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch, 0.42f);
 			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
 			ImGui::TableNextRow(); ImGui::TableNextColumn();
 		}
-		ImGui::AlignTextToFramePadding();
-		if (orphan) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.68f, 0.25f, 1.0f));
-		ImGui::TextUnformatted(label.c_str());
-		if (orphan) ImGui::PopStyleColor();
-		DrawScriptFieldTooltip(metadata);
-		if (table) ImGui::TableNextColumn();
-		ImGui::SetNextItemWidth(-1.0f);
+		if (!numeric) {
+			ImGui::AlignTextToFramePadding();
+			if (orphan) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.68f, 0.25f, 1.0f));
+			ImGui::TextUnformatted(label.c_str());
+			if (orphan) ImGui::PopStyleColor();
+			DrawScriptFieldTooltip(metadata);
+			if (table) ImGui::TableNextColumn();
+			ImGui::SetNextItemWidth(-1.0f);
+		}
 
 		if (!IsScriptFieldValueCompatible(field.Type, field.Value))
 		{
@@ -578,11 +585,11 @@ namespace HierarchyDetail {
 				{
 					const int32_t minimum = ScriptRangeEndpoint<int32_t>(*metadata->RangeMinimum);
 					const int32_t maximum = ScriptRangeEndpoint<int32_t>(*metadata->RangeMaximum);
-					changed = InspectorUI::SliderScalar("##Value", ImGuiDataType_S32, &value,
+					changed = InspectorUI::SliderScalar(label.c_str(), ImGuiDataType_S32, &value,
 						&minimum, &maximum);
 				}
 				else
-					changed = InspectorUI::InputScalar("##Value", ImGuiDataType_S32, &value);
+					changed = InspectorUI::InputScalar(label.c_str(), ImGuiDataType_S32, &value);
 				break;
 			}
 			case ScriptFieldType::Int64:
@@ -593,11 +600,11 @@ namespace HierarchyDetail {
 				{
 					const int64_t minimum = ScriptRangeEndpoint<int64_t>(*metadata->RangeMinimum);
 					const int64_t maximum = ScriptRangeEndpoint<int64_t>(*metadata->RangeMaximum);
-					changed = InspectorUI::SliderScalar("##Value", ImGuiDataType_S64, &value,
+					changed = InspectorUI::SliderScalar(label.c_str(), ImGuiDataType_S64, &value,
 						&minimum, &maximum);
 				}
 				else
-					changed = InspectorUI::InputScalar("##Value", ImGuiDataType_S64, &value);
+					changed = InspectorUI::InputScalar(label.c_str(), ImGuiDataType_S64, &value);
 				break;
 			}
 			case ScriptFieldType::Float:
@@ -607,10 +614,10 @@ namespace HierarchyDetail {
 				{
 					const float minimum = static_cast<float>(*metadata->RangeMinimum);
 					const float maximum = static_cast<float>(*metadata->RangeMaximum);
-					changed = InspectorUI::SliderFloat("##Value", &value, minimum, maximum);
+					changed = InspectorUI::SliderFloat(label.c_str(), &value, minimum, maximum);
 				}
 				else
-					changed = InspectorUI::DragFloat("##Value", &value, 0.01f);
+					changed = InspectorUI::DragFloat(label.c_str(), &value, 0.01f);
 				break;
 			}
 			case ScriptFieldType::Double:
@@ -620,11 +627,11 @@ namespace HierarchyDetail {
 				{
 					const double minimum = *metadata->RangeMinimum;
 					const double maximum = *metadata->RangeMaximum;
-					changed = InspectorUI::SliderScalar("##Value", ImGuiDataType_Double, &value,
+					changed = InspectorUI::SliderScalar(label.c_str(), ImGuiDataType_Double, &value,
 						&minimum, &maximum, "%.6f");
 				}
 				else
-					changed = ImGui::DragScalar("##Value", ImGuiDataType_Double, &value,
+					changed = InspectorUI::DragScalar(label.c_str(), ImGuiDataType_Double, &value,
 						0.01f, nullptr, nullptr, "%.6f");
 				break;
 			}
@@ -770,20 +777,20 @@ namespace HierarchyDetail {
 			{
 				auto& value = std::get<glm::vec2>(field.Value);
 				changed = hasRange
-					? InspectorUI::SliderFloat2("##Value", glm::value_ptr(value),
+					? InspectorUI::SliderFloat2(label.c_str(), glm::value_ptr(value),
 						static_cast<float>(*metadata->RangeMinimum),
 						static_cast<float>(*metadata->RangeMaximum))
-					: InspectorUI::DragFloat2("##Value", glm::value_ptr(value), 0.01f);
+					: InspectorUI::DragFloat2(label.c_str(), glm::value_ptr(value), 0.01f);
 				break;
 			}
 			case ScriptFieldType::Vector3:
 			{
 				auto& value = std::get<glm::vec3>(field.Value);
 				changed = hasRange
-					? InspectorUI::SliderFloat3("##Value", glm::value_ptr(value),
+					? InspectorUI::SliderFloat3(label.c_str(), glm::value_ptr(value),
 						static_cast<float>(*metadata->RangeMinimum),
 						static_cast<float>(*metadata->RangeMaximum))
-					: InspectorUI::DragFloat3("##Value", glm::value_ptr(value), 0.01f);
+					: InspectorUI::DragFloat3(label.c_str(), glm::value_ptr(value), 0.01f);
 				break;
 			}
 			case ScriptFieldType::Vector4:
@@ -808,7 +815,7 @@ namespace HierarchyDetail {
 						else
 							s_QuatEulerCache.erase(it);
 					}
-					if (InspectorUI::DragFloat3("##QuatEuler", glm::value_ptr(eulerDeg), 0.5f, -360.0f, 360.0f, "%.1f"))
+					if (InspectorUI::DragFloat3(label.c_str(), glm::value_ptr(eulerDeg), 0.5f, -360.0f, 360.0f, "%.1f"))
 					{
 						if (std::isfinite(eulerDeg.x) && std::isfinite(eulerDeg.y) && std::isfinite(eulerDeg.z))
 						{
@@ -825,10 +832,10 @@ namespace HierarchyDetail {
 				else
 				{
 					changed = hasRange
-						? InspectorUI::SliderFloat4("##Value", glm::value_ptr(value),
+						? InspectorUI::SliderFloat4(label.c_str(), glm::value_ptr(value),
 							static_cast<float>(*metadata->RangeMinimum),
 							static_cast<float>(*metadata->RangeMaximum))
-						: InspectorUI::DragFloat4("##Value", glm::value_ptr(value), 0.01f);
+						: InspectorUI::DragFloat4(label.c_str(), glm::value_ptr(value), 0.01f);
 				}
 				break;
 			}
@@ -1688,28 +1695,8 @@ namespace HierarchyDetail {
 	}
 inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float resetValue = 0.0f, float columnWidth = 100.0f)
 	{
-        ImGui::PushID(label.c_str());
-        DrawProperty(label, columnWidth);
-        bool changed = false;
-        const float width = std::max(24.0f, (ImGui::GetContentRegionAvail().x - 44.0f) / 3.0f);
-        for (int axis=0; axis<3; ++axis)
-        {
-            ImGui::PushID(axis);
-            if(axis) ImGui::SameLine(0, 3);
-            const char* labels[] = { "X", "Y", "Z" };
-            ImGui::TextDisabled("%s", labels[axis]); ImGui::SameLine(0, 2);
-            ImGui::SetNextItemWidth(width);
-            changed |= InspectorUI::DragFloat("##Value", &values[axis], 0.1f, 0, 0, "%.2f");
-            if(ImGui::BeginPopupContextItem("AxisValue"))
-            {
-                if(ImGui::MenuItem("Reset axis")) { values[axis]=resetValue; changed=true; }
-                ImGui::EndPopup();
-            }
-            ImGui::PopID();
-        }
-        ImGui::Columns(1);
-        ImGui::PopID();
-        return changed;
+        return InspectorUI::Vector(label.c_str(), glm::value_ptr(values), 3, 0.1f,
+            0, 0, "%.2f", 0, &resetValue);
 	}
 
 	// 通用的两列布局绘制函数（标签在左侧，控件右对齐）
@@ -2345,9 +2332,29 @@ inline void DrawComponent(const std::string& name, Entity entity,
                 bool mixed=false;
                 if(targets) for(Entity target:*targets) if(property.Get(target)!=value) { mixed=true; break; }
                 if(mixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue,true);
-                const bool inlineField = !property.AssetReference;
-                if (inlineField) DrawProperty(componentType==ComponentIds::BoxCollider3D && property.StableName=="Size"
-                    ? "Half Size" : InspectorUI::DisplayName(property.DisplayName));
+                const bool color = property.Kind == PropertyKind::Vector4 &&
+                    (property.StableName.find("Color") != std::string::npos ||
+                     property.StableName=="Emission" || property.StableName=="Tint");
+                const bool inlineField = !property.AssetReference && (color ||
+                    property.Kind == PropertyKind::Bool || property.Kind == PropertyKind::String ||
+                    (property.Kind == PropertyKind::UInt64 && componentType==ComponentIds::VirtualCamera && property.EntityReference));
+                const std::string caption = componentType==ComponentIds::BoxCollider3D && property.StableName=="Size"
+                    ? "Half Size" : InspectorUI::DisplayName(property.DisplayName);
+                if (inlineField) DrawProperty(caption);
+                int editedAxis = -1;
+                auto editVector = [&](auto& item) {
+                    using V = std::decay_t<decltype(item)>;
+                    unsigned mixedAxes = 0;
+                    if (mixed && targets) {
+                        for (Entity target : *targets) {
+                            const auto other = std::get<V>(property.Get(target));
+                            for (int i=0; i<item.length(); ++i)
+                                if (item[i] != other[i]) mixedAxes |= 1u << i;
+                        }
+                    }
+                    return InspectorUI::Components<float>(caption.c_str(), glm::value_ptr(item), item.length(),
+                        0.1f, nullptr, nullptr, "%.6g", 0, 0, nullptr, &editedAxis, mixedAxes);
+                };
                 bool changed = false;
 				switch (property.Kind)
 				{
@@ -2427,17 +2434,17 @@ inline void DrawComponent(const std::string& name, Entity entity,
                             labelCount = static_cast<int>(std::size(primitives));
                         }
 						if (labels && item >= 0 && item < labelCount)
-							changed = InspectorUI::Combo("##Value", &item,
+							changed = InspectorUI::Combo(caption.c_str(), &item,
 								labels, labelCount);
 						else
-							changed = InspectorUI::DragInt("##Value", &item, 1.0f);
+							changed = InspectorUI::DragInt(caption.c_str(), &item, 1.0f);
 						value = item;
 						break;
 					}
 					case PropertyKind::Int64:
 					{
 						int64_t item = std::get<int64_t>(value);
-						changed = InspectorUI::InputScalar("##Value",
+						changed = InspectorUI::InputScalar(caption.c_str(),
 							ImGuiDataType_S64, &item);
 						value = item;
 						break;
@@ -2445,7 +2452,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					case PropertyKind::UInt32:
 					{
 						uint32_t item = std::get<uint32_t>(value);
-						changed = InspectorUI::InputScalar("##Value",
+						changed = InspectorUI::InputScalar(caption.c_str(),
 							ImGuiDataType_U32, &item);
 						value = item;
 						break;
@@ -2462,7 +2469,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 							item = static_cast<uint64_t>(handle);
 						}
 						else
-							changed = InspectorUI::InputScalar("##Value",
+							changed = InspectorUI::InputScalar(caption.c_str(),
 								ImGuiDataType_U64, &item);
 						value = item;
 						break;
@@ -2472,21 +2479,21 @@ inline void DrawComponent(const std::string& name, Entity entity,
 						float item = std::get<float>(value);
 						if (componentType == ComponentIds::UISlider && property.StableName == "Value") {
                             const auto& slider=entity.GetComponent<UISlider>();
-                            changed=InspectorUI::SliderFloat("##Value",&item,slider.Minimum,slider.Maximum);
+                            changed=InspectorUI::SliderFloat(caption.c_str(),&item,slider.Minimum,slider.Maximum);
                         }
                         else if (componentType == ComponentIds::Canvas
 							&& property.StableName == "MatchWidthOrHeight")
-							changed = InspectorUI::SliderFloat("##Value",
+							changed = InspectorUI::SliderFloat(caption.c_str(),
 								&item, 0.0f, 1.0f, "%.2f");
 						else
-							changed = InspectorUI::DragFloat("##Value", &item, 0.1f);
+							changed = InspectorUI::DragFloat(caption.c_str(), &item, 0.1f);
 						value = item;
 						break;
 					}
 					case PropertyKind::Double:
 					{
 						double item = std::get<double>(value);
-						changed = InspectorUI::InputDouble("##Value", &item);
+						changed = InspectorUI::InputDouble(caption.c_str(), &item);
 						value = item;
 						break;
 					}
@@ -2515,30 +2522,25 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					case PropertyKind::Vector2:
 					{
 						auto item = std::get<glm::vec2>(value);
-						changed = InspectorUI::DragFloat2("##Value",
-							glm::value_ptr(item), 0.1f);
+						changed = editVector(item);
 						value = item;
 						break;
 					}
 					case PropertyKind::Vector3:
 					{
 						auto item = std::get<glm::vec3>(value);
-						changed = InspectorUI::DragFloat3("##Value",
-							glm::value_ptr(item), 0.1f);
+						changed = editVector(item);
 						value = item;
 						break;
 					}
 					case PropertyKind::Vector4:
 					{
 						auto item = std::get<glm::vec4>(value);
-						const bool isColor = property.StableName.find("Color")
-							!= std::string::npos || property.StableName=="Emission" || property.StableName=="Tint";
-						if (isColor)
+						if (color)
 							changed = DrawColorField("##Value",
 								glm::value_ptr(item));
 						else
-							changed = InspectorUI::DragFloat4("##Value",
-								glm::value_ptr(item), 0.1f);
+							changed = editVector(item);
 						value = item;
 						break;
 					}
@@ -2550,7 +2552,7 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					std::string error;
                     const std::vector<Entity> single{entity};
                     const auto& edits=targets?*targets:single;
-                    const bool accepted=EditorProperties::SetAll(property,edits,value,error);
+                    const bool accepted=EditorProperties::SetAll(property,edits,value,error,editedAxis);
                     if(accepted) onModified();
                     if(!accepted)
 						TC_Core_Warn("Could not set {0}.{1}: {2}", descriptor.StableName,

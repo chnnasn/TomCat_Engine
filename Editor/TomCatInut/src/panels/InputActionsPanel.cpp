@@ -1,4 +1,5 @@
 #include "panels/InputActionsPanel.h"
+#include "TomCat/Editor/EditorControls.h"
 
 #include "TomCat/Core/Input.h"
 #include "TomCat/Core/KeyCodes.h"
@@ -215,16 +216,16 @@ namespace TomCat {
 			auto& map = m_Asset.Maps[static_cast<size_t>(m_SelectedMapIndex)];
 			char mapNameBuf[128]{};
 			std::strncpy(mapNameBuf, map.Name.c_str(), sizeof(mapNameBuf) - 1);
-			if (ImGui::InputText("Map Name", mapNameBuf, sizeof(mapNameBuf)))
+			if (EditorUI::InputText("Map Name", mapNameBuf, sizeof(mapNameBuf)))
 				map.Name = mapNameBuf;
 
 			char ctxBuf[64]{};
 			std::strncpy(ctxBuf, map.Context.c_str(), sizeof(ctxBuf) - 1);
-			if (ImGui::InputText("Context", ctxBuf, sizeof(ctxBuf)))
+			if (EditorUI::InputText("Context", ctxBuf, sizeof(ctxBuf)))
 				map.Context = ctxBuf;
 
-			ImGui::InputInt("Priority", &map.Priority);
-			ImGui::Checkbox("Consumes Input", &map.ConsumesInput);
+			EditorUI::InputInt("Priority", &map.Priority);
+			EditorUI::Checkbox("Consumes Input", &map.ConsumesInput);
 
 			ImGui::Separator();
 			ImGui::TextUnformatted("Actions");

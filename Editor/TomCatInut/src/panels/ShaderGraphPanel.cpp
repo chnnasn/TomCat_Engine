@@ -1,4 +1,5 @@
 #include "panels/ShaderGraphPanel.h"
+#include "TomCat/Editor/EditorControls.h"
 
 #include "TomCat/Scene/Components.h"
 #include "TomCat/Scene/Scene.h"
@@ -203,7 +204,7 @@ namespace TomCat {
 		ImGui::BeginChild("##ShaderGraphInspector", ImVec2(0.0f, 0.0f), true);
 		char nameBuf[128]{};
 		std::strncpy(nameBuf, m_Graph.Name.c_str(), sizeof(nameBuf) - 1);
-		if (ImGui::InputText("Graph Name", nameBuf, sizeof(nameBuf)))
+		if (EditorUI::InputText("Graph Name", nameBuf, sizeof(nameBuf)))
 			m_Graph.Name = nameBuf;
 		ImGui::Separator();
 		ImGui::TextUnformatted("Selected Node");
@@ -213,10 +214,10 @@ namespace TomCat {
 			ImGui::Text("ID: %u (%s)", n.Id, ShaderNodeKindToString(n.Kind));
 			bool edited = false;
 			if (n.Kind == ShaderNodeKind::ConstantFloat || n.Kind == ShaderNodeKind::Fresnel)
-				edited |= ImGui::DragFloat("Value", &n.ConstValue.x, 0.02f);
+				edited |= EditorUI::DragFloat("Value", &n.ConstValue.x, 0.02f);
 			else if (n.Kind == ShaderNodeKind::ConstantColor)
 				edited |= ImGui::ColorEdit4("Color", &n.ConstValue.x);
-			ImGui::DragFloat2("Pos", &n.EditorPos.x, 2.0f);
+			EditorUI::DragFloat2("Pos", &n.EditorPos.x, 2.0f);
 			if (edited) Recompile();
 
 			ImGui::Separator();
