@@ -318,6 +318,11 @@ endfunction()
 
 tc_application(TomCatInut "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src" Editor "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages")
 target_link_libraries(TomCatInut PRIVATE tc_editor tc_build_tools)
+if(CMAKE_GENERATOR MATCHES "^Visual Studio")
+    # F5 should launch the editor, not CMake's ALL_BUILD utility target.
+    set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT TomCatInut)
+    set_property(TARGET TomCatInut PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:TomCatInut>")
+endif()
 if(WIN32)
     target_link_libraries(TomCatInut PRIVATE Ws2_32)
     add_custom_command(TARGET TomCatInut POST_BUILD

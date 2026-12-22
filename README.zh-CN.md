@@ -190,6 +190,7 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
    - `cmake --preset windows-x64`（或运行 `Scripts\Win_GenProjects.bat`）
 3. 在 Visual Studio 2022 中打开 `build\windows\TomCat.sln` 编译（Release x64），或使用命令行构建：
    - `cmake --build --preset windows-release --target tc_apps`（应用）或 `--target tc_tests`（回归测试）
+4. 在 Visual Studio 中按 F5 启动编辑器。如果旧解决方案仍选中 `ALL_BUILD`，请在解决方案资源管理器中右键 `TomCatInut`，选择“设为启动项目”。`ALL_BUILD` 仅用于编译。
 
 Web 使用独立的 [CMake/Emscripten 构建流程](Web/README.zh-CN.md)。
 

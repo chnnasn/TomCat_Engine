@@ -191,6 +191,7 @@ The following instructions cover Windows. For Linux, install the dependencies in
    - `cmake --preset windows-x64` (or run `Scripts\Win_GenProjects.bat`)
 3. Build from the generated `build\windows\TomCat.sln` in Visual Studio 2022 (Release x64), or from the command line:
    - `cmake --build --preset windows-release --target tc_apps` (apps) or `--target tc_tests` (tests)
+4. Press F5 in Visual Studio to launch the editor. If an existing solution still selects `ALL_BUILD`, right-click `TomCatInut` in Solution Explorer and choose **Set as Startup Project**. `ALL_BUILD` is a build-only target.
 
 Web uses its own [CMake/Emscripten build](Web/README.md).
 
