@@ -11,6 +11,9 @@
 #include "../../../Editor/TomCatInut/src/EditorViewportHandles.h"
 #include "../../../Editor/TomCatInut/src/EditorTileGrid.h"
 #include "TomCat/Core/Application.h"
+#include "TomCat/Core/Input.h"
+#include "TomCat/Core/KeyCodes.h"
+#include "TomCat/Core/MouseCodes.h"
 #include "TomCat/Core/Log.h"
 #include <platform/Window/HighPerformanceGpu.h>
 #include "TomCat/Editor/EditorCamera.h"
@@ -174,6 +177,48 @@ static void CheckInspectorNumbers() {
     key(ImGuiKey_Escape);
     Require(offset==-0.0000001,"Formatting near zero lost double precision");
     std::cout << "Inspector numeric interaction regression: PASS\n";
+}
+
+static void CheckSceneFlight() {
+    EditorCamera camera(45,1,.1f,100);
+    Input::AutomationFrame input;
+    auto step = [&](bool enable=true) {
+        Input::SetAutomationFrame(input);
+        camera.OnUpdate(.05f,enable);
+    };
+    auto origin = camera.GetPosition();
+    input.Snapshot.KeysHeld[Key::W]=true;
+    step();
+    Require(glm::distance(origin,camera.GetPosition())<.0001f,"W without RMB moved Scene");
+    input.Snapshot.MouseButtonsHeld[Mouse::ButtonRight]=true;
+    step(false);
+    Require(glm::distance(origin,camera.GetPosition())<.0001f,"Unowned Scene moved");
+    input.Snapshot.KeysHeld.fill(false);
+    input.MouseX=42;
+    step();
+    Require(glm::distance(origin,camera.GetPosition())<.0001f,"Free look moved the eye");
+    const auto ahead=camera.GetForwardDirection(), right=camera.GetRightDirection();
+    const glm::vec3 up(0,1,0);
+    auto check=[&](KeyCode key, glm::vec3 axis) {
+        const auto before=camera.GetPosition();
+        input.Snapshot.KeysHeld[key]=true;
+        step();
+        input.Snapshot.KeysHeld[key]=false;
+        Require(glm::distance(camera.GetPosition()-before,axis*.25f)<.0001f,"Incorrect Scene fly movement");
+    };
+    check(Key::W,ahead); check(Key::S,-ahead); check(Key::D,right); check(Key::A,-right);
+    check(Key::Q,-up); check(Key::E,up);
+    input.Snapshot.MouseButtonsHeld[Mouse::ButtonRight]=false;
+    check(Key::W,{0,0,0});
+    input.Snapshot.MouseButtonsHeld[Mouse::ButtonRight]=true;
+    input.Snapshot.KeysHeld[Key::LeftShift]=true;
+    check(Key::W,ahead*4.f);
+    camera.ScaleFlySpeed(1);
+    Require(camera.GetFlySpeed()>5,"Fly speed wheel");
+    camera.Set2DMode(true);
+    check(Key::W,{0,0,0});
+    Input::ClearAutomationFrame();
+    std::cout << "Scene RMB free look / six movement keys: PASS\n";
 }
 
 static void CheckTileGrid(Application& app, const std::filesystem::path& screenshot) {
@@ -811,6 +856,7 @@ int main(int argc, char** argv) {
         ImGui::GetIO().IniFilename=nullptr;
         // Fit the grid and material controls in the hidden viewport regardless of desktop DPI.
         ImGui::GetIO().FontGlobalScale=.5f;
+        CheckSceneFlight();
         CheckTileGrid(application,gridShot);
         if (!gridShot.empty()) return 0;
         ContentBrowserPanel panel;

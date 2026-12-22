@@ -836,6 +836,7 @@ namespace TomCat {
                 ImGui::TextWrapped("Interface scale applies to this editor session. Layout presets are available under Window > Layouts.");
                 if(ImGui::Button("Reset layout")) m_LayoutRequest=1;
                 ImGui::TextUnformatted("Navigation"); ImGui::Separator();
+				ImGui::TextWrapped("Perspective Scene: hold RMB to look around. W/S forward/back, A/D strafe, Q/E down/up, Shift boost, wheel adjusts speed. Alt+LMB orbits, Alt+RMB zooms. In 2D, RMB pans.");
                 ImGui::TextWrapped("Ctrl+Tab / Ctrl+Shift+Tab: cycle panels. Ctrl-click: toggle selection. Shift-click: select a range. Right-click an axis value: reset that axis. Drag assets onto compatible reference fields.");
             }
             ImGui::End();
@@ -1127,11 +1128,25 @@ namespace TomCat {
 		// ImGui receives wheel input for both the main window and detached Scene
 		// windows. Route it after this frame's hover/overlay state is established.
 		const float sceneWheel = ImGui::GetIO().MouseWheel;
+		const bool flying = m_ViewportCameraDragOwned && ImGui::IsMouseDown(ImGuiMouseButton_Right)
+			&& !m_EditorCamera.IsOrthographic() && !io.KeyAlt;
+		if (flying)
+		{
+			char speed[48]{};
+			std::snprintf(speed,sizeof(speed),"Fly speed  %.2f",m_EditorCamera.GetFlySpeed());
+			ImGui::GetWindowDrawList()->AddText({m_ViewportBounds[0].x+12,m_ViewportBounds[1].y-ImGui::GetTextLineHeight()-10},
+				ImGui::GetColorU32(ImGuiCol_Text),speed);
+		}
 		if (m_ViewportCanvasHovered && !m_SceneOrientationGizmoHovered
 			&& std::isfinite(sceneWheel) && sceneWheel != 0.0f)
 		{
-			MouseScrolledEvent scroll(0.0f, sceneWheel);
-			m_EditorCamera.OnEvent(scroll);
+			if (flying)
+				m_EditorCamera.ScaleFlySpeed(sceneWheel);
+			else
+			{
+				MouseScrolledEvent scroll(0.0f, sceneWheel);
+				m_EditorCamera.OnEvent(scroll);
+			}
 		}
 
 		ImGui::End();

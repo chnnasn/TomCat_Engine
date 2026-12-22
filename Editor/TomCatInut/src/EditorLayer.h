@@ -256,6 +256,7 @@ namespace TomCat {
 		bool m_ViewportFocused = false;
 		bool m_ViewportCanvasHovered = false;
 		bool m_ViewportCameraDragOwned = false;
+		int m_CameraDragButton = -1;
 		glm::vec2 m_ViewportSize = { 0.0f, 0.0f };
 
 		glm::vec2 m_ViewportBounds[2];

@@ -105,6 +105,12 @@ namespace TomCat {
 		return std::max(m_Distance * 0.5f, 0.5f);
 	}
 
+	void EditorCamera::ScaleFlySpeed(float wheel)
+	{
+		if (std::isfinite(wheel))
+			m_FlySpeed = std::clamp(m_FlySpeed * std::pow(1.2f, wheel), 0.05f, 500.f);
+	}
+
 	void EditorCamera::OnUpdate(Timestep ts, bool inputEnabled)
 	{
 		const glm::vec2& mouse{ Input::GetMouseX(), Input::GetMouseY() };
@@ -121,11 +127,35 @@ namespace TomCat {
 				// camera rotation is reserved for 3D projects.
 				if (m_Is2DMode)
 					MousePan(delta);
-				else
+				else if (m_IsOrthographic)
 					MouseRotate(delta);
+				else if (Input::IsKeyPressed(Key::LeftAlt) || Input::IsKeyPressed(Key::RightAlt))
+					MouseZoom(delta.y);
+				else
+				{
+					// Look around the eye, keeping the orbit pivot one focus distance ahead.
+					MouseRotate(delta);
+					m_Pitch = std::clamp(m_Pitch, -1.569f, 1.569f);
+					auto axis = [](KeyCode plus, KeyCode minus) {
+						return float(Input::IsKeyPressed(plus)) - float(Input::IsKeyPressed(minus));
+					};
+					const auto movement = GetForwardDirection() * axis(Key::W, Key::S)
+						+ GetRightDirection() * axis(Key::D, Key::A)
+						+ glm::vec3(0, 1, 0) * axis(Key::E, Key::Q);
+					const float speed = m_FlySpeed *
+						((Input::IsKeyPressed(Key::LeftShift) || Input::IsKeyPressed(Key::RightShift)) ? 4.f : 1.f);
+					const float dt = std::clamp(ts.GetSeconds(), 0.f, .1f);
+					m_FocalPoint = m_Position + GetForwardDirection() * m_Distance;
+					if (glm::dot(movement, movement) > 1e-6f)
+						m_FocalPoint += glm::normalize(movement) * (speed * dt);
+				}
 			}
-			else if (Input::IsKeyPressed(Key::LeftAlt) && Input::IsMouseButtonPressed(Mouse::ButtonLeft))
-				MouseZoom(delta.y);
+			else if ((Input::IsKeyPressed(Key::LeftAlt) || Input::IsKeyPressed(Key::RightAlt)) &&
+				Input::IsMouseButtonPressed(Mouse::ButtonLeft))
+			{
+				if (m_Is2DMode) MousePan(delta);
+				else MouseRotate(delta);
+			}
 		}
 
 		UpdateView();

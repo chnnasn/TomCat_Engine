@@ -28,6 +28,8 @@ namespace TomCat {
 		EditorCamera(float fov, float aspectRatio, float nearClip, float farClip);
 
 		void OnUpdate(Timestep ts, bool inputEnabled = true);
+		void ScaleFlySpeed(float wheel);
+		float GetFlySpeed() const { return m_FlySpeed; }
 		void OnEvent(Event& e);
 		// Centers the Scene camera on a world-space bounding sphere and chooses a
 		// distance that keeps the whole sphere inside the current viewport.
@@ -99,6 +101,7 @@ namespace TomCat {
 
 		static constexpr float DefaultDistance = 10.0f;
 		float m_Distance = DefaultDistance;
+		float m_FlySpeed = 5.0f;
 		float m_Pitch = 0.0f, m_Yaw = 0.0f;
 
 		float m_ViewportWidth = 1280, m_ViewportHeight = 720;

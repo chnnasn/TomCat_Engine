@@ -693,7 +693,11 @@ namespace TomCat {
 		// lighter than the surrounding #383838 panels (#474747); the grid and
 		// selection overlays then provide the additional contrast seen in the
 		// reference.
-        m_EditorCamera.OnUpdate(ts, m_ViewportCameraDragOwned);
+		if (!Input::IsWindowFocused() || !m_ShowScenePanel ||
+			(m_ViewportCameraDragOwned && !Input::IsMouseButtonPressed(MouseCode(m_CameraDragButton))))
+			m_ViewportCameraDragOwned = false;
+		m_EditorCamera.OnUpdate(ts, m_ViewportCameraDragOwned && !ImGui::GetIO().WantTextInput &&
+			GImGui->OpenPopupStack.empty());
         const auto history = m_SceneHistory.GetCurrentStateId();
         const auto importRevision = AssetManager::Get().GetImportRevision();
         const Entity selected = m_SceneHierarchyPanel.GetSelectedEntity();
@@ -967,6 +971,15 @@ namespace TomCat {
 
 	bool EditorLayer::OnKeyPressed(KeyPressedEvent& e)
 	{
+		if (m_ViewportCameraDragOwned && !m_EditorCamera.IsOrthographic() &&
+			m_CameraDragButton == Mouse::ButtonRight)
+		{
+			switch (e.GetKeyCode())
+			{
+				case Key::W: case Key::A: case Key::S: case Key::D:
+				case Key::Q: case Key::E: return true;
+			}
+		}
 		const bool popupOpen = ImGui::IsPopupOpen(nullptr,
 			ImGuiPopupFlags_AnyPopupId);
 		if (e.GetKeyCode() == Key::Escape && e.GetRepeatCount() == 0
@@ -1108,6 +1121,7 @@ namespace TomCat {
 		if (cameraButton && m_ViewportCanvasHovered)
 		{
 			m_ViewportCameraDragOwned = true;
+			m_CameraDragButton = button;
 			return true;
 		}
 
@@ -1180,8 +1194,7 @@ namespace TomCat {
 			m_ViewportState.ActiveColliderHandle = ColliderEditHandle::None;
 			return true;
 		}
-		if (m_ViewportCameraDragOwned &&
-			(button == Mouse::ButtonLeft || button == Mouse::ButtonMiddle || button == Mouse::ButtonRight))
+		if (m_ViewportCameraDragOwned && button == m_CameraDragButton)
 		{
 			m_ViewportCameraDragOwned = false;
 			return true;
