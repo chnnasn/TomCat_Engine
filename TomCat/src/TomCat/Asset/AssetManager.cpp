@@ -714,7 +714,7 @@ namespace TomCat {
 	{
 		for (auto& [handle,request]:m_RenderRequests) request.Cancel->Cancel();
         m_RenderRequests.clear(); m_RenderQueue.clear(); m_Running.clear();
-        m_Resident.clear(); m_StreamFailures.clear(); m_StreamStats={};
+        m_Resident.clear(); m_StreamFailures.clear(); m_StreamStats={}; m_NextResident=AssetHandle(0); m_ColdScanRemaining=0;
         ++m_CacheDiagnostics.GlobalInvalidations;
 		++m_ImportRevision;
 		m_GlobalImportResetRevision = m_ImportRevision;

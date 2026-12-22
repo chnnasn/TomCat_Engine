@@ -256,6 +256,7 @@ namespace TomCat {
         struct StreamStats {
             uint64_t Requested=0, Published=0, Coalesced=0, Failed=0, Discarded=0, Evicted=0;
             uint64_t Queued=0, Running=0, Bytes=0, Overruns=0, Frame=0;
+            uint64_t CacheBudget=0, Scanned=0, ReclaimedBytes=0, PressureFrames=0;
             double PeakPublishMs=0;
         };
         const StreamStats& GetStreamStats() const { return m_StreamStats; }
@@ -495,6 +496,8 @@ namespace TomCat {
             Ref<Model> Imported;
         };
         StreamStats m_StreamStats;
+        AssetHandle m_NextResident{0};
+        size_t m_ColdScanRemaining=0;
         bool m_StreamingEnabled=false;
         std::unordered_map<AssetHandle, RenderRequest> m_RenderRequests;
         std::deque<AssetHandle> m_RenderQueue;

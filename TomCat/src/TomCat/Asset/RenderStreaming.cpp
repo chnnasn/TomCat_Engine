@@ -84,6 +84,47 @@ namespace TomCat {
         m_StreamingEnabled=true;
         auto& s=m_StreamStats;
         ++s.Frame;
+        s.CacheBudget=cacheBytes;
+        s.Scanned=s.ReclaimedBytes=0;
+        const bool pressure=s.Bytes>cacheBytes;
+        if (pressure) ++s.PressureFrames;
+        if (s.Frame%60==0) m_ColdScanRemaining=m_Resident.size();
+        // Use a handle across frames: publishing may rehash the resident table.
+        // Under pressure reserve part of this pump for reclamation before new uploads.
+        if ((pressure || m_ColdScanRemaining) && !m_Resident.empty()) {
+            constexpr size_t Batch=128;
+            std::array<std::pair<uint64_t,uint64_t>,Batch> cold;
+            size_t count=0;
+            const auto limit=std::min(Batch,pressure ? m_Resident.size() : std::min(m_ColdScanRemaining,m_Resident.size()));
+            const auto deadline=milliseconds*0.35;
+            auto it=m_Resident.find(m_NextResident);
+            for (;s.Scanned<limit && elapsed(start)<deadline;++s.Scanned) {
+                if (it==m_Resident.end()) it=m_Resident.begin();
+                const auto& [h,item]=*it++;
+                if (s.Frame-item.Last<(pressure ? 3u : 300u)
+                    || (m_RenderOwners.contains(h) && !m_RenderOwners.at(h).expired())
+                    || item.Geometry.use_count()>1 || item.Imported.use_count()>1
+                    || m_OverriddenMaterials.contains(h)) continue;
+                if (auto tex=m_TextureCache.find(h); tex!=m_TextureCache.end() && tex->second.use_count()>1) continue;
+                if (auto mat=m_MaterialCache.find(h); mat!=m_MaterialCache.end() && mat->second.use_count()>1) continue;
+                cold[count++]={item.Last,uint64_t(h)};
+            }
+            m_NextResident=it==m_Resident.end() ? AssetHandle(0) : it->first;
+            m_ColdScanRemaining-=std::min(m_ColdScanRemaining,size_t(s.Scanned));
+            std::sort(cold.begin(),cold.begin()+count);
+            for (size_t i=0;i<count && elapsed(start)<milliseconds*0.5;++i) {
+                const auto [last,id]=cold[i];
+                if (s.Bytes<=cacheBytes && s.Frame-last<300) break;
+                AssetHandle h(id);
+                m_TextureCache.erase(h);
+                m_MaterialCache.erase(h);
+                m_SharedMeshCache.erase(id);
+                const auto before=s.Bytes;
+                ForgetRender(h);
+                s.ReclaimedBytes+=before-s.Bytes;
+                ++s.Evicted;
+            }
+        }
         uint64_t used=0;
         auto abandoned=[&](AssetHandle h,const RenderRequest& job){
             return job.Owned && (!m_RenderOwners.contains(h) || m_RenderOwners.at(h).expired());
@@ -185,26 +226,5 @@ namespace TomCat {
         if(s.Frame%300==0) std::erase_if(m_RenderOwners,[](const auto& pair){return pair.second.expired();});
         s.Queued=m_RenderQueue.size();
         s.Running=m_Running.size();
-        // Mesh and texture owners already hold shared references. Never invalidate live users.
-        if (s.Bytes>cacheBytes || (s.Frame%60==0 && !m_Resident.empty())) {
-            std::vector<std::pair<uint64_t,uint64_t>> cold;
-            for (auto& [h,item]:m_Resident) {
-                if (s.Frame-item.Last<3 || (m_RenderOwners.contains(h) && !m_RenderOwners.at(h).expired()) || item.Geometry.use_count()>1 || item.Imported.use_count()>1
-                    || m_OverriddenMaterials.contains(h)) continue;
-                if (auto it=m_TextureCache.find(h); it!=m_TextureCache.end() && it->second.use_count()>1) continue;
-                if (auto it=m_MaterialCache.find(h); it!=m_MaterialCache.end() && it->second.use_count()>1) continue;
-                cold.emplace_back(item.Last,uint64_t(h));
-            }
-            std::sort(cold.begin(),cold.end());
-            for (auto [last,id]:cold) {
-                if ((s.Bytes<=cacheBytes && s.Frame-last<300) || elapsed(start)>=milliseconds) break;
-                AssetHandle h(id);
-                m_TextureCache.erase(h);
-                m_MaterialCache.erase(h);
-                m_SharedMeshCache.erase(id);
-                ForgetRender(h);
-                ++s.Evicted;
-            }
-        }
     }
 }

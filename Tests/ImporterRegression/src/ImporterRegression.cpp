@@ -1622,8 +1622,14 @@ namespace {
             && manager.GetRuntimeMaterial(material,true),"shared material did not publish once");
         for(int i=0;i<5;++i) manager.PumpRenderStreams(10,1024,0);
         Require(!manager.GetStreamStats().Evicted,"live lease evicted");
+        const auto liveBytes=manager.GetStreamStats().Bytes;
+        Require(liveBytes && manager.GetStreamStats().Scanned==1 && manager.GetStreamStats().PressureFrames==5
+            && !manager.GetStreamStats().ReclaimedBytes,"incorrect live pressure stats");
         ownerB.reset();
+        manager.PumpRenderStreams(0,1024,0);
+        Require(!manager.GetStreamStats().Scanned && manager.GetStreamStats().Bytes==liveBytes,"zero-time pump reclaimed assets");
         manager.PumpRenderStreams(10,1024,0);
+        Require(manager.GetStreamStats().ReclaimedBytes==liveBytes,"reclaimed payload mismatch");
         Require(manager.GetStreamStats().Evicted==1 && manager.GetStreamStats().Bytes==0,"unused material retained");
         ownerA=manager.RetainRenderAsset(material);
         (void)manager.GetRuntimeMaterial(material,true);
