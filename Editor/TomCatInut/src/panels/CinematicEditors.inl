@@ -246,13 +246,76 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 {
 	using Asset=TimelineAsset;
 	using Kind=Asset::Kind;
+	Entity selected = m_Shared.SelectionContext;
+	const uint64_t selection = selected ? uint64_t(selected.GetUUID()) : 0;
+	const bool hasDirector = selected && selected.HasComponent<TimelineDirector>();
+	const uint64_t sequence = hasDirector ? uint64_t(selected.ReadComponent<TimelineDirector>().Timeline) : 0;
+	ImGui::BeginDisabled(!m_TimelineHandle);
+	if (ImGui::Checkbox("Lock",&m_TimelineLocked) && !m_TimelineLocked) m_TimelineSelection = UINT64_MAX;
+	ImGui::EndDisabled();
+	ImGui::SameLine();
+	if (!m_TimelineLocked && (selection!=m_TimelineSelection || sequence!=m_LastSequence))
+	{
+		m_TimelineSelection=selection;
+		m_LastSequence=sequence;
+		m_TimelineMessage.clear();
+		if (sequence && sequence!=m_TimelineHandle)
+		{
+			if (!OpenAuthoringAsset(AssetHandle(sequence),AssetType::Timeline))
+				m_TimelineMessage="Missing Timeline. Repair the Director reference in Inspector.";
+		}
+		if (!sequence || sequence!=m_TimelineHandle)
+		{
+			m_TimelineHandle=0;
+			m_TimelinePreview.reset();
+			m_PreviewPlaying=false;
+		}
+		else if (m_Timelines[sequence].Director!=selection)
+		{
+			m_Timelines[sequence].Director=selection;
+			m_TimelinePreview.reset();
+			m_PreviewPlaying=false;
+		}
+	}
 	AssetHandle handle(m_TimelineHandle);
 	if (DrawTypedAuthoringAssetField("Sequence",AssetType::Timeline,handle))
 	{
 		if (uint64_t(handle)) OpenAuthoringAsset(handle,AssetType::Timeline);
-		else { m_TimelineHandle=0; m_TimelinePreview.reset(); }
+		else { m_TimelineHandle=0; m_TimelineLocked=false; m_TimelinePreview.reset(); m_PreviewPlaying=false; }
 	}
-	if (!m_TimelineHandle) { ImGui::TextDisabled("Create or open a Timeline in Project."); return; }
+	if (!m_TimelineMessage.empty()) ImGui::TextWrapped("%s",m_TimelineMessage.c_str());
+	if (!m_TimelineHandle)
+	{
+		ImGui::BeginDisabled();
+		for (auto label : {"Preview","|<","<","Play",">",">|"})
+		{ ImGui::Button(label); ImGui::SameLine(); }
+		ImGui::TextDisabled("0");
+		ImGui::EndDisabled();
+		const auto avail=ImGui::GetContentRegionAvail();
+		ImGui::SetCursorPosY(ImGui::GetCursorPosY()+std::max(0.f,avail.y*.5f-ImGui::GetFrameHeight()));
+		const std::string hint = !selected ? "Choose a Timeline above or select an object to create one." :
+			sequence ? "The selected Director references an unavailable Timeline." :
+			"Create a Timeline and bind it to " + selected.GetName() + (hasDirector ? "." : " with a new Director.");
+		const float x=ImGui::GetCursorPosX();
+		ImGui::SetCursorPosX(x+std::max(0.f,(avail.x-ImGui::CalcTextSize(hint.c_str()).x)*.5f));
+		ImGui::TextWrapped("%s",hint.c_str());
+		const float width=100*InspectorUI::Scale();
+		ImGui::SetCursorPosX(x+std::max(0.f,(avail.x-width)*.5f));
+		ImGui::BeginDisabled(!edit || !selected || sequence || !m_Shared.Project);
+		if (ImGui::Button("Create",{width,0}))
+		{
+			auto created=CreateDocument(AssetType::Timeline,m_TimelineMessage);
+			if (uint64_t(created) && m_Timelines[uint64_t(created)].Loaded)
+			{
+				auto& director=hasDirector ? selected.GetComponent<TimelineDirector>() : selected.AddComponent<TimelineDirector>();
+				director.Timeline=created;
+				m_Timelines[uint64_t(created)].Director=selection;
+				m_Shared.MarkModified(true);
+			}
+		}
+		ImGui::EndDisabled();
+		return;
+	}
 	auto& draft=m_Timelines[m_TimelineHandle];
 	auto& asset=draft.Asset;
 	const auto path=AssetManager::Get().ResolvePath(AssetHandle(m_TimelineHandle));
@@ -261,21 +324,35 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 	auto find=[&](uint64_t id) {return scene && id ? scene->FindEntityByUUID(UUID(id)) : Entity{};};
 	auto matches=[&](Entity e) {return e && e.HasComponent<TimelineDirector>() &&
 		uint64_t(e.ReadComponent<TimelineDirector>().Timeline)==m_TimelineHandle;};
+	if (edit && selected && !sequence && !m_TimelineLocked)
+	{
+		if (ImGui::Button(("Bind to "+selected.GetName()+"###BindDirector").c_str()))
+		{
+			auto& director=hasDirector ? selected.GetComponent<TimelineDirector>() : selected.AddComponent<TimelineDirector>();
+			director.Timeline=AssetHandle(m_TimelineHandle);
+			draft.Director=selection;
+			m_Shared.MarkModified(true);
+		}
+	}
 	Entity bound=find(draft.Director);
-	if (!matches(bound)) { bound={}; m_TimelinePreview.reset(); }
+	if (!matches(bound)) { bound={}; m_TimelinePreview.reset(); m_PreviewPlaying=false; }
 	int count=0;
 	if (scene)
 		for (auto id : scene->GetEntityOrder())
-			if (auto e=find(id); matches(e)) { ++count; if (!bound) {bound=e; draft.Director=id;} }
+			if (auto e=find(id); matches(e)) ++count;
+	if (!bound && !m_TimelineLocked && count==1)
+		for (auto id : scene->GetEntityOrder())
+			if (auto e=find(id); matches(e)) { bound=e; draft.Director=id; break; }
+	if (!bound && count>1) ImGui::TextDisabled("Choose a Director to preview this sequence.");
 	if (InspectorUI::BeginCombo("Director",bound ? bound.GetName().c_str() : "None"))
 	{
 		if (scene)
 			for (auto id : scene->GetEntityOrder())
 				if (auto e=find(id); matches(e) && ImGui::Selectable((e.GetName()+"###"+std::to_string(uint64_t(id))).c_str(),bound==e))
-				{ bound=e; draft.Director=id; m_TimelinePreview.reset(); }
+				{ bound=e; draft.Director=id; m_TimelinePreview.reset(); m_PreviewPlaying=false; }
 		ImGui::EndCombo();
 	}
-	const auto writable=WritableCinematicAsset(path);
+	const auto writable=edit && WritableCinematicAsset(path);
 	auto reset=[&]{ m_TimelinePreview.reset(); m_PreviewPlaying=false; };
 	ImGui::BeginDisabled(!draft.Dirty || !writable);
 	if (ImGui::Button("Apply"))
@@ -297,7 +374,7 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 	if (ImGui::Button("Revert")) { draft.Dirty=false; OpenAuthoringAsset(AssetHandle(m_TimelineHandle),AssetType::Timeline); return; }
 	auto history=[&](const char* label,auto& src,auto& dst) {
 		ImGui::SameLine();
-		ImGui::BeginDisabled(src.empty());
+		ImGui::BeginDisabled(!writable || src.empty());
 		if (ImGui::Button(label))
 		{
 			dst.push_back(std::move(asset)); asset=std::move(src.back()); src.pop_back();

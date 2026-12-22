@@ -44,7 +44,7 @@ namespace TomCat {
 			if (m_TimelinePreview && m_PreviewSource.lock()==m_Shared.Context) return m_TimelinePreview;
 			return m_Shared.PreviewSource.lock()==m_Shared.Context ? m_Shared.CameraPreview : nullptr;
 		}
-		void OnAnimatorGraphImGuiRender(bool* open = nullptr);
+		void OnAnimatorGraphImGuiRender(bool* open = nullptr, bool edit = true);
 		void OnAnimationImGuiRender(bool* open = nullptr);
 		void OnTilePaletteImGuiRender(bool* open = nullptr);
 		// Advances the Animation preview timeline outside the ImGui pass. The
@@ -260,6 +260,13 @@ namespace TomCat {
 		void DrawAnimationClipAssetEditor();
 		void DrawAnimatorControllerAssetEditor();
 		void DrawTilePaletteAssetEditor();
+		AssetHandle CreateDocument(AssetType type, std::string& message);
+		void DrawControllerSidebar(bool loaded);
+		std::array<char, 128> m_ParameterFilter{};
+		bool m_AnimatorLocked = false, m_TimelineLocked = false;
+		uint64_t m_AnimatorSelection = 0, m_TimelineSelection = 0;
+		uint64_t m_LastController = 0, m_LastSequence = 0;
+		std::string m_AnimatorMessage, m_TimelineMessage;
 		bool SaveAnimationClipAsset();
 		bool SaveAnimatorControllerAsset();
 		bool SaveTilePaletteAsset();

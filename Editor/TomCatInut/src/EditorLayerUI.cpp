@@ -573,7 +573,7 @@ namespace TomCat {
 		m_SceneHierarchyPanel.DrawTimeline(m_ShowTimelinePanel, m_SceneState==SceneState::Edit);
 		if (m_ShowAnimatorPanel && ShouldRenderDockPanel("Animator"))
 		{
-			m_SceneHierarchyPanel.OnAnimatorGraphImGuiRender(&m_ShowAnimatorPanel);
+			m_SceneHierarchyPanel.OnAnimatorGraphImGuiRender(&m_ShowAnimatorPanel, m_SceneState == SceneState::Edit);
 			if (m_SceneHierarchyPanel.IsAnimatorGraphFocused())
 				m_EditorPanelCycleIndex = 7;
 		}

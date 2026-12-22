@@ -58,7 +58,7 @@ namespace TomCat {
 		void DrawMontage(bool& open, bool edit) { m_Authors.DrawMontage(open,edit); }
 		void DrawTimeline(bool& open, bool edit) { m_Authors.DrawTimeline(open,edit); }
 		Ref<Scene> TimelinePreview() const { return m_Authors.TimelinePreview(); }
-		void OnAnimatorGraphImGuiRender(bool* open = nullptr) { m_Authors.OnAnimatorGraphImGuiRender(open); }
+		void OnAnimatorGraphImGuiRender(bool* open = nullptr, bool edit = true) { m_Authors.OnAnimatorGraphImGuiRender(open, edit); }
 		void OnAnimationImGuiRender(bool* open = nullptr) { m_Authors.OnAnimationImGuiRender(open); }
 		// Drives the Animation preview from the editor update instead of the
 		// ImGui pass, so playback does not depend on the focused window.

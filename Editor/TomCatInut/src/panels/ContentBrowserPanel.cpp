@@ -3,6 +3,7 @@
 #include "tcpch.h"
 
 #include "ContentBrowserPanel.h"
+#include "AuthoringTemplates.h"
 #include "TomCat/Asset/AnimationMontage.h"
 #include "TomCat/Scene/SceneSerializer.h"
 #include "TomCat/Scene/Entity.h"
@@ -1389,9 +1390,9 @@ namespace TomCat {
 				contents = "TomCatAnimationClip:\n  Version: 1\n  Name: New Animation\n  Loop: true\n  SampleRate: 12\n  Frames: []\n";
 				break;
 			case AuthoringAssetKind::AnimatorController:
-				baseName = "New Animator Controller";
-				extension = ".tccontroller";
-				contents = "TomCatAnimatorController:\n  Version: 1\n  InitialState: \"\"\n  Parameters: []\n  States: []\n  Transitions: []\n";
+				baseName = AuthoringTemplates::AnimatorController.Name;
+				extension = AuthoringTemplates::AnimatorController.Extension;
+				contents = AuthoringTemplates::AnimatorController.Text;
 				break;
 			case AuthoringAssetKind::AnimationMontage:
 			{
@@ -1411,14 +1412,14 @@ namespace TomCat {
 				break;
 			}
 			case AuthoringAssetKind::Timeline:
-				baseName = "New Timeline";
-				extension = ".tctimeline";
-				contents = "TomCatTimeline:\n  Version: 1\n  DurationTicks: 360000\n  DisplayRate: 30\n  Slots: []\n  Tracks: []\n";
+				baseName = AuthoringTemplates::Timeline.Name;
+				extension = AuthoringTemplates::Timeline.Extension;
+				contents = AuthoringTemplates::Timeline.Text;
 				break;
 			case AuthoringAssetKind::TilePalette:
-				baseName = "New Tile Palette";
-				extension = ".tctilepalette";
-				contents = "TomCatTilePalette:\n  Version: 1\n  CellSize: [1, 1]\n  CellGap: [0, 0]\n  Tiles: []\n";
+				baseName = AuthoringTemplates::TilePalette.Name;
+				extension = AuthoringTemplates::TilePalette.Extension;
+				contents = AuthoringTemplates::TilePalette.Text;
 				break;
 			case AuthoringAssetKind::MeshCollider:
 				baseName = "New Mesh Collider";

@@ -1,4 +1,5 @@
 #include "SceneAuthoringEditorsPanel.h"
+#include "AuthoringTemplates.h"
 #include "SceneHierarchyDetail.h"
 
 #include <ImGui/imgui.h>
@@ -31,6 +32,35 @@ namespace TomCat {
 		std::error_code ec;
 		auto relative=std::filesystem::relative(path,root,ec);
 		return !root.empty() && !ec && !relative.empty() && *relative.begin()!="..";
+	}
+
+	AssetHandle SceneAuthoringEditorsPanel::CreateDocument(AssetType type, std::string& message)
+	{
+		auto& manager = AssetManager::Get();
+		const auto& root = manager.GetRegistry().GetAssetDirectory();
+		message.clear();
+		if (!m_Shared.Project || root.empty() || manager.IsCookedPackageMounted())
+		{
+			message = "Open a writable project first.";
+			return AssetHandle(0);
+		}
+		const auto& spec = type == AssetType::Timeline ? AuthoringTemplates::Timeline :
+			type == AssetType::AnimatorController ? AuthoringTemplates::AnimatorController :
+			AuthoringTemplates::TilePalette;
+		std::error_code ec;
+		for (int i = 0; i < 10000; ++i)
+		{
+			auto path = root / (std::string(spec.Name) + (i ? " " + std::to_string(i) : "") + spec.Extension);
+			if (std::filesystem::exists(path, ec)) continue;
+			if (ec || !WritableCinematicAsset(path)) break;
+			if (!FileSystem::WriteFileAtomically(path, spec.Text, message)) return AssetHandle(0);
+			auto handle = manager.ImportAsset(path);
+			if (uint64_t(handle) && OpenAuthoringAsset(handle, type)) return handle;
+			message = "Created file, but failed to open " + PathToUTF8(path);
+			return AssetHandle(0);
+		}
+		message = "Cannot find a writable asset path.";
+		return AssetHandle(0);
 	}
 
 #include "CinematicEditors.inl"
@@ -75,6 +105,11 @@ namespace TomCat {
 		}
 		if (type == AssetType::Timeline)
 		{
+			auto current = m_Shared.SelectionContext;
+			m_TimelineSelection = current ? uint64_t(current.GetUUID()) : 0;
+			m_LastSequence = current && current.HasComponent<TimelineDirector>() ?
+				uint64_t(current.ReadComponent<TimelineDirector>().Timeline) : 0;
+			m_TimelineMessage.clear();
 			m_TimelineHandle=handle;
 			auto& draft=m_Timelines[m_TimelineHandle];
 			m_TimelinePreview.reset();
@@ -121,6 +156,15 @@ namespace TomCat {
 				&& AnimatorControllerAssetCodec::Decode(document, decoded, error);
 			editor.Baseline=document;
 			editor.Tree=editor.Leaf=0;
+			editor.Graph={};
+			editor.ShowPose=false;
+			m_AnimatorMessage.clear();
+			auto current=m_Shared.SelectionContext;
+			m_AnimatorSelection=current ? uint64_t(current.GetUUID()) : 0;
+			m_LastController=current && current.HasComponent<AnimatorComponent>() ?
+				uint64_t(current.ReadComponent<AnimatorComponent>().ControllerHandle) :
+				current && current.HasComponent<SpriteAnimator>() ?
+				uint64_t(current.ReadComponent<SpriteAnimator>().ControllerHandle) : 0;
 			if (editor.Loaded)
 			{
 				editor.Asset = std::move(decoded);
@@ -382,6 +426,106 @@ namespace TomCat {
 		}
 	}
 
+	void SceneAuthoringEditorsPanel::DrawControllerSidebar(bool loaded)
+	{
+		auto& editor = m_AnimatorControllerAssetEditor;
+		auto& asset = editor.Asset;
+		if (!ImGui::BeginTabBar("ControllerTabs")) return;
+		if (ImGui::BeginTabItem("Layers"))
+		{
+			if (loaded)
+			{
+				ImGui::TextUnformatted("Base Layer");
+				ImGui::TextDisabled("%zu states",asset.States.size());
+			}
+			else ImGui::TextDisabled("List is Empty");
+			ImGui::EndTabItem();
+		}
+		if (ImGui::BeginTabItem("Parameters"))
+		{
+			ImGui::SetNextItemWidth(-1);
+			ImGui::InputTextWithHint("##Filter","Name",m_ParameterFilter.data(),m_ParameterFilter.size());
+			if (!loaded || asset.Parameters.empty()) ImGui::TextDisabled("List is Empty");
+			if (loaded)
+			{
+				std::optional<size_t> removeParameter;
+				for (size_t index = 0; index < asset.Parameters.size(); ++index)
+				{
+					AnimatorParameter& parameter = asset.Parameters[index];
+					if (m_ParameterFilter[0] && LowerASCII(parameter.Name).find(LowerASCII(m_ParameterFilter.data()))==std::string::npos) continue;
+					ImGui::PushID(static_cast<int>(index));
+					ImGui::TextUnformatted(parameter.Name.c_str());
+					ImGui::SameLine();
+					const char* types[] = { "Bool", "Int", "Float", "Trigger" };
+					int type = static_cast<int>(parameter.Type);
+					const bool used = std::any_of(asset.BlendTrees.begin(),asset.BlendTrees.end(),
+						[&](auto& tree){return tree.ParameterXId==parameter.Id || tree.ParameterYId==parameter.Id;}) || std::any_of(asset.Transitions.begin(), asset.Transitions.end(),
+						[&](const AnimatorTransition& transition)
+						{
+							return std::any_of(transition.Conditions.begin(),
+								transition.Conditions.end(), [&](const AnimatorCondition& condition)
+								{ return condition.Parameter == parameter.Name; });
+						});
+					ImGui::BeginDisabled(used);
+					if (InspectorUI::Combo("Type", &type, types, 4))
+					{
+						parameter.Type = static_cast<AnimatorParameterType>(type);
+						editor.Dirty = true;
+					}
+					ImGui::EndDisabled();
+					switch (parameter.Type)
+					{
+						case AnimatorParameterType::Bool:
+						case AnimatorParameterType::Trigger:
+							if (InspectorUI::Checkbox("Default", &parameter.BoolValue)) editor.Dirty = true;
+							break;
+						case AnimatorParameterType::Int:
+							if (InspectorUI::InputInt("Default", &parameter.IntValue)) editor.Dirty = true;
+							break;
+						case AnimatorParameterType::Float:
+							if (InspectorUI::DragFloat("Default", &parameter.FloatValue, 0.05f)) editor.Dirty = true;
+							break;
+					}
+					if (ImGui::SmallButton("Remove Parameter")) removeParameter = index;
+					ImGui::PopID();
+				}
+				const auto parameterAction = InspectorUI::ListFooter("ControllerParametersFooter", true, !asset.Parameters.empty(),
+					"Add parameter", "Remove last parameter and its conditions");
+				if (parameterAction == InspectorUI::ListAction::Remove) removeParameter = asset.Parameters.size() - 1;
+				if (removeParameter)
+					for (auto& tree : asset.BlendTrees)
+						if (tree.ParameterXId==asset.Parameters[*removeParameter].Id || tree.ParameterYId==asset.Parameters[*removeParameter].Id)
+						{
+							editor.Message="Parameter used by Blend Tree "+std::to_string(tree.Id);
+							removeParameter.reset();
+							break;
+						}
+				if (removeParameter)
+				{
+					const std::string removed = asset.Parameters[*removeParameter].Name;
+					asset.Parameters.erase(asset.Parameters.begin()
+						+ static_cast<std::ptrdiff_t>(*removeParameter));
+					for (AnimatorTransition& transition : asset.Transitions)
+						std::erase_if(transition.Conditions,
+							[&](const AnimatorCondition& condition)
+							{ return condition.Parameter == removed; });
+					editor.Dirty = true;
+				}
+				if (parameterAction == InspectorUI::ListAction::Add)
+				{
+					AnimatorParameter parameter;
+					parameter.Name = SpriteAnimatorAuthoring::MakeUniqueName(asset.Parameters,
+						std::string("Parameter"), [](const AnimatorParameter& value)
+						{ return value.Name; });
+					asset.Parameters.push_back(std::move(parameter));
+					editor.Dirty = true;
+				}
+			}
+			ImGui::EndTabItem();
+		}
+		ImGui::EndTabBar();
+	}
+
 	void SceneAuthoringEditorsPanel::DrawAnimatorControllerAssetEditor()
 	{
 		auto& editor = m_AnimatorControllerAssetEditor;
@@ -470,92 +614,22 @@ namespace TomCat {
         if(editor.Graph.SelectedState.empty() && editor.Graph.SelectedTransition==static_cast<size_t>(-1) && !asset.States.empty())
             editor.Graph.SelectedState=asset.States.front().Name;
         const bool split=ImGui::GetContentRegionAvail().x>760*InspectorUI::Scale();
-        const bool workspace=split && ImGui::BeginTable("ControllerWorkspace",2,ImGuiTableFlags_Resizable|ImGuiTableFlags_SizingStretchProp);
+        const bool workspace=split && ImGui::BeginTable("ControllerWorkspace",3,ImGuiTableFlags_Resizable|ImGuiTableFlags_SizingStretchProp);
         if(workspace) {
+            ImGui::TableSetupColumn("Controller",ImGuiTableColumnFlags_WidthStretch,0.32f);
             ImGui::TableSetupColumn("Graph",ImGuiTableColumnFlags_WidthStretch,0.65f);
             ImGui::TableSetupColumn("Properties",ImGuiTableColumnFlags_WidthStretch,0.35f);
             ImGui::TableNextColumn();
         }
+        if (ImGui::BeginChild("ControllerInputs",{0,workspace ? 0.f : 145.f*InspectorUI::Scale()},true))
+            DrawControllerSidebar(true);
+        ImGui::EndChild();
+        if (workspace) ImGui::TableNextColumn();
         DrawAnimatorGraphView(editor.Graph,graphStates,graphEdges,asset.InitialState,workspace);
 		if (std::exchange(editor.Graph.OpenSelected,false))
 			for (auto& st : asset.States)
 				if (st.Name==editor.Graph.SelectedState && st.TreeId) editor.Tree=st.TreeId;
         if(workspace) { ImGui::TableNextColumn(); ImGui::BeginChild("ControllerProperties",ImVec2(0,0)); }
-        if(ImGui::CollapsingHeader("Parameters")) {
-
-		std::optional<size_t> removeParameter;
-		for (size_t index = 0; index < asset.Parameters.size(); ++index)
-		{
-			AnimatorParameter& parameter = asset.Parameters[index];
-			ImGui::PushID(static_cast<int>(index));
-			ImGui::TextUnformatted(parameter.Name.c_str());
-			ImGui::SameLine();
-			const char* types[] = { "Bool", "Int", "Float", "Trigger" };
-			int type = static_cast<int>(parameter.Type);
-			const bool used = std::any_of(asset.BlendTrees.begin(),asset.BlendTrees.end(),
-				[&](auto& tree){return tree.ParameterXId==parameter.Id || tree.ParameterYId==parameter.Id;}) || std::any_of(asset.Transitions.begin(), asset.Transitions.end(),
-				[&](const AnimatorTransition& transition)
-				{
-					return std::any_of(transition.Conditions.begin(),
-						transition.Conditions.end(), [&](const AnimatorCondition& condition)
-						{ return condition.Parameter == parameter.Name; });
-				});
-			ImGui::BeginDisabled(used);
-			if (InspectorUI::Combo("Type", &type, types, 4))
-			{
-				parameter.Type = static_cast<AnimatorParameterType>(type);
-				editor.Dirty = true;
-			}
-			ImGui::EndDisabled();
-			switch (parameter.Type)
-			{
-				case AnimatorParameterType::Bool:
-				case AnimatorParameterType::Trigger:
-					if (InspectorUI::Checkbox("Default", &parameter.BoolValue)) editor.Dirty = true;
-					break;
-				case AnimatorParameterType::Int:
-					if (InspectorUI::InputInt("Default", &parameter.IntValue)) editor.Dirty = true;
-					break;
-				case AnimatorParameterType::Float:
-					if (InspectorUI::DragFloat("Default", &parameter.FloatValue, 0.05f)) editor.Dirty = true;
-					break;
-			}
-			if (ImGui::SmallButton("Remove Parameter")) removeParameter = index;
-			ImGui::PopID();
-		}
-		const auto parameterAction = InspectorUI::ListFooter("ControllerParametersFooter", true, !asset.Parameters.empty(),
-			"Add parameter", "Remove last parameter and its conditions");
-		if (parameterAction == InspectorUI::ListAction::Remove) removeParameter = asset.Parameters.size() - 1;
-		if (removeParameter)
-			for (auto& tree : asset.BlendTrees)
-				if (tree.ParameterXId==asset.Parameters[*removeParameter].Id || tree.ParameterYId==asset.Parameters[*removeParameter].Id)
-				{
-					editor.Message="Parameter used by Blend Tree "+std::to_string(tree.Id);
-					removeParameter.reset();
-					break;
-				}
-		if (removeParameter)
-		{
-			const std::string removed = asset.Parameters[*removeParameter].Name;
-			asset.Parameters.erase(asset.Parameters.begin()
-				+ static_cast<std::ptrdiff_t>(*removeParameter));
-			for (AnimatorTransition& transition : asset.Transitions)
-				std::erase_if(transition.Conditions,
-					[&](const AnimatorCondition& condition)
-					{ return condition.Parameter == removed; });
-			editor.Dirty = true;
-		}
-		if (parameterAction == InspectorUI::ListAction::Add)
-		{
-			AnimatorParameter parameter;
-			parameter.Name = SpriteAnimatorAuthoring::MakeUniqueName(asset.Parameters,
-				std::string("Parameter"), [](const AnimatorParameter& value)
-				{ return value.Name; });
-			asset.Parameters.push_back(std::move(parameter));
-			editor.Dirty = true;
-		}
-
-        }
 		DrawAnimatorSectionLabel("Selected State");
 		if (!asset.States.empty())
 		{
@@ -1023,7 +1097,7 @@ namespace TomCat {
 		if (duplicate) ImGui::TextDisabled("That palette coordinate is already occupied.");
 	}
 
-	void SceneAuthoringEditorsPanel::OnAnimatorGraphImGuiRender(bool* open)
+	void SceneAuthoringEditorsPanel::OnAnimatorGraphImGuiRender(bool* open, bool edit)
 	{
 		m_AnimatorGraphFocused = false;
 		if (open && !*open)
@@ -1037,41 +1111,67 @@ namespace TomCat {
 		bool drewAnimator = false;
 		if (visible)
 		{
-			if (static_cast<uint64_t>(m_AnimatorControllerAssetEditor.Handle) != 0)
+			auto& doc=m_AnimatorControllerAssetEditor;
+			auto selected=m_Shared.SelectionContext;
+			const uint64_t selection=selected ? uint64_t(selected.GetUUID()) : 0;
+			const bool unified=selected && selected.HasComponent<AnimatorComponent>();
+			const bool legacy=selected && selected.HasComponent<SpriteAnimator>();
+			const uint64_t controller=unified ? uint64_t(selected.ReadComponent<AnimatorComponent>().ControllerHandle) :
+				legacy ? uint64_t(selected.ReadComponent<SpriteAnimator>().ControllerHandle) : 0;
+			if (!uint64_t(doc.Handle)) m_AnimatorLocked=false;
+			ImGui::BeginDisabled(!uint64_t(doc.Handle));
+			if (ImGui::Checkbox("Lock",&m_AnimatorLocked) && !m_AnimatorLocked) m_AnimatorSelection=UINT64_MAX;
+			ImGui::EndDisabled();
+			if (!m_AnimatorLocked && (selection!=m_AnimatorSelection || controller!=m_LastController))
 			{
+				m_AnimatorSelection=selection;
+				m_LastController=controller;
+				m_AnimatorMessage.clear();
+				if (controller && controller!=uint64_t(doc.Handle))
+				{
+					if (!OpenAuthoringAsset(AssetHandle(controller),AssetType::AnimatorController))
+						m_AnimatorMessage=doc.Dirty ? "Save or revert before switching Controllers." : "Missing Controller.";
+					m_AnimatorGraphOpenRequested=false;
+				}
+				else if (legacy && !controller && !doc.Dirty) doc={};
+			}
+			ImGui::SameLine();
+			ImGui::BeginDisabled(!edit || doc.Dirty || !m_Shared.Project);
+			if (ImGui::Button("New Controller")) CreateDocument(AssetType::AnimatorController,m_AnimatorMessage);
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			auto handle=doc.Handle;
+			ImGui::BeginDisabled(doc.Dirty);
+			if (DrawTypedAuthoringAssetField("Controller",AssetType::AnimatorController,handle) && handle!=doc.Handle)
+			{
+				if (uint64_t(handle)) OpenAuthoringAsset(handle,AssetType::AnimatorController);
+				else doc={};
+			}
+			ImGui::EndDisabled();
+			if (!m_AnimatorMessage.empty()) ImGui::TextWrapped("%s",m_AnimatorMessage.c_str());
+			if (uint64_t(doc.Handle))
+			{
+				if (edit && unified && !controller && doc.Loaded && !doc.Dirty &&
+					selected.ReadComponent<AnimatorComponent>().BindingKind==doc.Asset.TargetKind &&
+					ImGui::Button(("Assign to "+selected.GetName()+"###Assign").c_str()))
+				{
+					selected.GetComponent<AnimatorComponent>().ControllerHandle=doc.Handle;
+					m_Shared.MarkModified(true);
+				}
+				ImGui::BeginDisabled(!edit);
 				DrawAnimatorControllerAssetEditor();
+				ImGui::EndDisabled();
 				drewAnimator = true;
 			}
-			else if (!m_Shared.SelectionContext)
+			else if (!legacy || unified)
 			{
-				ImGui::TextDisabled("Select an entity with an Animator component.");
-			}
-			else if (m_Shared.SelectionContext.HasComponent<AnimatorComponent>()
-				&& !m_Shared.SelectionContext.HasComponent<SpriteAnimator>())
-			{
-				Entity entity = m_Shared.SelectionContext;
-				AnimatorComponent& animator = entity.GetComponent<AnimatorComponent>();
-				ImGui::Text("Selected: %s (%s)", entity.GetName().c_str(),
-					animator.BindingKind == AnimatorTargetKind::Skeletal ? "Skeletal" : "Sprite");
-				ImGui::Separator();
-				if (static_cast<uint64_t>(animator.ControllerHandle) != 0)
-				{
-					ImGui::TextWrapped("This Animator uses an external Animator Controller asset.");
-					if (ImGui::Button("Open Controller"))
-						OpenAuthoringAsset(animator.ControllerHandle,
-							AssetType::AnimatorController);
-				}
-				else
-				{
-					ImGui::TextWrapped("Assign an Animator Controller asset to edit states and transitions in the Animator panel, or configure Direct Motion in the Inspector.");
-				}
-				drewAnimator = true;
-			}
-			else if (!m_Shared.SelectionContext.HasComponent<SpriteAnimator>())
-			{
-				ImGui::Text("%s", m_Shared.SelectionContext.GetName().c_str());
-				ImGui::Separator();
-				ImGui::TextDisabled("The selected entity does not have an Animator component.");
+				const float width=std::clamp(ImGui::GetContentRegionAvail().x*.26f,150.f,285.f);
+				if (ImGui::BeginChild("EmptyControllerInputs",{width,0},true)) DrawControllerSidebar(false);
+				ImGui::EndChild();
+				ImGui::SameLine();
+				ImGui::BeginChild("EmptyControllerCanvas");
+				DrawAnimatorGraphView(doc.Graph,{},{},{},true,false);
+				ImGui::EndChild();
 			}
 			else
 			{
@@ -2672,6 +2772,8 @@ namespace TomCat {
 		m_AnimatorGraphStates.clear();
 		m_AnimationTimelineStates.clear();
 		m_TilePaletteStates.clear();
+		m_AnimatorSelection = m_TimelineSelection = 0;
+		m_TimelineLocked = m_AnimatorLocked = false;
 	}
 
 	void SceneAuthoringEditorsPanel::ResetRenamePopupState()

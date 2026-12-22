@@ -15,7 +15,7 @@ struct AnimatorGraphView {
 };
 struct AnimatorGraphEdge { std::string From,To; bool AnyState=false; };
 inline void DrawAnimatorGraphView(AnimatorGraphView& view,const std::vector<std::string>& states,
-    const std::vector<AnimatorGraphEdge>& edges,const std::string& initial,bool fillHeight=false)
+    const std::vector<AnimatorGraphEdge>& edges,const std::string& initial,bool fillHeight=false,bool hasDocument=true)
 {
     if(ImGui::SmallButton("Reset View")) { view.Zoom=1;view.Pan={20,20}; }
     ImGui::SameLine(); const bool fit=ImGui::SmallButton("Frame All");
@@ -39,7 +39,7 @@ inline void DrawAnimatorGraphView(AnimatorGraphView& view,const std::vector<std:
         if(ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Middle,0)) {
             view.Pan.x+=ImGui::GetIO().MouseDelta.x;view.Pan.y+=ImGui::GetIO().MouseDelta.y;
         }
-        const bool firstLayout=view.Positions.empty();
+        const bool firstLayout=hasDocument && view.Positions.empty() && !states.empty();
         for(size_t i=0;i<states.size();++i) view.Positions.try_emplace(states[i],i==0?ImVec2(200,100):ImVec2(420+float((i-1)/3)*210,20+float((i-1)%3)*110));
         if(fit || firstLayout) {
             ImVec2 low{0,0},high{150,182};
@@ -102,7 +102,11 @@ inline void DrawAnimatorGraphView(AnimatorGraphView& view,const std::vector<std:
             if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",name.c_str());
             ImGui::PopID();
         };
-        ImVec2 any{0,35},entry{0,140};node("Any State",any,IM_COL32(54,115,107,255),false);node("Entry",entry,IM_COL32(34,110,55,255),false);
+        if (hasDocument) {
+            ImVec2 any{0,35},entry{0,140};
+            node("Any State",any,IM_COL32(54,115,107,255),false);
+            node("Entry",entry,IM_COL32(34,110,55,255),false);
+        }
         for(const auto& name:states) node(name,view.Positions.at(name),name==initial?IM_COL32(161,96,27,255):IM_COL32(76,79,82,255),true);
         draw->PopClipRect();
     }
