@@ -283,7 +283,7 @@ vendor/            第三方 SDK 子模块（如 VulkanSDK-Windows）
 - [x] 使用稳定 LocalID 的快照 Prefab V1、Hierarchy/Joint/C# Entity 重映射、新 AttachmentID、延迟 C# 创建、Editor 创建/拖入操作与 Cook 依赖遍历
 - [x] 版本化 `PlayerSettings.json` 提供产品/图标/显示/目录配置，嵌入 TCPAK v6 引入、v7/v8/v9 延续的 BootManifest
 - [x] 关联/嵌套 Prefab、Override/Variant，异步读取、叠加场景、持久根对象和卸载（范围见各功能文档）
-- [x] [烬火山口 Ember Pass](Samples/EmberPass/README.zh-CN.md) 在一个场景中使用单个 7×7 Terrain 制作第三人称动作 RPG 短篇，包含五段连招、破甲、墓室探索、检查点和独立包回放。[交付验证说明](docs/OPEN_WORLD_VALIDATION.zh-CN.md) 记录组件、Prefab、渲染与长测的执行方式。
+- [x] [烬火山口 Ember Pass](Samples/EmberPass/README.zh-CN.md) 在一个场景中使用单个 7×7 Terrain 制作第三人称动作 RPG 短篇，包含目标锁定和切换、五段连招、破甲、墓室探索、检查点和独立包回放。[制作工具与发布检查](docs/PRODUCTION_TOOLS.zh-CN.md) 介绍铺路、IK 目标、性能分析及模块检查。[交付验证说明](docs/OPEN_WORLD_VALIDATION.zh-CN.md) 记录组件、Prefab、渲染与长测的执行方式。
 - [x] [完整游戏验证样例 CoinRunner](Samples/CoinRunner/README.md)：制作、脚本、物理触发、计分、存档持久化、损坏恢复、打包与无头 Player 冒烟（`Scripts\Run-CoinRunnerSmoke.ps1`）；编辑器视觉、操作与 IDE 断点需独立实机验收
 - [x] 通用游戏存档系统：带校验和的版本化槽位文件、原子写入、备份轮换与损坏自动恢复；Play 模式与 Player 中可用的托管 `SaveData`/`SaveDocument` API
 

@@ -31,6 +31,7 @@
 | Editor 结构化操作、输入测试与截图 | [原生自动化](Automation.md) | [工具协议目录](AutomationTools.json) |
 | 桌面实机录制、历史档案与复现 | [录制说明](portfolio/README.md) | [Recording Archive](portfolio/README.en.md) |
 | Prefab、场景、调试与 UI 原始目标（历史） | [开发方案归档](PRODUCT_CAPABILITIES_PLAN.zh-CN.md) | — |
+| 制作工具和发布检查 | [本轮实现、操作与验证范围](PRODUCTION_TOOLS.zh-CN.md) | — |
 | 关联 Prefab、覆盖、嵌套和变体 | [Prefab 工作流](PREFAB_WORKFLOW.zh-CN.md) | — |
 | 异步加载、叠加、持久对象与显式卸载 | [场景流式加载](SCENE_STREAMING.zh-CN.md) | — |
 | 大世界、资源流式加载、稳定性、Terrain、烘焙 GI 与编辑器插件 | [实施方案与优先级（提案）](LARGE_WORLD_PLAN.zh-CN.md) | — |
