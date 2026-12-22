@@ -667,10 +667,11 @@ namespace TomCat {
 				const bool canCreatePrimitiveSprite = m_Shared.Project &&
 					assets.GetRegistry().IsInitialized() && !assets.IsCookedPackageMounted();
 				ImGui::BeginDisabled(!canCreatePrimitiveSprite);
-				if (ImGui::MenuItem("Circle"))
-					CreatePrimitiveSprite("Circle");
-				if (ImGui::MenuItem("Square"))
-					CreatePrimitiveSprite("Square");
+				std::vector<std::string> names;
+				for (const auto& sprite : GetBuiltInSpriteAssets()) names.emplace_back(sprite.Name);
+				std::sort(names.begin(), names.end());
+				for (const auto& name : names)
+					if (ImGui::MenuItem(name.c_str())) CreatePrimitiveSprite(name.c_str());
 				ImGui::EndDisabled();
 				if (!canCreatePrimitiveSprite &&
 					ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))

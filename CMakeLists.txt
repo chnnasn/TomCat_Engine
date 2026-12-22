@@ -265,6 +265,12 @@ endfunction()
 set(TC_REQUIRED_EDITOR_ASSETS
     "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Circle.tga"
     "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Square.tga"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Capsule.tga"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/NineSliced.tga"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/HexagonFlat.tga"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/HexagonPointed.tga"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/IsometricDiamond.tga"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Triangle.tga"
     "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/fonts/opensans/OpenSans-Regular.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/Web/fonts/NotoSansSC-Regular.otf")
 foreach(required_asset IN LISTS TC_REQUIRED_EDITOR_ASSETS)
@@ -356,6 +362,12 @@ else()
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Circle.tga"
             "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Square.tga"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Capsule.tga"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/NineSliced.tga"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/HexagonFlat.tga"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/HexagonPointed.tga"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/IsometricDiamond.tga"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat/Triangle.tga"
             "$<TARGET_FILE_DIR:TomCatCLI>/Packages/Resources/Sprites/TomCat"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/fonts/opensans/OpenSans-Regular.ttf"
@@ -586,6 +598,11 @@ if(BUILD_TESTING)
 
         tc_add_windows_regression(Advanced2DRegression)
         tc_add_windows_regression(AudioRegression)
+        add_custom_target(Editor3DRegression_sprites
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat"
+                "$<TARGET_FILE_DIR:Editor3DRegression>/Packages/Resources/Sprites/TomCat"
+            VERBATIM)
         tc_add_windows_regression(Editor3DRegression
             LIBS tc_editor tc_build_tools tc_glad
             EXTRA_SOURCES
@@ -595,6 +612,7 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/TerrainSurfaceTool.cpp"
                 "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src/panels/AssetAuthoringPanel.cpp"
             EXTRA_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/src")
+        add_dependencies(Editor3DRegression Editor3DRegression_sprites)
         tc_add_windows_regression(EditorRecoveryRegression LIBS tc_editor)
         tc_add_windows_regression(ImporterRegression)
         tc_add_windows_regression(InputRegression LIBS tc_editor)

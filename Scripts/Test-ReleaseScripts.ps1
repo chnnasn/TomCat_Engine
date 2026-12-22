@@ -157,6 +157,12 @@ $rootCMake = Get-Content -LiteralPath (Join-Path $repositoryRoot 'CMakeLists.txt
 $requiredPackageAssets = @(
     'Resources\Sprites\TomCat\Circle.tga',
     'Resources\Sprites\TomCat\Square.tga',
+    'Resources\Sprites\TomCat\Capsule.tga',
+    'Resources\Sprites\TomCat\NineSliced.tga',
+    'Resources\Sprites\TomCat\HexagonFlat.tga',
+    'Resources\Sprites\TomCat\HexagonPointed.tga',
+    'Resources\Sprites\TomCat\IsometricDiamond.tga',
+    'Resources\Sprites\TomCat\Triangle.tga',
     'fonts\opensans\OpenSans-Regular.ttf',
     'fonts\noto\NotoSansSC-Regular.otf'
 )

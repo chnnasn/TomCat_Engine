@@ -30,11 +30,17 @@ namespace TomCat {
 
 		constexpr std::array<uint8_t, 8> kCookedSpriteMagic = {
 			'T', 'C', 'S', 'P', 'R', '0', '0', '2' };
-		const std::array<BuiltInSpriteAsset, 2> kBuiltInSpriteAssets = {{
+		const std::array<BuiltInSpriteAsset, 8> kBuiltInSpriteAssets = {{
 			{ AssetHandle(BuiltInCircleSpriteHandleValue), "Circle",
 				"Resources/Sprites/TomCat/Circle.tga" },
 			{ AssetHandle(BuiltInSquareSpriteHandleValue), "Square",
-				"Resources/Sprites/TomCat/Square.tga" }
+				"Resources/Sprites/TomCat/Square.tga" },
+			{ AssetHandle(BuiltInNineSlicedSpriteHandleValue), "9-Sliced", "Resources/Sprites/TomCat/NineSliced.tga" },
+			{ AssetHandle(BuiltInCapsuleSpriteHandleValue), "Capsule", "Resources/Sprites/TomCat/Capsule.tga" },
+			{ AssetHandle(BuiltInHexagonFlatSpriteHandleValue), "Hexagon Flat-Top", "Resources/Sprites/TomCat/HexagonFlat.tga" },
+			{ AssetHandle(BuiltInHexagonPointedSpriteHandleValue), "Hexagon Pointed-Top", "Resources/Sprites/TomCat/HexagonPointed.tga" },
+			{ AssetHandle(BuiltInIsometricDiamondSpriteHandleValue), "Isometric Diamond", "Resources/Sprites/TomCat/IsometricDiamond.tga" },
+			{ AssetHandle(BuiltInTriangleSpriteHandleValue), "Triangle", "Resources/Sprites/TomCat/Triangle.tga" }
 		}};
 
 		void AppendU32(std::vector<uint8_t>& bytes, uint32_t value)

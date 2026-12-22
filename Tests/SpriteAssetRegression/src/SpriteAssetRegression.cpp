@@ -961,8 +961,15 @@ namespace {
 		const TomCat::AssetHandle circle(expectedCircleHandle);
 		const TomCat::AssetHandle square(expectedSquareHandle);
 		const auto manifest = TomCat::GetBuiltInSpriteAssets();
-		Require(manifest.size() == 2,
-			"built-in Sprite manifest must contain exactly Circle and Square");
+		Require(manifest.size() == 8, "Incomplete built-in Sprite manifest");
+        for (const auto& sprite : manifest) {
+            Require(TomCat::IsBuiltInAssetHandle(sprite.Handle) &&
+                TomCat::FindBuiltInSpriteAsset(sprite.Handle) == &sprite &&
+                TomCat::FindBuiltInSpriteAsset(sprite.Name) == &sprite,
+                "Duplicate or unreserved primitive Sprite identity");
+            Require(std::filesystem::is_regular_file(GetExecutableDirectory()/"Packages"/sprite.PackageRelativePath),
+                "Missing primitive Sprite resource");
+        }
 		const TomCat::BuiltInSpriteAsset* circleAsset =
 			TomCat::FindBuiltInSpriteAsset("Circle");
 		const TomCat::BuiltInSpriteAsset* squareAsset =

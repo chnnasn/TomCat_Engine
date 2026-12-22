@@ -533,6 +533,12 @@ namespace TomCat {
 				key.starts_with("packages/playertemplates/win-x64/") ||
 				key == "packages/resources/sprites/tomcat/circle.tga" ||
 				key == "packages/resources/sprites/tomcat/square.tga" ||
+				key == "packages/resources/sprites/tomcat/capsule.tga" ||
+				key == "packages/resources/sprites/tomcat/ninesliced.tga" ||
+				key == "packages/resources/sprites/tomcat/hexagonflat.tga" ||
+				key == "packages/resources/sprites/tomcat/hexagonpointed.tga" ||
+				key == "packages/resources/sprites/tomcat/isometricdiamond.tga" ||
+				key == "packages/resources/sprites/tomcat/triangle.tga" ||
 				key == "packages/fonts/opensans/opensans-regular.ttf" ||
 				key == "packages/fonts/noto/notosanssc-regular.otf";
 		}
@@ -555,6 +561,12 @@ namespace TomCat {
 				"packages/playertemplates/win-x64/template.json",
 				"packages/resources/sprites/tomcat/circle.tga",
 				"packages/resources/sprites/tomcat/square.tga",
+				"packages/resources/sprites/tomcat/capsule.tga",
+				"packages/resources/sprites/tomcat/ninesliced.tga",
+				"packages/resources/sprites/tomcat/hexagonflat.tga",
+				"packages/resources/sprites/tomcat/hexagonpointed.tga",
+				"packages/resources/sprites/tomcat/isometricdiamond.tga",
+				"packages/resources/sprites/tomcat/triangle.tga",
 				"packages/fonts/opensans/opensans-regular.ttf",
 				"packages/fonts/noto/notosanssc-regular.otf"
 			};

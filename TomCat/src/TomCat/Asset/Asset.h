@@ -18,6 +18,12 @@ namespace TomCat {
 	// read-only resources without copying them into every project's Assets folder.
 	inline constexpr uint64_t BuiltInCircleSpriteHandleValue = 0x54434D5350520001ULL;
 	inline constexpr uint64_t BuiltInSquareSpriteHandleValue = 0x54434D5350520002ULL;
+	inline constexpr uint64_t BuiltInNineSlicedSpriteHandleValue = 0x54434D5350520003ULL;
+	inline constexpr uint64_t BuiltInCapsuleSpriteHandleValue = 0x54434D5350520004ULL;
+	inline constexpr uint64_t BuiltInHexagonFlatSpriteHandleValue = 0x54434D5350520005ULL;
+	inline constexpr uint64_t BuiltInHexagonPointedSpriteHandleValue = 0x54434D5350520006ULL;
+	inline constexpr uint64_t BuiltInIsometricDiamondSpriteHandleValue = 0x54434D5350520007ULL;
+	inline constexpr uint64_t BuiltInTriangleSpriteHandleValue = 0x54434D5350520008ULL;
 	inline constexpr uint64_t BuiltInLegacyRuntimeFontHandleValue =
 		0x54434D464E540001ULL;
 	// Noto Sans SC, offered as a ready-made CJK Fallback Font.
@@ -26,8 +32,7 @@ namespace TomCat {
 
 	[[nodiscard]] inline constexpr bool IsBuiltInAssetHandleValue(uint64_t value)
 	{
-		return value == BuiltInCircleSpriteHandleValue
-			|| value == BuiltInSquareSpriteHandleValue
+		return (value >= BuiltInCircleSpriteHandleValue && value <= BuiltInTriangleSpriteHandleValue)
 			|| value == BuiltInLegacyRuntimeFontHandleValue
 			|| value == BuiltInCjkFallbackFontHandleValue;
 	}

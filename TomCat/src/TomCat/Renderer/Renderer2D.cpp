@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include <array>
 #include "TomCat/Renderer/Renderer2D.h"
 
 #include "TomCat/Renderer/VertexArray.h"
@@ -1332,6 +1333,27 @@ void main()
 		src.Sprite = assets.LoadTexture(spriteHandle);
 		if (!src.Sprite)
 			return;
+        // The built-in panel has a quarter-unit border. Keep the border fixed
+        // in world space as the object scales, collapsing the centre at small sizes.
+        if (uint64_t(spriteHandle) == BuiltInNineSlicedSpriteHandleValue) {
+            auto cuts = [](float size) {
+                const float inner = size > .5f ? .5f - .25f/size : 0.f;
+                return std::array<float,4>{-.5f,-inner,inner,.5f};
+            };
+            const auto xs = cuts(glm::length(glm::vec3(transform[0])));
+            const auto ys = cuts(glm::length(glm::vec3(transform[1])));
+            constexpr float uv[] = {0,.25f,.75f,1};
+            for (int y=0;y<3;++y) for (int x=0;x<3;++x) {
+                const float w=xs[x+1]-xs[x], h=ys[y+1]-ys[y];
+                if (w<=0 || h<=0) continue;
+                const auto region = glm::scale(glm::translate(transform,
+                    glm::vec3(xs[x]+w*.5f,ys[y]+h*.5f,0)),glm::vec3(w,h,1));
+                const int u=src.FlipX ? 3-x : x, v=src.FlipY ? 3-y : y;
+                DrawTexturedQuadRegion(region,src.Sprite,{uv[u],uv[v]},
+                    {uv[u+(src.FlipX?-1:1)],uv[v+(src.FlipY?-1:1)]},tint,entityID,lit);
+            }
+            return;
+        }
 		ResolvedSpriteAsset resolved;
 		SpriteRenderGeometry geometry;
 		bool usesGeometry = false;
