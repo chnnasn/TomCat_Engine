@@ -98,6 +98,13 @@ int main()
 		Require(frame.DroppedSamples == 7 && frame.DrawCalls == 2 && frame.SubmittedVertices == 18, "frame counters incorrect");
 		Require(frame.GpuMilliseconds < 0, "missing GPU query must not appear as zero");
 		profiler.SetGpuTime(first, 3.25);
+        profiler.RecordGpuPass(first,"Opaque",1.25);
+        profiler.RecordGpuPass(first,"Opaque",0.5);
+        profiler.RecordGpuPass(first,"Invalid",-1);
+        profiler.SetLightGridStats(first,{.SubmittedLights=8,.OverflowTiles=2});
+        Require(profiler.ReadFrame(first,frame) && frame.GpuPasses.size()==1
+            && frame.GpuPasses.front().DurationMilliseconds==1.75 && frame.HasLightGridStats
+            && frame.LightGrid.OverflowTiles==2,"late pass and light grid results missing");
 		profiler.ReadFrame(first, frame);
 		Require(frame.GpuMilliseconds == 3.25, "asynchronous GPU result not joined to frame");
 		profiler.SetGpuTime(first, std::numeric_limits<double>::quiet_NaN());

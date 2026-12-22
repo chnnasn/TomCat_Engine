@@ -2,6 +2,7 @@
 
 #include "TomCat/Debug/FrameProfiler.h"
 #include <array>
+#include "TomCat/Renderer/RenderGraph.h"
 
 namespace TomCat {
 
@@ -23,6 +24,9 @@ namespace TomCat {
         char m_ScopeSearch[160]{};
 		bool m_FollowLatest = true;
 		bool m_HasBaseline = false;
+        bool m_HasProcessBaseline = false;
+        bool m_HasGraphSnapshot = false;
+        RGCompileReport m_SceneGraph, m_FrameGraph;
 		ProfileResources m_Baseline;
 		uint64_t m_WorkingSet = 0, m_PrivateBytes = 0, m_PeakWorkingSet = 0;
 		uint64_t m_BaselineWorkingSet = 0, m_BaselinePrivateBytes = 0;

@@ -15,7 +15,7 @@ Profiler 默认关闭，不会在后台无限累积数据。
 未接入的 Audio、Video、Physics、UI 等专用模块为禁用项。下方视图可选 **Hierarchy**、
 **Timeline** 或 **C# Debugger**；CPU scope 搜索用于表格和时间线过滤。选择 Memory 模块查看内存与资源明细。
 标签栏右键菜单可最大化、关闭或添加面板，窗口标题不提供折叠三角。
-顶部更多菜单提供 **Clear on Play**、跟随最新帧和 **Export CPU trace...**。
+顶部更多菜单提供 **Clear on Play**、跟随最新帧和 **Export frame trace...**。
 
 - 最多保留 240 帧，每帧最多 512 条 CPU scope，scope 名称最多 160 字节。超出预算的事件数显示在所选帧中。
 - CPU 时间线按线程和嵌套深度绘制，悬停显示完整名称、起始时间和耗时；表格按 inclusive 耗时降序排列。嵌套 scope 相互重叠，不能将 inclusive 列直接相加作为整帧时间。
@@ -25,13 +25,17 @@ Profiler 默认关闭，不会在后台无限累积数据。
 - 查询环有 4 个槽位。仅在 `GL_QUERY_RESULT_AVAILABLE` 为真后读取结果；忙时跳过该帧，绝不等待 GPU。缺失值在曲线上画为零，但明细明确标记 pending / skipped；不支持查询的平台显示 unavailable。
 - Draws 统计引擎提交的索引/线段绘制，包含一帧内全部场景视口，排除 ImGui 自己的绘制。Submitted elements 是提交的索引数或顶点数，不是去重顶点数。
 
-**Export CPU trace** 将当前有界历史写为 Chrome Trace JSON，可导入兼容的离线 trace 查看器。事件名称进行 JSON 转义；GPU 耗时、帧号、draw 数和丢弃事件数位于帧事件参数中。已有启动参数 `--profile` 的文件采集保持可用；它和面板采集是独立的。Dist 保留按需录制的具名阶段，完整函数级采集使用 Debug / Release。
+**Export frame trace** 将当前有界历史写为 Chrome Trace JSON，可导入兼容的离线 trace 查看器。事件名称进行 JSON 转义；GPU 耗时、帧号、draw 数和丢弃事件数位于帧事件参数中。已有启动参数 `--profile` 的文件采集保持可用；它和面板采集是独立的。Dist 保留按需录制的具名阶段，完整函数级采集使用 Debug / Release。
 
 CPU scope 在开始时绑定帧编号，线程安全地提交到这一帧。跨帧才结束的后台 scope 会丢弃，避免归到下一帧；这个面板适合逐帧分析，不替代长任务、所有线程的完整系统级采样器。
 
+在 GPU Usage 中选中历史帧，可检查 OpenGL 或 Vulkan 后端返回的分段耗时。同名分段合并，最多保留 64 项。查询结果可延后返回，暂无结果时面板显示缺测。搜索框同时过滤分段名称。
+
+Rendering 的 Capture latest 3D graphs 按钮记录点击时最近一次渲染的场景图和帧图。展开后可查看每个 Pass 的 CPU 时间、裁剪原因、屏障和临时资源统计。快照与图表所选历史帧相互独立。当前没有逐 DrawCall 回放。
+
 ## 内存与资源占用
 
-选择 **Memory** 模块后，下方详情提供当前进程 working set、private committed、peak working set（Windows，每 0.5 秒刷新），以及引擎资源数量、估算字节和流式加载暂存字节。资源历史曲线保存的是每帧资源快照。Set memory baseline 记录当前值，后续显示差额。
+选择 **Memory** 模块后，下方详情提供当前进程 working set、private committed、peak working set（Windows，每 0.5 秒刷新），以及引擎资源数量、估算字节和流式加载暂存字节。资源历史曲线保存的是每帧资源快照。Set memory baseline 记录当前值，后续显示差额。Clear baseline 清除对比。历史帧显示纹理、缓冲和附件的估算值。Live render cache 显示实时缓存预算、排队数、执行数、失败数、上次扫描数量和回收字节。预算只统计托管在流式缓存中的资源。
 
 资源统计直接在创建、销毁和成功调整大小时维护，捕获开始前已经加载的资源也会计入：
 

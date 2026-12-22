@@ -7,6 +7,7 @@
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/Font.h"
 #include "TomCat/Renderer/Renderer.h"
+#include "TomCat/Renderer/Renderer3D.h"
 #include "TomCat/Utils/PlatformUtils.h"
 #include <ImGui/imgui.h>
 
@@ -27,7 +28,35 @@ namespace TomCat {
 		{
 			return (static_cast<double>(current) - static_cast<double>(baseline)) / MiB;
 		}
-		void DrawTimeline(const FrameProfile& frame, const char* search)
+		void DrawGraphSnapshot(const char* label, const RGCompileReport& graph, const char* filter)
+        {
+            if (!ImGui::TreeNode(label)) return;
+            if (!graph.Valid) ImGui::TextWrapped("%s", graph.Error.empty() ? "No graph captured for this stage." : graph.Error.c_str());
+            else
+            {
+                ImGui::TextWrapped("%u executed, %u culled | %u / %u barriers | %u physical allocations, %.2f MiB peak transient",
+                    graph.ExecutedPasses, graph.CulledPasses, graph.ExecutedBarrierCount, graph.BarrierCount,
+                    graph.PhysicalAllocations, graph.PeakTransientBytes/MiB);
+                if (ImGui::BeginTable("Passes", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                    ImVec2(0, ImGui::GetTextLineHeightWithSpacing()*10)))
+                {
+                    ImGui::TableSetupColumn("Pass"); ImGui::TableSetupColumn("CPU ms"); ImGui::TableSetupColumn("Status");
+                    ImGui::TableSetupScrollFreeze(0,1); ImGui::TableHeadersRow();
+                    for (const auto& pass : graph.Passes)
+                    {
+                        if (*filter && pass.Name.find(filter)==std::string::npos) continue;
+                        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextWrapped("%s",pass.Name.c_str());
+                        ImGui::TableNextColumn();
+                        if (pass.Culled) ImGui::TextDisabled("--"); else ImGui::Text("%.3f",pass.CpuMs);
+                        ImGui::TableNextColumn(); ImGui::TextWrapped("%s",pass.Culled ? pass.CulledReason.c_str() : "Executed");
+                    }
+                    ImGui::EndTable();
+                }
+            }
+            ImGui::TreePop();
+        }
+
+        void DrawTimeline(const FrameProfile& frame, const char* search)
 		{
 			std::map<uint64_t, uint32_t> depths;
 			for (const auto& sample : frame.Samples)
@@ -129,7 +158,8 @@ namespace TomCat {
         PrepareEditorToolWindow(ImVec2(1120,760),ImVec2(640,440));
         if(!BeginEditorWindow("Profiler",open)) { ImGui::End(); return; }
         const float font=ImGui::GetFontSize(), frameHeight=ImGui::GetFrameHeight();
-        if (ImGui::GetTime() >= m_NextChartRefresh) {
+        const bool refresh = ImGui::GetTime() >= m_NextChartRefresh;
+        if (refresh) {
             TC_PROFILE_SCOPE("Profiler chart snapshot");
             m_Summaries = profiler.Summaries(); m_NextChartRefresh = ImGui::GetTime() + 0.1;
         }
@@ -198,7 +228,7 @@ namespace TomCat {
         {
             ImGui::MenuItem("Clear on Play",nullptr,&m_ClearOnPlay);
             ImGui::MenuItem("Follow latest frame",nullptr,&m_FollowLatest);
-            if(ImGui::MenuItem("Export CPU trace..."))
+            if(ImGui::MenuItem("Export frame trace..."))
             {
                 const auto path=FileDialogs::SaveFile("JSON trace (*.json)\0*.json\0");
                 if(!path.empty()) m_ExportMessage=profiler.ExportTrace(path)?"Trace exported.":"Could not write trace.";
@@ -275,7 +305,8 @@ namespace TomCat {
         ImGui::SameLine(); ImGui::SetNextItemWidth(-1);
         EditorSearchField("##ScopeSearch","Search scopes...",m_ScopeSearch,sizeof(m_ScopeSearch));
         ImGui::Separator();
-        if (m_DisplayedFrame.ID != m_SelectedFrame || !m_HasDisplayedFrame)
+        // GPU query results can arrive after a frame is selected.
+        if (refresh || m_DisplayedFrame.ID != m_SelectedFrame || !m_HasDisplayedFrame)
             m_HasDisplayedFrame = profiler.ReadFrame(m_SelectedFrame, m_DisplayedFrame);
         const FrameProfile& frame = m_DisplayedFrame;
         const bool hasFrame = m_HasDisplayedFrame && m_SelectedFrame != 0;
@@ -303,13 +334,27 @@ namespace TomCat {
 			}
 			if (ImGui::Button("Set memory baseline"))
 			{
-				m_Baseline = current; m_HasBaseline = true;
+				m_Baseline = current; m_HasBaseline = true; m_HasProcessBaseline = m_ProcessMemoryAvailable;
 				m_BaselineWorkingSet = m_WorkingSet; m_BaselinePrivateBytes = m_PrivateBytes;
 			}
-			if (m_ProcessMemoryAvailable)
-			{
+			if (m_HasBaseline) {
+                ImGui::SameLine();
+                if (ImGui::Button("Clear baseline")) m_HasBaseline=m_HasProcessBaseline=false;
+            }
+            if (hasFrame) {
+                const auto& r=frame.Resources;
+                ImGui::TextWrapped("Frame %llu | textures %.2f MiB | buffers %.2f MiB | attachments %.2f MiB",
+                    static_cast<unsigned long long>(frame.ID),r.TextureBytes/MiB,r.BufferBytes/MiB,r.FramebufferBytes/MiB);
+            }
+            const auto& stream=AssetManager::Get().GetStreamStats();
+            ImGui::TextWrapped("Live render cache %.2f / %.2f MiB | queue %llu | active %llu | failures %llu",
+                stream.Bytes/MiB,stream.CacheBudget/MiB,(unsigned long long)stream.Queued,(unsigned long long)stream.Running,(unsigned long long)stream.Failed);
+            ImGui::TextWrapped("Last pump scanned %llu, reclaimed %.2f MiB | %llu over-budget frames | peak publish %.2f ms",
+                (unsigned long long)stream.Scanned,stream.ReclaimedBytes/MiB,(unsigned long long)stream.PressureFrames,stream.PeakPublishMs);
+            if (m_ProcessMemoryAvailable)
+            {
 				ImGui::Text("Process working set %.2f MiB | private committed %.2f MiB | peak working set %.2f MiB", m_WorkingSet / MiB, m_PrivateBytes / MiB, m_PeakWorkingSet / MiB);
-				if (m_HasBaseline) ImGui::Text("Since baseline: working set %+.2f MiB | private committed %+.2f MiB", DeltaMiB(m_WorkingSet, m_BaselineWorkingSet), DeltaMiB(m_PrivateBytes, m_BaselinePrivateBytes));
+				if (m_HasProcessBaseline) ImGui::Text("Since baseline: working set %+.2f MiB | private committed %+.2f MiB", DeltaMiB(m_WorkingSet, m_BaselineWorkingSet), DeltaMiB(m_PrivateBytes, m_BaselinePrivateBytes));
 			}
 			else ImGui::TextDisabled("Process memory counters unavailable.");
 			if (ImGui::BeginTable("Resources", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders))
@@ -342,13 +387,40 @@ namespace TomCat {
             {
                 if(frame.GpuMilliseconds>=0) ImGui::Text("GPU elapsed %.3f ms",frame.GpuMilliseconds);
                 else ImGui::TextWrapped("GPU sample unavailable: unsupported, pending, or the query ring was busy.");
-                ImGui::TextWrapped("Main context timing excludes Present and may include queue idle time. Per-pass GPU attribution is not collected.");
+                ImGui::TextWrapped("Main context timing excludes Present and may include queue idle time.");
+                if (frame.GpuPasses.empty()) ImGui::TextDisabled("No GPU pass timings available for this frame.");
+                else if (ImGui::BeginTable("GpuPasses",2,ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg))
+                {
+                    ImGui::TableSetupColumn("GPU pass"); ImGui::TableSetupColumn("Total ms"); ImGui::TableHeadersRow();
+                    for (const auto& pass:frame.GpuPasses)
+                    {
+                        if (*m_ScopeSearch && pass.Name.find(m_ScopeSearch)==std::string::npos) continue;
+                        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextWrapped("%s",pass.Name.c_str());
+                        ImGui::TableNextColumn(); ImGui::Text("%.3f",pass.DurationMilliseconds);
+                    }
+                    ImGui::EndTable();
+                }
             }
             else if(m_SelectedModule==2)
             {
                 ImGui::Text("Draw calls: %u",frame.DrawCalls);
                 ImGui::Text("Submitted elements: %u",frame.SubmittedVertices);
                 ImGui::TextWrapped("Engine submissions exclude the editor's ImGui draws.");
+                if (frame.HasLightGridStats)
+                    ImGui::TextWrapped("Lights %u | clusters %u | overflow tiles %u | pool %u / %u",frame.LightGrid.SubmittedLights,
+                        frame.LightGrid.Clusters,frame.LightGrid.OverflowTiles,frame.LightGrid.PoolUsed,frame.LightGrid.PoolCapacity);
+                if (ImGui::Button("Capture latest 3D graphs"))
+                {
+                    m_SceneGraph=Renderer3D::GetLastRenderGraphReport();
+                    m_FrameGraph=Renderer3D::GetLastFrameGraphReport();
+                    m_HasGraphSnapshot=true;
+                }
+                if (m_HasGraphSnapshot)
+                {
+                    ImGui::TextWrapped("Snapshot from the last rendered 3D view at capture time, independent of chart selection.");
+                    DrawGraphSnapshot("Scene graph",m_SceneGraph,m_ScopeSearch);
+                    DrawGraphSnapshot("Frame graph",m_FrameGraph,m_ScopeSearch);
+                }
             }
             else
             {
