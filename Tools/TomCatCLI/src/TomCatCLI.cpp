@@ -9,7 +9,10 @@
 #include "TomCat/Lighting/LightmapBaker.h"
 #include "TomCat/Scene/OpenWorldToolchain.h"
 #include "TomCat/Project/Project.h"
-#include "TomCat/Module/ModuleSystem.h"
+#include "TomCat/Module/ModuleOrder.h"
+#include "TomCat/Asset/TextureArtifact.h"
+#include "TomCat/Asset/ContentHash.h"
+#include "TomCat/Core/Version.h"
 #include "TomCat/Scene/AnimationParticleMigrator.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/SceneSerializer.h"
@@ -57,11 +60,14 @@ namespace {
 #endif
 	}
 
-	enum class Command { Help, Cook, Build, Pak, FixScene, MigrateVfx, BakeLightmaps, BuildHlod };
+	enum class Command { Help, Modules, Texture, Cook, Build, Pak, FixScene, MigrateVfx, BakeLightmaps, BuildHlod };
 
 	struct Options
 	{
 		Command Operation = Command::Help;
+        std::filesystem::path TextureInput;
+        std::string Platform;
+        bool Linear=false, WriteModuleLock=false, CheckModuleLock=false;
 		std::filesystem::path ProjectPath;
 		std::filesystem::path OutputPath;
 		std::filesystem::path TemplatePath;
@@ -84,6 +90,8 @@ namespace {
 		std::cout
 			<< "TomCatCLI - deterministic headless project build/cook\n\n"
 			<< "Usage:\n"
+            << "  TomCatCLI modules     --project <Project.tcproj> [--write-lock|--check-lock]\n"
+            << "  TomCatCLI texture     --input <image> --platform <android-arm64|ios-arm64|macos-arm64|macos-x64|linux-x64|windows-x64> --output <file.tctex> [--linear]\n"
 			<< "  TomCatCLI cook        --project <Project.tcproj> [--output <Game.tcpak>] [--development]\n"
 			<< "  TomCatCLI build       --project <Project.tcproj> [--template <directory>] [--development]\n"
 			<< "  TomCatCLI pak         --inspect <Game.tcpak> [--dump-textures <dir>] [--dump-scenes <dir>]\n"
@@ -127,14 +135,103 @@ namespace {
 		return true;
 	}
 
-	Options ParseOptions(const std::vector<std::string>& argv)
+    int RunModules(const Options& options)
+    {
+        using namespace TomCat;
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(options.ProjectPath,ec)) { std::cerr<<"Project not found\n"; return 2; }
+        std::vector<std::pair<std::filesystem::path,ModuleManifest>> modules;
+        std::string error;
+        if (!ModuleSystem::DiscoverModules(options.ProjectPath.parent_path(),modules,error))
+        { std::cerr<<error<<'\n'; return 1; }
+        const auto root=options.ProjectPath.parent_path();
+        const auto lockPath=root/"ProjectSettings"/"Modules.lock";
+        std::string lock="TomCat Modules v1 "+std::string(Version::EngineBuildID)+"\n";
+        for (const auto& [path,m]:modules) {
+            std::cout<<m.Name<<" "<<m.Version<<(m.Enabled ? (m.Runtime ? " runtime" : " editor") : " disabled")<<'\n';
+            if (!m.Enabled) continue;
+            if (!m.EngineBuildID.empty() && m.EngineBuildID!=Version::EngineBuildID)
+            { std::cerr<<"Engine build mismatch: "<<m.Name<<'\n'; return 1; }
+            auto files=m.RuntimeFiles;
+            files.push_back(m.Library);
+            files.push_back(path.filename());
+            for (const auto& file:files)
+            {
+                const auto absolute=path.parent_path()/file;
+                if (!std::filesystem::is_regular_file(absolute,ec))
+                { std::cerr<<"Missing file in "<<m.Name<<": "<<PathToUTF8(file)<<'\n'; return 1; }
+                if (!options.WriteModuleLock && !options.CheckModuleLock) continue;
+                std::string digest;
+                if (!ComputeFileContentSHA256(absolute,digest,error)) { std::cerr<<error<<'\n'; return 1; }
+                const auto relative=absolute.lexically_normal().lexically_relative(root).generic_u8string();
+                lock+=digest+"  "+m.Name+"  ";
+                lock.append(reinterpret_cast<const char*>(relative.data()),relative.size());
+                lock+='\n';
+            }
+        }
+        for (auto host:{TomCatModule::HostKind::Editor,TomCatModule::HostKind::Player}) {
+            std::vector<size_t> order;
+            if (!ResolveModuleOrder(modules,host,order,error)) { std::cerr<<error<<'\n'; return 1; }
+            std::cout<<(host==TomCatModule::HostKind::Editor ? "Editor order" : "Player order");
+            for (auto i:order) std::cout<<" "<<modules[i].second.Name;
+            std::cout<<'\n';
+        }
+        if (options.WriteModuleLock)
+        {
+            if (!FileSystem::WriteFileAtomically(lockPath,lock,error)) { std::cerr<<error<<'\n'; return 1; }
+            std::cout<<"Wrote ProjectSettings/Modules.lock\n";
+        }
+        if (options.CheckModuleLock)
+        {
+            std::ifstream input(lockPath,std::ios::binary);
+            if (!input || std::filesystem::file_size(lockPath,ec)!=lock.size() || ec)
+            { std::cerr<<"Missing or outdated Modules.lock\n"; return 1; }
+            std::string expected(lock.size(),'\0');
+            if (!input.read(expected.data(),expected.size()) || expected!=lock)
+            { std::cerr<<"Module files changed since lock was written\n"; return 1; }
+            std::cout<<"Module lock verified\n";
+        }
+        return 0;
+    }
+
+    int RunTexture(const Options& options)
+    {
+        using namespace TomCat;
+        const auto& target=options.Platform;
+        if (target!="android-arm64" && target!="ios-arm64" && target!="macos-arm64"
+            && target!="macos-x64" && target!="linux-x64" && target!="windows-x64")
+        { std::cerr<<"Unknown texture target\n"; return 2; }
+        std::error_code ec;
+        if (std::filesystem::exists(options.OutputPath,ec) || ec)
+        { std::cerr<<"Choose a new output file\n"; return 2; }
+        std::ifstream input(options.TextureInput,std::ios::binary|std::ios::ate);
+        const auto length=input.tellg();
+        if (!input || length<=0 || length>256*1024*1024) { std::cerr<<"Invalid image or larger than 256 MiB\n"; return 1; }
+        std::vector<uint8_t> source(static_cast<size_t>(length)),bytes;
+        if (!input.seekg(0).read(reinterpret_cast<char*>(source.data()),source.size())) return 1;
+        AssetImportSettings settings;
+        settings["colorSpace"]=options.Linear?"Linear":"sRGB";
+        if (target=="macos-arm64") settings["compression"]="ASTC4x4";
+        std::string error;
+        TextureArtifactView view;
+        if (!BuildTextureArtifact(source,settings,target,bytes,error) || !ParseTextureArtifact(bytes,view,error)
+            || !FileSystem::WriteFileAtomically(options.OutputPath,{reinterpret_cast<const char*>(bytes.data()),bytes.size()},error))
+        { std::cerr<<error<<'\n'; return 1; }
+        std::cout<<target<<" "<<TextureArtifactFormatName(view.Format)<<" "<<view.Width<<"x"<<view.Height
+            <<" mips="<<view.Mips.size()<<" bytes="<<bytes.size()<<'\n';
+        return 0;
+    }
+
+    Options ParseOptions(const std::vector<std::string>& argv)
 	{
 		const int argc = static_cast<int>(argv.size());
 		Options result;
 		if (argc < 2)
 			return result;
 		const std::string command(argv[1]);
-		if (command == "cook") result.Operation = Command::Cook;
+		if (command == "modules") result.Operation=Command::Modules;
+        else if (command == "texture") result.Operation=Command::Texture;
+        else if (command == "cook") result.Operation = Command::Cook;
 		else if (command == "build") result.Operation = Command::Build;
 		else if (command == "pak") result.Operation = Command::Pak;
 		else if (command == "fix-scene") result.Operation = Command::FixScene;
@@ -171,7 +268,24 @@ namespace {
 				*target = *parsed;
 				continue;
 			}
-			if (option == "--development") result.Profile = TomCat::ScriptBuildProfile::Development;
+			if (result.Operation==Command::Modules && option!="--project")
+            {
+                if (option=="--write-lock") result.WriteModuleLock=true;
+                else if (option=="--check-lock") result.CheckModuleLock=true;
+                else { result.Error="invalid modules option"; return result; }
+                if (result.WriteModuleLock && result.CheckModuleLock)
+                { result.Error="choose either --write-lock or --check-lock"; return result; }
+                continue;
+            }
+            if (result.Operation==Command::Texture && option!="--output")
+            {
+                if (option=="--linear") result.Linear=true;
+                else if (option=="--platform" && index+1<argc) result.Platform=argv[++index];
+                else if (option=="--input" && index+1<argc) result.TextureInput=TomCat::UTF8ToPath(argv[++index]);
+                else { result.Error="unknown or incomplete texture option: "+option; return result; }
+                continue;
+            }
+            if (option == "--development") result.Profile = TomCat::ScriptBuildProfile::Development;
             else if (option == "--asset-report") result.ShowAssetReport = true;
             else if (option == "--analyze-only") result.AnalyzeOnly = true;
             else if (option == "--apply") result.ApplyInPlace = true;
@@ -236,8 +350,22 @@ namespace {
 				return result;
 			}
 		}
-		if (result.Operation == Command::Pak)
-		{
+        if (result.Operation==Command::Texture)
+        {
+            if (result.TextureInput.empty() || result.Platform.empty() || result.OutputPath.extension()!=".tctex")
+                result.Error="texture requires --input, --platform and --output <file.tctex>";
+            else if (MakeAbsolute(result.TextureInput,"--input",result.Error))
+                MakeAbsolute(result.OutputPath,"--output",result.Error);
+            return result;
+        }
+        if (result.Operation==Command::Modules)
+        {
+            if (result.ProjectPath.extension()!=".tcproj") result.Error="modules requires --project <Project.tcproj>";
+            else MakeAbsolute(result.ProjectPath,"--project",result.Error);
+            return result;
+        }
+        if (result.Operation == Command::Pak)
+        {
 			if (result.Pak.PackagePath.empty())
 				result.Error = "pak requires --inspect <Game.tcpak>";
 			else if (!MakeAbsolute(result.Pak.PackagePath, "--inspect", result.Error)
@@ -763,7 +891,9 @@ int main(int argc, char** nativeArgs)
 	}
 	else if (options.Operation == Command::Help)
 		PrintHelp();
-	else if (options.Operation == Command::Pak)
+	else if (options.Operation == Command::Modules) exitCode=RunModules(options);
+    else if (options.Operation == Command::Texture) exitCode=RunTexture(options);
+    else if (options.Operation == Command::Pak)
 		exitCode = TomCat::CLI::InspectPackage(options.Pak);
 	else if (options.Operation == Command::FixScene)
 		exitCode = RunFixScene(options);
