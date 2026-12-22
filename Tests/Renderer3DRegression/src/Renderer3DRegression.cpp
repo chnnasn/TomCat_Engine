@@ -4010,7 +4010,13 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
                 && ok.SamplerCount == 1 && ok.Reflection.size() == 1,
                 "ShaderGraph valid PBR compile failed: " + ok.Error);
 
+            auto invalid=graph;
+            invalid.Links.push_back({3,0,6,4});
+            Check(!ShaderGraphCompiler::Compile(invalid).Succeeded,"invalid PBR port accepted");
+            invalid.Links.back()=invalid.Links.front();
+            Check(!ShaderGraphCompiler::Compile(invalid).Succeeded,"duplicate input accepted");
             // Introduce cycle: Mul(4) -> AlbedoTex(2) -> Mul(4).
+            std::erase_if(reloaded.Links,[](const auto& link){return link.ToNode==2 && link.ToPort==0;});
             reloaded.Links.push_back({ 4, 0, 2, 0 });
             const auto cyc = ShaderGraphCompiler::Compile(reloaded);
             Check(!cyc.Succeeded && cyc.ErrorNodeId != 0, "ShaderGraph did not reject cyclic graph");

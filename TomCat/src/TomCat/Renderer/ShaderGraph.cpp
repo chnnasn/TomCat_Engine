@@ -223,7 +223,21 @@ namespace TomCat {
 				res.Error = "ShaderGraph contains self-cycle on node " + std::to_string(l.ToNode) + ".";
 				return res;
 			}
-			adj[l.FromNode].push_back(l.ToNode);
+            const auto from=nodeById.at(l.FromNode)->Kind;
+            if (l.FromPort!=0 || from==ShaderNodeKind::PbrMasterOutput || from==ShaderNodeKind::UnlitMasterOutput
+                || !ShaderInputName(nodeById.at(l.ToNode)->Kind,l.ToPort))
+            {
+                res.ErrorNodeId=l.ToNode;
+                res.Error="Invalid source or target port.";
+                return res;
+            }
+            if (inputPortSource.contains((static_cast<uint64_t>(l.ToNode)<<16)|l.ToPort))
+            {
+                res.ErrorNodeId=l.ToNode;
+                res.Error="Multiple links to one input.";
+                return res;
+            }
+            adj[l.FromNode].push_back(l.ToNode);
 			indeg[l.ToNode]++;
 			inputPortSource[(static_cast<uint64_t>(l.ToNode) << 16) | l.ToPort] = l.FromNode;
 		}

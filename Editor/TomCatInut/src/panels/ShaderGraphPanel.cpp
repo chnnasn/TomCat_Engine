@@ -44,14 +44,29 @@ namespace TomCat {
 
 		if (ImGui::Button("Compile")) Recompile();
 		ImGui::SameLine();
-		if (ImGui::Button("+ Color")) addNode(ShaderNodeKind::ConstantColor, "Color", { 0.8f, 0.3f, 0.2f, 1.0f });
-		ImGui::SameLine();
-		if (ImGui::Button("+ Float")) addNode(ShaderNodeKind::ConstantFloat, "Float", { 0.5f, 0, 0, 0 });
-		ImGui::SameLine();
-		if (ImGui::Button("+ Mul")) addNode(ShaderNodeKind::Multiply, "Mul");
-		ImGui::SameLine();
-		if (ImGui::Button("+ Fresnel")) addNode(ShaderNodeKind::Fresnel, "Fresnel", { 3.0f, 0, 0, 0 });
-		ImGui::SameLine();
+        if (ImGui::Button("+ Node")) ImGui::OpenPopup("Add shader node");
+        if (ImGui::BeginPopup("Add shader node"))
+        {
+            for (auto kind : {ShaderNodeKind::ConstantColor, ShaderNodeKind::ConstantFloat, ShaderNodeKind::UV,
+                ShaderNodeKind::TextureSample, ShaderNodeKind::Add, ShaderNodeKind::Multiply, ShaderNodeKind::Lerp,
+                ShaderNodeKind::Normalize, ShaderNodeKind::NormalUnpack, ShaderNodeKind::Fresnel})
+            {
+                const auto label=ShaderNodeKindToString(kind);
+                if (ImGui::MenuItem(label)) {
+                    addNode(kind,label,kind==ShaderNodeKind::Fresnel ? glm::vec4(3,0,0,0) : glm::vec4(1));
+                    if (kind==ShaderNodeKind::TextureSample) {
+                        auto& added=m_Graph.Nodes.back();
+                        for (uint32_t slot=0;slot<ShaderGraphCompiler::MaxSamplerLimit;++slot)
+                            if (std::none_of(m_Graph.Nodes.begin(),m_Graph.Nodes.end()-1,[&](const auto& node){
+                                return node.Kind==kind && node.TextureBindingSlot==slot;
+                            })) { added.TextureBindingSlot=slot; break; }
+                        Recompile();
+                    }
+                }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
 		if (ImGui::Button("Export .tcmat"))
 		{
 			const std::filesystem::path outDir = !m_ProjectRoot.empty()
@@ -205,19 +220,44 @@ namespace TomCat {
 			if (edited) Recompile();
 
 			ImGui::Separator();
-			ImGui::TextUnformatted("Connect Output -> Target");
-			ImGui::InputInt("To Node ID", &m_LinkToNodeId);
-			ImGui::InputInt("To Port (0=Alb/A,1=Rough/B,2=Met,3=Emis)", &m_LinkToPort);
-			if (ImGui::Button("Connect Link"))
-			{
-				const uint32_t toId = static_cast<uint32_t>(std::max(1, m_LinkToNodeId));
-				const uint32_t toPort = static_cast<uint32_t>(std::max(0, m_LinkToPort));
-				m_Graph.Links.erase(std::remove_if(m_Graph.Links.begin(), m_Graph.Links.end(), [&](const ShaderGraphLink& l) {
-					return l.ToNode == toId && l.ToPort == toPort;
-				}), m_Graph.Links.end());
-				m_Graph.Links.push_back({ n.Id, 0u, toId, toPort });
-				Recompile();
-			}
+            if (n.Kind!=ShaderNodeKind::PbrMasterOutput && n.Kind!=ShaderNodeKind::UnlitMasterOutput)
+            {
+                auto& links=m_Graph.Links;
+                auto matches=[&](const auto& link) {return link.ToNode==uint32_t(m_LinkToNodeId) && link.ToPort==uint32_t(m_LinkToPort);};
+                std::string preview="Choose target...";
+                for (const auto& target:m_Graph.Nodes) if (target.Id!=n.Id && target.Id==uint32_t(m_LinkToNodeId))
+                    if (auto port=ShaderInputName(target.Kind,m_LinkToPort)) preview=target.Name+" / "+port;
+                const bool selected=preview!="Choose target...";
+                ImGui::SetNextItemWidth(-1);
+                if (ImGui::BeginCombo("##Target",preview.c_str())) {
+                    for (const auto& target:m_Graph.Nodes) if (target.Id!=n.Id) {
+                        for (int i=0;auto port=ShaderInputName(target.Kind,i);++i) {
+                            std::string label=target.Name+" / "+port+"  (#"+std::to_string(target.Id)+")";
+                            if (ImGui::Selectable(label.c_str())) {
+                                m_LinkToNodeId=target.Id;
+                                m_LinkToPort=i;
+                            }
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::BeginDisabled(!selected);
+                const auto link=std::find_if(links.begin(),links.end(),matches);
+                const bool connected=link!=links.end() && link->FromNode==n.Id;
+                if (ImGui::Button(connected?"Disconnect":link==links.end()?"Connect":"Replace link"))
+                {
+                    auto draft=m_Graph;
+                    std::erase_if(draft.Links,matches);
+                    if (!connected) draft.Links.push_back({n.Id,0u,uint32_t(m_LinkToNodeId),uint32_t(m_LinkToPort)});
+                    auto check=ShaderGraphCompiler::Compile(draft);
+                    if (connected || check.Succeeded) {
+                        links=std::move(draft.Links);
+                        m_Status.clear();
+                        Recompile();
+                    } else m_Status=check.Error;
+                }
+                ImGui::EndDisabled();
+            }
 			if (n.Kind != ShaderNodeKind::PbrMasterOutput && n.Kind != ShaderNodeKind::UnlitMasterOutput)
 			{
 				ImGui::SameLine();

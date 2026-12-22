@@ -39,7 +39,23 @@ namespace TomCat {
 		UnlitMasterOutput
 	};
 
-	struct ShaderGraphNode
+    inline const char* ShaderInputName(ShaderNodeKind kind, uint32_t port)
+    {
+        using K=ShaderNodeKind;
+        static constexpr const char* pbr[]={"Albedo","Roughness","Metallic","Emission"};
+        static constexpr const char* math[]={"A","B","Factor"};
+        switch(kind) {
+            case K::PbrMasterOutput: return port<4 ? pbr[port] : nullptr;
+            case K::UnlitMasterOutput: return port==0 ? "Color" : nullptr;
+            case K::TextureSample: return port==0 ? "UV" : nullptr;
+            case K::Add: case K::Multiply: return port<2 ? math[port] : nullptr;
+            case K::Lerp: return port<3 ? math[port] : nullptr;
+            case K::Normalize: case K::NormalUnpack: return port==0 ? "Vector" : nullptr;
+            default: return nullptr;
+        }
+    }
+
+    struct ShaderGraphNode
 	{
 		uint32_t Id = 0;
 		ShaderNodeKind Kind = ShaderNodeKind::ConstantFloat;
