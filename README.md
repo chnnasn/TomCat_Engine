@@ -312,6 +312,10 @@ The [v0.7.0 release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.
 - [x] Automatic transparent-region/grid atlas slicing, deterministic atlas packing, packed TGA export, and a visual Animator graph editor
 - [x] Sparse Tilemap2D authoring, deterministic fixed-step ParticleSystem2D simulation, and global/point 2D lighting for sprites, tiles, and particles
   - Select a Grid or Tilemap in Edit mode to see the grid in Scene, even on an empty map. A Tilemap uses its immediate parent Grid's cell size and gap when present, or its own settings otherwise. The lines stay out of the Game view.
+  - The 2D Object menus offer eight built-in sprites and five Tilemap presets. Cells use two coordinates, so the two isometric presets coincide at Z = 0.
+  - In Window → 2D → Tile Palette, create or open a palette, choose the active Tilemap and a brush, then drag in Scene. Release to apply or press Esc to exit. Save the palette and scene separately.
+  - In a perspective Scene, hold the right mouse button to look around. W/S move forward and back, A/D strafe, Q/E move down and up, Shift boosts speed and the wheel adjusts it. In 2D, right drag pans.
+  - See the [editor interaction checklist](docs/EDITOR_PANEL_INTERACTIONS.zh-CN.md) (Chinese) for panel selection, bindings, focus, and save behavior.
 
 ### Engine Systems and Tooling
 

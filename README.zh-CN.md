@@ -299,6 +299,10 @@ vendor/            第三方 SDK 子模块（如 VulkanSDK-Windows）
 - [x] 自动透明区域/网格 Atlas Slicing、确定性 Atlas Packing、打包 TGA 导出与可视化 Animator Graph 编辑器
 - [x] 稀疏 Tilemap2D 编辑、确定性固定步 ParticleSystem2D 模拟，以及作用于 Sprite、Tile 和粒子的全局/点状 2D 光照
   - 在编辑模式的 Scene 中选中 Grid 或 Tilemap 即可查看空地图网格。子 Tilemap 的尺寸和间距由直接父级 Grid 控制，独立 Tilemap 使用自身参数。网格仅供编辑，不进入 Game 画面。
+  - 从 2D Object 的 Tilemap 子菜单选择矩形、等距、等距 Z as Y、平顶或尖顶六边形。当前单元使用二维坐标，两种等距布局在 Z 为零时相同。Sprites 子菜单提供八种内置图形。
+  - 在 Window → 2D → Tile Palette 新建或打开调色板，选 Active Tilemap 和笔刷，在 Scene 拖动后松开提交，Esc 退出。调色板资产和场景单独保存。
+  - 透视 Scene 按住右键转向，W/S 前后，A/D 左右，Q/E 下降和上升，Shift 加速，滚轮调速。2D 右键平移。
+  - [编辑器面板交互对照与验收](docs/EDITOR_PANEL_INTERACTIONS.zh-CN.md)记录 Timeline、Animator、Tile Palette 等窗口怎样选择资产、绑定实例、接收输入和保存修改。
 
 ### 引擎系统与工具链
 
