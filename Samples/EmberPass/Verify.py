@@ -87,6 +87,8 @@ if args.backend!="none":
         raise RuntimeError("scene did not become ready before capture")
 if args.survival and "[Ember] revived hp=130 step=1" not in run("survival","survival",3600):
     raise RuntimeError("death and checkpoint revive failed")
+if "[Ember] lock switch release OK" not in run("lock","lock",2400):
+    raise RuntimeError("target acquisition, cycling or release failed")
 story = run("story","test",6000)
 points = [tuple(map(int,p)) for p in re.findall(r"\[Ember\] checkpoint (\d+) kills=(\d+) hits=(\d+) hp=(\d+)",story)]
 if [p[0] for p in points]!=list(range(1,9)) or [p[1] for p in points]!=[0,1,3,4,4,7,8,8]:
@@ -101,6 +103,6 @@ if "[Ember] restore check 8 / 8" not in restore:
 if args.project:
     subprocess.run([sys.executable,"-B",Path(__file__).resolve().parents[2]/"Scripts/Audit-Projects.py",
                     out/"story.log",out/"audit.json",args.project],check=True)
-result = dict(backend=args.backend, validation=args.validate, checkpoints=points, restored=True, terrainTiles=49)
+result = dict(backend=args.backend, validation=args.validate, checkpoints=points, restored=True, targetLock=True, terrainTiles=49)
 (out/"result.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
 print(result)

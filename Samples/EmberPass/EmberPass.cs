@@ -43,6 +43,8 @@ public sealed class EmberPass : MonoBehaviour
     }
 
     private readonly Guard[] guards = new Guard[3];
+    private Guard? locked;
+    private bool lockTest;
     private string slot = "";
     private SaveDocument checkpoint = null!;
     private Animator hero = null!;
@@ -82,7 +84,8 @@ public sealed class EmberPass : MonoBehaviour
         string? mode = Application.GetTestArgument("ember");
         portrait = mode == "encounter";
         survivalTest = mode == "survival";
-        replay = mode == "test" || portrait || survivalTest;
+        lockTest = mode == "lock";
+        replay = mode == "test" || portrait || survivalTest || lockTest;
         restoreTest = mode == "restore";
         slot = replay || restoreTest ? "EmberPassQA" : "EmberPassStory";
         if (replay) SaveData.Delete(slot);
@@ -179,6 +182,7 @@ public sealed class EmberPass : MonoBehaviour
 
     private void Encounter()
     {
+        locked=null;
         checkpointKills=kills;
         Find<MeshRenderer>("Gate").Enabled = step < 3;
         Find<MeshRenderer>("Battery").Enabled = step < 4;
@@ -363,16 +367,45 @@ public sealed class EmberPass : MonoBehaviour
     }
 
     private float energy=100;
+    private bool CanLock(Guard g) => g.State!=Mind.Dead && Range(feet,g.Body.Position)<=14
+        && Clear(feet,g.Body.Position);
+
+    private Guard? SelectTarget(Guard? previous)
+    {
+        Guard? best=null;
+        for (int i=0;i<guards.Length;++i)
+        {
+            var g=guards[previous==null ? i : (previous.Index+i+1)%guards.Length];
+            if (!CanLock(g)) continue;
+            if (previous!=null) return g;
+            if (best==null || Range(feet,g.Body.Position)<Range(feet,best.Body.Position)) best=g;
+        }
+        return best;
+    }
+
+    private void UpdateLock(float dt, bool toggle, bool cycle)
+    {
+        if (locked!=null && !CanLock(locked)) locked=null;
+        if (toggle) locked=locked==null ? SelectTarget(null) : null;
+        else if (cycle) locked=SelectTarget(locked);
+        if (locked==null) return;
+        var delta=Flat(locked.Body.Position-feet);
+        if (delta.Length<.01f) return;
+        float turn=MathF.Atan2(delta.X,delta.Z)-yaw;
+        yaw+=MathF.Atan2(MathF.Sin(turn),MathF.Cos(turn))*(1-MathF.Exp(-10*dt));
+        if (dash<=0 && !strike.IsPlaying) { facing=delta.Normalized; Turn(body,facing); }
+    }
+
     private void Control(float dt, Guard? opponent, Vector3 target)
     {
         if (Input.GetKeyDown(KeyCode.Alpha1)) { heavy=false; Message("Tide    +focus and movement"); }
         if (Input.GetKeyDown(KeyCode.Alpha2)) { heavy=true; Message("Forge    +25% damage"); }
         if (!replay && Input.IsMouseButtonHeld(MouseButton.Right))
         {
-            yaw+=Input.MouseDelta.X*.006f;
+            if (locked==null) yaw+=Input.MouseDelta.X*.006f;
             pitch=Math.Clamp(pitch+Input.MouseDelta.Y*.004f,-.08f,.92f);
         }
-        yaw+=dt*2*((Input.GetKey(KeyCode.Right)?1:0)-(Input.GetKey(KeyCode.Left)?1:0));
+        if (locked==null) yaw+=dt*2*((Input.GetKey(KeyCode.Right)?1:0)-(Input.GetKey(KeyCode.Left)?1:0));
         float x=(Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0);
         float z=(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0);
         var dir=(Forward(yaw)*z+Forward(yaw+1.570796f)*x).Normalized;
@@ -432,7 +465,7 @@ public sealed class EmberPass : MonoBehaviour
         bool moving=dir.Length>.1f;
         if (moving)
         {
-            if (!strike.IsPlaying) { facing=dir; Turn(body,dir); }
+            if (locked==null && !strike.IsPlaying) { facing=dir; Turn(body,dir); }
             feet=Walk(feet,dir,dt*(strike.IsPlaying?1.55f:heavy?5.45f:6.8f));
         }
         if (moving!=walking && !strike.IsPlaying)
@@ -466,7 +499,7 @@ public sealed class EmberPass : MonoBehaviour
             if (!show) continue;
             var at=g.Body.Position+Vector3.up*(g.Elite?3.2f:2.33f);
             float fraction=(float)g.HP/g.Max;
-            g.Bar.Scale=new(1.21f*fraction,.067f,.035f);
+            g.Bar.Scale=new(1.21f*fraction,g==locked?.13f:.067f,.035f);
             g.Bar.Position=at+eye*.054f-right*(.605f*(1-fraction));
             g.Back.Position=at;
             g.Bar.RotationEuler=g.Back.RotationEuler=camera.RotationEuler;
@@ -486,7 +519,7 @@ public sealed class EmberPass : MonoBehaviour
         }
         string info=enemy==null ? "Area clear    /    Follow the amber light" :
             $"{(enemy.Elite?"SENTINEL":"WARDEN")}    HP {enemy.HP}    GUARD {Math.Max(0,enemy.Armor)}    {enemy.State}";
-        threat.Text=hintLife>0 ? hint : info;
+        threat.Text=(locked==null ? "" : "[LOCK]  ")+(hintLife>0 ? hint : info);
         vitals.Text=$"LV {1+kills/2}     HP {hp}/{MaxHP}     STAMINA {(int)energy}     FOCUS {mana}     {(heavy?"FORGE":"TIDE")} +{weapon}     H   TONIC x{potions}";
         string prompt=enemy==null && Range(feet,target)<1.65f ? "[ E ]  Interact" : $"{Range(feet,target):F0} m";
         objective.Text=retrySave ? "Save failed    /    retrying" : step==Route.Length ?
@@ -577,6 +610,22 @@ public sealed class EmberPass : MonoBehaviour
             if (!portrait || Range(feet,g.Body.Position)>3.4f) Think(g,dt);
             if (nearest==null || Range(feet,g.Body.Position)<Range(feet,nearest.Body.Position)) nearest=g;
             if (hp<=0) break;
+        }
+        if (lockTest && step==2 && CanLock(guards[0]) && CanLock(guards[1]))
+        {
+            UpdateLock(dt,true,false);
+            var first=locked;
+            UpdateLock(dt,false,true);
+            bool switched=first!=null && locked!=null && locked!=first;
+            UpdateLock(dt,true,false);
+            if (switched && locked==null) Log.Info("[Ember] lock switch release OK");
+            Application.Quit(switched && locked==null ? 0 : 8);
+            return;
+        }
+        if (!replay && hp>0)
+        {
+            UpdateLock(dt,Input.GetKeyDown(KeyCode.Tab),Input.GetKeyDown(KeyCode.G));
+            nearest=locked??nearest;
         }
         bool pose = portrait && nearest!=null && Range(feet,nearest.Body.Position)<=3.4f;
         if (hp>0 && !pose && !(survivalTest && step==1 && nearest!=null && Range(feet,nearest.Body.Position)<2))

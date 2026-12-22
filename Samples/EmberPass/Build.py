@@ -153,7 +153,7 @@ def configure_scene(assets):
     for index, (name, y, offset, size, px, caption) in enumerate([
             ("Objective", 1, -52, [880, 50], 23, "EMBER PASS     /     The lost flame"),
             ("Vitals", 0, 100, [880, 48], 21, "Preparing expedition"),
-            ("Controls", 0, 55, [920, 38], 17, "WASD  move    RMB  look    LMB  strike    SHIFT  evade    Q  skill    F  finish    1 / 2  stance    E  use"),
+            ("Controls", 0, 55, [920, 38], 17, "WASD move   RMB look   TAB lock   G cycle   LMB strike   SHIFT evade   Q skill   F finish   E use"),
             ("Threat", 1, -102, [640, 38], 18, "Cross the pass")]):
         e = by_name[name] if not index else clone("Objective", name, 85100+index)
         set_props(e, "RectTransform", AnchorMin=[.5,y], AnchorMax=[.5,y], AnchoredPosition=[0,offset], SizeDelta=size)

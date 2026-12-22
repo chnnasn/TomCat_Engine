@@ -15,6 +15,7 @@
 | 操作 | 按键 |
 | --- | --- |
 | 移动、转动视角 | WASD、按住右键拖动或左右方向键 |
+| 锁定、切换目标 | Tab 锁定或解除，G 切换。锁定时可横移，保持角色朝向敌人。目标被遮挡、死亡或远于 14 米时解除 |
 | 普攻、五段连招 | 左键或 J，连按进入下一段 |
 | 闪避、冲刺斩 | 左 Shift 消耗 30 体力，翻身后紧接普攻 |
 | 破甲技能、终结技 | Q 冷却 3 秒，F 要求 100 专注 |
@@ -47,4 +48,4 @@ python -B Samples/EmberPass/Build.py build/EmberPass-Source
 python -B Samples/EmberPass/Verify.py build/EmberPass-Release build/EmberQA --backend vulkan --validate --survival --project build/EmberPass-Source
 ```
 
-验证脚本使用独立的 `EmberPassQA` 槽。正式游玩使用 `EmberPassStory`。不同后端测试需串行执行。脚本检查遭遇截图、复活、八个节点、击杀数、命中和跨进程恢复。读档时在 49 块地形的中心分别向下发射射线，要求都命中 Pass。提供 --project 时还检查单场景构建、地形数据完整性和工程引用。Vulkan 模式在测试子进程内隔离第三方隐式浮层并启用同步验证。删除 `--validate` 后可选 `--backend opengl` 或 `none`。人工操作手感、镜头舒适度和难度仍需试玩。
+验证脚本使用独立的 `EmberPassQA` 槽。正式游玩使用 `EmberPassStory`。不同后端测试需串行执行。脚本检查遭遇截图、目标锁定与切换、复活、八个节点、击杀数、命中和跨进程恢复。读档时在 49 块地形的中心分别向下发射射线，要求都命中 Pass。提供 --project 时还检查单场景构建、地形数据完整性和工程引用。Vulkan 模式在测试子进程内隔离第三方隐式浮层并启用同步验证。删除 `--validate` 后可选 `--backend opengl` 或 `none`。人工操作手感、镜头舒适度和难度仍需试玩。
