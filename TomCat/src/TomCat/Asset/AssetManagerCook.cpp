@@ -1287,7 +1287,8 @@ namespace TomCat {
 					|| importedSlice->Type != slicedSprite.Type
 					|| importedSlice->Sprite != slicedSprite.Sprite)
 				{
-					TC_Core_Error("Imported Sprite atlas {0} no longer defines pinned slice {1}",
+					TC_Core_Error("Imported {0} {1} no longer defines pinned sub-asset {2}",
+                        rigChild ? "mesh" : "Sprite atlas",
 						static_cast<uint64_t>(ownerHandle), rawHandle);
 					return false;
 				}

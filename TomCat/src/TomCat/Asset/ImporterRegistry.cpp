@@ -602,7 +602,7 @@ namespace TomCat {
 			{
 				return "tomcat.mesh.obj";
 			}
-			uint32_t GetVersion() const noexcept override { return 8; }
+			uint32_t GetVersion() const noexcept override { return 9; }
 			AssetType GetAssetType() const noexcept override { return AssetType::Mesh; }
 
 			AssetImportResult Import(const AssetImportRequest& request) const override
@@ -630,8 +630,10 @@ namespace TomCat {
 				if (!BuildMeshArtifact(request.SourceBytes, request.SourcePath,
 					request.Settings, result.ArtifactBytes, result.Error))
 					return result;
-                if(result.ArtifactBytes.size()>4 && result.ArtifactBytes[4]==5) {
-                    result.Format="mesh/skinned-v5";
+                // Packed versions 5 and 7 both carry a rig. V7 additionally stores UV2.
+                const auto version = result.ArtifactBytes.at(4);
+                if (version == 5 || version == 7) {
+                    result.Format = version == 7 ? "mesh/skinned-v7" : "mesh/skinned-v5";
                     MeshArtifact model;
                     if(!DecodeMeshArtifact(result.ArtifactBytes,model,result.Error))return result;
                     result.SubAssets.push_back({"skeleton","Skeleton",AssetType::Skeleton,{}});
