@@ -3435,29 +3435,44 @@ namespace {
 		coordinator.Shutdown();
 
 		// A burst of file changes is applied in bounded batches across pumps.
+		// Pre-register the burst files so PumpMainThread does not write new
+		// .tcmeta sidecars into Assets while the watcher is active, and wait for
+		// the explicit flush scan to complete before checking the per-pump budget.
+		for (int index = 0; index < 6; ++index)
+			WriteBytes(project.Assets / ("burst-" + std::to_string(index) + ".png"), "burst-before");
+		Require(database.RefreshRegistry(), "could not register baseline burst assets");
+
 		TomCat::AssetImportCoordinatorOptions budgeted = options;
 		budgeted.MaximumChangesPerPump = 2;
 		TomCat::AssetImportCoordinator burst;
-		Require(burst.Initialize(registry, database, project.Assets, budgeted) && burst.Start(),
-			"budgeted coordinator did not start");
+		Require(burst.Initialize(registry, database, project.Assets, budgeted),
+			"budgeted coordinator did not initialize");
 		for (int index = 0; index < 6; ++index)
-			WriteBytes(project.Assets / ("burst-" + std::to_string(index) + ".png"), "burst");
-		(void)burst.RequestScan(true);
+			WriteBytes(project.Assets / ("burst-" + std::to_string(index) + ".png"), "burst-after");
+		const uint64_t burstScan = burst.RequestScan(true);
+		Require(burstScan > 0 && burst.Start(), "budgeted coordinator did not start");
 		const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
-		while (burst.GetReadyChangeCount() < 6 && std::chrono::steady_clock::now() < readyDeadline)
+		while ((burst.GetCompletedScanSequence() < burstScan || burst.GetReadyChangeCount() < 6)
+			&& std::chrono::steady_clock::now() < readyDeadline)
 			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		Require(burst.GetSucceededScanSequence() >= burstScan,
+			"budgeted coordinator burst scan did not complete");
 		const size_t readyBefore = burst.GetReadyChangeCount();
-		Require(readyBefore >= 6, "burst changes did not become ready");
+		Require(readyBefore == 6, "burst changes did not become ready");
 		(void)burst.PumpMainThread(receive);
 		Require(burst.GetReadyChangeCount() == readyBefore - 2,
 			"a pump applied more file changes than its budget");
+		(void)burst.PumpMainThread(receive);
+		Require(burst.GetReadyChangeCount() == readyBefore - 4,
+			"a second budgeted pump did not apply exactly two changes");
 		const auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
 		while (burst.GetPendingImportCount() > 0 && std::chrono::steady_clock::now() < drainDeadline)
 		{
 			(void)burst.PumpMainThread(receive);
 			std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		}
-		Require(burst.GetReadyChangeCount() == 0, "budgeted pumps did not drain the burst");
+		Require(burst.GetPendingImportCount() == 0 && burst.GetReadyChangeCount() == 0,
+			"budgeted pumps did not drain the burst");
 		burst.Shutdown();
 		database.Shutdown();
 		registry.Shutdown();
