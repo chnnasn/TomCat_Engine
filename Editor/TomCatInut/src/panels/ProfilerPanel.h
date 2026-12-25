@@ -10,9 +10,14 @@ namespace TomCat {
 	{
 	public:
 		void OnImGuiRender(bool* open, bool externalCapture = false);
+		bool ConsumePause() { bool hit=m_RequestPause; m_RequestPause=false; return hit; }
         void OnPlayStarted() { if (m_ClearOnPlay) { FrameProfiler::Get().Clear(); m_SelectedFrame=0; } }
 	private:
 		uint64_t m_SelectedFrame = 0;
+		uint64_t m_CheckedFrame = 0, m_HitFrame = 0;
+		bool m_Armed = false, m_RequestPause = false;
+		float m_BreakMs = 33.33f;
+		int m_BreakMetric = 0;
         double m_NextChartRefresh = 0;
         std::vector<FrameProfileSummary> m_Summaries;
         FrameProfile m_DisplayedFrame;

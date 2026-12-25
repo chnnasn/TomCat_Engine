@@ -82,6 +82,7 @@ namespace TomCat {
 			return requested;
 		}
 		bool IsAnimatorGraphFocused() const { return m_AnimatorGraphFocused; }
+		bool CheckAnimatorBreakpoint(Scene& scene);
 		bool IsAnimationFocused() const { return m_AnimationFocused; }
 		bool IsTilePaletteFocused() const { return m_TilePaletteFocused; }
 		bool IsAnimatorGraphDocked() const { return m_AnimatorGraphDocked; }
@@ -292,6 +293,12 @@ namespace TomCat {
 		uint64_t m_AnimatorSelection = 0, m_TimelineSelection = 0;
 		uint64_t m_LastController = 0, m_LastSequence = 0;
 		std::string m_AnimatorMessage, m_TimelineMessage;
+		struct AnimatorBreakpoint
+		{
+			uint64_t Actor=0, Controller=0, State=0;
+			std::string Label;
+			bool Hit=false;
+		} m_Breakpoint;
 		bool SaveAnimationClipAsset();
 		bool SaveAnimatorControllerAsset();
 		bool SaveTilePaletteAsset();

@@ -118,6 +118,7 @@ namespace TomCat {
 		bool IsHierarchyFocused() const { return m_Tree.IsFocused(); }
 		bool IsInspectorFocused() const { return m_Inspector.IsFocused(); }
 		bool IsAnimatorGraphFocused() const { return m_Authors.IsAnimatorGraphFocused(); }
+		bool CheckAnimatorBreakpoint(Scene& scene) { return m_Authors.CheckAnimatorBreakpoint(scene); }
 		bool IsAnimationFocused() const { return m_Authors.IsAnimationFocused(); }
 		bool IsTilePaletteFocused() const { return m_Authors.IsTilePaletteFocused(); }
 		bool HasPendingRenameFocus() const { return m_Tree.HasPendingRenameFocus(); }

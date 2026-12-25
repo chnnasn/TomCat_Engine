@@ -860,6 +860,9 @@ namespace TomCat {
 		if (m_SceneState == SceneState::Play)
 		{
 			m_ActiveScene->OnUpdateRuntime(ts, renderGame);
+			if (!m_AutomationCapturing && m_SceneState==SceneState::Play &&
+				m_SceneHierarchyPanel.CheckAnimatorBreakpoint(*m_ActiveScene))
+				OnScenePause();
 			runtimeAdvanced = true;
 		}
 		else if (m_SceneState == SceneState::Pause && m_StepRequested)

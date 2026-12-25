@@ -594,6 +594,7 @@ namespace TomCat {
         m_ConsolePanel.SetErrorPauseCallback([this] { if (m_SceneState == SceneState::Play) OnScenePause(); });
         m_ConsolePanel.SetOpenSourceCallback([this](const std::filesystem::path& path, uint32_t line, uint32_t column) { m_ContentBrowserPanel.OpenDiagnosticSource(path, line, column); });
         if (ShouldRenderDockPanel("Profiler")) m_ProfilerPanel.OnImGuiRender(&m_ShowProfilerPanel, m_AutomationCapturing);
+        if (m_ProfilerPanel.ConsumePause() && m_SceneState==SceneState::Play) OnScenePause();
         if (m_ShowInputActionsPanel)
         {
             if (m_CurrentProject)

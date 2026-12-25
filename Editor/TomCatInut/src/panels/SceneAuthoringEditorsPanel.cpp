@@ -1194,6 +1194,27 @@ namespace TomCat {
 		if (duplicate) ImGui::TextDisabled("That palette coordinate is already occupied.");
 	}
 
+	bool SceneAuthoringEditorsPanel::CheckAnimatorBreakpoint(Scene& scene)
+	{
+		if (!m_Breakpoint.Actor || m_Breakpoint.Hit) return false;
+		auto actor=scene.FindEntityByUUID(UUID(m_Breakpoint.Actor));
+		if (!actor || !actor.HasComponent<AnimatorComponent>() ||
+			uint64_t(actor.ReadComponent<AnimatorComponent>().ControllerHandle)!=m_Breakpoint.Controller)
+		{
+			m_Breakpoint={};
+			return false;
+		}
+		const auto& runtime=actor.ReadComponent<AnimatorComponent>().Runtime;
+		if (uint64_t(runtime.BoundController)!=m_Breakpoint.Controller) return false;
+		auto matches=[&](const AnimatorGraphInstance& instance) {
+			return instance.Initialized && !instance.Stopped &&
+				AnimatorCore::CurrentStateId(instance)==m_Breakpoint.State;
+		};
+		m_Breakpoint.Hit=matches(runtime.Graph) || std::any_of(runtime.Layers.begin(),runtime.Layers.end(),
+			[&](const auto& layer){return layer.Machine && matches(*layer.Machine);});
+		return m_Breakpoint.Hit;
+	}
+
 	void SceneAuthoringEditorsPanel::OnAnimatorGraphImGuiRender(bool* open, bool edit)
 	{
 		m_AnimatorGraphFocused = false;
@@ -1254,6 +1275,23 @@ namespace TomCat {
 				{
 					selected.GetComponent<AnimatorComponent>().ControllerHandle=doc.Handle;
 					m_Shared.MarkModified(true);
+				}
+				if (!edit && unified && controller && controller==uint64_t(doc.Handle))
+				{
+					const auto& graph=selected.ReadComponent<AnimatorComponent>().Runtime.Graph;
+					if (graph.Graph && InspectorUI::BeginCombo("Pause on state","Choose runtime state"))
+					{
+						for (const auto& st:graph.Graph->States)
+							if (ImGui::Selectable(st.Name.c_str(),m_Breakpoint.Actor==selection && m_Breakpoint.State==st.Id))
+								m_Breakpoint={selection,controller,st.Id,selected.GetName()+" / "+st.Name,false};
+						ImGui::EndCombo();
+					}
+				}
+				if (m_Breakpoint.Actor)
+				{
+					ImGui::TextColored({1,.72f,.3f,1},"%s  %s",m_Breakpoint.Hit?"Hit":"Armed",m_Breakpoint.Label.c_str());
+					ImGui::SameLine();
+					if (ImGui::SmallButton("Clear Breakpoint")) m_Breakpoint={};
 				}
 				ImGui::BeginDisabled(!edit);
 				DrawAnimatorControllerAssetEditor();
@@ -2629,6 +2667,7 @@ namespace TomCat {
 
 	void SceneAuthoringEditorsPanel::ClearSceneState()
 	{
+		m_Breakpoint={};
 		m_AnimatorGraphStates.clear();
 		m_AnimationTimelineStates.clear();
 		m_TileTarget = m_TileSelection = m_AnimatorSelection = m_TimelineSelection = 0;

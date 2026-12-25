@@ -4,6 +4,8 @@
 #include "../EditorVisuals.h"
 #include "ProfilerPanel.h"
 #include "TomCat/Module/ModuleSystem.h"
+#include <algorithm>
+#include <cmath>
 
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/Font.h"
@@ -165,6 +167,21 @@ namespace TomCat {
             m_Summaries = profiler.Summaries(); m_NextChartRefresh = ImGui::GetTime() + 0.1;
         }
         auto& summaries = m_Summaries;
+        if (refresh && m_Armed && !externalCapture)
+        {
+            for (const auto& frame : summaries)
+            {
+                if (frame.ID<=m_CheckedFrame) continue;
+                m_CheckedFrame=frame.ID;
+                const double ms=m_BreakMetric ? frame.GpuMilliseconds : frame.CpuMilliseconds;
+                if (ms<m_BreakMs || !std::isfinite(ms)) continue;
+                m_HitFrame=m_SelectedFrame=frame.ID;
+                m_Armed=m_FollowLatest=false;
+                m_RequestPause=true;
+                profiler.SetRecording(false);
+                break;
+            }
+        }
         int selected=-1;
         if(!summaries.empty())
         {
@@ -204,7 +221,12 @@ namespace TomCat {
         }
         ImGui::SameLine();
         bool recording=profiler.IsRecording();
-        if(ImGui::Button("##Record",ImVec2(frameHeight,frameHeight))) { recording=!recording; profiler.SetRecording(recording); }
+        if(ImGui::Button("##Record",ImVec2(frameHeight,frameHeight))) {
+            recording=!recording;
+            if (!recording) m_Armed=false;
+            else m_HitFrame=0;
+            profiler.SetRecording(recording);
+        }
         const ImVec2 recordMin=ImGui::GetItemRectMin();
         auto* toolbarDraw=ImGui::GetWindowDrawList();
         const ImVec2 recordCenter(recordMin.x+frameHeight*0.5f,recordMin.y+frameHeight*0.5f);
@@ -222,12 +244,34 @@ namespace TomCat {
         ImGui::SameLine(); ImGui::AlignTextToFramePadding();
         ImGui::Text("Frame: %d / %zu",selected+1,summaries.size());
         ImGui::SameLine();
-        if(ImGui::Button("Clear")) { profiler.Clear(); summaries.clear(); selected=-1; m_SelectedFrame=0; }
+        if(ImGui::Button("Clear")) { profiler.Clear(); summaries.clear(); selected=-1; m_SelectedFrame=m_HitFrame=m_CheckedFrame=0; }
         ImGui::SameLine();
         if(ImGui::Button("...")) ImGui::OpenPopup("CaptureOptions");
         if(ImGui::BeginPopup("CaptureOptions"))
         {
             ImGui::MenuItem("Clear on Play",nullptr,&m_ClearOnPlay);
+            ImGui::Separator();
+            ImGui::TextUnformatted("Frame breakpoint");
+            const char* metrics[]={"CPU","GPU"};
+            ImGui::BeginDisabled(externalCapture || m_Armed);
+            InspectorUI::Combo("Channel",&m_BreakMetric,metrics,2);
+            InspectorUI::DragFloat("Threshold (ms)",&m_BreakMs,.1f,.01f,60000,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(externalCapture);
+            if (ImGui::Button(m_Armed ? "Disarm" : "Arm and record"))
+            {
+                m_Armed=!m_Armed;
+                if (m_Armed)
+                {
+                    auto current=profiler.Summaries();
+                    m_CheckedFrame=current.empty()?0:current.back().ID;
+                    m_HitFrame=0;
+                    profiler.SetRecording(true);
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::TextDisabled("First match freezes capture and pauses Play.");
+            ImGui::Separator();
             ImGui::MenuItem("Follow latest frame",nullptr,&m_FollowLatest);
             if(ImGui::MenuItem("Export frame trace..."))
             {
@@ -239,6 +283,24 @@ namespace TomCat {
             ImGui::EndPopup();
         }
         ImGui::PopStyleVar(2); ImGui::EndChild(); ImGui::PopStyleVar();
+        if (!summaries.empty())
+        {
+            std::vector<double> times;
+            for (auto& sample:summaries)
+            {
+                double ms=m_BreakMetric?sample.GpuMilliseconds:sample.CpuMilliseconds;
+                if (std::isfinite(ms) && ms>0) times.push_back(ms);
+            }
+            std::sort(times.begin(),times.end());
+            if (!times.empty())
+            {
+                auto percentile=[&](size_t p){return times[(p*times.size()+99)/100-1];};
+                ImGui::Text("%s  %zu frames   P50 %.2f   P95 %.2f   P99 %.2f   Max %.2f ms",
+                    m_BreakMetric?"GPU":"CPU",times.size(),percentile(50),percentile(95),percentile(99),times.back());
+            }
+        }
+        if (m_Armed) ImGui::TextDisabled("Break on %s >= %.2f ms",m_BreakMetric?"GPU":"CPU",m_BreakMs);
+        if (m_HitFrame) ImGui::TextColored({1,.72f,.3f,1},"Capture stopped at frame %llu",(unsigned long long)m_HitFrame);
         const float available=ImGui::GetContentRegionAvail().y;
         const float overviewHeight=(std::max)(frameHeight,std::floor(available*m_OverviewRatio));
         ImGui::BeginChild("ModuleCharts",ImVec2(0,overviewHeight),true);
