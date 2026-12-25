@@ -187,6 +187,36 @@ namespace TomCat {
 		return true;
 	}
 
+	bool SceneManager::StartIsolatedTestScene(const Ref<Scene>& scene)
+	{
+		if (!CheckOwnerThread("StartIsolatedTestScene"))
+			return false;
+		if (s_Runtime != this)
+			return Fail("StartIsolatedTestScene requires this SceneManager to be the active runtime owner");
+		if (m_ActiveScene || HasPendingTransition())
+			return Fail("an isolated test Scene can only start when no runtime Scene is active or pending");
+		if (!scene)
+			return Fail("cannot start a null isolated test Scene");
+
+		ApplyRuntimeConfiguration(scene);
+		m_ActiveScene = scene;
+		m_ActiveSceneHandle = AssetHandle(0);
+		m_ActiveBuildIndex = -1;
+		ResetSceneOwnership();
+		if (!scene->OnRuntimeStart())
+		{
+			ClearPendingTransition();
+			m_ActiveScene.reset();
+			m_ActiveSceneHandle = AssetHandle(0);
+			m_ActiveBuildIndex = -1;
+			ResetSceneOwnership();
+			return Fail("failed to start isolated test Scene");
+		}
+		m_LastError.clear();
+		TC_Core_Info("SceneManager started isolated test Scene (F6, BuildSettings untouched)");
+		return true;
+	}
+
 	bool SceneManager::RequestLoadScene(AssetHandle scene, SceneLoadMode mode)
 	{
 		if (!CheckOwnerThread("RequestLoadScene"))

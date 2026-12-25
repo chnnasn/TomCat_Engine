@@ -44,6 +44,8 @@ namespace TomCat {
 		// re-reading the on-disk asset. The identity must still be an enabled build
 		// Scene so C# transitions use exactly the same list as the Player.
 		bool StartPreparedScene(const Ref<Scene>& scene, AssetHandle sceneHandle);
+		// Starts a session-local isolated test Scene (F6) without modifying BuildSettings.
+		bool StartIsolatedTestScene(const Ref<Scene>& scene);
 		bool RequestLoadScene(AssetHandle scene, SceneLoadMode mode = SceneLoadMode::Single);
 		bool RequestLoadScene(uint32_t buildIndex, SceneLoadMode mode = SceneLoadMode::Single);
 		bool RequestLoadSceneAsync(AssetHandle scene, SceneLoadMode mode = SceneLoadMode::Single);
