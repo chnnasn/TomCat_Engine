@@ -1,4 +1,5 @@
 #include "panels/WorldPartitionPanel.h"
+#include "../DocumentCommands.h"
 #include "TomCat/Editor/EditorControls.h"
 
 #include "TomCat/Asset/AssetManager.h"
@@ -26,13 +27,30 @@ namespace TomCat {
 		if (m_ProjectRoot == projectRoot)
 			return;
 		m_ProjectRoot = projectRoot;
+		m_HlodCache.clear();
+		m_LastHlodReport={};
+		m_SelectedCellIndex=-1;
+		m_Snapshot={};
+		m_PanOffset={};
+		m_StatusMessage.clear();
+		m_Manifest=WorldManifest::CreateGrid("DefaultWorld",-3,3,-3,3,256.0);
+		if (projectRoot.empty()) return;
 		const auto path = projectRoot / "Assets" / "WorldManifest.tcworld";
 		std::string err;
-		if (std::filesystem::exists(path) && m_Manifest.LoadFromFile(path, &err))
+		m_HasBaseline=false;
+		m_ManifestReadable=true;
+		std::error_code ec;
+		if (!std::filesystem::exists(path,ec) && !ec) return;
+		m_Baseline=std::filesystem::last_write_time(path,ec);
+		m_HasBaseline=!ec;
+		m_ManifestReadable=!ec && m_Manifest.LoadFromFile(path,&err);
+		if (!m_ManifestReadable)
 		{
-			SyncSnapshotFromManifest();
-			m_StatusMessage = "Loaded WorldManifest.tcworld";
+			m_StatusMessage="Cannot load manifest. Repair it and reload. "+err;
+			return;
 		}
+		SyncSnapshotFromManifest();
+		m_StatusMessage = "Loaded WorldManifest.tcworld";
 	}
 
 	void WorldPartitionPanel::SyncSnapshotFromManifest(Scene* scene, const glm::vec3* cameraWorldPos)
@@ -103,19 +121,32 @@ namespace TomCat {
 		// Top Toolbar
 		if (ImGui::Button("Center Focus"))
 		{
-			m_PanOffset = { 0.0f, 0.0f };
 			m_Zoom = 44.0f;
+			m_PanOffset = -(glm::vec2(m_Snapshot.FocusCell)+glm::vec2(.5f))*m_Zoom;
 		}
 		ImGui::SameLine();
 		ImGui::Checkbox("Follow Camera", &m_AutoFollowCamera);
 		ImGui::SameLine();
 		ImGui::Checkbox("Failed Only", &m_FilterFailedOnly);
 		ImGui::SameLine();
-		if (!isPlayMode && !m_ProjectRoot.empty() && ImGui::Button("Save Manifest"))
+		if (!isPlayMode && !m_ProjectRoot.empty() && DocumentCommands::Button("Save Manifest"))
 		{
 			std::string err;
-			if (m_Manifest.SaveToFile(m_ProjectRoot / "Assets" / "WorldManifest.tcworld", &err))
-				m_StatusMessage = "Saved WorldManifest.tcworld";
+			const auto path=m_ProjectRoot/"Assets"/"WorldManifest.tcworld";
+			std::error_code ec;
+			const bool exists=std::filesystem::exists(path,ec);
+			const auto validation=m_Manifest.Validate();
+			if (!m_ManifestReadable || ec || exists!=m_HasBaseline ||
+				(exists && (std::filesystem::last_write_time(path,ec)!=m_Baseline || ec)))
+				m_StatusMessage="WorldManifest changed on disk or cannot be read. Reload to review.";
+			else if (!validation.Valid)
+				m_StatusMessage="Save failed: "+validation.Errors.front();
+			else if (m_Manifest.SaveToFile(path,&err))
+			{
+				m_Baseline=std::filesystem::last_write_time(path,ec);
+				m_HasBaseline=!ec;
+				m_StatusMessage="Saved WorldManifest.tcworld";
+			}
 			else
 				m_StatusMessage = "Save failed: " + err;
 		}
@@ -143,7 +174,13 @@ namespace TomCat {
 		{
 			const float wheel = ImGui::GetIO().MouseWheel;
 			if (wheel != 0.0f)
+			{
+				const float old=m_Zoom;
 				m_Zoom = std::clamp(m_Zoom * (1.0f + wheel * 0.12f), 16.0f, 128.0f);
+				const auto mouse=ImGui::GetMousePos();
+				glm::vec2 cursor(mouse.x-canvasPos.x-canvasSize.x*.5f,mouse.y-canvasPos.y-canvasSize.y*.5f);
+				m_PanOffset=cursor-(cursor-m_PanOffset)*(m_Zoom/old);
+			}
 			if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
 			{
 				const ImVec2 delta = ImGui::GetIO().MouseDelta;
@@ -158,7 +195,7 @@ namespace TomCat {
 		for (int i = 0; i < static_cast<int>(m_Snapshot.Cells.size()); ++i)
 		{
 			const auto& cell = m_Snapshot.Cells[static_cast<size_t>(i)];
-			if (m_FilterFailedOnly && cell.State != WorldCellStreamState::Failed)
+			if ((m_FilterFailedOnly && cell.State != WorldCellStreamState::Failed) || (m_MissingOnly && cell.HlodProxyUpToDate))
 				continue;
 			const ImVec2 p0(origin.x + cell.X * m_Zoom, origin.y + cell.Z * m_Zoom);
 			const ImVec2 p1(p0.x + m_Zoom - 2.0f, p0.y + m_Zoom - 2.0f);
@@ -211,7 +248,17 @@ namespace TomCat {
 
 		// Right Details Pane
 		ImGui::BeginChild("##WorldPartitionDetails", ImVec2(0.0f, mapH), true);
-		ImGui::TextUnformatted("Live Cell Details");
+		ImGui::TextUnformatted("Cell Preview");
+		ImGui::TextWrapped("Range and residency estimates based on focus and scene entities.");
+		uint64_t totalBytes=0;
+		size_t stale=0;
+		for (const auto& cell:m_Snapshot.Cells)
+		{
+			totalBytes+=cell.EstimatedResidencyBytes;
+			if (!cell.HlodProxyUpToDate) ++stale;
+		}
+		ImGui::Text("Estimated %.1f MiB | %zu missing HLOD",double(totalBytes)/1048576.0,stale);
+		ImGui::Checkbox("Missing HLOD only",&m_MissingOnly);
 		ImGui::Separator();
 		if (scene)
 		{
@@ -251,16 +298,49 @@ namespace TomCat {
 		ImGui::Text("HLOD Build Queue | Cells: %zu | Rebuilt: %u | Reused: %u | Excluded: %u",
 			m_Manifest.Cells.size(), m_LastHlodReport.ClustersRebuilt, m_LastHlodReport.ClustersReused, m_LastHlodReport.ExcludedEntities);
 		ImGui::BeginDisabled(isPlayMode || !scene);
+		if (!m_ProjectRoot.empty())
+		{
+			if (ImGui::Button("Reload")) ImGui::OpenPopup("Discard manifest changes?");
+			if (ImGui::BeginPopup("Discard manifest changes?"))
+			{
+				ImGui::TextUnformatted("Discard unsaved changes to the world manifest?");
+				if (ImGui::Button("Discard and reload"))
+				{
+					const auto root=m_ProjectRoot;
+					m_ProjectRoot.clear();
+					SetProjectRoot(root);
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+				ImGui::EndPopup();
+			}
+			ImGui::SameLine();
+		}
 		if (ImGui::Button("Validate Manifest"))
 		{
 			const auto v = m_Manifest.Validate();
 			m_StatusMessage = v.Valid ? "WorldManifest valid." : ("Validation failed: " + v.Errors.front());
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Build HLOD From Scene"))
+		ImGui::BeginDisabled(!m_ManifestReadable);
+		ImGui::BeginDisabled(m_SelectedCellIndex<0 || m_SelectedCellIndex>=int(m_Manifest.Cells.size()));
+		const bool buildSelected=ImGui::Button("Build Selected Cell");
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		if (ImGui::Button("Build HLOD From Scene") || buildSelected)
 		{
 			std::vector<HlodSourceMeshEntry> entries;
 			BatchHlodBuilder::CollectEntriesFromScene(*scene, entries);
+			if (buildSelected)
+			{
+				const auto& cell=m_Manifest.Cells[m_SelectedCellIndex];
+				std::erase_if(entries,[&](const auto& entry) {
+					auto center=(entry.BoundsMin+entry.BoundsMax)*.5f;
+					return std::floor(double(center.x)/m_Manifest.CellSize)!=cell.X ||
+						std::floor(double(center.z)/m_Manifest.CellSize)!=cell.Z;
+				});
+			}
 			BatchHlodBuildOptions opts;
 			opts.CellSize = m_Manifest.CellSize;
 			opts.Incremental = true;
@@ -297,10 +377,10 @@ namespace TomCat {
 			}
 		}
 		ImGui::EndDisabled();
+		ImGui::EndDisabled();
 		if (!m_StatusMessage.empty())
 		{
-			ImGui::SameLine();
-			ImGui::TextDisabled("| %s", m_StatusMessage.c_str());
+			ImGui::TextWrapped("%s",m_StatusMessage.c_str());
 		}
 		ImGui::EndChild();
 

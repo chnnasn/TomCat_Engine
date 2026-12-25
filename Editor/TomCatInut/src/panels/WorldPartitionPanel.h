@@ -28,12 +28,14 @@ namespace TomCat {
 
 		std::filesystem::path m_ProjectRoot;
 		WorldManifest m_Manifest;
+		std::filesystem::file_time_type m_Baseline{};
+		bool m_HasBaseline=false, m_ManifestReadable=true;
 		WorldPartitionSnapshot m_Snapshot;
 		BatchHlodBuildReport m_LastHlodReport;
 		std::unordered_map<uint64_t, HlodClusterResult> m_HlodCache;
 
 		bool m_AutoFollowCamera = true;
-		bool m_FilterFailedOnly = false;
+		bool m_FilterFailedOnly = false, m_MissingOnly = false;
 		glm::vec2 m_PanOffset{ 0.0f, 0.0f };
 		float m_Zoom = 44.0f; // pixels per cell
 		int m_SelectedCellIndex = 0;

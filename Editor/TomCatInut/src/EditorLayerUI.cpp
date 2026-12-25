@@ -602,12 +602,12 @@ namespace TomCat {
             m_InputActionsPanel.OnImGuiRender(&m_ShowInputActionsPanel, ImGui::GetTime());
         }
         if (m_ShowFoliagePanel)
-            m_FoliagePanel.OnImGuiRender(&m_ShowFoliagePanel, m_ActiveScene.get(), m_SceneState == SceneState::Play);
+            m_FoliagePanel.OnImGuiRender(&m_ShowFoliagePanel, m_ActiveScene.get(), m_SceneState != SceneState::Edit);
         if (m_ShowWorldPartitionPanel)
         {
             if (m_CurrentProject)
                 m_WorldPartitionPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());
-            m_WorldPartitionPanel.OnImGuiRender(&m_ShowWorldPartitionPanel, m_ActiveScene.get(), m_EditorCamera.GetPosition(), m_SceneState == SceneState::Play);
+            m_WorldPartitionPanel.OnImGuiRender(&m_ShowWorldPartitionPanel, m_ActiveScene.get(), m_EditorCamera.GetPosition(), m_SceneState != SceneState::Edit);
         }
         if (m_ShowShaderGraphPanel)
         {

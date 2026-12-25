@@ -1,4 +1,5 @@
 #include "TerrainSurfaceTool.h"
+#include "../DocumentCommands.h"
 #include "TerrainRoad.h"
 #include "../EditorViewportHandles.h"
 #include "TomCat/Asset/AssetManager.h"
@@ -920,6 +921,12 @@ namespace TomCat {
         // Keep the controls used during a stroke above the optional material editor.
         if (DrawSectionHeader("Brush", true)) {
             const bool road = paintTool == PaintTool::Road;
+            ImGui::TextDisabled("[ ] radius in Scene");
+            if (ImGui::SmallButton("Detail")) { radius=std::max(data->Spacing,3.f); strength=.25f; falloff=.35f; }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Broad")) { radius=std::max(data->Spacing,40.f); strength=.4f; falloff=.75f; }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Hard edge")) { radius=std::max(data->Spacing,12.f); strength=1.f; falloff=.05f; }
             EditorUI::SliderFloat(road ? "Half Width" : "Radius", &radius, data->Spacing, 160.0f, "%.1f m");
             if (paintTool != PaintTool::PaintHoles)
                 EditorUI::SliderFloat("Strength", &strength, 0.01f, 1.0f, "%.2f");
@@ -1203,15 +1210,15 @@ namespace TomCat {
         if (changed || upgradedFromLegacy || canUndo || canRedo) {
             ImGui::Separator();
             ImGui::BeginDisabled(!canUndo);
-            if (ImGui::Button("Undo")) History(false);
+            if (DocumentCommands::Button("Undo",DocumentCommands::Action::Undo)) History(false);
             ImGui::EndDisabled();
             ImGui::SameLine();
             ImGui::BeginDisabled(!canRedo);
-            if (ImGui::Button("Redo")) History(true);
+            if (DocumentCommands::Button("Redo",DocumentCommands::Action::Redo)) History(true);
             ImGui::EndDisabled();
             ImGui::SameLine();
             ImGui::BeginDisabled(!changed && !upgradedFromLegacy);
-            if (ImGui::Button("Save")) Save();
+            if (DocumentCommands::Button("Save")) Save();
             ImGui::EndDisabled();
             if (changed || !error.empty()) {
                 ImGui::SameLine();
@@ -1456,6 +1463,12 @@ namespace TomCat {
             return;
         }
         const glm::vec2 center{ hit.Point.x - data->LocalOrigin.x, hit.Point.z - data->LocalOrigin.z };
+        if (!io.WantTextInput && !io.KeyCtrl && !io.KeySuper && !io.MouseDown[0] &&
+            !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        {
+            const int step=int(ImGui::IsKeyPressed(ImGuiKey_RightBracket))-int(ImGui::IsKeyPressed(ImGuiKey_LeftBracket));
+            if (step) radius=std::clamp(radius*(step>0 ? 1.15f : 1.f/1.15f),std::min(data->Spacing,160.f),160.f);
+        }
 
         auto* draw = ImGui::GetWindowDrawList();
         glm::vec2 prev{}, p{};

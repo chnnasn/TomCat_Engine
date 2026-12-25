@@ -1,4 +1,5 @@
 #include "panels/FoliagePanel.h"
+#include "../DocumentCommands.h"
 #include "TomCat/Editor/EditorControls.h"
 #include "../EditorViewportHandles.h"
 
@@ -34,6 +35,7 @@ namespace TomCat {
 		fc.PrimitiveType = 5; // Cone/Tree-like primitive fallback until user assigns mesh
 		fc.Color = { 0.24f, 0.58f, 0.22f, 1.0f };
 		fc.CullDistance = m_LodSystem.CullDist;
+		m_Engine.Clear();
 		m_TargetFoliageEntity = created.GetUUID();
 		m_Status = "Created target Foliage Field entity.";
 		return m_TargetFoliageEntity;
@@ -46,8 +48,8 @@ namespace TomCat {
 		if (!e || !e.HasComponent<FoliageComponent>()) return;
 		auto& fc = e.GetComponent<FoliageComponent>();
 		fc.EnsureInstancesDecoded();
+		m_Engine.Clear();
 		auto& dst = m_Engine.GetInstancesMutable();
-		dst.clear();
 		dst.reserve(fc.Instances.size());
 		uint64_t nextId = 1;
 		for (const auto& inst : fc.Instances)
@@ -114,7 +116,8 @@ namespace TomCat {
 		}
 
 		ImGui::BeginDisabled(isPlayMode || !scene);
-		if (m_BrushActive)
+		const bool activeBeforeClick=m_BrushActive;
+		if (activeBeforeClick)
 			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.56f, 0.28f, 1.0f));
 		if (ImGui::Button(m_BrushActive ? "Viewport Brush: ACTIVE (Esc to Exit)" : "Activate Viewport Brush", ImVec2(-1.0f, 0.0f)))
 		{
@@ -122,7 +125,7 @@ namespace TomCat {
 			if (m_BrushActive && scene)
 				EnsureTargetFoliageEntity(scene);
 		}
-		if (m_BrushActive)
+		if (activeBeforeClick)
 			ImGui::PopStyleColor();
 
 		if (ImGui::RadioButton("Paint (LMB)", !m_EraseMode)) m_EraseMode = false;
@@ -135,8 +138,23 @@ namespace TomCat {
 				? scene->FindEntityByUUID(m_TargetFoliageEntity) : Entity{};
 			const char* targetName = (target && target.HasComponent<Tag>())
 				? target.ReadComponent<Tag>()._Tag.c_str() : "(Auto-create Foliage Field)";
-			ImGui::TextDisabled("Target: %s", targetName);
-			if (ImGui::Button("Use Selected / Create Target"))
+			if (EditorUI::BeginCombo("Target",targetName))
+			{
+				for (auto id : scene->GetEntityOrder())
+				{
+					auto candidate=scene->FindEntityByUUID(id);
+					if (!candidate || !candidate.HasComponent<FoliageComponent>()) continue;
+					const auto title=candidate.GetName()+"###"+std::to_string(uint64_t(id));
+					if (ImGui::Selectable(title.c_str(),id==m_TargetFoliageEntity) && id!=m_TargetFoliageEntity)
+					{
+						m_TargetFoliageEntity=id;
+						m_Connected=m_StrokeActive=false;
+						SyncSceneFoliageToEngine(scene);
+					}
+				}
+				ImGui::EndCombo();
+			}
+			if (!target && ImGui::Button("Find or Create Field"))
 			{
 				EnsureTargetFoliageEntity(scene);
 				SyncSceneFoliageToEngine(scene);
@@ -160,11 +178,16 @@ namespace TomCat {
 			m_Settings.Seed = static_cast<uint32_t>(std::max(0, seed));
 		EditorUI::DragFloat2("Scale Range", &m_Settings.ScaleRange.x, 0.02f, 0.1f, 5.0f);
 		EditorUI::Checkbox("Align To Normal", &m_Settings.AlignToNormal);
+		m_Settings.MaxHeight=std::max(m_Settings.MinHeight,m_Settings.MaxHeight);
+		m_Settings.MaxSlopeDeg=std::max(m_Settings.MinSlopeDeg,m_Settings.MaxSlopeDeg);
+		m_Settings.ScaleRange.y=std::max(m_Settings.ScaleRange.x,m_Settings.ScaleRange.y);
+		m_Settings.RequiredLayer=std::clamp(m_Settings.RequiredLayer,-1,7);
+		ImGui::TextDisabled("%zu instances | [ ] radius",m_Engine.GetInstances().size());
 
 		ImGui::Separator();
-		if (ImGui::Button("Undo")) History(scene, false);
+		if (DocumentCommands::Button("Undo",DocumentCommands::Action::Undo)) History(scene, false);
 		ImGui::SameLine();
-		if (ImGui::Button("Redo")) History(scene, true);
+		if (DocumentCommands::Button("Redo",DocumentCommands::Action::Redo)) History(scene, true);
 		ImGui::SameLine();
 		if (ImGui::Button("Clear Instances"))
 		{
@@ -191,7 +214,11 @@ namespace TomCat {
 		if (!m_BrushActive || !scene) return;
 		if (ImGui::IsKeyPressed(ImGuiKey_Escape))
 		{
-			if (m_StrokeActive) m_Engine.EndStroke(true);
+			if (m_StrokeActive)
+			{
+				m_Engine.EndStroke(true);
+				SyncEngineToSceneFoliage(scene);
+			}
 			Deactivate();
 			return;
 		}
@@ -275,6 +302,12 @@ namespace TomCat {
 		};
 
 		// Draw 3D viewport brush circle conformed to terrain height
+        if (!io.WantTextInput && !io.KeyCtrl && !io.KeySuper && !io.MouseDown[0] &&
+            !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        {
+            const int step=int(ImGui::IsKeyPressed(ImGuiKey_RightBracket))-int(ImGui::IsKeyPressed(ImGuiKey_LeftBracket));
+            if (step) m_Settings.Radius=std::clamp(m_Settings.Radius*(step>0 ? 1.15f : 1.f/1.15f),1.f,128.f);
+        }
 		const bool erasing = m_EraseMode || io.KeyShift;
 		const ImU32 ringCol = erasing ? IM_COL32(240, 88, 72, 255) : IM_COL32(82, 224, 118, 255);
 		auto* draw = ImGui::GetWindowDrawList();
