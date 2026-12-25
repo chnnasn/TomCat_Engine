@@ -1,4 +1,5 @@
 #include "panels/ShaderGraphPanel.h"
+#include "../DocumentCommands.h"
 #include "TomCat/Editor/EditorControls.h"
 
 #include "TomCat/Scene/Components.h"
@@ -19,6 +20,7 @@ namespace TomCat {
 
 	void ShaderGraphPanel::Recompile()
 	{
+		m_Edited=true;
 		m_LastCompile = ShaderGraphCompiler::Compile(m_Graph);
 		if (m_LastCompile.Succeeded)
 			m_LastGood = m_LastCompile;
@@ -35,6 +37,21 @@ namespace TomCat {
 			return;
 		}
 
+		m_History.Begin(m_Graph,true);
+		for (bool redo:{false,true})
+		{
+			ImGui::BeginDisabled(!m_History.CanStep(redo));
+			if (DocumentCommands::HistoryButton(redo ? "Redo" : "Undo",redo))
+			{
+				bool dirty=false;
+				m_History.Step(redo,m_Graph,dirty);
+				m_SelectedNodeIndex=-1;
+				Recompile();
+			}
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+		}
+		m_Edited=false;
 		auto addNode = [&](ShaderNodeKind kind, const char* prefix, glm::vec4 defaultVal = { 1, 1, 1, 1 }) {
 			uint32_t nextId = 1;
 			for (const auto& n : m_Graph.Nodes) nextId = std::max(nextId, n.Id + 1);
@@ -43,13 +60,22 @@ namespace TomCat {
 			Recompile();
 		};
 
-		if (ImGui::Button("Compile")) Recompile();
+		if (ImGui::Button("Compile")) { Recompile(); m_Edited=false; }
 		ImGui::SameLine();
         if (ImGui::Button("+ Node")) ImGui::OpenPopup("Add shader node");
         if (ImGui::BeginPopup("Add shader node"))
         {
             for (auto kind : {ShaderNodeKind::ConstantColor, ShaderNodeKind::ConstantFloat, ShaderNodeKind::UV,
                 ShaderNodeKind::TextureSample, ShaderNodeKind::Add, ShaderNodeKind::Multiply, ShaderNodeKind::Lerp,
+                ShaderNodeKind::Subtract,
+                ShaderNodeKind::Minimum,
+                ShaderNodeKind::Maximum,
+                ShaderNodeKind::OneMinus,
+                ShaderNodeKind::Saturate,
+                ShaderNodeKind::Absolute,
+                ShaderNodeKind::Dot3,
+                ShaderNodeKind::Sine,
+                ShaderNodeKind::Fraction,
                 ShaderNodeKind::Normalize, ShaderNodeKind::NormalUnpack, ShaderNodeKind::Fresnel})
             {
                 const auto label=ShaderNodeKindToString(kind);
@@ -192,6 +218,7 @@ namespace TomCat {
 			}
 			if (isSel && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
 			{
+				m_Edited=true;
 				n.EditorPos.x += ImGui::GetIO().MouseDelta.x / m_Zoom;
 				n.EditorPos.y += ImGui::GetIO().MouseDelta.y / m_Zoom;
 			}
@@ -205,7 +232,7 @@ namespace TomCat {
 		char nameBuf[128]{};
 		std::strncpy(nameBuf, m_Graph.Name.c_str(), sizeof(nameBuf) - 1);
 		if (EditorUI::InputText("Graph Name", nameBuf, sizeof(nameBuf)))
-			m_Graph.Name = nameBuf;
+			{ m_Graph.Name = nameBuf; m_Edited=true; }
 		ImGui::Separator();
 		ImGui::TextUnformatted("Selected Node");
 		if (m_SelectedNodeIndex >= 0 && m_SelectedNodeIndex < static_cast<int>(m_Graph.Nodes.size()))
@@ -217,7 +244,7 @@ namespace TomCat {
 				edited |= EditorUI::DragFloat("Value", &n.ConstValue.x, 0.02f);
 			else if (n.Kind == ShaderNodeKind::ConstantColor)
 				edited |= ImGui::ColorEdit4("Color", &n.ConstValue.x);
-			EditorUI::DragFloat2("Pos", &n.EditorPos.x, 2.0f);
+			m_Edited |= EditorUI::DragFloat2("Pos", &n.EditorPos.x, 2.0f);
 			if (edited) Recompile();
 
 			ImGui::Separator();
@@ -279,7 +306,7 @@ namespace TomCat {
 		for (const auto& r : m_LastGood.Reflection)
 			ImGui::BulletText("binding(%u) %s", 2u + r.Binding, r.Name.c_str());
 		ImGui::EndChild();
-
+		m_History.End(m_Graph,m_Edited,ImGui::GetActiveID());
 		ImGui::End();
 	}
 

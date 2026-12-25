@@ -4010,6 +4010,21 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
                 && ok.SamplerCount == 1 && ok.Reflection.size() == 1,
                 "ShaderGraph valid PBR compile failed: " + ok.Error);
 
+            for(auto kind:{ShaderNodeKind::Subtract,ShaderNodeKind::Minimum,ShaderNodeKind::Maximum,
+                ShaderNodeKind::OneMinus,ShaderNodeKind::Saturate,ShaderNodeKind::Absolute,
+                ShaderNodeKind::Dot3,ShaderNodeKind::Sine,ShaderNodeKind::Fraction})
+            {
+                auto extended=graph;
+                ShaderGraphNode op;
+                op.Id=77; op.Kind=kind;
+                extended.Nodes.push_back(op);
+                for(auto& edge:extended.Links) if(edge.ToNode==6 && edge.ToPort==0) edge.FromNode=77;
+                extended.Links.push_back({4,0,77,0});
+                ShaderGraphAsset decoded;
+                Check(decoded.DeserializeFromYaml(extended.SerializeToYaml(),&err) &&
+                    decoded.Nodes.back().Kind==kind && ShaderGraphCompiler::Compile(decoded).Succeeded,
+                    "shader math node codec / generation failed");
+            }
             auto invalid=graph;
             invalid.Links.push_back({3,0,6,4});
             Check(!ShaderGraphCompiler::Compile(invalid).Succeeded,"invalid PBR port accepted");

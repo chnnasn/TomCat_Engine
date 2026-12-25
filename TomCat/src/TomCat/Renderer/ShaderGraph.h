@@ -36,7 +36,8 @@ namespace TomCat {
 		NormalUnpack,
 		Fresnel,
 		PbrMasterOutput,
-		UnlitMasterOutput
+		UnlitMasterOutput,
+		Subtract, Minimum, Maximum, OneMinus, Saturate, Absolute, Dot3, Sine, Fraction
 	};
 
     inline const char* ShaderInputName(ShaderNodeKind kind, uint32_t port)
@@ -48,6 +49,9 @@ namespace TomCat {
             case K::PbrMasterOutput: return port<4 ? pbr[port] : nullptr;
             case K::UnlitMasterOutput: return port==0 ? "Color" : nullptr;
             case K::TextureSample: return port==0 ? "UV" : nullptr;
+            case K::OneMinus: case K::Saturate: case K::Absolute: case K::Sine: case K::Fraction:
+                return port==0 ? "In" : nullptr;
+            case K::Subtract: case K::Minimum: case K::Maximum: case K::Dot3:
             case K::Add: case K::Multiply: return port<2 ? math[port] : nullptr;
             case K::Lerp: return port<3 ? math[port] : nullptr;
             case K::Normalize: case K::NormalUnpack: return port==0 ? "Vector" : nullptr;

@@ -1,4 +1,5 @@
 #pragma once
+#include "../DraftHistory.h"
 
 #include "TomCat/Renderer/ShaderGraph.h"
 #include "TomCat/Scene/Entity.h"
@@ -26,6 +27,8 @@ namespace TomCat {
 
 		std::filesystem::path m_ProjectRoot;
 		ShaderGraphAsset m_Graph;
+		DraftHistory<ShaderGraphAsset> m_History;
+		bool m_Edited=false;
 		ShaderGraphCompileResult m_LastCompile;
 		ShaderGraphCompileResult m_LastGood;
 		int m_SelectedNodeIndex = 0;

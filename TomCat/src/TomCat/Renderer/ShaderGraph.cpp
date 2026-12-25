@@ -26,6 +26,15 @@ namespace TomCat {
 			case ShaderNodeKind::TextureSample: return "TextureSample";
 			case ShaderNodeKind::Add: return "Add";
 			case ShaderNodeKind::Multiply: return "Multiply";
+			case ShaderNodeKind::Subtract: return "Subtract";
+			case ShaderNodeKind::Minimum: return "Minimum";
+			case ShaderNodeKind::Maximum: return "Maximum";
+			case ShaderNodeKind::OneMinus: return "OneMinus";
+			case ShaderNodeKind::Saturate: return "Saturate";
+			case ShaderNodeKind::Absolute: return "Absolute";
+			case ShaderNodeKind::Dot3: return "Dot3";
+			case ShaderNodeKind::Sine: return "Sine";
+			case ShaderNodeKind::Fraction: return "Fraction";
 			case ShaderNodeKind::Lerp: return "Lerp";
 			case ShaderNodeKind::Normalize: return "Normalize";
 			case ShaderNodeKind::NormalUnpack: return "NormalUnpack";
@@ -44,6 +53,15 @@ namespace TomCat {
 			if (s == "TextureSample") return ShaderNodeKind::TextureSample;
 			if (s == "Add") return ShaderNodeKind::Add;
 			if (s == "Multiply") return ShaderNodeKind::Multiply;
+			if (s == "Subtract") return ShaderNodeKind::Subtract;
+			if (s == "Minimum") return ShaderNodeKind::Minimum;
+			if (s == "Maximum") return ShaderNodeKind::Maximum;
+			if (s == "OneMinus") return ShaderNodeKind::OneMinus;
+			if (s == "Saturate") return ShaderNodeKind::Saturate;
+			if (s == "Absolute") return ShaderNodeKind::Absolute;
+			if (s == "Dot3") return ShaderNodeKind::Dot3;
+			if (s == "Sine") return ShaderNodeKind::Sine;
+			if (s == "Fraction") return ShaderNodeKind::Fraction;
 			if (s == "Lerp") return ShaderNodeKind::Lerp;
 			if (s == "Normalize") return ShaderNodeKind::Normalize;
 			if (s == "NormalUnpack") return ShaderNodeKind::NormalUnpack;
@@ -336,6 +354,33 @@ namespace TomCat {
 					break;
 				case ShaderNodeKind::Multiply:
 					body << "    vec4 " << v << " = " << inputOr(nid, 0, "vec4(1.0)") << " * " << inputOr(nid, 1, "vec4(1.0)") << ";\n";
+					break;
+				case ShaderNodeKind::Subtract:
+					body << "    vec4 " << v << " = " << inputOr(nid, 0, "vec4(0.0)") << " - " << inputOr(nid, 1, "vec4(0.0)") << ";\n";
+					break;
+				case ShaderNodeKind::Minimum:
+					body << "    vec4 " << v << " = min(" << inputOr(nid, 0, "vec4(0.0)") << ", " << inputOr(nid, 1, "vec4(0.0)") << ");\n";
+					break;
+				case ShaderNodeKind::Maximum:
+					body << "    vec4 " << v << " = max(" << inputOr(nid, 0, "vec4(0.0)") << ", " << inputOr(nid, 1, "vec4(0.0)") << ");\n";
+					break;
+				case ShaderNodeKind::OneMinus:
+					body << "    vec4 " << v << " = vec4(1.0) - " << inputOr(nid, 0, "vec4(0.0)") << ";\n";
+					break;
+				case ShaderNodeKind::Saturate:
+					body << "    vec4 " << v << " = clamp(" << inputOr(nid, 0, "vec4(0.0)") << ", 0.0, 1.0);\n";
+					break;
+				case ShaderNodeKind::Absolute:
+					body << "    vec4 " << v << " = abs(" << inputOr(nid, 0, "vec4(0.0)") << ");\n";
+					break;
+				case ShaderNodeKind::Dot3:
+					body << "    vec4 " << v << " = vec4(dot(" << inputOr(nid, 0, "vec4(0.0)") << ".xyz, " << inputOr(nid, 1, "vec4(0.0)") << ".xyz));\n";
+					break;
+				case ShaderNodeKind::Sine:
+					body << "    vec4 " << v << " = sin(" << inputOr(nid, 0, "vec4(0.0)") << ");\n";
+					break;
+				case ShaderNodeKind::Fraction:
+					body << "    vec4 " << v << " = fract(" << inputOr(nid, 0, "vec4(0.0)") << ");\n";
 					break;
 				case ShaderNodeKind::Lerp:
 					body << "    vec4 " << v << " = mix(" << inputOr(nid, 0, "vec4(0.0)") << ", "
