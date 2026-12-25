@@ -1,0 +1,187 @@
+SchemaVersion: 11
+SceneName: Untitled
+Entities:
+  - Entity: 11993592804739970877
+    Tag:
+      Tag: RoomFloor
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 11993592804739970877
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: RoomFloor
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 0, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 0, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+      - TypeId: 11457157452030541859
+        StableName: TomCat.BoxCollider3D
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 2500
+            StableName: Enabled
+            Value: true
+          - PropertyId: 2501
+            StableName: IsTrigger
+            Value: false
+          - PropertyId: 2502
+            StableName: CollisionLayer
+            Value: 1
+          - PropertyId: 2503
+            StableName: CollisionMask
+            Value: 65535
+          - PropertyId: 2504
+            StableName: Offset
+            Value: [0, 0, 0]
+          - PropertyId: 2505
+            StableName: Size
+            Value: [5, 0.25, 5]
+          - PropertyId: 2506
+            StableName: Density
+            Value: 1
+          - PropertyId: 2507
+            StableName: Friction
+            Value: 0.5
+          - PropertyId: 2508
+            StableName: Restitution
+            Value: 0
+    Parent: 0
+  - Entity: 12496169339891776077
+    Tag:
+      Tag: FrontDoor
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 10164045564616459937
+        StableName: TomCat.HealthComponent
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 10501279567517732561
+            StableName: Maximum
+            Value: 100
+          - PropertyId: 11835419077486068455
+            StableName: Current
+            Value: 0
+          - PropertyId: 14655702174726245394
+            StableName: Invulnerable
+            Value: false
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 12496169339891776077
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: FrontDoor
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 0, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 0, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+    Parent: 0

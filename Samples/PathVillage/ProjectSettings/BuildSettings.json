@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "entrySceneHandle": 8206689501500992232,
+  "scenes": [
+    {
+      "handle": 8206689501500992232,
+      "enabled": true,
+      "pathHint": "Scenes/PathVillageMain.tomcat"
+    }
+  ]
+}

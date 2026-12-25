@@ -1,0 +1,8 @@
+SchemaVersion: 2
+Asset:
+  Handle: 9738288011634146690
+  Type: Scene
+  ImportSettings:
+    AlwaysPackage: true
+  SubAssets:
+    []

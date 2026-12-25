@@ -619,6 +619,7 @@ if(BUILD_TESTING)
         tc_add_windows_regression(ModuleSdkRegression)
         add_dependencies(ModuleSdkRegression TestModule)
         tc_add_windows_regression(P0SafetyRegression LIBS tc_editor)
+        tc_add_windows_regression(PathVillageRegression LIBS tc_editor)
         # PerformanceBaseline is a measurement tool, not a pass/fail regression: it
         # requires an output CSV path (PerformanceBaseline.cpp:26 rejects argc != 2),
         # opens a hidden window and rewrites the working directory. Registering it
@@ -665,7 +666,7 @@ if(BUILD_TESTING)
         add_custom_target(tc_tests DEPENDS
             TestModule ProfilerRegression Advanced2DRegression AudioRegression
             Editor3DRegression EditorRecoveryRegression ImporterRegression InputRegression
-            ModuleSdkRegression P0SafetyRegression PerformanceBaseline Physics3DRegression
+            ModuleSdkRegression P0SafetyRegression PathVillageRegression PerformanceBaseline Physics3DRegression
             PhysicsRegression RHIRegression Renderer3DRegression SaveDataRegression
             SceneMigrationRegression ScriptCompilerRegression SpriteAssetRegression)
     endif()

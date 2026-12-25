@@ -1,0 +1,7 @@
+{
+  "$type": "PathVillage.DoorConfig",
+  "Name": "DoorConfigA",
+  "OpenSpeed": 2.5,
+  "LockedByDefault": false,
+  "IconAssetHandle": 0
+}

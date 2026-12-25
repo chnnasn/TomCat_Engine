@@ -1,0 +1,8 @@
+SchemaVersion: 2
+Asset:
+  Handle: 12663506739246301636
+  Type: CSharpScript
+  ImportSettings:
+    {}
+  SubAssets:
+    []

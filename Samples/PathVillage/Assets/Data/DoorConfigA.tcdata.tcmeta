@@ -1,0 +1,8 @@
+SchemaVersion: 2
+Asset:
+  Handle: 16612730151325796411
+  Type: DataAsset
+  ImportSettings:
+    AlwaysPackage: true
+  SubAssets:
+    []
