@@ -316,6 +316,8 @@ The [v0.7.0 release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.
   - In Window → 2D → Tile Palette, create or open a palette, choose the active Tilemap and a brush, then drag in Scene. Release to apply or press Esc to exit. Save the palette and scene separately.
   - In a perspective Scene, hold the right mouse button to look around. W/S move forward and back, A/D strafe, Q/E move down and up, Shift boosts speed and the wheel adjusts it. In 2D, right drag pans.
   - See the [editor interaction checklist](docs/EDITOR_PANEL_INTERACTIONS.zh-CN.md) (Chinese) for panel selection, bindings, focus, and save behavior.
+  - Open **Animator → Layers & Curves** on a skeletal Controller to blend clips, trees, or independently timed states. Layers share the Controller's transitions and parameters. Bone weights and phase curves control the blend. During Play, select a bound actor and use **Pause on state** to inspect a pose.
+  - See the [authoring and debugging guide](docs/EDITOR_PANEL_INTERACTIONS.zh-CN.md#制作与调试操作) for recovery copies, frame breakpoints, render pass controls, terrain brushes, per-cell HLOD builds, and UI layout previews.
 
 ### Engine Systems and Tooling
 

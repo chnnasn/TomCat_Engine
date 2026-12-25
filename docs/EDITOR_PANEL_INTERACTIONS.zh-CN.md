@@ -55,7 +55,7 @@ Asset Editor 共用 [AssetAuthoringPanel](../Editor/TomCatInut/src/panels/AssetA
 | 面板 | Unity 依据与操作 | TomCat 源码现状 | 差距与复测 |
 | --- | --- | --- | --- |
 | Animation | [Animation 窗口](https://docs.unity3d.com/ja/2022.1/Manual/animeditor-UsingAnimationEditor.html) · 选择剪辑、定位时间、预览与录制分离 | SceneAuthoringEditorsPanel 有 Animation Clip 文档、内嵌 Sprite 逐帧动画、拖入帧和预览恢复 | 检查切实体、关窗、进入 Play 时解除临时 Sprite 覆盖，通用属性录制与曲线不可按已有逐帧编辑计验收 |
-| Animator、Blend Tree、Pose Graph | 实机及[Animator](https://docs.unity3d.com/cn/2022.1/Manual/AnimatorWindow.html) · Controller 与场景 Animator 分开，图节点和参数按文档显示 | 选择器、New Controller、锁、空网格、Layers / Parameters、过滤、状态与过渡、骨骼混合树和姿势图。保留旧 SpriteAnimator 路径 | 目前只显示单个 Base Layer。未覆盖多层权重、遮罩编辑、所有运行值联动。检查双击 Blend Tree、切图返回和参数被过渡引用时的删除影响 |
+| Animator、Blend Tree、Pose Graph | 实机及[Animator](https://docs.unity3d.com/cn/2022.1/Manual/AnimatorWindow.html) · Controller 与场景 Animator 分开，图节点和参数按文档显示 | 骨骼 Controller 的 Layers & Curves 与 Pose Graph 共享节点，支持多层覆盖或叠加、逐骨骼遮罩、相位权重曲线及运行状态高亮。Sprite 保留原路径 | 检查增删层、混合树切换、动作与参数引用、刷新和保存点撤销。可选独立入口与时钟，共用状态图。分层独立图及通用属性录制仍需扩展 |
 | Timeline | 实机及[资产与实例](https://docs.unity3d.com/cn/2019.2/Manual/TimelineWorkflowCreatingAssetInstance.html)、[窗口锁](https://docs.unity3d.com/kr/Packages/com.unity.timeline%401.6/api/UnityEditor.Timeline.TimelineEditorWindow.locked.html) | CinematicEditors 提供选择器、锁、Create、Director 选择、轨道、吸附、预览副本、文档历史与 Apply/Revert | Create 自动在 Assets 生成唯一文件名，未提供 Unity 式保存位置对话框。检查同一序列两个 Director 切换、绑定缺失、预览退出、修改冲突 |
 | Montage | 类比[剪辑事件](https://docs.unity3d.com/es/2021.1/Manual/AnimationEventsOnImportedClips.html)和 Timeline，非同名窗口 | MontageEditor 提供区段、片段、通知、角色预览和时间吸附 | 切换角色不应重写剪辑。通知跨循环只触发一次。切回 Timeline 检查预览互斥、场景无残留 |
 | Humanoid Avatar / IK / 表情 | [Avatar Mapping](https://docs.unity3d.com/cn/2022.2/Manual/class-Avatar.html) · 必需骨骼、姿势与应用 | HumanoidAvatarPanel 提供自动映射、骨骼、重定向、目标和极向量手柄、表情预设与关键帧 | 检查无骨架、缺必需骨、重复映射、切角色时未保存的映射。IK 拖动一次只提交一次，切工具需释放手柄 |
@@ -63,9 +63,9 @@ Asset Editor 共用 [AssetAuthoringPanel](../Editor/TomCatInut/src/panels/AssetA
 | Terrain 表面工具 | [地形工具](https://docs.unity3d.com/ru/current/Manual/terrain-UsingTerrains.html) · 选工具与 Scene 笔刷分开 | TerrainSurfaceTool 处理高度场、图层、笔刷、道路、导入和草稿。高度场是无厚度表面，由独立碰撞组件消费 | 检查 Set Height 抬高基面后降低挖坑、下限、邻块边界、笔刷取消、保存重载。不要把高度差、洞和体素混为同一数据 |
 | Voxel & Tile Terrain | 类比地形绘制手势，体素与块数据由 TomCat 定义 | TerrainPanel、VoxelTerrainTool 有块编辑、历史、保存与重载确认 | 核对目标切换、块坐标、体素重建和脏稿提示。不得因选择普通高度场自动转换为体素 |
 | Foliage | 类比[地形树木与细节](https://docs.unity3d.com/cn/2018.3/Manual/terrain-UsingTerrains.html) | FoliagePanel 选择或创建目标、法线对齐、左键绘制、Shift 擦除和历史 | 无有效地表时禁画，检查预览半径与实际面积、清空提示、导航时不落笔 |
-| World Partition | 类比[多场景](https://docs.unity3d.com/cn/2022.1/Manual/setupmultiplescenes.html)和[LOD](https://docs.unity3d.com/es/current/Manual/class-LODGroup.html) | WorldPartitionPanel 有相机跟随、失败过滤、网格焦点、清单验证/保存和 HLOD 构建 | 分离查看焦点与运行时加载请求。检查失败单元定位、构建中断后旧代理仍有效、Play 只读边界 |
+| World Partition | 类比[多场景](https://docs.unity3d.com/cn/2022.1/Manual/setupmultiplescenes.html)和[LOD](https://docs.unity3d.com/es/current/Manual/class-LODGroup.html) | 支持鼠标锚点缩放、缺少 HLOD 过滤、全场景和单格构建、清单检查与保存 | 实体计数来自场景，范围与驻留量为估算。检查切项目后缓存隔离、单格构建不覆盖其他格和 Play 只读边界 |
 | Lighting & GI | [Lighting](https://docs.unity3d.com/cn/2022.3/Manual/lighting-window.html) · 烘焙设置、执行、产物检查 | EditorLayerUI 有异步烘焙、GPU 路径、诊断、代理构建和取消入口 | 检查异步取消、切场景时过期结果丢弃。GPU 路径直接调用 Bake，不承诺所有路径都支持中途取消 |
-| Shader Graph | [Shader Graph](https://docs.unity3d.com/cn/Packages/com.unity.shadergraph%4010.5/manual/Shader-Graph-Window.html) · 图、属性和预览分区 | ShaderGraphPanel 有加节点、连线、编译、视图复位、导出材质及应用到选中对象 | 编译错误定位到节点，保留上一有效结果。导出材质、修改实例与持久化可编辑图需分别验证 |
+| Shader Graph | [Shader Graph](https://docs.unity3d.com/cn/Packages/com.unity.shadergraph%4010.5/manual/Shader-Graph-Window.html) · 图、属性和预览分区 | 支持节点增删、连线、编译、数学节点、撤销重做、导出材质及应用到选中对象 | 检查无效连接回滚、撤销后重新编译。渲染扩展的启停、重试和同阶段排序在 Profiler 的 Rendering 页 |
 | Input Actions | [Input System 1.7](https://docs.unity3d.com/Packages/com.unity.inputsystem%401.7/manual/ActionAssets.html) · Map、Action、Binding、显式保存 | InputActionsPanel 区分 Save Asset 和 Save Overrides，有重绑、交换和冲突替换 | 捕获输入期间屏蔽导航和全局快捷键。Esc 取消不写覆盖。检查设备拔出和重启后默认值与用户覆盖分离 |
 
 ### 调试、构建与设置
@@ -89,7 +89,7 @@ Asset Editor 共用 [AssetAuthoringPanel](../Editor/TomCatInut/src/panels/AssetA
 | 透视 Scene 画布 | 仅右拖，随后 Alt 加左拖 | 前者保持视点更换观察方向，后者绕焦点。检查点与焦点分开，避免画面跳动。右键起于其他窗口时不接管 |
 | 非飞行、对象上下文 | Q、W、E、R、F 和 2 | TomCat 的 Q 取消变换工具，W/E/R 依次切换平移、旋转、缩放，F 定位有效选择。2 仅在 Scene 获得焦点时切 2D。已有手柄拖动时禁止切换 |
 | Hierarchy、Inspector、Scene | Ctrl 加 X/C/V/D，F2，Delete | 对象剪切、复制、粘贴、复制副本、改名、删除按可用选择和剪贴板判定。Project 重命名框和其他文本框内不得误删对象 |
-| 文本编辑、弹窗 | Ctrl+Z/Y，Ctrl+S，Esc | 文本历史优先。当前全局 Ctrl+S 是场景保存，不等于专用资产 Save。弹窗会阻止普通快捷键，现有路由允许非文本状态下的历史命令。颜色选择器和破坏性确认框应分别测穿透 |
+| 文本编辑、弹窗 | Ctrl+Z/Y，Ctrl+S，Esc | 文本历史优先。已接入 DocumentCommands 的面板按根窗口焦点分发，子面板与浮窗同样生效。保存与撤销分别注册。弹窗阻止文档按键，须检查颜色选择器和确认框不穿透。未注册的动作沿用场景路由 |
 | 数值框与属性标签 | 单击、拖选、键入、Enter、Esc，标签水平拖动 | 单击数字进入文本编辑，拖选不改变数值。标签拖动按步长更新，同一拖动合为一次历史。向量只改对应轴，精度范围内显示零而非负零 |
 | Project → 引用框或调色板 | 拖入、移出、松开 | 引用框接受匹配资产类型。调色板需要可写文档且打开 Edit Palette，拖入 Sprite 后使用 New Coordinate，冲突时保留候选供另选坐标。切片子资源按独立句柄解析 |
 | Tile Palette → Scene | 选择缩略图，点击或拖动，再切到 Inspector | 使用当前笔刷目标，命中轮廓随鼠标更新。快速移动在格子间插值，松开提交。移动和框选使用起止格，吸管读 Sprite、Tint 与碰撞后切回画笔。显示的目标、受影响对象和历史须一致 |
@@ -103,6 +103,29 @@ Asset Editor 共用 [AssetAuthoringPanel](../Editor/TomCatInut/src/panels/AssetA
 - Rename Asset、Delete Asset、Rename Animator Item、Select Sprite、引用选择器等使用打开时的目标。Enter 确认前验证，Esc 不应传给场景，关闭后归还焦点。重名、丢失、只读、类型错误均要可辨。
 - 高度图导入、移除地形层、放弃地形编辑、重载体素块、构建输出路径等操作要显示受影响对象、范围和是否可撤销。文档保存、场景保存、导入和烘焙分别反馈结果。
 - 后台工程打开、验证和构建进度属于任务状态。仅阻断冲突操作，取消和失败后恢复工具状态。音频、相机、角色、Timeline 和 Montage 的预览退出时必须清理临时资源。
+
+## 制作与调试操作
+
+### 骨骼动画层
+
+1. 用 Animator 打开骨骼 Controller，先设置一个可播放的初始状态。在 Layers & Curves 中用 + Layer 新增一层。进入 Pose Graph 可以检查同一组节点。
+2. 选择 Clip、Blend Tree 或 Start at。Start at 从指定状态独立播放，沿用 Controller 的过渡和共享参数。各层独立推进时钟。若只想影响该层，入口状态与它后续的状态应组成单独的分支。Any State 过渡也会参与判断。
+3. 在 Avatar Mask 填写 Mask root 限定子树。剪辑能够解析到骨架时可用 Add from rig 添加骨骼。比如把 Spine 设为 0.6，Hand 设为 0，检查手部是否仍保持基础动作。叠加层使用休息姿势作默认参考，直接使用剪辑或混合树时可指定参考秒数。
+4. Weight Curve 横轴为基础动作的归一化相位。双击加键，拖动或输入具体数值。设三个键为 (0, 0)、(0.5, 1)、(1, 0)，检查权重随动作淡入和淡出。在没有分叉的链上用 Blend Earlier 和 Blend Later 调整顺序。
+5. Play 时选中绑定该控制器的角色。当前状态有绿色进度条。用 Pause on state 指定状态，基础层或独立层在帧末匹配就会暂停一次。可用编辑器的单帧步进继续检查。该断点按实体、控制器和状态 ID 匹配，跨场景会清除。单帧内进入又退出的状态可能无法命中。
+6. 对旧版 Animator 3D，在 Humanoid Avatar 的表情页先 Set key 再打开 Edit Curve。横轴是秒，插值为线性。Apply to Animator 3D 才写入组件。
+
+### 其他工作区
+
+| 入口 | 操作与边界 |
+| --- | --- |
+| 资产 Inspector → Asset Information | 保存已有动画、调色板或 Apply Prefab 后，Recover previous as copy 从项目 Library 中的上一版生成新资产。核对内容后再决定是否改引用。 |
+| Shader Graph | + Node 可创建 Subtract、Minimum、Maximum、OneMinus、Saturate、Absolute、Dot3、Sine、Fraction。图内撤销只修改草稿，导出的文件与场景材质不会跟随撤销。 |
+| Profiler → Rendering → Module render passes | 对已注册的模块通道启停或在同一注入点调整顺序。失败时显示原因，重新勾选触发重试。改动在本次模块加载期间有效。 |
+| Profiler → … → Frame breakpoint | 选择 CPU 或 GPU 毫秒阈值，Arm and record 后从新帧开始检查。命中冻结采集，Play 时请求暂停。图表的 P50、P95、P99 和最大值取自当前采样窗口的有限正数。图表约每 0.1 秒刷新，暂停时游戏可能已经前进数帧。 |
+| Terrain / Foliage | 鼠标停在 Scene 有效表面时用方括号调整半径。植被先选择 Target。切换目标会清空本工具的旧笔画历史。 |
+| World Partition | 选格后 Build Selected Cell，检查产生的代理，再保存清单。Reload 会先询问是否丢弃草稿。清单保存按文件修改时间检查外部变动。 |
+| UI Layout Group → Layout Preview | 选择横排、竖排或网格，调整内边距、间距和子元素尺寸。橙色标出超出容器的布局矩形。悬停查看子对象名和尺寸。预览不包含最终旋转与裁剪。 |
 
 ## 数据路径与回归入口
 
