@@ -4,6 +4,7 @@
 #include "SceneToolbarDrawing.h"
 #include <ImGui/imgui.h>
 #include <ImGui/imgui_internal.h>
+#include "DocumentCommands.h"
 
 #include <algorithm>
 #include <array>
@@ -1013,6 +1014,9 @@ namespace TomCat {
 			|| m_ViewportState.ActiveColliderHandle != ColliderEditHandle::None;
 
 		const EditorShortcutAction action = ResolveEditorShortcut(context);
+		if ((action==EditorShortcutAction::SaveScene && DocumentCommands::OwnsFocus(true)) ||
+			((action==EditorShortcutAction::Undo || action==EditorShortcutAction::Redo) &&
+			 DocumentCommands::OwnsFocus(false))) return true;
 		switch (action)
 		{
 			case EditorShortcutAction::ToggleScene2D:

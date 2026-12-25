@@ -905,6 +905,24 @@ int main(int argc, char** argv) {
             shared.SelectionContext=map;
             frame("Timeline","Create");
             Require(!map.HasComponent<TimelineDirector>(),"Lock switched Timeline target");
+            // A drag is a single edit. Saving establishes a clean revision without
+            // invalidating history, and branching must discard redo.
+            DraftHistory<int> history;
+            int value=10;
+            bool dirty=false;
+            history.Begin(value,dirty);
+            history.End(11,true,18);
+            history.Begin(11,true);
+            history.End(12,true,18);
+            history.Begin(12,false);
+            history.Step(false,value,dirty);
+            Require(value==10 && dirty && !history.CanStep(false),"draft drag coalescing");
+            history.Step(true,value,dirty);
+            Require(value==12 && !dirty,"return to saved draft");
+            history.Step(false,value,dirty);
+            history.End(13,true,0);
+            Require(!history.CanStep(true),"redo branch survived edit");
+
             frame("Animator","New Controller");
             frame("Animator");
             frame("Tile Palette","Select");

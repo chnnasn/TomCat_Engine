@@ -253,7 +253,7 @@ void AssetAuthoringPanel::DrawTextureWorkspace(AssetDocumentSession& session)
 
 		state.ImportDirty = (state.ImportDraft != state.ImportBase);
 		ImGui::BeginDisabled(!state.ImportDirty);
-		if (ImGui::Button("Apply"))
+		if (DocumentCommands::Button("Apply"))
 		{
 			if (assets.SetImportSettings(session.Key.Handle, state.ImportDraft))
 			{

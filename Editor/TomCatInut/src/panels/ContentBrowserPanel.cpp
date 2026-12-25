@@ -1,4 +1,5 @@
 #include "../EditorVisuals.h"
+#include "../DocumentCommands.h"
 #include "../InspectorControls.h"
 #include "tcpch.h"
 
@@ -2491,7 +2492,7 @@ namespace TomCat {
 			m_AtlasSlices.push_back(std::move(slice));
 			m_AtlasSelectedSlice = m_AtlasSlices.size() - 1;
 		}
-		if (ImGui::Button("Save") && SaveAtlasEditor())
+		if (DocumentCommands::Button("Save") && SaveAtlasEditor())
 		{
 			m_AtlasEditorPath.clear();
 			m_AtlasEditorHandle = AssetHandle(0);

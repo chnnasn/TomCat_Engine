@@ -1,4 +1,5 @@
 #include "panels/InputActionsPanel.h"
+#include "../DocumentCommands.h"
 #include "TomCat/Editor/EditorControls.h"
 
 #include "TomCat/Core/Input.h"
@@ -151,7 +152,7 @@ namespace TomCat {
 		}
 
 		// Toolbar
-		if (ImGui::Button("Save Asset"))
+		if (DocumentCommands::Button("Save Asset"))
 			SaveAsset();
 		ImGui::SameLine();
 		if (ImGui::Button("Save Overrides"))

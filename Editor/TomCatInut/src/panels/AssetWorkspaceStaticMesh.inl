@@ -320,7 +320,7 @@ void AssetAuthoringPanel::DrawStaticMeshWorkspace(
 			}
 			state.ImportDirty = (state.ImportDraft != state.ImportBase);
 			ImGui::BeginDisabled(!state.ImportDirty);
-			if (ImGui::Button("Apply & Reimport"))
+			if (DocumentCommands::Button("Apply & Reimport"))
 			{
 				if (assets.SetImportSettings(session.Key.Handle, state.ImportDraft))
 				{

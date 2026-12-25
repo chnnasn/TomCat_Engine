@@ -355,7 +355,7 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 	const auto writable=edit && WritableCinematicAsset(path);
 	auto reset=[&]{ m_TimelinePreview.reset(); m_PreviewPlaying=false; };
 	ImGui::BeginDisabled(!draft.Dirty || !writable);
-	if (ImGui::Button("Apply"))
+	if (DocumentCommands::Button("Apply"))
 	{
 		std::string baseline,document,error;
 		if (!ReadAuthoringAssetDocument(path,baseline,error) || baseline!=draft.Baseline)
@@ -375,7 +375,7 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 	auto history=[&](const char* label,auto& src,auto& dst) {
 		ImGui::SameLine();
 		ImGui::BeginDisabled(!writable || src.empty());
-		if (ImGui::Button(label))
+		if (DocumentCommands::HistoryButton(label,&src==&draft.Redo))
 		{
 			dst.push_back(std::move(asset)); asset=std::move(src.back()); src.pop_back();
 			draft.Valid=asset.Validate(draft.Validation);

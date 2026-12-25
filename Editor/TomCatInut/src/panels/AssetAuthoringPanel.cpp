@@ -1,4 +1,5 @@
 #include "AssetAuthoringPanel.h"
+#include "../DocumentCommands.h"
 
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Asset/MaterialArtifact.h"
@@ -555,7 +556,7 @@ namespace TomCat {
 		{
 			ImGui::SameLine();
 			ImGui::BeginDisabled(!session.Writable || !session.Dirty || session.ExternalConflict);
-			if (ImGui::Button(Tr("Save", "保存")))
+			if (DocumentCommands::Button(Tr("Save", "保存"),DocumentCommands::Action::Save))
 				SaveActiveSession(session, false);
 			ImGui::EndDisabled();
 
@@ -569,13 +570,13 @@ namespace TomCat {
 
 			ImGui::SameLine();
 			ImGui::BeginDisabled(!session.CanUndo());
-			if (ImGui::Button(Tr("Undo", "撤销")))
+			if (DocumentCommands::Button(Tr("Undo", "撤销"),DocumentCommands::Action::Undo))
 				m_Sessions.Undo(session);
 			ImGui::EndDisabled();
 
 			ImGui::SameLine();
 			ImGui::BeginDisabled(!session.CanRedo());
-			if (ImGui::Button(Tr("Redo", "重做")))
+			if (DocumentCommands::Button(Tr("Redo", "重做"),DocumentCommands::Action::Redo))
 				m_Sessions.Redo(session);
 			ImGui::EndDisabled();
 		}
@@ -605,28 +606,9 @@ namespace TomCat {
 		ImGui::PopStyleVar();
 		ImGui::Separator();
 
-		// Global keyboard shortcuts (disabled while typing in text inputs).
-		if (m_Focused && !ImGui::GetIO().WantTextInput && isTextDoc)
-		{
-			const bool ctrl = ImGui::GetIO().KeyCtrl;
-			if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Z))
-			{
-				if (ImGui::GetIO().KeyShift) m_Sessions.Redo(session);
-				else m_Sessions.Undo(session);
-			}
-			else if (ctrl && ImGui::IsKeyPressed(ImGuiKey_Y))
-			{
-				m_Sessions.Redo(session);
-			}
-			else if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S) && session.Writable && session.Dirty && !session.ExternalConflict)
-			{
-				SaveActiveSession(session, false);
-			}
-			else if (ImGui::IsKeyPressed(ImGuiKey_Escape) && session.InTransaction)
-			{
-				m_Sessions.CancelEditTransaction(session);
-			}
-		}
+		if (m_Focused && isTextDoc && !ImGui::GetIO().WantTextInput && session.InTransaction
+			&& ImGui::IsKeyPressed(ImGuiKey_Escape))
+			m_Sessions.CancelEditTransaction(session);
 	}
 
 	void AssetAuthoringPanel::DrawStatusBanners(AssetDocumentSession& session)

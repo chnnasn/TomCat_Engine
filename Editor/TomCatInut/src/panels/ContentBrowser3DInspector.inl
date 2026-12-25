@@ -94,7 +94,7 @@ void ContentBrowserPanel::Draw3DAssetInspector(const std::filesystem::path& path
         }
         m_MaterialDirty|=edit; m_PreviewDirty|=edit;
         ImGui::BeginDisabled(!m_MaterialDirty);
-        if (ImGui::Button("Save material")) {
+        if (DocumentCommands::Button("Save material")) {
             std::vector<uint8_t> current,artifact;
             std::string error;
             if (ReadInspectorBytes(path,current,error,4*1024*1024) &&

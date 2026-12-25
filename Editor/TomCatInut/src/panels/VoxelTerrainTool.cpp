@@ -1,4 +1,5 @@
 #include "VoxelTerrainTool.h"
+#include "../DocumentCommands.h"
 #include "../EditorViewportHandles.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Editor/EditorCamera.h"
@@ -209,14 +210,14 @@ namespace TomCat {
             if(dirty) ImGui::TextWrapped("Save the draft before switching terrain or closing the project.");
             ImGui::BeginDisabled(!stroke.empty());
             ImGui::BeginDisabled(undo.empty());
-            if(ImGui::Button("Undo")) History(false);
+            if(DocumentCommands::Button("Undo",DocumentCommands::Action::Undo)) History(false);
             ImGui::EndDisabled();
             ImGui::SameLine();
             ImGui::BeginDisabled(redo.empty());
-            if(ImGui::Button("Redo")) History(true);
+            if(DocumentCommands::Button("Redo",DocumentCommands::Action::Redo)) History(true);
             ImGui::EndDisabled();
             ImGui::BeginDisabled(!dirty);
-            if(ImGui::Button("Save terrain")) Save();
+            if(DocumentCommands::Button("Save terrain")) Save();
             ImGui::EndDisabled();
             ImGui::SameLine();
             if(ImGui::Button("Reload")) ImGui::OpenPopup("Reload voxel terrain?");

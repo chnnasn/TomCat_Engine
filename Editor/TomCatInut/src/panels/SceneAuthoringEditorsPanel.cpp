@@ -22,6 +22,7 @@
 #include "TomCat/Utils/FileSystemUtils.h"
 #include "../EditorDragDrop.h"
 #include "../EditorVisuals.h"
+#include "../DocumentCommands.h"
 
 namespace TomCat {
 	using namespace HierarchyDetail;
@@ -62,6 +63,37 @@ namespace TomCat {
 		message = "Cannot find a writable asset path.";
 		return AssetHandle(0);
 	}
+
+	template<class Draft>
+	struct DraftEditScope
+	{
+		Draft& Doc;
+		bool Previous = false;
+		explicit DraftEditScope(Draft& doc) : Doc(doc)
+		{
+			if (!doc.Loaded) return;
+			doc.History.Begin(doc.Asset,doc.Dirty);
+			for (bool redo : {false,true})
+			{
+				ImGui::SameLine();
+				ImGui::BeginDisabled(!doc.History.CanStep(redo));
+				if (DocumentCommands::HistoryButton(redo ? "Redo" : "Undo",redo))
+				{
+					doc.History.Step(redo,doc.Asset,doc.Dirty);
+					doc.Message.clear();
+				}
+				ImGui::EndDisabled();
+			}
+			Previous=doc.Dirty;
+			doc.Dirty=false;
+		}
+		~DraftEditScope()
+		{
+			if (!Doc.Loaded) return;
+			Doc.History.End(Doc.Asset,Doc.Dirty,ImGui::GetActiveID());
+			Doc.Dirty |= Previous;
+		}
+	};
 
 #include "CinematicEditors.inl"
 #include "MontageEditor.inl"
@@ -130,6 +162,7 @@ namespace TomCat {
 			editor.Handle = handle;
 			editor.Path = path;
 			editor.Message.clear();
+			editor.History={};
 			AnimationClipAsset decoded;
 			editor.Loaded = ReadAuthoringAssetDocument(path, document, error)
 				&& AnimationClipAssetCodec::Decode(document, decoded, error);
@@ -151,6 +184,7 @@ namespace TomCat {
 			editor.Handle = handle;
 			editor.Path = path;
 			editor.Message.clear();
+			editor.History={};
 			AnimatorControllerAsset decoded;
 			editor.Loaded = ReadAuthoringAssetDocument(path, document, error)
 				&& AnimatorControllerAssetCodec::Decode(document, decoded, error);
@@ -183,6 +217,7 @@ namespace TomCat {
 			editor.Handle = handle;
 			editor.Path = path;
 			editor.Message.clear();
+			editor.History={};
 			TilePaletteAsset decoded;
 			editor.Loaded = ReadAuthoringAssetDocument(path, document, error)
 				&& TilePaletteAssetCodec::Decode(document, decoded, error);
@@ -343,12 +378,15 @@ namespace TomCat {
 			return;
 		}
 		ImGui::TextDisabled(editor.Dirty ? "Unsaved changes - Save to write this asset" : "All changes saved");
-        if (ImGui::Button("Save")) SaveAnimationClipAsset();
+		ImGui::BeginDisabled(!WritableCinematicAsset(editor.Path));
+		if (DocumentCommands::Button("Save")) SaveAnimationClipAsset();
+		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (ImGui::Button("Revert"))
 		{
 			editor.Dirty = false;
 			OpenAuthoringAsset(editor.Handle, AssetType::AnimationClip);
+			return;
 		}
 		ImGui::SameLine();
 		ImGui::BeginDisabled(editor.Dirty);
@@ -359,6 +397,7 @@ namespace TomCat {
 			editor = {};
 			return;
 		}
+		DraftEditScope history(editor);
 		if (!editor.Message.empty())
 		{
 			ImGui::SameLine();
@@ -553,13 +592,14 @@ namespace TomCat {
 		}
 		ImGui::TextDisabled(editor.Dirty ? "Unsaved changes - Save to write this asset" : "All changes saved");
 		ImGui::BeginDisabled(!WritableCinematicAsset(editor.Path));
-		if (ImGui::Button("Save")) SaveAnimatorControllerAsset();
+		if (DocumentCommands::Button("Save")) SaveAnimatorControllerAsset();
 		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (ImGui::Button("Revert"))
 		{
 			editor.Dirty = false;
 			OpenAuthoringAsset(editor.Handle, AssetType::AnimatorController);
+			return;
 		}
 		ImGui::SameLine();
 		ImGui::BeginDisabled(editor.Dirty);
@@ -570,6 +610,7 @@ namespace TomCat {
 			editor = {};
 			return;
 		}
+		DraftEditScope history(editor);
 		if (!editor.Message.empty())
 		{
 			ImGui::SameLine();
@@ -1401,7 +1442,9 @@ namespace TomCat {
 		}
 		if (static_cast<uint64_t>(m_AnimationClipAssetEditor.Handle) != 0)
 		{
+			ImGui::BeginDisabled(m_Shared.Context && m_Shared.Context->IsRuntimeRunning());
 			DrawAnimationClipAssetEditor();
+			ImGui::EndDisabled();
 			ImGui::End();
 			return;
 		}

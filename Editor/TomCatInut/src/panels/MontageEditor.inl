@@ -44,7 +44,7 @@ void SceneAuthoringEditorsPanel::DrawMontageContent(bool edit)
 	}
 	const bool valid=d.Error.empty();
 	ImGui::BeginDisabled(!writable || !valid || !d.Dirty);
-	if (ImGui::Button("Apply"))
+	if (DocumentCommands::Button("Apply"))
 	{
 		std::string previous,document,error;
 		if (!ReadAuthoringAssetDocument(path,previous,error) || previous!=d.Baseline)
@@ -66,7 +66,7 @@ void SceneAuthoringEditorsPanel::DrawMontageContent(bool edit)
 	auto history=[&](const char* label,auto& src,auto& dest) {
 		same(4);
 		ImGui::BeginDisabled(!writable || src.empty());
-		bool clicked=ImGui::Button(label);
+		bool clicked=DocumentCommands::HistoryButton(label,&src==&d.Redo);
 		ImGui::EndDisabled();
 		if (clicked)
 		{

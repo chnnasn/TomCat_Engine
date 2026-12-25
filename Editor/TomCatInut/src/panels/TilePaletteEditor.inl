@@ -149,7 +149,7 @@ void SceneAuthoringEditorsPanel::OnTilePaletteImGuiRender(bool* open, bool edit)
 		ImGui::Checkbox("Edit Palette",&m_EditPalette);
 		ImGui::SameLine();
 		ImGui::BeginDisabled(!doc.Loaded || !WritableCinematicAsset(doc.Path));
-		if (ImGui::Button("Save")) SaveTilePaletteAsset();
+		if (DocumentCommands::Button("Save")) SaveTilePaletteAsset();
 		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (ImGui::Button("Revert"))
@@ -169,6 +169,7 @@ void SceneAuthoringEditorsPanel::OnTilePaletteImGuiRender(bool* open, bool edit)
 		if (!doc.Message.empty()) ImGui::TextWrapped("%s",doc.Message.c_str());
 		if (doc.Dirty) ImGui::TextDisabled("Save or revert before switching palettes.");
 	}
+	DraftEditScope history(doc);
 	const float extent = 64*InspectorUI::Scale();
 	const auto min = ImGui::GetCursorScreenPos();
 	const ImVec2 size(ImGui::GetContentRegionAvail().x,std::clamp(ImGui::GetContentRegionAvail().y*.47f,extent*2,extent*6));

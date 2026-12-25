@@ -1,5 +1,6 @@
 #pragma once
 #include "../AnimatorGraphView.h"
+#include "../DraftHistory.h"
 #include "TomCat/Asset/TimelineAsset.h"
 #include "TomCat/Asset/AnimationMontage.h"
 
@@ -176,6 +177,7 @@ namespace TomCat {
 			AssetHandle Handle = AssetHandle(0);
 			std::filesystem::path Path;
 			AnimationClipAsset Asset;
+			DraftHistory<AnimationClipAsset> History;
 			size_t SelectedFrame = 0;
 			bool PreviewPlaying = false;
 			float PreviewTime = 0;
@@ -237,6 +239,7 @@ namespace TomCat {
 			AssetHandle Handle = AssetHandle(0);
 			std::filesystem::path Path;
 			AnimatorControllerAsset Asset;
+			DraftHistory<AnimatorControllerAsset> History;
 			std::string Baseline;
 			uint64_t Tree=0, Leaf=0;
 			float Preview=0, PreviewY=0;
@@ -254,6 +257,7 @@ namespace TomCat {
 			AssetHandle Handle = AssetHandle(0);
 			std::filesystem::path Path;
 			TilePaletteAsset Asset;
+			DraftHistory<TilePaletteAsset> History;
 			std::string Baseline;
 			glm::ivec2 DraftCoordinate{ 0, 0 };
 			AssetHandle DraftSprite = AssetHandle(0);
