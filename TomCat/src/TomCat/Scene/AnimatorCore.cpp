@@ -4,8 +4,23 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <unordered_set>
 
 namespace TomCat {
+	float PoseNode::EvaluateWeight(float phase) const
+	{
+		if (WeightCurve.empty()) return Weight;
+		auto end = std::upper_bound(WeightCurve.begin(), WeightCurve.end(), phase,
+			[](float t, const LayerWeightKey& key) { return t < key.Phase; });
+		if (end == WeightCurve.begin()) return Weight * end->Weight;
+		const auto& a = *(end - 1);
+		if (end == WeightCurve.end() || a.Interpolation == LayerWeightKey::Mode::Hold)
+			return Weight * a.Weight;
+		float t = (phase - a.Phase) / (end->Phase - a.Phase);
+		if (a.Interpolation == LayerWeightKey::Mode::Smooth) t = t*t*(3 - 2*t);
+		return Weight * (a.Weight + (end->Weight - a.Weight) * t);
+	}
+
 	BlendTree1D::Weights BlendTree1D::Evaluate(float x) const
 	{
 		auto right = std::lower_bound(Children.begin(), Children.end(), x,
@@ -399,6 +414,20 @@ namespace TomCat {
 				};
 				if (!n.Id || !nodes.emplace(n.Id, &n).second) return fail("missing or duplicate ID");
 				if (PoseInputs(n.Op) < 0) return fail("unknown operation");
+				if ((!n.AvatarMask.empty() || !n.WeightCurve.empty()) &&
+					n.Op != PoseOp::LayerMask && n.Op != PoseOp::Additive) return fail("expected a layer");
+				if (n.AvatarMask.size() > 512 || n.WeightCurve.size() > 1024) return fail("layer too large");
+				std::unordered_set<std::string> bones;
+				for (const auto& b : n.AvatarMask)
+					if (b.Bone.empty() || !bones.insert(b.Bone).second || !(b.Weight >= 0 && b.Weight <= 1))
+						return fail("invalid or duplicate mask bone");
+				float last = -1;
+				for (const auto& k : n.WeightCurve)
+				{
+					if (!(k.Phase >= 0 && k.Phase <= 1 && k.Phase > last && k.Weight >= 0 && k.Weight <= 1)
+						|| int(k.Interpolation) < 0 || int(k.Interpolation) > 2) return fail("invalid layer key");
+					last = k.Phase;
+				}
 				if (n.Op == PoseOp::Slot && (n.SlotKey.empty() || n.Parameter ||
 					!slots.emplace(n.SlotKey, n.Id).second)) return fail("missing, parameterized or duplicate slot");
 				if (n.Op == PoseOp::Output)
@@ -582,6 +611,14 @@ namespace TomCat {
 			compiled.NameToStateIndex.emplace(src.Name, idx);
 			compiled.IdToStateIndex.emplace(id, idx);
 		}
+
+		for (const auto& node : compiled.PoseProgram)
+			if (node.EntryState && (node.Op!=PoseOp::StateMachine ||
+				compiled.FindStateById(node.EntryState)==InvalidIndex))
+			{
+				outError="Invalid layer entry state on node "+std::to_string(node.Id);
+				return false;
+			}
 
 		if (!compiled.States.empty())
 		{
@@ -927,6 +964,21 @@ namespace TomCat {
 			return false;
 		}
 		return EnterStateInternal(instance, idx, restart, loopOverride, query, false, 0.0);
+	}
+
+	bool AnimatorCore::TickLayer(AnimatorGraphInstance& layer, const AnimatorGraphInstance& base,
+		uint64_t entry, double delta, float speed, AnimatorLoopOverride loop, const MotionQueryFn& query)
+	{
+		if (!entry || !base.Graph || !base.Initialized) return false;
+		if (layer.Graph!=base.Graph) BindGraph(layer,base.Graph);
+		// Take the parameter snapshot before the base consumes trigger values.
+		layer.Parameters=base.Parameters;
+		layer.ClipOverrides=base.ClipOverrides;
+		if (base.Stopped) { layer.Initialized=false; return false; }
+		const bool starting=!layer.Initialized;
+		if (starting && !PlayStateById(layer,entry,true,loop,query)) return false;
+		if (!base.Playing || base.Paused || delta<=0) return starting;
+		return Tick(layer,delta,speed,loop,query) || starting;
 	}
 
 	bool AnimatorCore::PlayStateById(AnimatorGraphInstance& instance,

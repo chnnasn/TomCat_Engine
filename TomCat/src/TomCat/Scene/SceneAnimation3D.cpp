@@ -423,6 +423,29 @@ namespace TomCat {
 					layer.Middle = PoseSolver::Resolve(rig, n.Middle);
 					layer.Tip = PoseSolver::Resolve(rig, n.Tip);
 					layer.Mask.clear();
+					layer.BoneWeights.clear();
+					layer.InvalidMask = false;
+					if (!n.AvatarMask.empty())
+					{
+						// Resolve names once on binding. The closest explicit ancestor wins.
+						std::vector<float> rules(rig.Bones.size(), -1.f);
+						for (const auto& rule : n.AvatarMask)
+						{
+							int bone = PoseSolver::Resolve(rig, rule.Bone);
+							if (bone < 0 || rules[bone] >= 0) { layer.InvalidMask = true; break; }
+							rules[bone] = rule.Weight;
+						}
+						layer.BoneWeights.resize(rules.size(), 1.f);
+						for (size_t b = 0; b < rules.size(); ++b)
+						{
+							int parent = int(b);
+							for (size_t depth = 0; depth < rules.size() && size_t(parent) < rules.size(); ++depth)
+							{
+								if (rules[parent] >= 0) { layer.BoneWeights[b] = rules[parent]; break; }
+								parent = rig.Bones[parent].Parent;
+							}
+						}
+					}
 					if ((n.Op == PoseOp::LayerMask || n.Op == PoseOp::Additive) && !n.Bone.empty() && layer.Root >= 0)
 					{
 						for (size_t b = 0; b < rig.Bones.size(); ++b)
@@ -962,6 +985,17 @@ namespace TomCat {
 							a.DefaultMotion, a.LoopOverride, query);
 						++state.PoseRevision;
 					}
+					for (size_t i=0;i<instance.Graph->PoseProgram.size();++i)
+					{
+						const auto& node=instance.Graph->PoseProgram[i];
+						if (!node.EntryState) continue;
+						auto& machine=state.Layers[i].Machine;
+						if (!machine) machine=CreateRef<AnimatorGraphInstance>();
+						else if (machine.use_count()>1) machine=CreateRef<AnimatorGraphInstance>(*machine);
+						if (AnimatorCore::TickLayer(*machine,instance,node.EntryState,advanceClock ? delta : 0.f,
+							std::clamp(a.Speed,0.f,100.f)*node.Speed,a.LoopOverride,query))
+							++state.PoseRevision;
+					}
 					if (advanceClock && delta > 0.0f)
 					{
 						if (AnimatorCore::Tick(state.Graph, static_cast<double>(delta),
@@ -1428,6 +1462,45 @@ namespace TomCat {
 				&& instance.Graph->TargetKind == AnimatorTargetKind::Skeletal
 				&& instance.Initialized;
 			const AnimationLODTier lod = a.AlwaysUpdate ? AnimationLODTier::Full : state.CurrentLODTier;
+			auto sampleState = [&](const AnimatorMotionRef& motion, uint32_t stateIdx, double time, bool loop, std::vector<BonePose>& out)
+			{
+				const auto& cg = *instance.Graph;
+				const BlendTree1D* tree = nullptr;
+				int32_t treeIdx = -1;
+				float parameter = 0.0f;
+				const ResolvedSkeletalMotion* preResolved = nullptr;
+				if (motion.Kind == AnimatorMotionKind::BlendTree)
+				{
+					auto it = cg.IdToBlendTreeIndex.find(motion.EntryId);
+					if (it == cg.IdToBlendTreeIndex.end()) return false;
+					treeIdx = static_cast<int32_t>(it->second);
+					tree = &cg.BlendTreeList[it->second];
+					const uint32_t pIdx = cg.CompiledBlendTrees[it->second].ParamXIndex;
+					parameter = pIdx < instance.Parameters.size() ? instance.Parameters[pIdx].FloatValue : 0.0f;
+				}
+				else if (instance.ClipOverrides.empty()
+					&& stateIdx < scratch.StateClips.size()
+					&& scratch.StateClips[stateIdx].Valid)
+				{
+					preResolved = &scratch.StateClips[stateIdx];
+				}
+				return SampleMotion(rig, mesh.MeshHandle, motion, tree, parameter, time, loop, out,
+					&instance, nullptr, -1, 0.0, false, &scratch, treeIdx, preResolved);
+			};
+			auto sampleMachine = [&](const AnimatorGraphInstance& machine, std::vector<BonePose>& out)
+			{
+				if (!machine.Initialized || !sampleState(machine.ActiveMotion,machine.CurrentStateIndex,
+					machine.Clock.LoopTime,machine.ActiveLoop,out)) return false;
+				if (machine.TransitionActive && machine.TransitionBlendDuration>0)
+				{
+					auto& from=scratch.TransitionPose;
+					if (sampleState(machine.TransitionSourceMotion,machine.TransitionSourceStateIndex,
+						machine.TransitionSourceClock.LoopTime,machine.TransitionSourceLoop,from))
+						BlendPose(out,from,1.f-std::clamp(float(machine.TransitionBlendElapsed /
+							machine.TransitionBlendDuration),0.f,1.f));
+				}
+				return true;
+			};
 
 			if (!resumeFromPause)
 			{
@@ -1438,43 +1511,10 @@ namespace TomCat {
 				{
 					if (useGraph)
 					{
-						const auto& cg = *instance.Graph;
-						auto sampleState = [&](const AnimatorMotionRef& motion, uint32_t stateIdx, double time, bool loop, std::vector<BonePose>& out)
-						{
-							const BlendTree1D* tree = nullptr;
-							int32_t treeIdx = -1;
-							float parameter = 0.0f;
-							const ResolvedSkeletalMotion* preResolved = nullptr;
-							if (motion.Kind == AnimatorMotionKind::BlendTree)
-							{
-								auto it = cg.IdToBlendTreeIndex.find(motion.EntryId);
-								if (it == cg.IdToBlendTreeIndex.end()) return false;
-								treeIdx = static_cast<int32_t>(it->second);
-								tree = &cg.BlendTreeList[it->second];
-								const uint32_t pIdx = cg.CompiledBlendTrees[it->second].ParamXIndex;
-								parameter = pIdx < instance.Parameters.size() ? instance.Parameters[pIdx].FloatValue : 0.0f;
-							}
-							else if (instance.ClipOverrides.empty()
-								&& stateIdx < scratch.StateClips.size()
-								&& scratch.StateClips[stateIdx].Valid)
-							{
-								preResolved = &scratch.StateClips[stateIdx];
-							}
-							return SampleMotion(rig, mesh.MeshHandle, motion, tree, parameter, time, loop, out,
-								&instance, nullptr, -1, 0.0, false, &scratch, treeIdx, preResolved);
-						};
-						if (!sampleState(instance.ActiveMotion, instance.CurrentStateIndex, instance.Clock.LoopTime, instance.ActiveLoop, pose))
+						if (!sampleMachine(instance,pose))
 						{
 							instance.LastDiagnostic = "Missing motion in " + std::string(AnimatorCore::CurrentStateName(instance));
 							rig.Sample(-1, 0.0f, pose);
-						}
-						if (instance.TransitionActive && instance.TransitionBlendDuration > 0.0)
-						{
-							auto& from = scratch.TransitionPose;
-							if (sampleState(instance.TransitionSourceMotion, instance.TransitionSourceStateIndex,
-								instance.TransitionSourceClock.LoopTime, instance.TransitionSourceLoop, from))
-								BlendPose(pose, from, 1.0f - std::clamp(float(instance.TransitionBlendElapsed /
-									instance.TransitionBlendDuration), 0.f, 1.f));
 						}
 					}
 					else
@@ -1600,10 +1640,12 @@ namespace TomCat {
 				auto weightOf = [&](size_t idx) -> float {
 					const auto& n = program[idx];
 					const auto& cn = compiled[idx];
-					if (!n.Parameter || n.Op == PoseOp::OneShot) return n.Weight;
+					const float weight = n.EvaluateWeight(instance.ActiveDuration > 0
+						? float(instance.Clock.LoopTime / instance.ActiveDuration) : 0.f);
+					if (!n.Parameter || n.Op == PoseOp::OneShot) return weight;
 					const float pVal = cn.ParameterIndex < instance.Parameters.size()
 						? instance.Parameters[cn.ParameterIndex].FloatValue : 0.0f;
-					return n.Weight * std::clamp(pVal, 0.0f, 1.0f);
+					return weight * std::clamp(pVal, 0.0f, 1.0f);
 				};
 
 				size_t startIdx = 0;
@@ -1689,7 +1731,15 @@ namespace TomCat {
 						{
 							if (n.Op == PoseOp::StateMachine)
 							{
-								result = pose;
+								if (!n.EntryState) result=pose;
+								else if (!layer.Machine || !sampleMachine(*layer.Machine,result))
+								{
+									result=pose;
+									scratch.GraphInvalid[idx]=1u;
+									if (!instance.Stopped) fail("invalid layer state motion");
+								}
+								else if (state.ExtractBone>=0 && size_t(state.ExtractBone)<result.size())
+									result[state.ExtractBone]=pose[state.ExtractBone];
 							}
 							else
 							{
@@ -1750,11 +1800,12 @@ namespace TomCat {
 						}
 						const auto& overlay = hasShot ? scratch.ShotPose : scratch.GraphPoses[idxB];
 						const bool masked = (n.Op == PoseOp::Additive || n.Op == PoseOp::LayerMask) && !n.Bone.empty();
-						if (masked && layer.Root < 0) { fail("missing or ambiguous mask"); continue; }
+						if (layer.InvalidMask || (masked && layer.Root < 0)) { fail("missing or ambiguous mask"); continue; }
 						auto apply = [&](size_t bi) {
 							if (int(bi) == state.ExtractBone) return;
 							const auto& ref = hasRef ? scratch.ReferencePose[bi] : rig.Bones[bi].Rest;
-							if (!Layer(result[bi], overlay[bi], n.Op == PoseOp::Additive ? &ref : nullptr, w))
+							const float alpha = layer.BoneWeights.empty() ? w : w * layer.BoneWeights[bi];
+							if (alpha > 0 && !Layer(result[bi], overlay[bi], n.Op == PoseOp::Additive ? &ref : nullptr, alpha))
 								fail("zero reference scale");
 						};
 						if (masked) for (auto bi : layer.Mask) apply(bi);

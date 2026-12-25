@@ -622,6 +622,9 @@ namespace TomCat {
 				glm::vec3 Anchor{0}, Origin{0};
 				int Root = -1, Middle = -1, Tip = -1;
 				std::vector<uint16_t> Mask;
+				std::vector<float> BoneWeights;
+				bool InvalidMask = false;
+				Ref<AnimatorGraphInstance> Machine;
 			};
 			// Contiguous per-node layer state indexed directly by CompiledAnimatorGraph::PoseProgram index.
 			std::vector<LayerState> Layers;

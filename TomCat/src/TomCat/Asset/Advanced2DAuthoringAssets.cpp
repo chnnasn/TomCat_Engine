@@ -673,11 +673,26 @@ namespace TomCat {
 				output << YAML::Key << "B" << YAML::Value << n.B;
 				output << YAML::Key << "Tree" << YAML::Value << n.Tree;
 				output << YAML::Key << "Target" << YAML::Value << n.Target;
+				if (n.EntryState) output << YAML::Key << "EntryState" << YAML::Value << n.EntryState;
 				output << YAML::Key << "Parameter" << YAML::Value << n.Parameter;
 				output << YAML::Key << "Name" << YAML::Value << n.Name;
 				output << YAML::Key << "Clip" << YAML::Value << n.Clip;
 				if (n.Op == PoseOp::Slot) output << YAML::Key << "SlotKey" << YAML::Value << n.SlotKey;
 				output << YAML::Key << "Bone" << YAML::Value << n.Bone;
+				if (!n.AvatarMask.empty())
+				{
+					output << YAML::Key << "AvatarMask" << YAML::Value << YAML::BeginSeq;
+					for (const auto& b : n.AvatarMask)
+						output << YAML::Flow << YAML::BeginSeq << b.Bone << b.Weight << YAML::EndSeq;
+					output << YAML::EndSeq;
+				}
+				if (!n.WeightCurve.empty())
+				{
+					output << YAML::Key << "WeightCurve" << YAML::Value << YAML::BeginSeq;
+					for (const auto& k : n.WeightCurve)
+						output << YAML::Flow << YAML::BeginSeq << k.Phase << k.Weight << int(k.Interpolation) << YAML::EndSeq;
+					output << YAML::EndSeq;
+				}
 				output << YAML::Key << "Middle" << YAML::Value << n.Middle;
 				output << YAML::Key << "Tip" << YAML::Value << n.Tip;
 				output << YAML::Key << "Weight" << YAML::Value << n.Weight;
@@ -918,10 +933,29 @@ namespace TomCat {
 					if (item["B"]) n.B = item["B"].as<uint64_t>();
 					if (item["Tree"]) n.Tree = item["Tree"].as<uint64_t>();
 					if (item["Target"]) n.Target = item["Target"].as<uint64_t>();
+					if (item["EntryState"]) n.EntryState = item["EntryState"].as<uint64_t>();
 					if (item["Parameter"]) n.Parameter = item["Parameter"].as<uint64_t>();
 					if (item["Name"]) n.Name = item["Name"].as<std::string>();
 					if (item["Clip"]) n.Clip = item["Clip"].as<std::string>();
 					if (item["Bone"]) n.Bone = item["Bone"].as<std::string>();
+					if (auto mask = item["AvatarMask"])
+					{
+						if (!RequireSequence(mask, 512, "AvatarMask", error)) return false;
+						for (const auto& b : mask)
+						{
+							if (!b.IsSequence() || b.size()!=2) { error="Invalid mask row"; return false; }
+							n.AvatarMask.push_back({b[0].as<std::string>(), b[1].as<float>()});
+						}
+					}
+					if (auto curve = item["WeightCurve"])
+					{
+						if (!RequireSequence(curve, 1024, "WeightCurve", error)) return false;
+						for (const auto& k : curve)
+						{
+							if (!k.IsSequence() || k.size()!=3) { error="Invalid curve key"; return false; }
+							n.WeightCurve.push_back({k[0].as<float>(),k[1].as<float>(),LayerWeightKey::Mode(k[2].as<int>())});
+						}
+					}
 					if (item["Middle"]) n.Middle = item["Middle"].as<std::string>();
 					if (item["Tip"]) n.Tip = item["Tip"].as<std::string>();
 					if (item["Weight"]) n.Weight = item["Weight"].as<float>();

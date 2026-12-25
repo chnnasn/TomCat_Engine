@@ -184,6 +184,14 @@ namespace TomCat {
 		return -1;
 	}
 
+	struct BoneMaskWeight { std::string Bone; float Weight = 1; };
+	struct LayerWeightKey
+	{
+		float Phase = 0, Weight = 1;
+		enum class Mode { Linear, Smooth, Hold };
+		Mode Interpolation = Mode::Linear;
+	};
+
 	struct PoseNode
 	{
 		uint64_t Id = 0, A = 0, B = 0, Tree = 0, Parameter = 0, Target = 0;
@@ -195,6 +203,10 @@ namespace TomCat {
 		bool Sync = false;
 		glm::vec3 Point{0}, Pole{0,0,1}, Axis{0,0,1};
 		float Yaw = 1.04719755f, Pitch = .61086524f, Sole = .06f;
+		uint64_t EntryState = 0; // StateMachine: zero follows base, nonzero owns a playback cursor.
+		std::vector<BoneMaskWeight> AvatarMask;
+		std::vector<LayerWeightKey> WeightCurve;
+		float EvaluateWeight(float phase) const;
 	};
 
 	struct AnimatorGraphBuildInput
@@ -380,6 +392,9 @@ namespace TomCat {
 			std::string_view stateName, bool restart,
 			AnimatorLoopOverride loopOverride,
 			const MotionQueryFn& query);
+
+		static bool TickLayer(AnimatorGraphInstance& layer, const AnimatorGraphInstance& base,
+			uint64_t entry, double delta, float speed, AnimatorLoopOverride loop, const MotionQueryFn& query);
 
 		static bool PlayStateById(AnimatorGraphInstance& instance,
 			uint64_t stateId, bool restart,

@@ -1898,6 +1898,46 @@ static void TestPoseGraph(TomCat::AnimatorControllerAsset controller)
 	AnimatorControllerAsset copy;
 	Require(AnimatorControllerAssetCodec::Encode(controller,text,error) &&
 		AnimatorControllerAssetCodec::Decode(text,copy,error) && copy.PoseNodes.at(2).Bone=="Hips/Spine","Pose v4 round trip");
+	{
+		auto layered=controller;
+		layered.States.push_back({"Aim",AssetHandle(0),1,100,AnimatorMotionKind::SkeletalClipName,"Aim"});
+		auto& source=layered.PoseNodes[1];
+		source.Op=PoseOp::StateMachine;
+		source.Clip.clear();
+		source.EntryState=100;
+		Require(AnimatorControllerAssetCodec::Encode(layered,text,error) &&
+			AnimatorControllerAssetCodec::Decode(text,copy,error) && copy.PoseNodes[1].EntryState==100,
+			"Independent layer entry round trip");
+		auto graph=CreateRef<CompiledAnimatorGraph>();
+		Require(CompiledAnimatorGraph::Compile(copy.BuildGraph(1),*graph,error),"Layer compile");
+		AnimatorGraphInstance base,overlay;
+		auto query=[](const AnimatorMotionRef&) { return AnimatorMotionMetrics{true,1.0,true,0}; };
+		const auto loop=AnimatorLoopOverride::Inherit;
+		AnimatorCore::BindGraph(base,graph);
+		AnimatorCore::Initialize(base,true,true,{},loop,query);
+		AnimatorCore::TickLayer(overlay,base,100,.25f,2,loop,query);
+		Require(AnimatorCore::CurrentStateName(overlay)=="Aim" && overlay.Clock.LoopTime==.5 &&
+			AnimatorCore::CurrentStateName(base)=="Locomotion" && base.Clock.LoopTime==0,
+			"Layer playback must not advance the base clock");
+		AnimatorCore::Pause(base);
+		AnimatorCore::TickLayer(overlay,base,100,.1f,1,loop,query);
+		Require(overlay.Clock.LoopTime==.5,"Paused layer advanced");
+		source.EntryState=999;
+		Require(!AnimatorControllerAssetCodec::Validate(layered,error),"Unknown layer entry accepted");
+	}
+	nodes[2].AvatarMask={{"Spine",0.75f},{"Hand",0.f}};
+	nodes[2].WeightCurve={{0,0},{0.5f,1,LayerWeightKey::Mode::Hold},{1,0}};
+	Require(AnimatorControllerAssetCodec::Encode(controller,text,error) &&
+		AnimatorControllerAssetCodec::Decode(text,copy,error) &&
+		copy.PoseNodes.at(2).AvatarMask.at(1).Weight==0 &&
+		copy.PoseNodes.at(2).EvaluateWeight(.25f)==.5f &&
+		copy.PoseNodes.at(2).EvaluateWeight(.75f)==1, "Layer mask / curve round trip");
+	nodes[2].WeightCurve.back().Phase=.5f;
+	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Duplicate phase accepted");
+	nodes[2].WeightCurve.clear();
+	nodes[2].AvatarMask.back().Bone="Spine";
+	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Duplicate mask accepted");
+	nodes[2].AvatarMask.clear();
 	nodes[2].A=3;
 	Require(!AnimatorControllerAssetCodec::Validate(controller,error),"Pose cycle accepted");
 	nodes[2].A=1; nodes[2].Parameter=1234;
