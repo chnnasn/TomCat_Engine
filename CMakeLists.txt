@@ -619,7 +619,16 @@ if(BUILD_TESTING)
         tc_add_windows_regression(ModuleSdkRegression)
         add_dependencies(ModuleSdkRegression TestModule)
         tc_add_windows_regression(P0SafetyRegression LIBS tc_editor)
-        tc_add_windows_regression(PathVillageRegression LIBS tc_editor)
+        tc_add_windows_regression(PathVillageRegression LIBS tc_editor tc_build_tools)
+        add_custom_target(PathVillageRegression_assets
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/fonts/opensans"
+                "$<TARGET_FILE_DIR:PathVillageRegression>/Packages/fonts/opensans"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/Editor/TomCatInut/Packages/Resources/Sprites/TomCat"
+                "$<TARGET_FILE_DIR:PathVillageRegression>/Packages/Resources/Sprites/TomCat"
+            VERBATIM)
+        add_dependencies(PathVillageRegression PathVillageRegression_assets)
         # PerformanceBaseline is a measurement tool, not a pass/fail regression: it
         # requires an output CSV path (PerformanceBaseline.cpp:26 rejects argc != 2),
         # opens a hidden window and rewrites the working directory. Registering it

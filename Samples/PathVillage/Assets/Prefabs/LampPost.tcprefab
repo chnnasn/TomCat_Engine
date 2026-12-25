@@ -1,0 +1,341 @@
+SchemaVersion: 1
+RootLocalID: 1
+Entities:
+  - LocalID: 1
+    Tag:
+      Tag: LampPost
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 1
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: LampPost
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 0, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 0, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+    Parent: 0
+  - LocalID: 2
+    Tag:
+      Tag: Pole
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 1.29999995, 0]
+      Rotation: [0, -0, 0]
+      Scale: [0.159999996, 2.5999999, 0.159999996]
+    LocalTransform:
+      Translation: [0, 1.29999995, 0]
+      Rotation: [0, -0, 0]
+      Scale: [0.159999996, 2.5999999, 0.159999996]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 2
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Pole
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 1.29999995, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, -0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.159999996, 2.5999999, 0.159999996]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 1.29999995, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.159999996, 2.5999999, 0.159999996]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 5
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value: []
+    Parent: 1
+  - LocalID: 3
+    Tag:
+      Tag: Lantern
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 2.75, 0]
+      Rotation: [0, -0, 0]
+      Scale: [0.419999987, 0.419999987, 0.419999987]
+    LocalTransform:
+      Translation: [0, 2.75, 0]
+      Rotation: [0, -0, 0]
+      Scale: [0.419999987, 0.419999987, 0.419999987]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 3
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Lantern
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 2.75, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, -0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.419999987, 0.419999987, 0.419999987]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 2.75, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.419999987, 0.419999987, 0.419999987]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 1
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value: []
+    Parent: 1

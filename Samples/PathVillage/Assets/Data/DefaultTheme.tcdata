@@ -1,0 +1,8 @@
+{
+  "$type": "PathVillage.Themes.VillageThemeConfig",
+  "Name": "DefaultTheme",
+  "PaletteName": "GoldenDusk",
+  "AmbientIntensity": 0.85,
+  "LampSpacingMeters": 8,
+  "EnableFog": true
+}

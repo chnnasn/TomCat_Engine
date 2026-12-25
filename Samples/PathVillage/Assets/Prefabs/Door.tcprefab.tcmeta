@@ -3,6 +3,6 @@ Asset:
   Handle: 5332022599030082498
   Type: Prefab
   ImportSettings:
-    {}
+    AlwaysPackage: true
   SubAssets:
     []

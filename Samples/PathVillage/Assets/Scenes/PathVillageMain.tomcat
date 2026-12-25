@@ -1,7 +1,7 @@
 SchemaVersion: 11
-SceneName: Untitled
+SceneName: PathVillageMain
 Entities:
-  - Entity: 10257245709731261714
+  - Entity: 17257704120645200212
     Tag:
       Tag: MainCamera
       Visible: true
@@ -10,12 +10,12 @@ Entities:
       Layer: 0
       HierarchyIcon: Entity
     Transform:
-      Translation: [0, 12, -15]
-      Rotation: [-0.550000012, 0, 0]
+      Translation: [0, 14, -14]
+      Rotation: [-0.579999983, 0, 0]
       Scale: [1, 1, 1]
     LocalTransform:
-      Translation: [0, 12, -15]
-      Rotation: [-0.550000012, 0, 0]
+      Translation: [0, 14, -14]
+      Rotation: [-0.579999983, 0, 0]
       Scale: [1, 1, 1]
     Camera:
       Camera:
@@ -39,7 +39,7 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Value
-            Value: 10257245709731261714
+            Value: 17257704120645200212
       - TypeId: 11457157452030541826
         StableName: TomCat.Tag
         SchemaVersion: 1
@@ -69,19 +69,19 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Translation
-            Value: [0, 12, -15]
+            Value: [0, 14, -14]
           - PropertyId: 2
             StableName: Rotation
-            Value: [-0.550000012, 0, 0]
+            Value: [-0.579999983, 0, 0]
           - PropertyId: 3
             StableName: Scale
             Value: [1, 1, 1]
           - PropertyId: 4
             StableName: LocalTranslation
-            Value: [0, 12, -15]
+            Value: [0, 14, -14]
           - PropertyId: 5
             StableName: LocalRotation
-            Value: [-0.550000012, 0, 0]
+            Value: [-0.579999983, 0, 0]
           - PropertyId: 6
             StableName: LocalScale
             Value: [1, 1, 1]
@@ -132,21 +132,21 @@ Entities:
             StableName: Vignette
             Value: 0
     Parent: 0
-  - Entity: 16206474943412822416
+  - Entity: 131497202419253216
     Tag:
-      Tag: Sun
+      Tag: SunLight
       Visible: true
     EntityMetadata:
       GameplayTag: Untagged
       Layer: 0
       HierarchyIcon: Entity
     Transform:
-      Translation: [0, 0, 0]
-      Rotation: [0, 0, 0]
+      Translation: [0, 20, 0]
+      Rotation: [-0.779999971, 0.449999988, 0]
       Scale: [1, 1, 1]
     LocalTransform:
-      Translation: [0, 0, 0]
-      Rotation: [0, 0, 0]
+      Translation: [0, 20, 0]
+      Rotation: [-0.779999971, 0.449999988, 0]
       Scale: [1, 1, 1]
     Components:
       - TypeId: 11457157452030541825
@@ -155,14 +155,14 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Value
-            Value: 16206474943412822416
+            Value: 131497202419253216
       - TypeId: 11457157452030541826
         StableName: TomCat.Tag
         SchemaVersion: 1
         Properties:
           - PropertyId: 1
             StableName: Name
-            Value: Sun
+            Value: SunLight
           - PropertyId: 2
             StableName: Visible
             Value: true
@@ -185,19 +185,19 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Translation
-            Value: [0, 0, 0]
+            Value: [0, 20, 0]
           - PropertyId: 2
             StableName: Rotation
-            Value: [0, 0, 0]
+            Value: [-0.779999971, 0.449999988, 0]
           - PropertyId: 3
             StableName: Scale
             Value: [1, 1, 1]
           - PropertyId: 4
             StableName: LocalTranslation
-            Value: [0, 0, 0]
+            Value: [0, 20, 0]
           - PropertyId: 5
             StableName: LocalRotation
-            Value: [0, 0, 0]
+            Value: [-0.779999971, 0.449999988, 0]
           - PropertyId: 6
             StableName: LocalScale
             Value: [1, 1, 1]
@@ -216,7 +216,7 @@ Entities:
             Value: [1, 1, 1, 1]
           - PropertyId: 1703
             StableName: Intensity
-            Value: 3
+            Value: 2
           - PropertyId: 1704
             StableName: Range
             Value: 10
@@ -236,7 +236,7 @@ Entities:
             StableName: ShadowExtent
             Value: 30
     Parent: 0
-  - Entity: 593515185517664044
+  - Entity: 12590615093863674591
     Tag:
       Tag: VillageGround
       Visible: true
@@ -245,13 +245,13 @@ Entities:
       Layer: 0
       HierarchyIcon: Entity
     Transform:
-      Translation: [0, 0, 0]
+      Translation: [0, -0.25, 10]
       Rotation: [0, 0, 0]
-      Scale: [1, 1, 1]
+      Scale: [80, 0.5, 80]
     LocalTransform:
-      Translation: [0, 0, 0]
+      Translation: [0, -0.25, 10]
       Rotation: [0, 0, 0]
-      Scale: [1, 1, 1]
+      Scale: [80, 0.5, 80]
     Components:
       - TypeId: 11457157452030541825
         StableName: TomCat.ID
@@ -259,7 +259,7 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Value
-            Value: 593515185517664044
+            Value: 12590615093863674591
       - TypeId: 11457157452030541826
         StableName: TomCat.Tag
         SchemaVersion: 1
@@ -289,22 +289,87 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Translation
-            Value: [0, 0, 0]
+            Value: [0, -0.25, 10]
           - PropertyId: 2
             StableName: Rotation
             Value: [0, 0, 0]
           - PropertyId: 3
             StableName: Scale
-            Value: [1, 1, 1]
+            Value: [80, 0.5, 80]
           - PropertyId: 4
             StableName: LocalTranslation
-            Value: [0, 0, 0]
+            Value: [0, -0.25, 10]
           - PropertyId: 5
             StableName: LocalRotation
             Value: [0, 0, 0]
           - PropertyId: 6
             StableName: LocalScale
-            Value: [1, 1, 1]
+            Value: [80, 0.5, 80]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 1
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
       - TypeId: 11457157452030541859
         StableName: TomCat.BoxCollider3D
         SchemaVersion: 1
@@ -326,7 +391,7 @@ Entities:
             Value: [0, 0, 0]
           - PropertyId: 2505
             StableName: Size
-            Value: [60, 0.5, 60]
+            Value: [1, 1, 1]
           - PropertyId: 2506
             StableName: Density
             Value: 1
@@ -337,12 +402,12 @@ Entities:
             StableName: Restitution
             Value: 0
     Parent: 0
-  - Entity: 13179163161358604202
+  - Entity: 2180646357791022225
     Tag:
-      Tag: Player
+      Tag: VillageRoad
       Visible: true
     EntityMetadata:
-      GameplayTag: Player
+      GameplayTag: Untagged
       Layer: 0
       HierarchyIcon: Entity
     Transform:
@@ -360,7 +425,1827 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Value
-            Value: 13179163161358604202
+            Value: 2180646357791022225
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: VillageRoad
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 0, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 0, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+      - TypeId: 11457157452030541891
+        StableName: TomCat.SplinePath
+        SchemaVersion: 1
+        Properties:
+          Enabled: true
+          Interpolation: 1
+          Closed: false
+          SubdivisionsPerSegment: 24
+          PublishToRuntimeBatch: true
+          ShowInMinimap: true
+          InstancerPrefab: 2530479508467432078
+          GeneratorId: VillageLamps
+          Spacing: 8
+          LateralOffset: 2.79999995
+          AlignToTangent: true
+          Points:
+            - PointId: 1
+              LocalPosition: [0, 0, 0]
+              InTangent: [0, 0, -2]
+              OutTangent: [-3, 0, 4]
+              Roll: 0
+            - PointId: 2
+              LocalPosition: [-10, 0, 10]
+              InTangent: [0, 0, -4]
+              OutTangent: [4, 0, 4]
+              Roll: 0
+            - PointId: 3
+              LocalPosition: [12, 0, 16]
+              InTangent: [-5, 0, -2]
+              OutTangent: [2, 0, 2]
+              Roll: 0
+          Events:
+            - EventId: 1
+              Name: MidRoadCheckpoint
+              Distance: 16
+              Direction: 0
+              TriggerOnce: true
+          GeneratedEntities:
+            - 18440458054305862912
+            - 4900994964791183412
+            - 3913518591376010342
+            - 13208773191570693023
+            - 1458418302336412391
+    Parent: 0
+  - Entity: 18440458054305862912
+    Tag:
+      Tag: VillageLamps/spacing_0
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [2.24000001, 0, 1.68000007]
+      Rotation: [0, -0.643501163, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [2.24000001, 0, 1.68000007]
+      Rotation: [0, -0.643501163, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 18440458054305862912
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: VillageLamps/spacing_0
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [2.24000001, 0, 1.68000007]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, -0.643501163, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [2.24000001, 0, 1.68000007]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -0.643501163, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+    Parent: 0
+  - Entity: 15267954396499913746
+    Tag:
+      Tag: Pole
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [2.23999977, 1.29999995, 1.68000007]
+      Rotation: [0, -0.643501222, 0]
+      Scale: [0.160000011, 2.5999999, 0.160000011]
+    LocalTransform:
+      Translation: [-2.38418579e-07, 1.29999995, 1.19209304e-07]
+      Rotation: [0, -4.65661252e-08, 0]
+      Scale: [0.160000011, 2.5999999, 0.160000011]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 15267954396499913746
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Pole
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [2.23999977, 1.29999995, 1.68000007]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, -0.643501222, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.160000011, 2.5999999, 0.160000011]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [-2.38418579e-07, 1.29999995, 1.19209304e-07]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -4.65661252e-08, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.160000011, 2.5999999, 0.160000011]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 5
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 18440458054305862912
+  - Entity: 1613314878861606902
+    Tag:
+      Tag: Lantern
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [2.23999977, 2.75, 1.68000007]
+      Rotation: [0, -0.643501401, 0]
+      Scale: [0.419999957, 0.419999987, 0.419999957]
+    LocalTransform:
+      Translation: [-2.38418579e-07, 2.75, 1.19209304e-07]
+      Rotation: [0, -7.09579098e-08, 0]
+      Scale: [0.419999987, 0.419999987, 0.419999987]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 1613314878861606902
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Lantern
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [2.23999977, 2.75, 1.68000007]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, -0.643501401, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.419999957, 0.419999987, 0.419999957]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [-2.38418579e-07, 2.75, 1.19209304e-07]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -7.09579098e-08, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.419999987, 0.419999987, 0.419999987]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 1
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 18440458054305862912
+  - Entity: 4900994964791183412
+    Tag:
+      Tag: VillageLamps/spacing_1
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-4.55441189, 0, 7.31923485]
+      Rotation: [0, -0.954539001, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [-4.55441189, 0, 7.31923485]
+      Rotation: [0, -0.954539001, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 4900994964791183412
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: VillageLamps/spacing_1
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-4.55441189, 0, 7.31923485]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, -0.954539001, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [-4.55441189, 0, 7.31923485]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -0.954539001, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+    Parent: 0
+  - Entity: 4077835186725236879
+    Tag:
+      Tag: Pole (1)
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-4.55441189, 1.29999995, 7.31923485]
+      Rotation: [0, -0.954539001, 0]
+      Scale: [0.159999996, 2.5999999, 0.159999996]
+    LocalTransform:
+      Translation: [0, 1.29999995, 0]
+      Rotation: [0, -4.65661287e-08, 0]
+      Scale: [0.159999996, 2.5999999, 0.159999996]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 4077835186725236879
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Pole (1)
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-4.55441189, 1.29999995, 7.31923485]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, -0.954539001, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.159999996, 2.5999999, 0.159999996]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 1.29999995, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -4.65661287e-08, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.159999996, 2.5999999, 0.159999996]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 5
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 4900994964791183412
+  - Entity: 14777651697616117005
+    Tag:
+      Tag: Lantern (1)
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-4.55441189, 2.75, 7.31923485]
+      Rotation: [0, -0.954539001, 0]
+      Scale: [0.419999987, 0.419999987, 0.419999987]
+    LocalTransform:
+      Translation: [0, 2.75, 0]
+      Rotation: [0, -0, 0]
+      Scale: [0.419999987, 0.419999987, 0.419999987]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 14777651697616117005
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Lantern (1)
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-4.55441189, 2.75, 7.31923485]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, -0.954539001, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.419999987, 0.419999987, 0.419999987]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 2.75, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.419999987, 0.419999987, 0.419999987]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 1
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 4900994964791183412
+  - Entity: 3913518591376010342
+    Tag:
+      Tag: VillageLamps/spacing_2
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-7.34043646, 0, 8.54378986]
+      Rotation: [0, 1.00921988, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [-7.34043646, 0, 8.54378986]
+      Rotation: [0, 1.00921988, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 3913518591376010342
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: VillageLamps/spacing_2
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-7.34043646, 0, 8.54378986]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.00921988, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [-7.34043646, 0, 8.54378986]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 1.00921988, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+    Parent: 0
+  - Entity: 8428312171083229179
+    Tag:
+      Tag: Pole (2)
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-7.34043646, 1.29999995, 8.54378986]
+      Rotation: [0, 1.00921988, 0]
+      Scale: [0.159999982, 2.5999999, 0.159999982]
+    LocalTransform:
+      Translation: [0, 1.29999995, 2.38418579e-07]
+      Rotation: [0, 4.65661287e-08, 0]
+      Scale: [0.159999996, 2.5999999, 0.159999996]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 8428312171083229179
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Pole (2)
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-7.34043646, 1.29999995, 8.54378986]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.00921988, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.159999982, 2.5999999, 0.159999982]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 1.29999995, 2.38418579e-07]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 4.65661287e-08, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.159999996, 2.5999999, 0.159999996]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 5
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 3913518591376010342
+  - Entity: 8682780391616672242
+    Tag:
+      Tag: Lantern (2)
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-7.34043646, 2.75, 8.54378986]
+      Rotation: [0, 1.00921988, 0]
+      Scale: [0.419999957, 0.419999987, 0.419999957]
+    LocalTransform:
+      Translation: [0, 2.75, 2.38418579e-07]
+      Rotation: [0, -3.54789549e-08, 0]
+      Scale: [0.419999987, 0.419999987, 0.419999987]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 8682780391616672242
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Lantern (2)
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-7.34043646, 2.75, 8.54378986]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.00921988, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.419999957, 0.419999987, 0.419999957]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 2.75, 2.38418579e-07]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -3.54789549e-08, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.419999987, 0.419999987, 0.419999987]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 1
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 3913518591376010342
+  - Entity: 13208773191570693023
+    Tag:
+      Tag: VillageLamps/spacing_3
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-0.733306706, 0, 10.6547146]
+      Rotation: [0, 1.37748826, 0]
+      Scale: [0.99999994, 1, 0.99999994]
+    LocalTransform:
+      Translation: [-0.733306706, 0, 10.6547146]
+      Rotation: [0, 1.37748826, 0]
+      Scale: [0.99999994, 1, 0.99999994]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 13208773191570693023
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: VillageLamps/spacing_3
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-0.733306706, 0, 10.6547146]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.37748826, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.99999994, 1, 0.99999994]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [-0.733306706, 0, 10.6547146]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 1.37748826, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.99999994, 1, 0.99999994]
+    Parent: 0
+  - Entity: 14931410995475484798
+    Tag:
+      Tag: Pole (3)
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-0.733306825, 1.29999995, 10.6547146]
+      Rotation: [0, 1.37748802, 0]
+      Scale: [0.160000026, 2.5999999, 0.160000026]
+    LocalTransform:
+      Translation: [0, 1.29999995, -1.1920929e-07]
+      Rotation: [0, -1.74622954e-07, 0]
+      Scale: [0.160000026, 2.5999999, 0.160000026]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 14931410995475484798
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Pole (3)
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-0.733306825, 1.29999995, 10.6547146]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.37748802, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.160000026, 2.5999999, 0.160000026]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 1.29999995, -1.1920929e-07]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -1.74622954e-07, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.160000026, 2.5999999, 0.160000026]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 5
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 13208773191570693023
+  - Entity: 13151923452660341320
+    Tag:
+      Tag: Lantern (3)
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-0.733306825, 2.75, 10.6547146]
+      Rotation: [0, 1.37748802, 0]
+      Scale: [0.420000046, 0.419999987, 0.420000046]
+    LocalTransform:
+      Translation: [0, 2.75, -1.1920929e-07]
+      Rotation: [0, -1.77394753e-07, 0]
+      Scale: [0.420000046, 0.419999987, 0.420000046]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 13151923452660341320
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Lantern (3)
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-0.733306825, 2.75, 10.6547146]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.37748802, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.420000046, 0.419999987, 0.420000046]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 2.75, -1.1920929e-07]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -1.77394753e-07, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.420000046, 0.419999987, 0.420000046]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 1
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 13208773191570693023
+  - Entity: 1458418302336412391
+    Tag:
+      Tag: VillageLamps/spacing_4
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [7.08765364, 0, 11.9541368]
+      Rotation: [0, 1.40298796, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [7.08765364, 0, 11.9541368]
+      Rotation: [0, 1.40298796, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 1458418302336412391
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: VillageLamps/spacing_4
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [7.08765364, 0, 11.9541368]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.40298796, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [7.08765364, 0, 11.9541368]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 1.40298796, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+    Parent: 0
+  - Entity: 9606316641309473612
+    Tag:
+      Tag: Pole (4)
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [7.08765364, 1.29999995, 11.9541368]
+      Rotation: [0, 1.40298796, 0]
+      Scale: [0.159999996, 2.5999999, 0.159999996]
+    LocalTransform:
+      Translation: [0, 1.29999995, 0]
+      Rotation: [0, -0, 0]
+      Scale: [0.159999996, 2.5999999, 0.159999996]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 9606316641309473612
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Pole (4)
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [7.08765364, 1.29999995, 11.9541368]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.40298796, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.159999996, 2.5999999, 0.159999996]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 1.29999995, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.159999996, 2.5999999, 0.159999996]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 5
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 1458418302336412391
+  - Entity: 3630118486174646951
+    Tag:
+      Tag: Lantern (4)
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [7.08765364, 2.75, 11.9541368]
+      Rotation: [0, 1.4029876, 0]
+      Scale: [0.420000017, 0.419999987, 0.420000017]
+    LocalTransform:
+      Translation: [0, 2.75, 0]
+      Rotation: [0, -3.19310601e-07, 0]
+      Scale: [0.419999987, 0.419999987, 0.419999987]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 3630118486174646951
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Lantern (4)
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [7.08765364, 2.75, 11.9541368]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 1.4029876, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [0.420000017, 0.419999987, 0.420000017]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 2.75, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -3.19310601e-07, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [0.419999987, 0.419999987, 0.419999987]
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 1
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
+    Parent: 1458418302336412391
+  - Entity: 7090314524528363933
+    Tag:
+      Tag: Player
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Player
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 1, 0]
+      Rotation: [0, 0, 0]
+      Scale: [0.699999988, 1.79999995, 0.699999988]
+    LocalTransform:
+      Translation: [0, 1, 0]
+      Rotation: [0, 0, 0]
+      Scale: [0.699999988, 1.79999995, 0.699999988]
+    CSharpScripts:
+      Scripts:
+        - AttachmentID: 10625947366477400468
+          Enabled: true
+          ScriptHandle: 18080844076619001136
+          ClassName: PathVillage.PlayerMover
+          Fields: []
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 7090314524528363933
       - TypeId: 11457157452030541826
         StableName: TomCat.Tag
         SchemaVersion: 1
@@ -390,22 +2275,98 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Translation
-            Value: [0, 0, 0]
+            Value: [0, 1, 0]
           - PropertyId: 2
             StableName: Rotation
             Value: [0, 0, 0]
           - PropertyId: 3
             StableName: Scale
-            Value: [1, 1, 1]
+            Value: [0.699999988, 1.79999995, 0.699999988]
           - PropertyId: 4
             StableName: LocalTranslation
-            Value: [0, 0, 0]
+            Value: [0, 1, 0]
           - PropertyId: 5
             StableName: LocalRotation
             Value: [0, 0, 0]
           - PropertyId: 6
             StableName: LocalScale
-            Value: [1, 1, 1]
+            Value: [0.699999988, 1.79999995, 0.699999988]
+      - TypeId: 11457157452030541833
+        StableName: TomCat.CSharpScripts
+        SchemaVersion: 1
+        Properties:
+          Scripts:
+            - AttachmentID: 10625947366477400468
+              Enabled: true
+              ScriptHandle: 18080844076619001136
+              ClassName: PathVillage.PlayerMover
+              Fields:
+                []
+      - TypeId: 11457157452030541846
+        StableName: TomCat.MeshRenderer
+        SchemaVersion: 3
+        Properties:
+          - PropertyId: 1600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 1601
+            StableName: Color
+            Value: [1, 1, 1, 1]
+          - PropertyId: 1602
+            StableName: Mesh
+            Value: 0
+          - PropertyId: 1603
+            StableName: Primitive
+            Value: 4
+          - PropertyId: 1604
+            StableName: Albedo
+            Value: 0
+          - PropertyId: 1605
+            StableName: UseTexture
+            Value: false
+          - PropertyId: 1606
+            StableName: Metallic
+            Value: 0
+          - PropertyId: 1607
+            StableName: Roughness
+            Value: 0.5
+          - PropertyId: 1608
+            StableName: AmbientOcclusion
+            Value: 1
+          - PropertyId: 1609
+            StableName: Emission
+            Value: [0, 0, 0, 1]
+          - PropertyId: 1610
+            StableName: EmissionIntensity
+            Value: 0
+          - PropertyId: 1611
+            StableName: CastShadows
+            Value: true
+          - PropertyId: 1612
+            StableName: ReceiveShadows
+            Value: true
+          - PropertyId: 1614
+            StableName: ContributeGI
+            Value: true
+          - PropertyId: 1615
+            StableName: ReceiveLightmap
+            Value: false
+          - PropertyId: 1616
+            StableName: LightmapIndex
+            Value: -1
+          - PropertyId: 1617
+            StableName: LightmapScaleOffset
+            Value: [1, 1, 0, 0]
+          - PropertyId: 1618
+            StableName: LightmapAtlas
+            Value: 0
+          - PropertyId: 1619
+            StableName: MorphWeights
+            Value: ""
+          - PropertyId: 1613
+            StableName: MaterialSlots
+            Value:
+              []
       - TypeId: 11457157452030541863
         StableName: TomCat.CharacterController3D
         SchemaVersion: 1
@@ -443,10 +2404,244 @@ Entities:
           - PropertyId: 2910
             StableName: PushForce
             Value: 100
+      - TypeId: 11457157452030541892
+        StableName: TomCat.SplineFollower
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 4600
+            StableName: Enabled
+            Value: true
+          - PropertyId: 4601
+            StableName: SplineEntity
+            Value: 2180646357791022225
+          - PropertyId: 4602
+            StableName: PlacementKey
+            Value: player/main
+          - PropertyId: 4603
+            StableName: Speed
+            Value: 5
+          - PropertyId: 4604
+            StableName: CurrentDistance
+            Value: 0
+          - PropertyId: 4605
+            StableName: LateralOffset
+            Value: 0
+          - PropertyId: 4606
+            StableName: HeightOffset
+            Value: 1
+          - PropertyId: 4607
+            StableName: Loop
+            Value: false
+          - PropertyId: 4608
+            StableName: AlignRotation
+            Value: true
+          - PropertyId: 4609
+            StableName: AutoMove
+            Value: false
+      - TypeId: 11457157452030541894
+        StableName: TomCat.MapMarker
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 4800
+            StableName: Enabled
+            Value: true
+          - PropertyId: 4801
+            StableName: IconId
+            Value: 1
+          - PropertyId: 4802
+            StableName: Color
+            Value: [0.25, 1, 0.449999988, 1]
+          - PropertyId: 4803
+            StableName: IconSize
+            Value: 14
+          - PropertyId: 4804
+            StableName: ClampToEdge
+            Value: false
+          - PropertyId: 4805
+            StableName: FollowEntityHeading
+            Value: true
     Parent: 0
-  - Entity: 9344301130056548547
+  - Entity: 1081631014264475475
     Tag:
-      Tag: MinimapCanvas
+      Tag: Room_A
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [-10, 0, 14]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [-10, 0, 14]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 1081631014264475475
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Room_A
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [-10, 0, 14]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [-10, 0, 14]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+      - TypeId: 11457157452030541890
+        StableName: TomCat.SceneInstanceAnchor
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 4400
+            StableName: Enabled
+            Value: true
+          - PropertyId: 4401
+            StableName: TemplateScene
+            Value: 9738288011634146690
+          - PropertyId: 4402
+            StableName: PlacementKey
+            Value: village/a
+          - PropertyId: 4403
+            StableName: AutoInstantiateOnStart
+            Value: true
+          - PropertyId: 4404
+            StableName: RestoreSavedState
+            Value: true
+    Parent: 0
+  - Entity: 13376501414588961485
+    Tag:
+      Tag: Room_B
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [12, 0, 20]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [12, 0, 20]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 13376501414588961485
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: Room_B
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [12, 0, 20]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [12, 0, 20]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+      - TypeId: 11457157452030541890
+        StableName: TomCat.SceneInstanceAnchor
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 4400
+            StableName: Enabled
+            Value: true
+          - PropertyId: 4401
+            StableName: TemplateScene
+            Value: 9738288011634146690
+          - PropertyId: 4402
+            StableName: PlacementKey
+            Value: village/b
+          - PropertyId: 4403
+            StableName: AutoInstantiateOnStart
+            Value: true
+          - PropertyId: 4404
+            StableName: RestoreSavedState
+            Value: true
+    Parent: 0
+  - Entity: 17738501244819979363
+    Tag:
+      Tag: MapAnchor
       Visible: true
     EntityMetadata:
       GameplayTag: Untagged
@@ -467,14 +2662,115 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Value
-            Value: 9344301130056548547
+            Value: 17738501244819979363
       - TypeId: 11457157452030541826
         StableName: TomCat.Tag
         SchemaVersion: 1
         Properties:
           - PropertyId: 1
             StableName: Name
-            Value: MinimapCanvas
+            Value: MapAnchor
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 0, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 0, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, 0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+      - TypeId: 11457157452030541893
+        StableName: TomCat.MapAnchor
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 4700
+            StableName: Enabled
+            Value: true
+          - PropertyId: 4701
+            StableName: ProjectionPlane
+            Value: 0
+          - PropertyId: 4702
+            StableName: CalibrationMode
+            Value: 0
+          - PropertyId: 4703
+            StableName: WorldPointA
+            Value: [-40, -20]
+          - PropertyId: 4704
+            StableName: MapUVA
+            Value: [0, 0]
+          - PropertyId: 4705
+            StableName: WorldPointB
+            Value: [40, 50]
+          - PropertyId: 4706
+            StableName: MapUVB
+            Value: [1, 1]
+          - PropertyId: 4707
+            StableName: WorldPointC
+            Value: [30, -30]
+          - PropertyId: 4708
+            StableName: MapUVC
+            Value: [1, 0]
+    Parent: 0
+  - Entity: 13611664110498314983
+    Tag:
+      Tag: HUDCanvas
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 13611664110498314983
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: HUDCanvas
           - PropertyId: 2
             StableName: Visible
             Value: true
@@ -525,7 +2821,7 @@ Entities:
             Value: 1
           - PropertyId: 11457474111379341315
             StableName: ReferenceResolution
-            Value: [1920, 1080]
+            Value: [1280, 720]
           - PropertyId: 11457474111379341316
             StableName: MatchWidthOrHeight
             Value: 0.5
@@ -550,8 +2846,21 @@ Entities:
           - PropertyId: 11457474111379341323
             StableName: DepthTest
             Value: true
+      - TypeId: 11457438927007252487
+        StableName: TomCat.UIEventSystem
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 11457562072309563393
+            StableName: Enabled
+            Value: true
+          - PropertyId: 11457562072309563394
+            StableName: ConsumeGameplayInput
+            Value: true
+          - PropertyId: 11457562072309563395
+            StableName: WrapNavigation
+            Value: true
     Parent: 0
-  - Entity: 9760171856775904278
+  - Entity: 11063614302765909675
     Tag:
       Tag: MinimapMask
       Visible: true
@@ -574,7 +2883,7 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Value
-            Value: 9760171856775904278
+            Value: 11063614302765909675
       - TypeId: 11457157452030541826
         StableName: TomCat.Tag
         SchemaVersion: 1
@@ -626,19 +2935,19 @@ Entities:
         Properties:
           - PropertyId: 11457491703565385729
             StableName: AnchorMin
-            Value: [0.5, 0.5]
+            Value: [1, 1]
           - PropertyId: 11457491703565385730
             StableName: AnchorMax
-            Value: [0.5, 0.5]
+            Value: [1, 1]
           - PropertyId: 11457491703565385731
             StableName: Pivot
-            Value: [0.5, 0.5]
+            Value: [1, 1]
           - PropertyId: 11457491703565385732
             StableName: AnchoredPosition
-            Value: [0, 0]
+            Value: [-24, -24]
           - PropertyId: 11457491703565385733
             StableName: SizeDelta
-            Value: [200, 200]
+            Value: [210, 210]
           - PropertyId: 11457491703565385734
             StableName: ClipChildren
             Value: true
@@ -660,4 +2969,310 @@ Entities:
           - PropertyId: 11457491703565385740
             StableName: IgnoreLayout
             Value: false
-    Parent: 9344301130056548547
+    Parent: 13611664110498314983
+  - Entity: 11227216204954306209
+    Tag:
+      Tag: MinimapView
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [0, 0, 0]
+      Rotation: [0, -0, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 11227216204954306209
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: MinimapView
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 0, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 0, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+      - TypeId: 11457157452030541895
+        StableName: TomCat.UIMapView
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 4900
+            StableName: Enabled
+            Value: true
+          - PropertyId: 4901
+            StableName: MapTexture
+            Value: 0
+          - PropertyId: 4902
+            StableName: FollowTargetEntity
+            Value: 7090314524528363933
+          - PropertyId: 4903
+            StableName: AnchorEntity
+            Value: 17738501244819979363
+          - PropertyId: 4904
+            StableName: PixelsPerMeter
+            Value: 4
+          - PropertyId: 4905
+            StableName: RotateWithTarget
+            Value: false
+          - PropertyId: 4906
+            StableName: ShowSplineRoute
+            Value: true
+          - PropertyId: 4907
+            StableName: ShowEdgeIndicators
+            Value: true
+          - PropertyId: 4908
+            StableName: MarkerHitRadius
+            Value: 14
+          - PropertyId: 4909
+            StableName: BackgroundColor
+            Value: [0.0799999982, 0.119999997, 0.159999996, 0.899999976]
+          - PropertyId: 4910
+            StableName: RouteColor
+            Value: [0.949999988, 0.779999971, 0.25, 0.949999988]
+          - PropertyId: 4911
+            StableName: BorderColor
+            Value: [0.349999994, 0.649999976, 0.899999976, 0.899999976]
+      - TypeId: 11457438927007252483
+        StableName: TomCat.RectTransform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 11457491703565385729
+            StableName: AnchorMin
+            Value: [0, 0]
+          - PropertyId: 11457491703565385730
+            StableName: AnchorMax
+            Value: [1, 1]
+          - PropertyId: 11457491703565385731
+            StableName: Pivot
+            Value: [0.5, 0.5]
+          - PropertyId: 11457491703565385732
+            StableName: AnchoredPosition
+            Value: [0, 0]
+          - PropertyId: 11457491703565385733
+            StableName: SizeDelta
+            Value: [0, 0]
+          - PropertyId: 11457491703565385734
+            StableName: ClipChildren
+            Value: false
+          - PropertyId: 11457491703565385735
+            StableName: MaskShape
+            Value: 0
+          - PropertyId: 11457491703565385736
+            StableName: MaskCornerRadius
+            Value: 0
+          - PropertyId: 11457491703565385737
+            StableName: MinSize
+            Value: [0, 0]
+          - PropertyId: 11457491703565385738
+            StableName: PreferredSize
+            Value: [-1, -1]
+          - PropertyId: 11457491703565385739
+            StableName: FlexibleSize
+            Value: [0, 0]
+          - PropertyId: 11457491703565385740
+            StableName: IgnoreLayout
+            Value: false
+    Parent: 11063614302765909675
+  - Entity: 7615225254701736450
+    Tag:
+      Tag: InteractionPrompt
+      Visible: true
+    EntityMetadata:
+      GameplayTag: Untagged
+      Layer: 0
+      HierarchyIcon: Entity
+    Transform:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LocalTransform:
+      Translation: [0, 0, 0]
+      Rotation: [0, -0, 0]
+      Scale: [1, 1, 1]
+    Components:
+      - TypeId: 11457157452030541825
+        StableName: TomCat.ID
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Value
+            Value: 7615225254701736450
+      - TypeId: 11457157452030541826
+        StableName: TomCat.Tag
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Name
+            Value: InteractionPrompt
+          - PropertyId: 2
+            StableName: Visible
+            Value: true
+      - TypeId: 11457157452030541827
+        StableName: TomCat.EntityMetadata
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: GameplayTag
+            Value: Untagged
+          - PropertyId: 2
+            StableName: Layer
+            Value: 0
+          - PropertyId: 3
+            StableName: HierarchyIcon
+            Value: 1
+      - TypeId: 11457157452030541828
+        StableName: TomCat.Transform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 1
+            StableName: Translation
+            Value: [0, 0, 0]
+          - PropertyId: 2
+            StableName: Rotation
+            Value: [0, 0, 0]
+          - PropertyId: 3
+            StableName: Scale
+            Value: [1, 1, 1]
+          - PropertyId: 4
+            StableName: LocalTranslation
+            Value: [0, 0, 0]
+          - PropertyId: 5
+            StableName: LocalRotation
+            Value: [0, -0, 0]
+          - PropertyId: 6
+            StableName: LocalScale
+            Value: [1, 1, 1]
+      - TypeId: 11457438927007252483
+        StableName: TomCat.RectTransform
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 11457491703565385729
+            StableName: AnchorMin
+            Value: [0.5, 0]
+          - PropertyId: 11457491703565385730
+            StableName: AnchorMax
+            Value: [0.5, 0]
+          - PropertyId: 11457491703565385731
+            StableName: Pivot
+            Value: [0.5, 0]
+          - PropertyId: 11457491703565385732
+            StableName: AnchoredPosition
+            Value: [0, 24]
+          - PropertyId: 11457491703565385733
+            StableName: SizeDelta
+            Value: [620, 36]
+          - PropertyId: 11457491703565385734
+            StableName: ClipChildren
+            Value: false
+          - PropertyId: 11457491703565385735
+            StableName: MaskShape
+            Value: 0
+          - PropertyId: 11457491703565385736
+            StableName: MaskCornerRadius
+            Value: 0
+          - PropertyId: 11457491703565385737
+            StableName: MinSize
+            Value: [0, 0]
+          - PropertyId: 11457491703565385738
+            StableName: PreferredSize
+            Value: [-1, -1]
+          - PropertyId: 11457491703565385739
+            StableName: FlexibleSize
+            Value: [0, 0]
+          - PropertyId: 11457491703565385740
+            StableName: IgnoreLayout
+            Value: false
+      - TypeId: 11457438927007252485
+        StableName: TomCat.UIText
+        SchemaVersion: 1
+        Properties:
+          - PropertyId: 11457526887937474561
+            StableName: Enabled
+            Value: true
+          - PropertyId: 11457526887937474562
+            StableName: Font
+            Value: 6071781686982737921
+          - PropertyId: 11457526887937474570
+            StableName: FallbackFont
+            Value: 0
+          - PropertyId: 11457526887937474571
+            StableName: EmojiFont
+            Value: 0
+          - PropertyId: 11457526887937474563
+            StableName: Text
+            Value: WASD Move | E Interact Door | F Spline Follow | L Lock | K Reset
+          - PropertyId: 11457526887937474564
+            StableName: FontSize
+            Value: 18
+          - PropertyId: 11457526887937474565
+            StableName: Color
+            Value: [0.949999988, 0.959999979, 0.980000019, 1]
+          - PropertyId: 11457526887937474566
+            StableName: Alignment
+            Value: 0
+          - PropertyId: 11457526887937474574
+            StableName: VerticalAlignment
+            Value: 0
+          - PropertyId: 11457526887937474567
+            StableName: Wrap
+            Value: true
+          - PropertyId: 11457526887937474568
+            StableName: LineSpacing
+            Value: 1
+          - PropertyId: 11457526887937474569
+            StableName: RaycastTarget
+            Value: false
+          - PropertyId: 11457526887937474572
+            StableName: OutlineColor
+            Value: [0, 0, 0, 0]
+          - PropertyId: 11457526887937474573
+            StableName: OutlineWidth
+            Value: 0
+    Parent: 13611664110498314983
