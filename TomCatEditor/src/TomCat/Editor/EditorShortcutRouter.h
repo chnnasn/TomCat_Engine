@@ -29,7 +29,16 @@ namespace TomCat {
 		ToolRotate,
 		ToolScale,
 		FrameSelection,
-		ToggleScene2D
+		ToggleScene2D,
+		OpenCommandPalette,
+		PlayProject,
+		PlayIsolatedDocument,
+		ToggleHideSelection,
+		UnhideAll,
+		ToggleIsolateSelection,
+		DropSelectionToGround,
+		MaximizeFocusedPanel,
+		AlignCameraToView
 	};
 
 	struct EditorShortcutContext
@@ -44,6 +53,7 @@ namespace TomCat {
 		bool HasSelection = false;
 		bool EditingScene = false;
 		bool TransformDragActive = false;
+		bool ViewportCameraNavigation = false;
 	};
 
 	// Resolves keyboard input without depending on ImGui or a concrete editor
@@ -73,6 +83,8 @@ namespace TomCat {
 
 		// File and window commands are editor-global, including while a property
 		// text field owns input. Entity and history commands below yield to text.
+		if (context.KeyCode == Key::K && controlOnly)
+			return EditorShortcutAction::OpenCommandPalette;
 		if (context.KeyCode == Key::N && controlOnly)
 			return EditorShortcutAction::NewScene;
 		if (context.KeyCode == Key::O && controlOnly)
@@ -84,8 +96,18 @@ namespace TomCat {
 			return shift ? EditorShortcutAction::PreviousWindow
 				: EditorShortcutAction::NextWindow;
 
-		if (context.WantsTextInput)
+		if (context.WantsTextInput || context.ViewportCameraNavigation)
 			return EditorShortcutAction::None;
+
+		const bool shiftOnly = shift && !control && !alt && !super;
+		const bool controlShiftOnly = control && shift && !alt && !super;
+
+		if (context.KeyCode == Key::F5 && unmodified)
+			return EditorShortcutAction::PlayProject;
+		if (context.KeyCode == Key::F6 && unmodified)
+			return EditorShortcutAction::PlayIsolatedDocument;
+		if (context.KeyCode == Key::Space && shiftOnly && !context.TransformDragActive)
+			return EditorShortcutAction::MaximizeFocusedPanel;
 
 		if (context.KeyCode == Key::Key2 && unmodified && context.SceneFocused
 			&& !context.TransformDragActive)
@@ -101,6 +123,20 @@ namespace TomCat {
 
 		if (!context.EntityContextFocused)
 			return EditorShortcutAction::None;
+
+		if (controlShiftOnly && context.KeyCode == Key::F)
+		{
+			return context.HasSelection && context.EditingScene && !context.TransformDragActive
+				? EditorShortcutAction::AlignCameraToView
+				: EditorShortcutAction::None;
+		}
+
+		if (shiftOnly && context.KeyCode == Key::H)
+		{
+			return context.EditingScene && !context.TransformDragActive
+				? EditorShortcutAction::UnhideAll
+				: EditorShortcutAction::None;
+		}
 
 		if (controlOnly)
 		{
@@ -148,6 +184,18 @@ namespace TomCat {
 			case Key::F:
 				return context.HasSelection && !context.TransformDragActive
 					? EditorShortcutAction::FrameSelection
+					: EditorShortcutAction::None;
+			case Key::H:
+				return context.HasSelection && context.EditingScene && !context.TransformDragActive
+					? EditorShortcutAction::ToggleHideSelection
+					: EditorShortcutAction::None;
+			case Key::Slash:
+				return context.EditingScene && !context.TransformDragActive
+					? EditorShortcutAction::ToggleIsolateSelection
+					: EditorShortcutAction::None;
+			case Key::End:
+				return context.HasSelection && context.EditingScene && !context.TransformDragActive
+					? EditorShortcutAction::DropSelectionToGround
 					: EditorShortcutAction::None;
 			default:
 				return EditorShortcutAction::None;

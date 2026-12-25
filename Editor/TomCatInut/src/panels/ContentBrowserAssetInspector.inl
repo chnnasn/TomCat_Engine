@@ -273,6 +273,158 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
     if (!exists || metadata.IsMissing) ImGui::TextWrapped("Source file is missing.");
     const bool writable = liveMetadata && m_AssetMutationsEnabled && IsWithinLexicalRoot(GetAssetRoot(), path) && !(cachedFile && cachedFile->ReadOnly) && exists;
     if (!directory && !IsWritablePath(path)) ImGui::TextDisabled("Read-only package asset");
+    if (type == AssetType::DataAsset && exists)
+    {
+        auto& draft = m_DataAssetDrafts[path];
+        if (draft.FilePath != path)
+        {
+            std::string loadErr;
+            draft.LoadFromFile(path, loadErr);
+            m_DataAssetMessage = loadErr;
+        }
+        ImGui::TextUnformatted("ScriptableObject Data Asset");
+        if (draft.ReadOnlyCorrupt || draft.TypeMissing)
+        {
+            ImGui::TextColored(ImVec4(0.95f, 0.42f, 0.38f, 1.0f),
+                "Read-only safe view: %s",
+                draft.TypeMissing ? "Type missing from compiled assembly." : "JSON parse error.");
+            ImGui::TextWrapped("%s", m_DataAssetMessage.c_str());
+        }
+        else
+        {
+            ImGui::BeginDisabled(!writable);
+            AssetProperty("Type ($type)", draft.TypeName.empty() ? "<Untyped>" : draft.TypeName);
+            char nameBuf[256] = {};
+            std::snprintf(nameBuf, sizeof(nameBuf), "%s", draft.Name.c_str());
+            if (ImGui::InputText("Asset Name##SO", nameBuf, sizeof(nameBuf)))
+            {
+                draft.Name = nameBuf;
+                draft.Dirty = true;
+            }
+            ImGui::Separator();
+            int removeIdx = -1;
+            for (int fi = 0; fi < static_cast<int>(draft.Fields.size()); ++fi)
+            {
+                auto& f = draft.Fields[static_cast<size_t>(fi)];
+                ImGui::PushID(fi);
+                switch (f.Kind)
+                {
+                    case DataAssetFieldKind::Bool:
+                    {
+                        bool v = std::get<bool>(f.Value);
+                        if (InspectorUI::Checkbox(f.Name.c_str(), &v)) { f.Value = v; draft.Dirty = true; }
+                        break;
+                    }
+                    case DataAssetFieldKind::Int64:
+                    {
+                        int v = static_cast<int>(std::get<int64_t>(f.Value));
+                        if (ImGui::DragInt(f.Name.c_str(), &v)) { f.Value = static_cast<int64_t>(v); draft.Dirty = true; }
+                        break;
+                    }
+                    case DataAssetFieldKind::Double:
+                    {
+                        float v = static_cast<float>(std::get<double>(f.Value));
+                        if (ImGui::DragFloat(f.Name.c_str(), &v, 0.1f)) { f.Value = static_cast<double>(v); draft.Dirty = true; }
+                        break;
+                    }
+                    case DataAssetFieldKind::String:
+                    {
+                        char sbuf[512] = {};
+                        std::snprintf(sbuf, sizeof(sbuf), "%s", std::get<std::string>(f.Value).c_str());
+                        if (ImGui::InputText(f.Name.c_str(), sbuf, sizeof(sbuf))) { f.Value = std::string(sbuf); draft.Dirty = true; }
+                        break;
+                    }
+                    case DataAssetFieldKind::AssetHandle:
+                    {
+                        uint64_t raw = std::get<uint64_t>(f.Value);
+                        const AssetMetadata* refMeta = raw ? AssetManager::Get().GetRegistry().GetMetadata(AssetHandle(raw)) : nullptr;
+                        std::string refLabel = raw == 0 ? "None"
+                            : (refMeta ? PathToUTF8(refMeta->FilePath.filename()) : ("Missing (" + std::to_string(raw) + ")"));
+                        ImGui::Text("%s: %s", f.Name.c_str(), refLabel.c_str());
+                        if (ImGui::BeginDragDropTarget())
+                        {
+                            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(AssetDragDropPayloadID))
+                            {
+                                if (payload->DataSize == sizeof(uint64_t))
+                                {
+                                    uint64_t dropped = 0;
+                                    std::memcpy(&dropped, payload->Data, sizeof(dropped));
+                                    f.Value = dropped;
+                                    draft.Dirty = true;
+                                }
+                            }
+                            ImGui::EndDragDropTarget();
+                        }
+                        if (raw != 0)
+                        {
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Clear")) { f.Value = uint64_t(0); draft.Dirty = true; }
+                        }
+                        break;
+                    }
+                    case DataAssetFieldKind::RawJson:
+                        ImGui::TextDisabled("%s (preserved raw JSON): %s", f.Name.c_str(), std::get<std::string>(f.Value).c_str());
+                        break;
+                }
+                ImGui::PopID();
+            }
+            if (removeIdx >= 0) draft.Fields.erase(draft.Fields.begin() + removeIdx);
+
+            ImGui::Separator();
+            ImGui::SetNextItemWidth(130.0f);
+            ImGui::InputTextWithHint("##NewSOField", "New field...", m_NewDataFieldName.data(), m_NewDataFieldName.size());
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(95.0f);
+            ImGui::Combo("##NewSOType", &m_NewDataFieldKind, "Bool\0Int\0Float\0String\0Asset\0");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("+ Field") && m_NewDataFieldName[0] != '\0')
+            {
+                DataAssetField nf;
+                nf.Name = m_NewDataFieldName.data();
+                switch (m_NewDataFieldKind)
+                {
+                    case 0: nf.Kind = DataAssetFieldKind::Bool; nf.Value = false; break;
+                    case 1: nf.Kind = DataAssetFieldKind::Int64; nf.Value = int64_t(0); break;
+                    case 2: nf.Kind = DataAssetFieldKind::Double; nf.Value = 0.0; break;
+                    case 3: nf.Kind = DataAssetFieldKind::String; nf.Value = std::string{}; break;
+                    case 4: nf.Kind = DataAssetFieldKind::AssetHandle; nf.Value = uint64_t(0); break;
+                }
+                draft.Fields.push_back(std::move(nf));
+                m_NewDataFieldName.fill('\0');
+                draft.Dirty = true;
+            }
+
+            const bool diskConflict = draft.Dirty && draft.HasExternalDiskConflict();
+            if (diskConflict)
+                ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.30f, 1.0f),
+                    "External disk modification detected. Revert before saving.");
+            ImGui::BeginDisabled(!draft.Dirty);
+            if (ImGui::Button("Revert##SO"))
+            {
+                std::string revErr;
+                draft.RevertFromFile(revErr);
+                m_DataAssetMessage = revErr.empty() ? "Reverted from disk." : revErr;
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(diskConflict);
+            if (ImGui::Button("Apply##SO"))
+            {
+                std::string saveErr;
+                if (draft.ApplyToFile(saveErr, false))
+                {
+                    m_DataAssetMessage = "Saved data asset.";
+                    (void)AssetManager::Get().GetDatabase().RefreshRegistry();
+                    if (m_AssetsChangedCallback) m_AssetsChangedCallback();
+                }
+                else m_DataAssetMessage = saveErr;
+            }
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+            if (!m_DataAssetMessage.empty()) ImGui::TextWrapped("%s", m_DataAssetMessage.c_str());
+        }
+        ImGui::Separator();
+    }
     if (type == AssetType::Texture2D || type == AssetType::Shader)
     {
         ImGui::TextUnformatted("Import Settings");
@@ -346,6 +498,36 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
                     m_AssetSettingsDraft["PixelsPerUnit"] = AtlasFloat(pixelsPerUnit);
             }
             const bool pendingSettings = m_AssetSettingsDraft != m_AssetSettingsBase;
+            // E7: Import Preset Rules (UI / PixelArt / Normal Map)
+            if (writable)
+            {
+                const ImportPresetEvaluation presetEval = m_ImportPresets.Evaluate(
+                    metadata.FilePath.empty() ? path.filename() : metadata.FilePath,
+                    AssetType::Texture2D, m_AssetSettingsDraft);
+                if (!presetEval.MatchedRules.empty())
+                {
+                    std::string rulesSummary = "Preset Match: ";
+                    for (size_t ri = 0; ri < presetEval.MatchedRules.size(); ++ri)
+                    {
+                        if (ri > 0) rulesSummary += ", ";
+                        rulesSummary += presetEval.MatchedRules[ri];
+                    }
+                    ImGui::TextDisabled("%s", rulesSummary.c_str());
+                    if (!presetEval.Conflicts.empty())
+                        ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.30f, 1.0f),
+                            "Preset conflict on '%s' (%s vs %s).",
+                            presetEval.Conflicts.front().SettingKey.c_str(),
+                            presetEval.Conflicts.front().FirstRule.c_str(),
+                            presetEval.Conflicts.front().SecondRule.c_str());
+                    ImGui::BeginDisabled(!presetEval.Changed);
+                    if (ImGui::Button("Apply Import Preset Rule"))
+                    {
+                        m_AssetSettingsDraft = presetEval.EffectiveSettings;
+                        m_AssetInspectorMessage = "Preset rule staged in draft. Click Apply to reimport.";
+                    }
+                    ImGui::EndDisabled();
+                }
+            }
             ImGui::BeginDisabled(pendingSettings);
             if (ImGui::Button("Sprite Editor")) BeginAtlasEditor(path);
             ImGui::EndDisabled();

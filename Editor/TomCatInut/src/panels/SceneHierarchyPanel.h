@@ -96,6 +96,15 @@ namespace TomCat {
 		bool DrawGameObjectMenu();
 
 		Entity GetSelectedEntity() const { return m_Shared.SelectionContext; }
+		const std::vector<UUID>& GetMultiSelection() const { return m_Shared.MultiSelection; }
+		std::vector<UUID> GetEffectiveSelectionUUIDs() const
+		{
+			if (!m_Shared.MultiSelection.empty())
+				return m_Shared.MultiSelection;
+			if (m_Shared.SelectionContext)
+				return { m_Shared.SelectionContext.GetUUID() };
+			return {};
+		}
 		ColliderEditMode GetColliderEditMode() const;
 		bool IsEditingCollider() const { return GetColliderEditMode() != ColliderEditMode::None; }
 		bool IsColliderEditingAllowed() const { return m_Shared.ColliderEditingAllowed; }

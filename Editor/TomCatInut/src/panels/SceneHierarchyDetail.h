@@ -1791,7 +1791,17 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
     static bool DrawPropertyActions(const ComponentDescriptor* descriptor, Entity entity, const std::function<void()>& onModified, bool removable)
     {
         static uint64_t copiedType = 0;
+        static std::string copiedProjectRoot;
+        static bool copiedFromRuntime = false;
         static std::map<std::string, PropertyValue> copied;
+        const std::string currentProjectRoot = AssetManager::Get().GetRegistry().IsInitialized()
+            ? AssetManager::Get().GetRegistry().GetAssetDirectory().generic_string() : std::string{};
+        if (copiedProjectRoot != currentProjectRoot && !copied.empty())
+        {
+            copied.clear();
+            copiedType = 0;
+            copiedProjectRoot.clear();
+        }
         const bool hasProperties = descriptor && !descriptor->Properties.empty();
         const bool reset = ImGui::MenuItem("Reset", nullptr, false, hasProperties);
         ImGui::Separator();
@@ -1800,12 +1810,19 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
         ImGui::MenuItem("Move Down", nullptr, false, false);
         if (ImGui::MenuItem("Copy Component", nullptr, false, hasProperties))
         {
-            copied.clear(); copiedType=static_cast<uint64_t>(descriptor->TypeId);
+            copied.clear();
+            copiedType = static_cast<uint64_t>(descriptor->TypeId);
+            copiedProjectRoot = currentProjectRoot;
+            copiedFromRuntime = entity.GetScene() && entity.GetScene()->IsRuntimeRunning();
             for(const auto& property:descriptor->Properties)
                 if(!property.EntityReference) copied.emplace(property.StableName,property.Get(entity));
         }
         ImGui::MenuItem("Paste Component As New", nullptr, false, false);
-        const bool paste = ImGui::MenuItem("Paste Component Values",nullptr,false,hasProperties && copiedType==static_cast<uint64_t>(descriptor->TypeId) && !copied.empty());
+        const bool canPaste = hasProperties && copiedType==static_cast<uint64_t>(descriptor->TypeId) && !copied.empty();
+        const bool paste = ImGui::MenuItem("Paste Component Values",nullptr,false,canPaste);
+        if (canPaste && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Paste %zu copied property value(s) (captured during %s mode). Entity references are excluded.",
+                copied.size(), copiedFromRuntime ? "Play" : "Edit");
         if (paste || reset)
         {
             std::vector<std::pair<const PropertyDescriptor*,PropertyValue>> before;

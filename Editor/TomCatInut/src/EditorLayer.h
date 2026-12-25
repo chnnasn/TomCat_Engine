@@ -15,6 +15,13 @@
 #include "panels/HumanoidAvatarPanel.h"
 #include "panels/AssetAuthoringPanel.h"
 #include "panels/SceneHierarchyPanel.h"
+#include "panels/CommandPalettePanel.h"
+#include "panels/ReferenceViewerPanel.h"
+#include "panels/AlignmentToolsPanel.h"
+#include "TomCat/Editor/EditorCommandPalette.h"
+#include "TomCat/Editor/AssetReferenceIndex.h"
+#include "TomCat/Editor/EditorAlignmentTools.h"
+#include "TomCat/Editor/PrefabAuthoringTools.h"
 
 #include "TomCat/Editor/EditorCamera.h"
 #include "TomCat/Editor/EditorRecoveryService.h"
@@ -214,6 +221,15 @@ namespace TomCat {
 		void ClearProjectSettingsFeedback();
 		void FocusEditorPanel(const char* panelName, bool& panelVisible);
 		void CycleEditorPanel(int direction);
+		void RegisterCommandPaletteCommands();
+		void ToggleHideSelection();
+		void UnhideAllEditorEntities();
+		void ToggleIsolateSelection();
+		void DropSelectionToGround();
+		void AlignSelectedCameraToView();
+		void ToggleMaximizeFocusedPanel();
+		void OnScenePlayIsolated();
+		void ExportSelectionAsPrefabCopy();
 		// allowWhileRunning is the fast-restart path: the caller has already
 		// detached the Scene's managed session and rebuilds it immediately.
 		bool PrepareManagedRuntime(bool allowWhileRunning = false);
@@ -422,6 +438,17 @@ namespace TomCat {
         HumanoidAvatarPanel m_HumanoidAvatarPanel;
         bool m_ShowAssetEditorPanel = false;
         AssetAuthoringPanel m_AssetAuthoringPanel;
+        EditorCommandPalette m_CommandPalette;
+        CommandPalettePanel m_CommandPalettePanel;
+        AssetReferenceIndex m_ReferenceIndex;
+        ReferenceViewerPanel m_ReferenceViewerPanel;
+        AlignmentToolsPanel m_AlignmentToolsPanel;
+        bool m_ShowReferenceViewerPanel = false;
+        bool m_ShowAlignmentToolsPanel = false;
+        bool m_IsolationActive = false;
+        std::unordered_set<UUID> m_PreIsolationHidden;
+        bool m_GizmoAltDuplicateActive = false;
+        UUID m_GizmoAltDuplicateOriginalUUID{ 0 };
         LightmapBakeSettings m_LightmapBakeSettings;
         LightmapBakeResult m_LastLightmapBake;
         AsyncLightmapBakeJob m_AsyncLightmapJob;

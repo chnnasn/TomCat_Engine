@@ -121,6 +121,9 @@ namespace TomCat {
 					editMode && m_SceneHistory.CanRedo()))
 					RedoScene();
 				ImGui::Separator();
+				if (ImGui::MenuItem("Command Palette...", "Ctrl+K"))
+					m_CommandPalettePanel.Open();
+				ImGui::Separator();
 				if (ImGui::MenuItem("Project Settings..."))
 					OpenProjectSettingsPanel();
 				ImGui::EndMenu();
@@ -145,6 +148,25 @@ namespace TomCat {
 			{
 				if (m_SceneHierarchyPanel.DrawGameObjectMenu())
 					FocusEditorPanel("Hierarchy", m_ShowHierarchyPanel);
+				ImGui::Separator();
+				const bool editSelection = m_SceneState == SceneState::Edit
+					&& !m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs().empty();
+				if (ImGui::MenuItem("Align & Distribute..."))
+					FocusEditorPanel("Alignment & Distribution", m_ShowAlignmentToolsPanel);
+				if (ImGui::MenuItem("Export Selection as Prefab Copy...", nullptr, false, editSelection && m_CurrentProject != nullptr))
+					ExportSelectionAsPrefabCopy();
+				if (ImGui::MenuItem("Play Selection Isolated", "F6", false, editSelection))
+					OnScenePlayIsolated();
+				if (ImGui::MenuItem("Drop to Ground", "End", false, editSelection))
+					DropSelectionToGround();
+				if (ImGui::MenuItem("Toggle Hide", "H", false, editSelection))
+					ToggleHideSelection();
+				if (ImGui::MenuItem("Toggle Isolate", "/", false, m_SceneState == SceneState::Edit))
+					ToggleIsolateSelection();
+				if (ImGui::MenuItem("Unhide All", "Shift+H", false, m_SceneState == SceneState::Edit))
+					UnhideAllEditorEntities();
+				if (ImGui::MenuItem("Align Camera to View", "Ctrl+Shift+F", false, editSelection))
+					AlignSelectedCameraToView();
 				ImGui::EndMenu();
 			}
 
@@ -254,6 +276,8 @@ namespace TomCat {
 				ImGui::Separator();
                 ImGui::MenuItem("Asset Inspector",nullptr,&m_ShowAssetInspector);
                 ImGui::MenuItem("Asset Editor", nullptr, &m_ShowAssetEditorPanel);
+                ImGui::MenuItem("Reference Viewer", nullptr, &m_ShowReferenceViewerPanel);
+                ImGui::MenuItem("Alignment & Distribution", nullptr, &m_ShowAlignmentToolsPanel);
                 ImGui::MenuItem("Runtime Scenes", nullptr, &m_ShowRuntimeScenes);
                 ImGui::MenuItem("Lighting & GI", nullptr, &m_ShowLightingPanel);
                 ImGui::MenuItem("Input Actions", nullptr, &m_ShowInputActionsPanel);
@@ -1059,6 +1083,7 @@ namespace TomCat {
 
 				float snapValues[3] = { snapValue, snapValue, snapValue };
 
+				const bool wasGizmoDragging = m_GizmoDragActive;
 				ImGuizmo::Manipulate(glm::value_ptr(cameraView), glm::value_ptr(cameraProjection),
 					(ImGuizmo::OPERATION)m_GizmoType,
 					m_GizmoSpaceMode == GizmoSpaceMode::Local ? ImGuizmo::LOCAL : ImGuizmo::WORLD,
@@ -1074,15 +1099,50 @@ namespace TomCat {
 					if (m_SceneState == SceneState::Edit
 						&& !m_GizmoTransactionActive)
 					{
-						BeginSceneTransaction("Gizmo Drag");
+						const bool altDuplicateStart = !wasGizmoDragging
+							&& m_GizmoType == ImGuizmo::OPERATION::TRANSLATE
+							&& ImGui::GetIO().KeyAlt;
+						BeginSceneTransaction(altDuplicateStart ? "Alt+Drag Duplicate" : "Gizmo Drag");
 						m_GizmoTransactionActive =
 							m_SceneHistory.HasActiveTransaction();
+						if (altDuplicateStart)
+						{
+							m_GizmoAltDuplicateOriginalUUID = selectedEntity.GetUUID();
+							Entity dup = m_ActiveScene->DuplicateEntity(selectedEntity);
+							if (dup)
+							{
+								selectedEntity = dup;
+								m_SceneHierarchyPanel.SetSelectedEntity(dup);
+								m_GizmoAltDuplicateActive = true;
+							}
+						}
 					}
-					// Apply the delta around the displayed center, preserving the authored origin.
-					const glm::mat4 editedTransform = transform * glm::inverse(initialGizmoTransform) * originalTransform;
-					if (m_ActiveScene->SetWorldTransform(selectedEntity, editedTransform)
-						&& m_GizmoTransactionActive)
-						UpdateSceneTransaction();
+					// Esc cancels an in-progress gizmo drag (and removes Alt+Drag duplicate cleanly)
+					if (m_GizmoTransactionActive && ImGui::IsKeyPressed(ImGuiKey_Escape))
+					{
+						m_GizmoTransactionActive = false;
+						m_GizmoAltDuplicateActive = false;
+						m_GizmoDragActive = false;
+						CancelSceneTransaction();
+					}
+					else
+					{
+						// Apply the delta around the displayed center, preserving the authored origin.
+						glm::mat4 editedTransform = transform * glm::inverse(initialGizmoTransform) * originalTransform;
+						// E9: V + Drag vertex/corner snapping while translating
+						if (m_GizmoType == ImGuizmo::OPERATION::TRANSLATE && Input::IsKeyPressed(Key::V))
+						{
+							const glm::vec3 currentPos(editedTransform[3]);
+							glm::vec3 snapPt(0.0f);
+							if (EditorAlignmentTools::FindNearestSnapVertex(*m_ActiveScene, selectedEntity, currentPos, 1.5f, snapPt))
+							{
+								editedTransform[3] = glm::vec4(snapPt, 1.0f);
+							}
+						}
+						if (m_ActiveScene->SetWorldTransform(selectedEntity, editedTransform)
+							&& m_GizmoTransactionActive)
+							UpdateSceneTransaction();
+					}
 				}
 			}
 		}
@@ -1094,6 +1154,7 @@ namespace TomCat {
 		if (m_GizmoTransactionActive && !m_GizmoDragActive)
 		{
 			m_GizmoTransactionActive = false;
+			m_GizmoAltDuplicateActive = false;
 			CommitSceneTransaction();
 		}
 
@@ -1391,6 +1452,85 @@ namespace TomCat {
 		{
 			m_Build.UI_BuildSettings();
 			m_ProjectSettings.UI_ProjectSettings();
+		}
+		if (m_ShowReferenceViewerPanel)
+		{
+			ReferenceViewerCallbacks refCb;
+			refCb.RevealAsset = [this](AssetHandle handle) {
+				const std::filesystem::path p = AssetManager::Get().ResolvePath(handle);
+				if (!p.empty())
+				{
+					m_ContentBrowserPanel.RevealAsset(p);
+					FocusEditorPanel("Project", m_ShowProjectPanel);
+				}
+			};
+			refCb.SelectEntity = [this](UUID id) {
+				if (m_ActiveScene)
+				{
+					if (Entity e = m_ActiveScene->FindEntityByUUID(id))
+					{
+						m_SceneHierarchyPanel.SetSelectedEntity(e);
+						m_Viewport.FrameSceneEntity(e);
+						FocusEditorPanel("Hierarchy", m_ShowHierarchyPanel);
+					}
+				}
+			};
+			refCb.CommitSceneChange = [this](const char* label) {
+				m_SceneViewDirty = true;
+				CommitImmediateSceneTransaction(label);
+			};
+			m_ReferenceViewerPanel.OnImGuiRender(
+				&m_ShowReferenceViewerPanel,
+				m_ReferenceIndex,
+				AssetManager::Get(),
+				m_ActiveScene.get(),
+				m_SceneState == SceneState::Edit,
+				m_SceneHistory.GetCurrentStateId(),
+				refCb);
+		}
+		if (m_ShowAlignmentToolsPanel)
+		{
+			const Entity primary = m_SceneHierarchyPanel.GetSelectedEntity();
+			m_AlignmentToolsPanel.OnImGuiRender(
+				&m_ShowAlignmentToolsPanel,
+				m_ActiveScene.get(),
+				m_SceneState == SceneState::Edit,
+				m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs(),
+				primary ? primary.GetUUID() : UUID(0),
+				[this](const char* label) {
+					m_SceneViewDirty = true;
+					CommitImmediateSceneTransaction(label);
+				});
+		}
+		{
+			CommandPaletteQueryContext paletteCtx;
+			paletteCtx.ActiveScene = m_ActiveScene.get();
+			paletteCtx.Assets = m_CurrentProject ? &AssetManager::Get().GetRegistry() : nullptr;
+			paletteCtx.HasProject = m_CurrentProject != nullptr;
+			CommandPaletteCallbacks paletteCb;
+			paletteCb.SelectAndFrameEntity = [this](UUID id) {
+				if (m_ActiveScene)
+				{
+					if (Entity e = m_ActiveScene->FindEntityByUUID(id))
+					{
+						m_SceneHierarchyPanel.SetSelectedEntity(e);
+						m_Viewport.FrameSceneEntity(e);
+						FocusEditorPanel("Scene", m_ShowScenePanel);
+					}
+				}
+			};
+			paletteCb.RevealAsset = [this](AssetHandle handle) {
+				const std::filesystem::path p = AssetManager::Get().ResolvePath(handle);
+				if (!p.empty())
+				{
+					m_ContentBrowserPanel.RevealAsset(p);
+					FocusEditorPanel("Project", m_ShowProjectPanel);
+				}
+			};
+			paletteCb.OnError = [this](const std::string& err) {
+				m_ConsolePanel.Push(ConsoleMessageSeverity::Warning, err, "CommandPalette");
+			};
+			m_CommandPalettePanel.OnImGuiRender(m_CommandPalette, paletteCtx, paletteCb);
 		}
 		UI_UnsavedChangesModal();
 		UI_RecoveryModal();

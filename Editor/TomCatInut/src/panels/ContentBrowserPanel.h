@@ -14,6 +14,8 @@
 #include "TomCat/Project/Project.h"
 #include "../EditorIcons.h"
 #include "Scripting/ScriptEditorMetadata.h"
+#include "TomCat/Editor/ScriptableObjectDraft.h"
+#include "TomCat/Editor/ImportPresetRules.h"
 
 namespace TomCat {
 
@@ -78,6 +80,7 @@ namespace TomCat {
         void DrawAssetInspector(const std::filesystem::path& path);
         using AssetSelectionCallback = std::function<void(const std::filesystem::path&)>;
         void SetAssetSelectionCallback(AssetSelectionCallback callback) { m_AssetSelectionCallback = std::move(callback); }
+        void SetInspectReferencesCallback(std::function<void(AssetHandle)> callback) { m_InspectReferencesCallback = std::move(callback); }
         void SetScriptMetadataProvider(std::function<std::optional<EditorScriptMetadata>(AssetHandle)> provider) { m_ScriptMetadataProvider = std::move(provider); }
         bool OpenDiagnosticSource(const std::filesystem::path& path, uint32_t line = 0, uint32_t column = 0);
         void OnImGuiRender(bool* open = nullptr);
@@ -86,6 +89,7 @@ namespace TomCat {
         void SelectAssetPath(const std::filesystem::path& path);
         void RefreshInspectorDetails(const std::filesystem::path& path, AssetType type, bool directory);
         AssetSelectionCallback m_AssetSelectionCallback;
+        std::function<void(AssetHandle)> m_InspectReferencesCallback;
         std::function<std::optional<EditorScriptMetadata>(AssetHandle)> m_ScriptMetadataProvider;
         std::filesystem::path m_InspectedPath;
         std::filesystem::file_time_type m_InspectorSourceTime{};
@@ -109,6 +113,11 @@ namespace TomCat {
         void Draw3DAssetInspector(const std::filesystem::path&, const AssetMetadata&, bool writable);
         struct ImportDraft { AssetImportSettings Settings; AssetImportSettings Base; };
         std::unordered_map<std::filesystem::path, ImportDraft> m_ImportDrafts;
+        std::unordered_map<std::filesystem::path, ScriptableObjectDraft> m_DataAssetDrafts;
+        std::string m_DataAssetMessage;
+        std::array<char, 64> m_NewDataFieldName{};
+        int m_NewDataFieldKind = 2; // Double by default
+        ImportPresetRuleSet m_ImportPresets = ImportPresetRuleSet::CreateDefaultTextureRules();
         AssetImportSettings m_AssetSettingsBase;
         AssetHandle m_InspectedAsset{0};
         AssetImportSettings m_AssetSettingsDraft;
@@ -187,7 +196,8 @@ namespace TomCat {
 			TilePalette,
 			MeshCollider,
 			PhysicsAsset,
-			SoundGraph
+			SoundGraph,
+			DataAsset
 		};
 		std::filesystem::path m_PendingCreateAuthoringAssetParent;
 		AssetHandle m_MontageClip{0};

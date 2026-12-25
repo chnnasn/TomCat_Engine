@@ -182,6 +182,11 @@ namespace TomCat {
             m_SceneHierarchyPanel.SetAssetSelection(path);
             if (!path.empty()) m_ShowInspectorPanel = true;
         });
+        m_ContentBrowserPanel.SetInspectReferencesCallback([this](AssetHandle handle) {
+            m_ReferenceViewerPanel.InspectAsset(handle);
+            FocusEditorPanel("Reference Viewer", m_ShowReferenceViewerPanel);
+        });
+        RegisterCommandPaletteCommands();
         m_SceneHierarchyPanel.SetAssetInspectorRenderer([this](const std::filesystem::path& path) {
             m_ContentBrowserPanel.DrawAssetInspector(path);
         });
@@ -1015,6 +1020,7 @@ namespace TomCat {
 		context.TransformDragActive = m_GizmoDragActive
 			|| m_ViewportState.UIRectDragActive
 			|| m_ViewportState.ActiveColliderHandle != ColliderEditHandle::None;
+		context.ViewportCameraNavigation = m_ViewportCameraDragOwned;
 
 		const EditorShortcutAction action = ResolveEditorShortcut(context);
 		if ((action==EditorShortcutAction::SaveScene && DocumentCommands::OwnsFocus(true)) ||
@@ -1022,6 +1028,39 @@ namespace TomCat {
 			 DocumentCommands::OwnsFocus(false))) return true;
 		switch (action)
 		{
+			case EditorShortcutAction::OpenCommandPalette:
+				m_CommandPalettePanel.Open();
+				return true;
+			case EditorShortcutAction::PlayProject:
+				if (IsSceneRunning())
+					OnSceneStop();
+				else
+					OnScenePlay();
+				return true;
+			case EditorShortcutAction::PlayIsolatedDocument:
+				if (IsSceneRunning())
+					OnSceneStop();
+				else
+					OnScenePlayIsolated();
+				return true;
+			case EditorShortcutAction::ToggleHideSelection:
+				ToggleHideSelection();
+				return true;
+			case EditorShortcutAction::UnhideAll:
+				UnhideAllEditorEntities();
+				return true;
+			case EditorShortcutAction::ToggleIsolateSelection:
+				ToggleIsolateSelection();
+				return true;
+			case EditorShortcutAction::DropSelectionToGround:
+				DropSelectionToGround();
+				return true;
+			case EditorShortcutAction::MaximizeFocusedPanel:
+				ToggleMaximizeFocusedPanel();
+				return true;
+			case EditorShortcutAction::AlignCameraToView:
+				AlignSelectedCameraToView();
+				return true;
 			case EditorShortcutAction::ToggleScene2D:
 				m_Is2DMode = !m_Is2DMode;
 				m_EditorCamera.Set2DMode(m_Is2DMode);
@@ -1115,8 +1154,12 @@ namespace TomCat {
 	{
 		const int button = e.GetMouseButton();
 		const bool altDown = e.IsAltDown();
+		const bool altGizmoDuplicate = (button == Mouse::ButtonLeft) && altDown
+			&& m_SceneState == SceneState::Edit
+			&& m_GizmoType == ImGuizmo::OPERATION::TRANSLATE
+			&& m_GizmoHandleHovered;
 		const bool cameraButton = button == Mouse::ButtonMiddle || button == Mouse::ButtonRight ||
-			(button == Mouse::ButtonLeft && altDown);
+			(button == Mouse::ButtonLeft && altDown && !altGizmoDuplicate);
 		// Native mouse events arrive before this frame's ImGui pass. The cached
 		// screen bounds stop all Scene navigation/selection from clicking through
 		// the orientation control while its ImGui button handles the same input.
@@ -1213,6 +1256,386 @@ namespace TomCat {
 	{
 		RequestExit();
 		return true;
+	}
+
+	void EditorLayer::RegisterCommandPaletteCommands()
+	{
+		m_CommandPalette.ClearCommands();
+
+		m_CommandPalette.RegisterCommand({
+			"file.new_scene", "New Scene", "File", "Ctrl+N",
+			[this](std::string& reason) {
+				if (IsSceneRunning()) { reason = "Stop Play mode first."; return false; }
+				return true;
+			},
+			[this]() { NewScene(); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"file.save_scene", "Save Scene", "File", "Ctrl+S",
+			[this](std::string& reason) {
+				if (IsSceneRunning() || !m_EditorScene) { reason = "Requires editable scene."; return false; }
+				return true;
+			},
+			[this]() { SaveScene(); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"play.project", "Play / Stop Project", "Play", "F5",
+			[this](std::string& reason) {
+				if (!m_EditorScene) { reason = "No active scene."; return false; }
+				return true;
+			},
+			[this]() { if (IsSceneRunning()) OnSceneStop(); else OnScenePlay(); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"play.isolated", "Play / Stop Isolated Document", "Play", "F6",
+			[this](std::string& reason) {
+				if (!m_EditorScene) { reason = "No active scene."; return false; }
+				return true;
+			},
+			[this]() { if (IsSceneRunning()) OnSceneStop(); else OnScenePlayIsolated(); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"build.player", "Build Player", "Build", "",
+			[this](std::string& reason) {
+				if (!m_CurrentProject || IsSceneRunning()) { reason = "Open project in Edit mode."; return false; }
+				return true;
+			},
+			[this]() { m_Build.BuildPlayer(false); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"scene.frame_selection", "Frame Selection", "Scene", "F",
+			[this](std::string& reason) {
+				if (!m_SceneHierarchyPanel.GetSelectedEntity()) { reason = "No entity selected."; return false; }
+				return true;
+			},
+			[this]() {
+				if (Entity sel = m_SceneHierarchyPanel.GetSelectedEntity())
+					m_Viewport.FrameSceneEntity(sel);
+			}
+		});
+		m_CommandPalette.RegisterCommand({
+			"scene.drop_to_ground", "Drop Selection to Ground", "Scene", "End",
+			[this](std::string& reason) {
+				if (m_SceneState != SceneState::Edit || m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs().empty())
+				{
+					reason = "Select entities in Edit mode.";
+					return false;
+				}
+				return true;
+			},
+			[this]() { DropSelectionToGround(); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"scene.toggle_hide", "Toggle Hide Selection", "Scene", "H",
+			[this](std::string& reason) {
+				if (m_SceneState != SceneState::Edit || m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs().empty())
+				{
+					reason = "Select entities in Edit mode.";
+					return false;
+				}
+				return true;
+			},
+			[this]() { ToggleHideSelection(); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"scene.unhide_all", "Unhide All Entities", "Scene", "Shift+H",
+			[this](std::string& reason) {
+				if (m_SceneState != SceneState::Edit || !m_ActiveScene) { reason = "Requires Edit mode."; return false; }
+				return true;
+			},
+			[this]() { UnhideAllEditorEntities(); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"scene.toggle_isolate", "Toggle Isolate Selection", "Scene", "/",
+			[this](std::string& reason) {
+				if (m_SceneState != SceneState::Edit || !m_ActiveScene) { reason = "Requires Edit mode."; return false; }
+				return true;
+			},
+			[this]() { ToggleIsolateSelection(); }
+		});
+		m_CommandPalette.RegisterCommand({
+			"scene.align_camera", "Align Selected Camera to View", "Scene", "Ctrl+Shift+F",
+			[this](std::string& reason) {
+				if (m_SceneState != SceneState::Edit || !m_SceneHierarchyPanel.GetSelectedEntity())
+				{
+					reason = "Select a Camera or Entity in Edit mode.";
+					return false;
+				}
+				return true;
+			},
+			[this]() { AlignSelectedCameraToView(); }
+		});
+
+		m_CommandPalette.RegisterWindow("window.scene", "Scene", [this]() { FocusEditorPanel("Scene", m_ShowScenePanel); });
+		m_CommandPalette.RegisterWindow("window.game", "Game", [this]() { FocusEditorPanel("Game", m_ShowGamePanel); });
+		m_CommandPalette.RegisterWindow("window.hierarchy", "Hierarchy", [this]() { FocusEditorPanel("Hierarchy", m_ShowHierarchyPanel); });
+		m_CommandPalette.RegisterWindow("window.inspector", "Inspector", [this]() { FocusEditorPanel("Inspector", m_ShowInspectorPanel); });
+		m_CommandPalette.RegisterWindow("window.project", "Project", [this]() { FocusEditorPanel("Project", m_ShowProjectPanel); });
+		m_CommandPalette.RegisterWindow("window.console", "Console", [this]() { FocusEditorPanel("Console", m_ShowConsolePanel); });
+		m_CommandPalette.RegisterWindow("window.profiler", "Profiler", [this]() { FocusEditorPanel("Profiler", m_ShowProfilerPanel); });
+		m_CommandPalette.RegisterWindow("window.reference_viewer", "Reference Viewer", [this]() { FocusEditorPanel("Reference Viewer", m_ShowReferenceViewerPanel); });
+		m_CommandPalette.RegisterWindow("window.alignment_tools", "Alignment & Distribution", [this]() { FocusEditorPanel("Alignment & Distribution", m_ShowAlignmentToolsPanel); });
+		m_CommandPalette.RegisterWindow("window.build_settings", "Build Settings", [this]() { m_ShowBuildSettingsPanel = true; m_FocusBuildSettingsPanel = true; });
+		m_CommandPalette.RegisterWindow("window.project_settings", "Project Settings", [this]() { OpenProjectSettingsPanel(); });
+	}
+
+	void EditorLayer::ToggleHideSelection()
+	{
+		if (m_SceneState != SceneState::Edit || !m_ActiveScene)
+			return;
+		const std::vector<UUID> selection = m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs();
+		if (selection.empty())
+			return;
+		bool anyVisible = false;
+		for (UUID id : selection)
+		{
+			if (Entity e = m_ActiveScene->FindEntityByUUID(id))
+			{
+				if (!m_ActiveScene->IsEditorHidden(e))
+				{
+					anyVisible = true;
+					break;
+				}
+			}
+		}
+		bool changed = false;
+		for (UUID id : selection)
+		{
+			if (Entity e = m_ActiveScene->FindEntityByUUID(id))
+				changed |= m_ActiveScene->SetEditorHidden(e, anyVisible);
+		}
+		if (changed)
+		{
+			m_SceneViewDirty = true;
+			CommitImmediateSceneTransaction(anyVisible ? "Hide Selection" : "Unhide Selection");
+		}
+	}
+
+	void EditorLayer::UnhideAllEditorEntities()
+	{
+		if (m_SceneState != SceneState::Edit || !m_ActiveScene)
+			return;
+		m_IsolationActive = false;
+		m_PreIsolationHidden.clear();
+		bool changed = false;
+		for (UUID id : m_ActiveScene->GetEntityOrder())
+		{
+			if (Entity e = m_ActiveScene->FindEntityByUUID(id))
+			{
+				if (m_ActiveScene->IsEditorHidden(e))
+					changed |= m_ActiveScene->SetEditorHidden(e, false);
+			}
+		}
+		if (changed)
+		{
+			m_SceneViewDirty = true;
+			CommitImmediateSceneTransaction("Unhide All");
+		}
+	}
+
+	void EditorLayer::ToggleIsolateSelection()
+	{
+		if (m_SceneState != SceneState::Edit || !m_ActiveScene)
+			return;
+		if (m_IsolationActive)
+		{
+			bool changed = false;
+			for (UUID id : m_ActiveScene->GetEntityOrder())
+			{
+				if (Entity e = m_ActiveScene->FindEntityByUUID(id))
+				{
+					const bool shouldHide = m_PreIsolationHidden.find(id) != m_PreIsolationHidden.end();
+					if (m_ActiveScene->IsEditorHidden(e) != shouldHide)
+						changed |= m_ActiveScene->SetEditorHidden(e, shouldHide);
+				}
+			}
+			m_IsolationActive = false;
+			m_PreIsolationHidden.clear();
+			if (changed)
+			{
+				m_SceneViewDirty = true;
+				CommitImmediateSceneTransaction("Exit Isolate Selection");
+			}
+			return;
+		}
+
+		const std::vector<UUID> selection = m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs();
+		if (selection.empty())
+			return;
+
+		std::unordered_set<UUID> keepVisible;
+		std::function<void(UUID)> addSubtree = [&](UUID id)
+		{
+			if (!keepVisible.insert(id).second)
+				return;
+			for (UUID child : m_ActiveScene->GetChildrenUUIDsByUUIDRef(id))
+				addSubtree(child);
+		};
+		for (UUID id : selection)
+		{
+			addSubtree(id);
+			Entity cur = m_ActiveScene->FindEntityByUUID(id);
+			while (cur)
+			{
+				keepVisible.insert(cur.GetUUID());
+				cur = m_ActiveScene->GetParent(cur);
+			}
+		}
+
+		m_PreIsolationHidden.clear();
+		bool changed = false;
+		for (UUID id : m_ActiveScene->GetEntityOrder())
+		{
+			Entity e = m_ActiveScene->FindEntityByUUID(id);
+			if (!e)
+				continue;
+			if (m_ActiveScene->IsEditorHidden(e))
+				m_PreIsolationHidden.insert(id);
+			const bool hide = keepVisible.find(id) == keepVisible.end();
+			if (m_ActiveScene->IsEditorHidden(e) != hide)
+				changed |= m_ActiveScene->SetEditorHidden(e, hide);
+		}
+		m_IsolationActive = true;
+		if (changed)
+		{
+			m_SceneViewDirty = true;
+			CommitImmediateSceneTransaction("Isolate Selection");
+		}
+	}
+
+	void EditorLayer::DropSelectionToGround()
+	{
+		if (m_SceneState != SceneState::Edit || !m_ActiveScene)
+			return;
+		const std::vector<UUID> selection = m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs();
+		if (selection.empty())
+			return;
+		const GroundDropResult res = EditorAlignmentTools::DropEntitiesToGround(*m_ActiveScene, selection);
+		if (res.MovedCount > 0)
+		{
+			m_SceneViewDirty = true;
+			CommitImmediateSceneTransaction("Drop Selection to Ground");
+		}
+	}
+
+	void EditorLayer::AlignSelectedCameraToView()
+	{
+		if (m_SceneState != SceneState::Edit || !m_ActiveScene)
+			return;
+		Entity selected = m_SceneHierarchyPanel.GetSelectedEntity();
+		if (!selected || !selected.HasComponent<Transform>())
+			return;
+		const auto& tc = selected.GetComponent<Transform>();
+		const glm::vec3 camPos = m_EditorCamera.GetPosition();
+		const glm::vec3 camRot(m_EditorCamera.GetPitch(), m_EditorCamera.GetYaw(), 0.0f);
+		if (m_ActiveScene->SetWorldTransform(selected, camPos, camRot, tc._Scale))
+		{
+			m_SceneViewDirty = true;
+			CommitImmediateSceneTransaction("Align Camera to View");
+		}
+	}
+
+	void EditorLayer::ToggleMaximizeFocusedPanel()
+	{
+		if (m_PendingPanelMaximizeAction != PanelMaximizeAction::None)
+			return;
+		if (m_PanelMaximized)
+		{
+			m_PendingPanelMaximizeAction = PanelMaximizeAction::Restore;
+			return;
+		}
+		if (m_ViewportFocused)
+			m_PendingMaximizedPanelWindow = "Scene###Scene";
+		else if (m_SceneHierarchyPanel.IsHierarchyFocused())
+			m_PendingMaximizedPanelWindow = "Hierarchy";
+		else if (m_SceneHierarchyPanel.IsInspectorFocused())
+			m_PendingMaximizedPanelWindow = "Inspector";
+		else if (m_ContentBrowserPanel.IsFocused())
+			m_PendingMaximizedPanelWindow = "Project";
+		else
+			m_PendingMaximizedPanelWindow = "Scene###Scene";
+		m_PendingPanelMaximizeAction = PanelMaximizeAction::Maximize;
+	}
+
+	void EditorLayer::OnScenePlayIsolated()
+	{
+		if (m_SceneState != SceneState::Edit || !m_EditorScene)
+			return;
+		const std::vector<UUID> selection = m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs();
+		if (selection.empty())
+		{
+			OnScenePlay(false);
+			return;
+		}
+		const Entity primary = m_SceneHierarchyPanel.GetSelectedEntity();
+		IsolatedPrefabTestOptions opts;
+		IsolatedPrefabTestSession session = PrefabAuthoringTools::BuildIsolatedTestSceneFromSelection(
+			*m_EditorScene, selection, primary ? primary.GetUUID() : UUID(0), opts);
+		if (!session.Succeeded || !session.TestScene)
+		{
+			m_ShowConsolePanel = true;
+			m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+				"F6 Isolated Test blocked: " + session.Error, "IsolatedTest");
+			return;
+		}
+		if (!PrepareManagedRuntime())
+			return;
+		if (!m_RuntimeSceneManager.ActivateRuntime())
+		{
+			m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+				"Isolated Test could not activate SceneManager: " + m_RuntimeSceneManager.GetLastError(), "IsolatedTest");
+			return;
+		}
+		const FramebufferSpecification& gameSpec = m_GameFramebuffer->GetSpecification();
+		m_RuntimeSceneManager.SetViewportSize(gameSpec.Width, gameSpec.Height);
+		if (!m_RuntimeSceneManager.StartIsolatedTestScene(session.TestScene))
+		{
+			const std::string err = m_RuntimeSceneManager.GetLastError();
+			m_RuntimeSceneManager.Stop();
+			m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+				"Isolated Test failed to start: " + err, "IsolatedTest");
+			return;
+		}
+		m_ActiveScene = m_RuntimeSceneManager.GetActiveScene();
+		m_SceneState = SceneState::Play;
+		m_SceneHierarchyPanel.SetColliderEditingAllowed(false);
+		m_SceneHierarchyPanel.SetContext(m_ActiveScene, false, false);
+		ResetSceneInteractionState();
+		ImGui::SetWindowFocus("Game");
+	}
+
+	void EditorLayer::ExportSelectionAsPrefabCopy()
+	{
+		if (m_SceneState != SceneState::Edit || !m_ActiveScene || !m_CurrentProject)
+			return;
+		const std::vector<UUID> selection = m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs();
+		if (selection.empty())
+			return;
+		const Entity primary = m_SceneHierarchyPanel.GetSelectedEntity();
+		const std::string baseName = (primary && primary.HasComponent<Tag>() && !primary.GetComponent<Tag>()._Tag.empty())
+			? primary.GetComponent<Tag>()._Tag : "ExportedSelection";
+		std::filesystem::path dir = m_ContentBrowserPanel.GetWritableCreationDirectory();
+		if (dir.empty())
+			dir = m_CurrentProject->GetAssetPath();
+		std::filesystem::path target = dir / (baseName + ".tcprefab");
+		for (int suffix = 1; std::filesystem::exists(target) && suffix < 1000; ++suffix)
+			target = dir / (baseName + "_" + std::to_string(suffix) + ".tcprefab");
+
+		PrefabMultiExportOptions opts;
+		opts.RootName = baseName;
+		const PrefabMultiExportResult res = PrefabAuthoringTools::ExportSelectionToPrefabCopy(
+			*m_ActiveScene, selection, primary ? primary.GetUUID() : UUID(0), target, opts);
+		if (res.Succeeded)
+		{
+			std::string msg = "Exported Prefab copy: " + target.filename().string();
+			if (!res.DiscoveredSlots.empty())
+				msg += " (" + std::to_string(res.DiscoveredSlots.size()) + " external dependency slot(s) exposed)";
+			ReportPrefabOperation(true, std::move(msg));
+		}
+		else
+		{
+			ReportPrefabOperation(false, res.Error);
+		}
 	}
 
 }

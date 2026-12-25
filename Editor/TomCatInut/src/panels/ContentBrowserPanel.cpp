@@ -1438,6 +1438,11 @@ namespace TomCat {
 				extension = ".tcsound";
 				contents = "TomCatSoundGraph:\n  Version: 1\n  EventName: Footstep\n  DefaultSeed: 1337\n  MaxPolyphony: 8\n  Parameters:\n    - Name: surface\n      Kind: String\n      DefaultString: stone\n    - Name: speed\n      Kind: Float\n      DefaultFloat: 3.0\n  Nodes:\n    - Id: 1\n      Kind: EventEntry\n      Name: OnFootstep\n      Pos: [40, 160]\n    - Id: 2\n      Kind: Output\n      Name: SFX Output\n      Pos: [420, 160]\n      BusId: 2\n      BusName: SFX\n      MixerGroup: 2\n  Edges: []\n";
 				break;
+			case AuthoringAssetKind::DataAsset:
+				baseName = "NewDataAsset";
+				extension = ".tcdata";
+				contents = "{\n  \"$type\": \"TomCat.DoorConfig\",\n  \"Name\": \"NewDataAsset\",\n  \"OpenSpeed\": 2.0,\n  \"LockedByDefault\": false,\n  \"IconAssetHandle\": 0\n}\n";
+				break;
 			case AuthoringAssetKind::None:
 				return;
 		}
@@ -1566,6 +1571,11 @@ namespace TomCat {
 				m_PendingCreateAuthoringAssetParent = createParent;
 				m_PendingCreateAuthoringAsset = AuthoringAssetKind::SoundGraph;
 			}
+			if (ImGui::MenuItem("ScriptableObject Data Asset (.tcdata)"))
+			{
+				m_PendingCreateAuthoringAssetParent = createParent;
+				m_PendingCreateAuthoringAsset = AuthoringAssetKind::DataAsset;
+			}
 			ImGui::EndMenu();
 		}
 		if (ImGui::MenuItem("Open"))
@@ -1588,6 +1598,11 @@ namespace TomCat {
 			const bool packageable = metadata && !metadata->IsMissing
 				&& metadata->Type != AssetType::CSharpScript
 				&& metadata->Type != AssetType::None;
+			if (m_InspectReferencesCallback && metadata && static_cast<uint64_t>(metadata->Handle) != 0 &&
+				ImGui::MenuItem("Find References..."))
+			{
+				m_InspectReferencesCallback(metadata->Handle);
+			}
 			const bool always = metadata && IsAlwaysPackaged(metadata->ImportSettings);
 			if (ImGui::MenuItem("Always Package", nullptr, always,
 				packageable && m_ProjectStateWritable))
