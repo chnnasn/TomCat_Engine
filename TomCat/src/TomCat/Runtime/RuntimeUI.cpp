@@ -333,6 +333,115 @@ namespace TomCat {
 				polygon.push_back({ transformed, textureCoordinates[index] });
 			}
 
+			// v1.2 single-layer non-rectangular mask enforcement: at most 1 Circle/RoundedRect
+			// mask per ancestor chain; deeper non-rect combinations conservatively hide output.
+			uint32_t nonRectMaskCount = 0;
+			for (const RuntimeUIClipRegion& region : clipRegions)
+			{
+				if (region.Shape == UIMaskShape::Circle || region.Shape == UIMaskShape::RoundedRect)
+					++nonRectMaskCount;
+			}
+			if (nonRectMaskCount > 1)
+				return {};
+
+			auto clipPolygonToConvexMask = [](std::vector<UIClipVertex> input, const RuntimeUIClipRegion& region)
+				-> std::vector<UIClipVertex>
+			{
+				input = ClipPolygonToRectangle(std::move(input), region.Rectangle);
+				if (input.size() < 3 || region.Shape == UIMaskShape::Rect)
+					return input;
+
+				auto clipHalfPlane = [](const std::vector<UIClipVertex>& poly,
+					const glm::vec2& planePoint, const glm::vec2& inwardNormal) -> std::vector<UIClipVertex>
+				{
+					if (poly.empty())
+						return {};
+					std::vector<UIClipVertex> out;
+					out.reserve(poly.size() + 2);
+					auto eval = [&](const glm::vec2& p) { return glm::dot(p - planePoint, inwardNormal); };
+					UIClipVertex prev = poly.back();
+					float prevD = eval(prev.Position);
+					bool prevIn = prevD >= -1.0e-5f;
+					for (const UIClipVertex& curr : poly)
+					{
+						const float currD = eval(curr.Position);
+						const bool currIn = currD >= -1.0e-5f;
+						auto intersect = [&]() -> UIClipVertex
+						{
+							const float denom = prevD - currD;
+							const float t = std::abs(denom) > 1.0e-7f ? std::clamp(prevD / denom, 0.0f, 1.0f) : 0.0f;
+							return { glm::mix(prev.Position, curr.Position, t), glm::mix(prev.UV, curr.UV, t) };
+						};
+						if (currIn)
+						{
+							if (!prevIn) out.push_back(intersect());
+							out.push_back(curr);
+						}
+						else if (prevIn)
+						{
+							out.push_back(intersect());
+						}
+						prev = curr;
+						prevD = currD;
+						prevIn = currIn;
+					}
+					return out;
+				};
+
+				const UIRect& rect = region.Rectangle;
+				const float halfW = rect.Width * 0.5f;
+				const float halfH = rect.Height * 0.5f;
+				const glm::vec2 center(rect.X + halfW, rect.Y + halfH);
+
+				if (region.Shape == UIMaskShape::Circle)
+				{
+					constexpr int kSegments = 48;
+					constexpr float kTwoPi = 6.283185307179586f;
+					for (int i = 0; i < kSegments && input.size() >= 3; ++i)
+					{
+						const float a0 = (static_cast<float>(i) / kSegments) * kTwoPi;
+						const float a1 = (static_cast<float>(i + 1) / kSegments) * kTwoPi;
+						const glm::vec2 p0 = center + glm::vec2(std::cos(a0) * halfW, std::sin(a0) * halfH);
+						const glm::vec2 p1 = center + glm::vec2(std::cos(a1) * halfW, std::sin(a1) * halfH);
+						const glm::vec2 edge = p1 - p0;
+						const glm::vec2 inward(-edge.y, edge.x); // CCW inward normal
+						input = clipHalfPlane(input, p0, inward);
+					}
+					return input;
+				}
+
+				if (region.Shape == UIMaskShape::RoundedRect)
+				{
+					const float r = std::clamp(region.CornerRadius, 0.0f, std::min(halfW, halfH));
+					if (r <= 1.0e-4f)
+						return input;
+					constexpr int kCornerSteps = 8;
+					constexpr float kHalfPi = 1.5707963267948966f;
+					const glm::vec2 cornerCenters[4] = {
+						{ rect.X + rect.Width - r, rect.Y + rect.Height - r }, // TR: 0 .. pi/2
+						{ rect.X + r,              rect.Y + rect.Height - r }, // TL: pi/2 .. pi
+						{ rect.X + r,              rect.Y + r },               // BL: pi .. 3pi/2
+						{ rect.X + rect.Width - r, rect.Y + r }                // BR: 3pi/2 .. 2pi
+					};
+					for (int c = 0; c < 4 && input.size() >= 3; ++c)
+					{
+						const float baseAngle = static_cast<float>(c) * kHalfPi;
+						for (int s = 0; s < kCornerSteps && input.size() >= 3; ++s)
+						{
+							const float a0 = baseAngle + (static_cast<float>(s) / kCornerSteps) * kHalfPi;
+							const float a1 = baseAngle + (static_cast<float>(s + 1) / kCornerSteps) * kHalfPi;
+							const glm::vec2 p0 = cornerCenters[c] + glm::vec2(std::cos(a0) * r, std::sin(a0) * r);
+							const glm::vec2 p1 = cornerCenters[c] + glm::vec2(std::cos(a1) * r, std::sin(a1) * r);
+							const glm::vec2 edge = p1 - p0;
+							const glm::vec2 inward(-edge.y, edge.x);
+							input = clipHalfPlane(input, p0, inward);
+						}
+					}
+					return input;
+				}
+				return input;
+			};
+
 			for (const RuntimeUIClipRegion& region : clipRegions)
 			{
 				glm::mat4 inverse(1.0f);
@@ -345,8 +454,7 @@ namespace TomCat {
 						return {};
 					vertex.Position = local;
 				}
-				polygon = ClipPolygonToRectangle(std::move(polygon),
-					region.Rectangle);
+				polygon = clipPolygonToConvexMask(std::move(polygon), region);
 				if (polygon.empty())
 					return {};
 				for (UIClipVertex& vertex : polygon)
@@ -1150,8 +1258,15 @@ namespace TomCat {
 			if (!TransformUIPosition(inverse, point, local)
 				|| !rectangle->second.Contains(local))
 				return false;
+			uint32_t nonRectMaskCount = 0;
 			for (const RuntimeUIClipRegion& region : clipRegions->second)
 			{
+				if (region.Shape == UIMaskShape::Circle || region.Shape == UIMaskShape::RoundedRect)
+				{
+					++nonRectMaskCount;
+					if (nonRectMaskCount > 1)
+						return false;
+				}
 				if (!InvertUITransform(region.Transform, inverse)
 					|| !TransformUIPosition(inverse, point, local)
 					|| !region.ContainsLocalPoint(local))
