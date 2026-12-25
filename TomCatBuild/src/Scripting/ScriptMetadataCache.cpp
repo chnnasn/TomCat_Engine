@@ -705,7 +705,50 @@ namespace TomCat {
 				if (!parsedScripts.emplace(rawHandle, std::move(script)).second)
 					throw std::runtime_error("duplicate script assetHandle");
 			}
+
+			std::vector<EditorDataAssetMetadata> parsedDataAssets;
+			if (const JsonValue* soArray = root.Find("scriptableObjects"))
+			{
+				if (soArray->Type == JsonType::Array)
+				{
+					for (const JsonValue& soVal : soArray->Array)
+					{
+						if (soVal.Type != JsonType::Object)
+							continue;
+						EditorDataAssetMetadata da;
+						da.TypeName = Required(soVal, "typeName", JsonType::String).Text;
+						da.MenuName = OptionalString(soVal, "menuName");
+						da.FileName = OptionalString(soVal, "fileName");
+						if (const JsonValue* ord = soVal.Find("order"); ord && ord->Type == JsonType::Number)
+							da.Order = ParseInteger<int32_t>(*ord, "order");
+						if (const JsonValue* fields = soVal.Find("fields"); fields && fields->Type == JsonType::Array)
+						{
+							for (const JsonValue& fv : fields->Array)
+							{
+								if (fv.Type != JsonType::Object)
+									continue;
+								EditorScriptFieldMetadata f;
+								f.FieldID = OptionalString(fv, "id");
+								f.Name = OptionalString(fv, "name");
+								const std::string t = OptionalString(fv, "type");
+								if (f.Name.empty() || !TryParseScriptFieldType(t, f.Type))
+									continue;
+								f.TypeName = OptionalString(fv, "typeName");
+								f.Header = OptionalString(fv, "header");
+								f.Tooltip = OptionalString(fv, "tooltip");
+								f.Hidden = OptionalBoolean(fv, "hidden");
+								if (const JsonValue* dv = fv.Find("defaultValue"); dv && dv->Type != JsonType::Null)
+									f.DefaultValue = ParseDefaultValue(*dv, f.Type);
+								da.Fields.push_back(std::move(f));
+							}
+						}
+						parsedDataAssets.push_back(std::move(da));
+					}
+				}
+			}
+
 			m_Scripts = std::move(parsedScripts);
+			m_DataAssets = std::move(parsedDataAssets);
             ++m_Revision;
 			return true;
 		}

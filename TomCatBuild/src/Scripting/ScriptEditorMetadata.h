@@ -39,6 +39,15 @@ namespace TomCat {
 		std::vector<EditorScriptFieldMetadata> Fields;
 	};
 
+	struct EditorDataAssetMetadata
+	{
+		std::string TypeName;
+		std::string MenuName;
+		std::string FileName;
+		int32_t Order = 0;
+		std::vector<EditorScriptFieldMetadata> Fields;
+	};
+
 	ScriptFieldValue ScriptMetadataDefaultValue(
 		const EditorScriptFieldMetadata& metadata);
 	bool ReconcileScriptEntryFields(CSharpScriptEntry& entry,

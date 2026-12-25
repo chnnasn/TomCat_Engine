@@ -1740,6 +1740,12 @@ inline bool DrawVec3Control(const std::string& label, glm::vec3& values, float r
 	template<> inline bool* GetComponentEnabledFlag<UIButton>(UIButton& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<UIImage>(UIImage& component) { return &component.Enabled; }
 	template<> inline bool* GetComponentEnabledFlag<UIText>(UIText& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<SceneInstanceAnchor>(SceneInstanceAnchor& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<SplinePathComponent>(SplinePathComponent& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<SplineFollowerComponent>(SplineFollowerComponent& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<MapAnchorComponent>(MapAnchorComponent& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<MapMarkerComponent>(MapMarkerComponent& component) { return &component.Enabled; }
+	template<> inline bool* GetComponentEnabledFlag<UIMapViewComponent>(UIMapViewComponent& component) { return &component.Enabled; }
 
 	inline bool DrawColliderMaterialProperties(float& density, float& friction, float& restitution)
 	{

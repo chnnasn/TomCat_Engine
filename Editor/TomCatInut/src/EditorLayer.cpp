@@ -178,6 +178,7 @@ namespace TomCat {
 		});
 		m_ContentBrowserPanel.SetIcons(m_EditorIcons);
         m_ContentBrowserPanel.SetScriptMetadataProvider([this](AssetHandle handle) { return m_ScriptMetadata.Find(handle); });
+        m_ContentBrowserPanel.SetDataAssetTypesProvider([this]() { return m_ScriptMetadata.GetDataAssets(); });
         m_ContentBrowserPanel.SetAssetSelectionCallback([this](const std::filesystem::path& path) {
             m_SceneHierarchyPanel.SetAssetSelection(path);
             if (!path.empty()) m_ShowInspectorPanel = true;
@@ -1562,15 +1563,36 @@ namespace TomCat {
 		if (m_SceneState != SceneState::Edit || !m_EditorScene)
 			return;
 		const std::vector<UUID> selection = m_SceneHierarchyPanel.GetEffectiveSelectionUUIDs();
-		if (selection.empty())
-		{
-			OnScenePlay(false);
-			return;
-		}
-		const Entity primary = m_SceneHierarchyPanel.GetSelectedEntity();
 		IsolatedPrefabTestOptions opts;
-		IsolatedPrefabTestSession session = PrefabAuthoringTools::BuildIsolatedTestSceneFromSelection(
-			*m_EditorScene, selection, primary ? primary.GetUUID() : UUID(0), opts);
+		IsolatedPrefabTestSession session;
+		if (!selection.empty())
+		{
+			const Entity primary = m_SceneHierarchyPanel.GetSelectedEntity();
+			session = PrefabAuthoringTools::BuildIsolatedTestSceneFromSelection(
+				*m_EditorScene, selection, primary ? primary.GetUUID() : UUID(0), opts);
+		}
+		else
+		{
+			const std::filesystem::path selectedAsset = m_ContentBrowserPanel.GetSelectedAssetPath();
+			if (!selectedAsset.empty() && AssetTypeFromPath(selectedAsset) == AssetType::Prefab)
+			{
+				PrefabArchive arc;
+				std::string loadErr;
+				if (!PrefabArchiveCodec::Load(selectedAsset, arc, loadErr))
+				{
+					m_ShowConsolePanel = true;
+					m_ConsolePanel.Push(ConsoleMessageSeverity::Error,
+						"F6 Isolated Test failed to load Prefab: " + loadErr, "IsolatedTest");
+					return;
+				}
+				session = PrefabAuthoringTools::BuildIsolatedTestSceneFromArchive(arc, {}, opts);
+			}
+			else
+			{
+				OnScenePlay(false);
+				return;
+			}
+		}
 		if (!session.Succeeded || !session.TestScene)
 		{
 			m_ShowConsolePanel = true;

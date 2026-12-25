@@ -69,6 +69,7 @@ namespace TomCat {
 		void DrawSpriteAnimatorInspector(SpriteAnimator& animator, Entity entity);
 		void DrawGrid2DInspector(Grid2D& grid);
 		void DrawTilemap2DInspector(Tilemap2D& tilemap, Entity entity);
+		void DrawSplinePathInspector(SplinePathComponent& spline, Entity entity);
 		void DrawTilemapRenderer2DInspector(TilemapRenderer2D& renderer);
 		void DrawTilemapCollider2DInspector(TilemapCollider2D& collider);
 		void DrawParticleSystemInspector(ParticleSystemComponent& system, Entity entity);

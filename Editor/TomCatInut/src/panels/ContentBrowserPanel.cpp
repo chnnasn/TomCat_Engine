@@ -1439,10 +1439,72 @@ namespace TomCat {
 				contents = "TomCatSoundGraph:\n  Version: 1\n  EventName: Footstep\n  DefaultSeed: 1337\n  MaxPolyphony: 8\n  Parameters:\n    - Name: surface\n      Kind: String\n      DefaultString: stone\n    - Name: speed\n      Kind: Float\n      DefaultFloat: 3.0\n  Nodes:\n    - Id: 1\n      Kind: EventEntry\n      Name: OnFootstep\n      Pos: [40, 160]\n    - Id: 2\n      Kind: Output\n      Name: SFX Output\n      Pos: [420, 160]\n      BusId: 2\n      BusName: SFX\n      MixerGroup: 2\n  Edges: []\n";
 				break;
 			case AuthoringAssetKind::DataAsset:
-				baseName = "NewDataAsset";
+			{
+				const std::string typeName = (m_PendingCreateDataAssetType && !m_PendingCreateDataAssetType->TypeName.empty())
+					? m_PendingCreateDataAssetType->TypeName : "TomCat.ScriptableObject";
+				baseName = (m_PendingCreateDataAssetType && !m_PendingCreateDataAssetType->FileName.empty())
+					? m_PendingCreateDataAssetType->FileName : "NewDataAsset";
 				extension = ".tcdata";
-				contents = "{\n  \"$type\": \"TomCat.DoorConfig\",\n  \"Name\": \"NewDataAsset\",\n  \"OpenSpeed\": 2.0,\n  \"LockedByDefault\": false,\n  \"IconAssetHandle\": 0\n}\n";
-				break;
+				std::vector<DataAssetField> fields;
+				if (m_PendingCreateDataAssetType)
+				{
+					for (const auto& f : m_PendingCreateDataAssetType->Fields)
+					{
+						if (f.Hidden || f.Name == "Name")
+							continue;
+						DataAssetField df;
+						df.Name = f.Name;
+						switch (f.Type)
+						{
+							case ScriptFieldType::Bool:
+								df.Kind = DataAssetFieldKind::Bool;
+								df.Value = false;
+								break;
+							case ScriptFieldType::Int32:
+							case ScriptFieldType::Int64:
+								df.Kind = DataAssetFieldKind::Int64;
+								df.Value = int64_t(0);
+								break;
+							case ScriptFieldType::Float:
+							case ScriptFieldType::Double:
+								df.Kind = DataAssetFieldKind::Double;
+								df.Value = 0.0;
+								break;
+							case ScriptFieldType::AssetRef:
+								df.Kind = DataAssetFieldKind::AssetHandle;
+								df.Value = uint64_t(0);
+								break;
+							default:
+								df.Kind = DataAssetFieldKind::String;
+								df.Value = std::string{};
+								break;
+						}
+						fields.push_back(std::move(df));
+					}
+				}
+				m_PendingCreateDataAssetType.reset();
+				const std::filesystem::path assetPath = MakeUniqueAuthoringAssetPath(
+					parent, baseName, extension);
+				if (assetPath.empty())
+					return;
+				std::string createErr;
+				if (!ScriptableObjectDraft::CreateNewFile(assetPath, typeName,
+					assetPath.stem().string(), fields, createErr))
+				{
+					TC_Core_Error("Failed to create DataAsset '{0}': {1}", PathToUTF8(assetPath), createErr);
+					return;
+				}
+				if (static_cast<uint64_t>(AssetManager::Get().ImportAsset(assetPath)) == 0)
+					return;
+				m_CurrentDirectory = parent;
+				SelectAssetPath(assetPath);
+				m_UserSelectedDirectory = true;
+				m_ExpandedNodes.insert(PathToUTF8(parent));
+				m_PendingOpenDirectories.insert(PathToUTF8(parent));
+				BeginRename(assetPath);
+				if (m_AssetsChangedCallback) m_AssetsChangedCallback();
+				return;
+			}
 			case AuthoringAssetKind::None:
 				return;
 		}
@@ -1571,10 +1633,35 @@ namespace TomCat {
 				m_PendingCreateAuthoringAssetParent = createParent;
 				m_PendingCreateAuthoringAsset = AuthoringAssetKind::SoundGraph;
 			}
-			if (ImGui::MenuItem("ScriptableObject Data Asset (.tcdata)"))
+			if (ImGui::BeginMenu("ScriptableObject (.tcdata)"))
 			{
-				m_PendingCreateAuthoringAssetParent = createParent;
-				m_PendingCreateAuthoringAsset = AuthoringAssetKind::DataAsset;
+				const std::vector<EditorDataAssetMetadata> types = m_DataAssetTypesProvider
+					? m_DataAssetTypesProvider() : std::vector<EditorDataAssetMetadata>{};
+				if (types.empty())
+				{
+					ImGui::TextDisabled("No compiled [CreateAssetMenu] ScriptableObject types");
+					ImGui::Separator();
+					if (ImGui::MenuItem("Generic Data Asset (.tcdata)"))
+					{
+						m_PendingCreateDataAssetType.reset();
+						m_PendingCreateAuthoringAssetParent = createParent;
+						m_PendingCreateAuthoringAsset = AuthoringAssetKind::DataAsset;
+					}
+				}
+				else
+				{
+					for (const auto& da : types)
+					{
+						const std::string label = !da.MenuName.empty() ? da.MenuName : da.TypeName;
+						if (ImGui::MenuItem(label.c_str()))
+						{
+							m_PendingCreateDataAssetType = da;
+							m_PendingCreateAuthoringAssetParent = createParent;
+							m_PendingCreateAuthoringAsset = AuthoringAssetKind::DataAsset;
+						}
+					}
+				}
+				ImGui::EndMenu();
 			}
 			ImGui::EndMenu();
 		}

@@ -82,6 +82,8 @@ namespace TomCat {
         void SetAssetSelectionCallback(AssetSelectionCallback callback) { m_AssetSelectionCallback = std::move(callback); }
         void SetInspectReferencesCallback(std::function<void(AssetHandle)> callback) { m_InspectReferencesCallback = std::move(callback); }
         void SetScriptMetadataProvider(std::function<std::optional<EditorScriptMetadata>(AssetHandle)> provider) { m_ScriptMetadataProvider = std::move(provider); }
+        void SetDataAssetTypesProvider(std::function<std::vector<EditorDataAssetMetadata>()> provider) { m_DataAssetTypesProvider = std::move(provider); }
+        const std::filesystem::path& GetSelectedAssetPath() const { return m_InspectedPath; }
         bool OpenDiagnosticSource(const std::filesystem::path& path, uint32_t line = 0, uint32_t column = 0);
         void OnImGuiRender(bool* open = nullptr);
 		bool OnFileDrop(const std::vector<std::filesystem::path>& paths, float x, float y);
@@ -91,6 +93,8 @@ namespace TomCat {
         AssetSelectionCallback m_AssetSelectionCallback;
         std::function<void(AssetHandle)> m_InspectReferencesCallback;
         std::function<std::optional<EditorScriptMetadata>(AssetHandle)> m_ScriptMetadataProvider;
+        std::function<std::vector<EditorDataAssetMetadata>()> m_DataAssetTypesProvider;
+        std::optional<EditorDataAssetMetadata> m_PendingCreateDataAssetType;
         std::filesystem::path m_InspectedPath;
         std::filesystem::file_time_type m_InspectorSourceTime{};
         double m_NextInspectorRefresh = 0.0;

@@ -9,6 +9,7 @@
 #include "TomCat/Renderer/Font.h"
 #include "TomCat/Renderer/Model.h"
 #include "TomCat/Scene/Advanced2D.h"
+#include "TomCat/Scene/SplinePath.h"
 #include "TomCat/Runtime/RuntimeUI.h"
 #include "TomCat/Math/Math.h"
 #include <ImGui/imgui.h>
@@ -652,6 +653,50 @@ namespace TomCat {
 					const glm::vec3 c0 = worldPos - rx - rz, c1 = worldPos + rx - rz, c2 = worldPos + rx + rz, c3 = worldPos - rx + rz;
 					Renderer2D::DrawLine(c0, c1, col); Renderer2D::DrawLine(c1, c2, col);
 					Renderer2D::DrawLine(c2, c3, col); Renderer2D::DrawLine(c3, c0, col);
+				}
+			}
+			if (selected.HasComponent<SplinePathComponent>())
+			{
+				const auto& sp = selected.GetComponent<SplinePathComponent>();
+				if (sp.Enabled && sp.Points.size() >= 2)
+				{
+					const SplinePath evaluated = SplinePath::FromComponent(sp, selected.ReadComponent<Transform>());
+					const auto& samples = evaluated.GetSamples();
+					const glm::vec4 curveCol(1.0f, 0.80f, 0.20f, 1.0f);
+					for (size_t i = 0; i + 1 < samples.size(); ++i)
+					{
+						Renderer2D::DrawLine(
+							{ samples[i].PosX, samples[i].PosY + 0.05f, samples[i].PosZ },
+							{ samples[i + 1].PosX, samples[i + 1].PosY + 0.05f, samples[i + 1].PosZ },
+							curveCol);
+					}
+					const glm::mat4 rootMat = Math::ComposeTransform(
+						selected.ReadComponent<Transform>()._Translation,
+						selected.ReadComponent<Transform>()._Rotation,
+						selected.ReadComponent<Transform>()._Scale);
+					const glm::vec4 cpCol(0.25f, 0.92f, 1.0f, 1.0f);
+					const glm::vec4 tanCol(0.95f, 0.45f, 0.85f, 0.95f);
+					for (const auto& cp : sp.Points)
+					{
+						const glm::vec3 wp = glm::vec3(rootMat * glm::vec4(cp.LocalPosition, 1.0f));
+						drawWireBox(wp, glm::vec3(0.18f), cpCol);
+						if (sp.Interpolation == 1)
+						{
+							const glm::vec3 win = glm::vec3(rootMat * glm::vec4(cp.LocalPosition + cp.InTangent, 1.0f));
+							const glm::vec3 wout = glm::vec3(rootMat * glm::vec4(cp.LocalPosition + cp.OutTangent, 1.0f));
+							Renderer2D::DrawLine(wp, win, tanCol);
+							Renderer2D::DrawLine(wp, wout, tanCol);
+							drawWireBox(win, glm::vec3(0.09f), tanCol);
+							drawWireBox(wout, glm::vec3(0.09f), tanCol);
+						}
+					}
+					const glm::vec4 evCol(0.25f, 1.0f, 0.45f, 1.0f);
+					for (const auto& ev : sp.Events)
+					{
+						const SplineEvaluatedFrame f = evaluated.SampleDistance(ev.Distance);
+						Renderer2D::DrawLine(f.Position, f.Position + glm::vec3(0.0f, 1.6f, 0.0f), evCol);
+						drawWireBox(f.Position + glm::vec3(0.0f, 1.6f, 0.0f), glm::vec3(0.15f), evCol);
+					}
 				}
 			}
 

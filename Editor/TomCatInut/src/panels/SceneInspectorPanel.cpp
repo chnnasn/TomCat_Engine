@@ -24,6 +24,7 @@
 
 #include "TomCat/Scene/ComponentRegistry.h"
 #include "TomCat/Scene/Advanced2D.h"
+#include "TomCat/Scene/SplinePath.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Asset/SpriteAsset.h"
 #include "TomCat/Math/Math.h"
@@ -1290,6 +1291,227 @@ namespace TomCat {
 		}
 		if (changed)
 			m_Shared.MarkModified();
+	}
+
+	void SceneInspectorPanel::DrawSplinePathInspector(SplinePathComponent& spline, Entity entity)
+	{
+		bool changed = false;
+		const Transform worldTr = entity.HasComponent<Transform>() ? entity.ReadComponent<Transform>() : Transform{};
+		SplinePath evaluated = SplinePath::FromComponent(spline, worldTr);
+
+		const char* interpItems[] = { "Linear", "Cubic Bezier" };
+		int interp = std::clamp(spline.Interpolation, 0, 1);
+		if (InspectorUI::Combo("Interpolation", &interp, interpItems, 2))
+		{
+			spline.Interpolation = interp;
+			changed = true;
+		}
+		changed |= InspectorUI::Checkbox("Closed Loop", &spline.Closed);
+		int subdiv = static_cast<int>(spline.SubdivisionsPerSegment);
+		if (InspectorUI::DragInt("Subdivisions", &subdiv, 1.0f, 4, 128))
+		{
+			spline.SubdivisionsPerSegment = static_cast<uint32_t>(std::clamp(subdiv, 4, 128));
+			changed = true;
+		}
+		changed |= InspectorUI::Checkbox("Publish Batch", &spline.PublishToRuntimeBatch);
+		changed |= InspectorUI::Checkbox("Show In Minimap", &spline.ShowInMinimap);
+		ImGui::TextDisabled("Arc Length: %.2f m  |  Points: %zu  |  Events: %zu",
+			evaluated.GetLength(), spline.Points.size(), spline.Events.size());
+
+		ImGui::Separator();
+		if (ImGui::CollapsingHeader("Control Points", ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			if (ImGui::Button("+ Add Point"))
+			{
+				glm::vec3 nextPos{ 0.0f, 0.0f, 0.0f };
+				if (!spline.Points.empty())
+					nextPos = spline.Points.back().LocalPosition + glm::vec3(0.0f, 0.0f, 5.0f);
+				uint64_t nextId = 1;
+				for (const auto& p : spline.Points) nextId = std::max(nextId, p.PointId + 1);
+				spline.Points.push_back({ nextId, nextPos, glm::vec3(0.0f, 0.0f, -1.5f), glm::vec3(0.0f, 0.0f, 1.5f), 0.0f });
+				changed = true;
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Auto Tangents") && spline.Points.size() >= 2)
+			{
+				SplinePath tmp = SplinePath::FromComponent(spline, worldTr);
+				tmp.ComputeAutoTangents(0.35f);
+				SplinePath::ToComponent(tmp, spline);
+				changed = true;
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Split Mid") && spline.Points.size() >= 2)
+			{
+				SplinePath tmp = SplinePath::FromComponent(spline, worldTr);
+				if (tmp.InsertPointPreservingShape(0, 0.5f))
+				{
+					SplinePath::ToComponent(tmp, spline);
+					changed = true;
+				}
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Reverse") && spline.Points.size() >= 2)
+			{
+				SplinePath tmp = SplinePath::FromComponent(spline, worldTr);
+				tmp.Reverse();
+				SplinePath::ToComponent(tmp, spline);
+				changed = true;
+			}
+
+			int removeIndex = -1;
+			for (size_t i = 0; i < spline.Points.size(); ++i)
+			{
+				ImGui::PushID(static_cast<int>(i));
+				auto& pt = spline.Points[i];
+				char label[64];
+				std::snprintf(label, sizeof(label), "Point %zu (ID %llu)", i, static_cast<unsigned long long>(pt.PointId));
+				if (ImGui::TreeNode(label))
+				{
+					changed |= ImGui::DragFloat3("Local Pos", glm::value_ptr(pt.LocalPosition), 0.1f);
+					if (spline.Interpolation == 1)
+					{
+						changed |= ImGui::DragFloat3("In Tangent", glm::value_ptr(pt.InTangent), 0.05f);
+						changed |= ImGui::DragFloat3("Out Tangent", glm::value_ptr(pt.OutTangent), 0.05f);
+					}
+					changed |= ImGui::DragFloat("Roll (rad)", &pt.Roll, 0.02f);
+					if (ImGui::SmallButton("Remove Point"))
+						removeIndex = static_cast<int>(i);
+					ImGui::TreePop();
+				}
+				ImGui::PopID();
+			}
+			if (removeIndex >= 0)
+			{
+				spline.Points.erase(spline.Points.begin() + removeIndex);
+				changed = true;
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Event Markers"))
+		{
+			if (ImGui::Button("+ Add Event"))
+			{
+				uint64_t nextEvId = 1;
+				for (const auto& e : spline.Events) nextEvId = std::max(nextEvId, e.EventId + 1);
+				spline.Events.push_back({ nextEvId, "Event_" + std::to_string(nextEvId), evaluated.GetLength() * 0.5f, 0, true });
+				changed = true;
+			}
+			int removeEv = -1;
+			const char* dirItems[] = { "Forward", "Backward", "Both" };
+			for (size_t i = 0; i < spline.Events.size(); ++i)
+			{
+				ImGui::PushID(10000 + static_cast<int>(i));
+				auto& ev = spline.Events[i];
+				char nameBuf[128] = {};
+				std::snprintf(nameBuf, sizeof(nameBuf), "%s", ev.Name.c_str());
+				if (ImGui::InputText("Name", nameBuf, sizeof(nameBuf)))
+				{
+					ev.Name = nameBuf;
+					changed = true;
+				}
+				changed |= ImGui::DragFloat("Distance (m)", &ev.Distance, 0.1f, 0.0f, std::max(0.0f, evaluated.GetLength()));
+				int dir = std::clamp(ev.Direction, 0, 2);
+				if (ImGui::Combo("Direction", &dir, dirItems, 3))
+				{
+					ev.Direction = dir;
+					changed = true;
+				}
+				changed |= ImGui::Checkbox("Trigger Once", &ev.TriggerOnce);
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Delete"))
+					removeEv = static_cast<int>(i);
+				ImGui::Separator();
+				ImGui::PopID();
+			}
+			if (removeEv >= 0)
+			{
+				spline.Events.erase(spline.Events.begin() + removeEv);
+				changed = true;
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Prefab Instancer"))
+		{
+			uint64_t rawPrefab = static_cast<uint64_t>(spline.InstancerPrefab);
+			std::string prefabName = rawPrefab == 0 ? "<None (.tcprefab)>" : std::to_string(rawPrefab);
+			if (rawPrefab != 0)
+			{
+				if (const AssetMetadata* meta = AssetManager::Get().GetRegistry().GetMetadata(spline.InstancerPrefab))
+					prefabName = PathToUTF8(meta->FilePath);
+			}
+			ImGui::Text("Prefab: %s", prefabName.c_str());
+			if (ImGui::BeginDragDropTarget())
+			{
+				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
+				{
+					const char* pathStr = static_cast<const char*>(payload->Data);
+					if (pathStr)
+					{
+						if (const AssetMetadata* meta = AssetManager::Get().GetRegistry().GetMetadata(UTF8ToPath(pathStr)))
+						{
+							if (meta->Type == AssetType::Prefab)
+							{
+								spline.InstancerPrefab = meta->Handle;
+								changed = true;
+							}
+						}
+					}
+				}
+				ImGui::EndDragDropTarget();
+			}
+			if (rawPrefab != 0)
+			{
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Clear##Prefab"))
+				{
+					spline.InstancerPrefab = AssetHandle(0);
+					changed = true;
+				}
+			}
+
+			char genBuf[128] = {};
+			std::snprintf(genBuf, sizeof(genBuf), "%s", spline.GeneratorId.c_str());
+			if (ImGui::InputText("Generator Id", genBuf, sizeof(genBuf)))
+			{
+				spline.GeneratorId = genBuf;
+				changed = true;
+			}
+			changed |= InspectorUI::DragFloat("Spacing (m)", &spline.Spacing, 0.1f, 0.25f, 500.0f);
+			changed |= InspectorUI::DragFloat("Lateral Offset", &spline.LateralOffset, 0.1f, -100.0f, 100.0f);
+			changed |= InspectorUI::Checkbox("Align To Tangent", &spline.AlignToTangent);
+
+			ImGui::TextDisabled("Generated Entities: %zu", spline.GeneratedEntities.size());
+			if (ImGui::Button("Rebuild Prefab Instances") && m_Shared.Context && !evaluated.IsDegenerate())
+			{
+				const auto slots = evaluated.ComputeFixedSpacingPlacements(
+					spline.GeneratorId.empty() ? "SplineGen" : spline.GeneratorId,
+					std::max(0.25f, spline.Spacing), spline.LateralOffset, spline.AlignToTangent);
+				std::string err;
+				if (!evaluated.RebuildGeneratedPrefabs(*m_Shared.Context, spline.InstancerPrefab,
+					spline.GeneratorId, slots, spline.GeneratedEntities, err))
+				{
+					TC_Core_Error("SplinePath Prefab rebuild failed: {0}", err);
+				}
+				else
+				{
+					changed = true;
+				}
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Clear Generated") && m_Shared.Context && !spline.GeneratedEntities.empty())
+			{
+				for (UUID oldId : spline.GeneratedEntities)
+				{
+					if (Entity oldEnt = m_Shared.Context->FindEntityByUUID(oldId))
+						m_Shared.Context->DestroyEntity(oldEnt);
+				}
+				spline.GeneratedEntities.clear();
+				changed = true;
+			}
+		}
+
+		if (changed)
+			m_Shared.MarkModified(true);
 	}
 
 	void SceneInspectorPanel::DrawTilemap2DInspector(Tilemap2D& tilemap,
@@ -3689,6 +3911,15 @@ namespace TomCat {
 			EditorIcon::Sprite, [this, entity](auto& component)
 		{
 			DrawTilemap2DInspector(component, entity);
+		}, onModified);
+		});
+
+		richInspectors.emplace(ComponentIds::SplinePath, [&]()
+		{
+		DrawComponent<SplinePathComponent>("Spline Path", entity, m_Shared.Icons,
+			EditorIcon::Sprite, [this, entity](auto& component)
+		{
+			DrawSplinePathInspector(component, entity);
 		}, onModified);
 		});
 
