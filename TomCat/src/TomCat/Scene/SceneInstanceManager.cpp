@@ -261,6 +261,14 @@ namespace TomCat {
 		slot.Record.LocalNameToLiveUUID = std::move(localNameToLive);
 		slot.Record.Active = true;
 
+		// If instantiated while runtime is already running, queue owned entities so
+		// physics bodies and managed MonoBehaviours activate at the next safe point.
+		if (hostScene.IsRuntimeRunning() && !slot.Record.OwnedEntities.empty())
+		{
+			hostScene.QueueRuntimeEntityBatchCreated(slot.Record.OwnedEntities);
+			hostScene.NotifyRuntimeComponentEdited();
+		}
+
 		return slot.Record.Handle;
 	}
 

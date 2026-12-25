@@ -4,6 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <string>
@@ -12,7 +15,7 @@
 
 namespace TomCat {
 
-	// Fixed-layout 32-byte POD sample for zero-copy map marker batches (v1.2 Ch.02 & Ch.05).
+	// Fixed-layout 32-byte POD sample for zero-copy map marker batches (v1.3 Ch.04 & Ch.06).
 	struct alignas(4) MapMarkerSample
 	{
 		float LocalX = 0.0f;
@@ -71,13 +74,22 @@ namespace TomCat {
 		uint64_t LeaseToken = 0;
 	};
 
-	// Safe contiguous read-only batch channel with deferred structural updates while readers
-	// are active (no dangling pointers during re-entrant callbacks, unload, or script reload).
+	// Safe contiguous read-only batch channel using immutable published snapshots:
+	//  - Active leases pin their own std::shared_ptr<const std::vector<T>>, so
+	//    ResetSession(), BeginRetire(), Publish(), and SetProducerBatch() never
+	//    dangle existing readers AND never leak stale session data into a new session.
+	//  - Multiple producers (e.g., multiple rooms or splines) publish into independent
+	//    keyed slots and merge deterministically in ascending producerId order.
 	template<typename T>
 	class RuntimeBatchChannel final
 	{
 	public:
 		static constexpr uint32_t kLayoutVersion = 1;
+
+		RuntimeBatchChannel()
+			: m_CurrentSnapshot(std::make_shared<const std::vector<T>>())
+		{
+		}
 
 		void ResetSession(uint64_t sessionId)
 		{
@@ -86,59 +98,54 @@ namespace TomCat {
 			m_SessionId = sessionId;
 			++m_PublishGeneration;
 			m_DataVersion = 0;
-			m_PendingClear = false;
-			m_HasPending = false;
-			if (m_ActiveLeases.empty())
-			{
-				m_Active.clear();
-				m_Pending.clear();
-			}
-			else
-			{
-				m_PendingClear = true;
-			}
+			m_ProducerSlots.clear();
+			// Immediately swap to a fresh empty snapshot so new readers never observe
+			// stale data from the previous session, while lingering old leases stay safe.
+			m_CurrentSnapshot = std::make_shared<const std::vector<T>>();
 		}
 
-		// Begins retirement before unload/stop: rejects new leases, clears once last reader exits.
+		// Begins retirement before unload/stop: rejects new leases and clears current
+		// snapshot immediately while lingering leases stay memory-safe until release.
 		void BeginRetire()
 		{
 			std::lock_guard<std::mutex> lock(m_Mutex);
 			m_Retiring = true;
-			if (m_ActiveLeases.empty())
-			{
-				m_Active.clear();
-				m_Pending.clear();
-				m_HasPending = false;
-				m_PendingClear = false;
-				++m_PublishGeneration;
-			}
-			else
-			{
-				m_PendingClear = true;
-			}
+			m_ProducerSlots.clear();
+			m_CurrentSnapshot = std::make_shared<const std::vector<T>>();
+			++m_PublishGeneration;
 		}
 
-		// Publishes a new contiguous batch. If readers currently hold a lease, stages the
-		// replacement and swaps atomically when the final reader releases (safe point).
+		// Publishes a single contiguous batch, replacing any per-producer slots.
 		void Publish(std::vector<T> batch)
 		{
 			std::lock_guard<std::mutex> lock(m_Mutex);
 			if (m_Retiring)
 				return;
-			if (m_ActiveLeases.empty())
-			{
-				m_Active = std::move(batch);
-				m_HasPending = false;
-				m_PendingClear = false;
-				++m_DataVersion;
-				++m_PublishGeneration;
-			}
+			m_ProducerSlots.clear();
+			m_CurrentSnapshot = std::make_shared<const std::vector<T>>(std::move(batch));
+			++m_DataVersion;
+			++m_PublishGeneration;
+		}
+
+		// Updates one producer's slice and deterministically merges all producer slices
+		// into the contiguous read-only snapshot so multiple rooms/splines never overwrite each other.
+		void SetProducerBatch(uint64_t producerId, std::vector<T> batch)
+		{
+			std::lock_guard<std::mutex> lock(m_Mutex);
+			if (m_Retiring)
+				return;
+			if (batch.empty())
+				m_ProducerSlots.erase(producerId);
 			else
-			{
-				m_Pending = std::move(batch);
-				m_HasPending = true;
-				m_PendingClear = false;
-			}
+				m_ProducerSlots[producerId] = std::move(batch);
+			RebuildMergedSnapshotLocked();
+		}
+
+		void RemoveProducer(uint64_t producerId)
+		{
+			std::lock_guard<std::mutex> lock(m_Mutex);
+			if (m_ProducerSlots.erase(producerId) > 0)
+				RebuildMergedSnapshotLocked();
 		}
 
 		bool AcquireRead(uint32_t expectedStride, uint32_t expectedLayoutVersion, RuntimeBatchReadLease& outLease)
@@ -150,9 +157,10 @@ namespace TomCat {
 			if (m_Retiring || m_SessionId == 0)
 				return false;
 			const uint64_t token = ++m_NextLeaseToken;
-			m_ActiveLeases[token] = m_PublishGeneration;
-			outLease.Data = m_Active.empty() ? nullptr : reinterpret_cast<const uint8_t*>(m_Active.data());
-			outLease.Count = static_cast<uint32_t>(m_Active.size());
+			std::shared_ptr<const std::vector<T>> snap = m_CurrentSnapshot;
+			m_ActiveLeases[token] = ActiveLeaseRecord{ m_PublishGeneration, snap };
+			outLease.Data = (!snap || snap->empty()) ? nullptr : reinterpret_cast<const uint8_t*>(snap->data());
+			outLease.Count = snap ? static_cast<uint32_t>(snap->size()) : 0u;
 			outLease.Stride = sizeof(T);
 			outLease.LayoutVersion = kLayoutVersion;
 			outLease.DataVersion = m_DataVersion;
@@ -165,30 +173,17 @@ namespace TomCat {
 		// Releases a previously acquired lease exactly once. Rejects duplicate/invalid tokens.
 		bool ReleaseRead(uint64_t leaseToken)
 		{
-			std::lock_guard<std::mutex> lock(m_Mutex);
-			auto it = m_ActiveLeases.find(leaseToken);
-			if (it == m_ActiveLeases.end())
-				return false;
-			m_ActiveLeases.erase(it);
-			if (m_ActiveLeases.empty())
+			std::shared_ptr<const std::vector<T>> releasedSnap;
 			{
-				if (m_PendingClear)
-				{
-					m_Active.clear();
-					m_Pending.clear();
-					m_PendingClear = false;
-					m_HasPending = false;
-					++m_PublishGeneration;
-				}
-				else if (m_HasPending)
-				{
-					m_Active = std::move(m_Pending);
-					m_Pending.clear();
-					m_HasPending = false;
-					++m_DataVersion;
-					++m_PublishGeneration;
-				}
+				std::lock_guard<std::mutex> lock(m_Mutex);
+				auto it = m_ActiveLeases.find(leaseToken);
+				if (it == m_ActiveLeases.end())
+					return false;
+				releasedSnap = std::move(it->second.Snapshot);
+				m_ActiveLeases.erase(it);
 			}
+			// Release shared_ptr outside lock.
+			releasedSnap.reset();
 			return true;
 		}
 
@@ -201,19 +196,25 @@ namespace TomCat {
 		[[nodiscard]] size_t GetActiveCount() const
 		{
 			std::lock_guard<std::mutex> lock(m_Mutex);
-			return m_Active.size();
+			return m_CurrentSnapshot ? m_CurrentSnapshot->size() : 0;
 		}
 
 		[[nodiscard]] size_t GetReservedCapacityBytes() const
 		{
 			std::lock_guard<std::mutex> lock(m_Mutex);
-			return m_Active.capacity() * sizeof(T);
+			return m_CurrentSnapshot ? (m_CurrentSnapshot->capacity() * sizeof(T)) : 0;
 		}
 
 		[[nodiscard]] uint32_t GetDataVersion() const
 		{
 			std::lock_guard<std::mutex> lock(m_Mutex);
 			return m_DataVersion;
+		}
+
+		[[nodiscard]] uint64_t GetSessionId() const
+		{
+			std::lock_guard<std::mutex> lock(m_Mutex);
+			return m_SessionId;
 		}
 
 		[[nodiscard]] bool IsRetiring() const
@@ -254,39 +255,82 @@ namespace TomCat {
 		};
 
 	private:
+		struct ActiveLeaseRecord
+		{
+			uint64_t PublishGeneration = 0;
+			std::shared_ptr<const std::vector<T>> Snapshot;
+		};
+
+		void RebuildMergedSnapshotLocked()
+		{
+			size_t total = 0;
+			for (const auto& [id, vec] : m_ProducerSlots)
+				total += vec.size();
+			auto merged = std::make_shared<std::vector<T>>();
+			merged->reserve(total);
+			for (const auto& [id, vec] : m_ProducerSlots)
+				merged->insert(merged->end(), vec.begin(), vec.end());
+			m_CurrentSnapshot = std::move(merged);
+			++m_DataVersion;
+			++m_PublishGeneration;
+		}
+
 		mutable std::mutex m_Mutex;
-		std::vector<T> m_Active;
-		std::vector<T> m_Pending;
-		std::unordered_map<uint64_t, uint64_t> m_ActiveLeases;
+		std::shared_ptr<const std::vector<T>> m_CurrentSnapshot;
+		std::map<uint64_t, std::vector<T>> m_ProducerSlots;
+		std::unordered_map<uint64_t, ActiveLeaseRecord> m_ActiveLeases;
 		uint64_t m_SessionId = 1;
 		uint64_t m_PublishGeneration = 1;
 		uint64_t m_NextLeaseToken = 0;
 		uint32_t m_DataVersion = 0;
-		bool m_HasPending = false;
-		bool m_PendingClear = false;
 		bool m_Retiring = false;
 	};
 
-	// Bounded gameplay command queue with explicit overflow error and per-instance sequence deduplication.
+	// Bounded gameplay command queue with explicit overflow error, generation validation
+	// prior to deduplication, and (SessionId, TargetInstanceId, TargetGeneration) keying.
 	class RuntimeCommandQueue final
 	{
 	public:
+		using TargetAlivePredicate = std::function<bool(uint64_t targetInstanceId, uint32_t targetGeneration)>;
+
 		explicit RuntimeCommandQueue(size_t maxCapacity = 256) : m_MaxCapacity(maxCapacity) {}
 
+		void SetSession(uint64_t sessionId);
 		[[nodiscard]] bool Enqueue(const RuntimeBatchCommand& cmd);
+		std::vector<RuntimeBatchCommand> DrainValidated(const TargetAlivePredicate& isTargetAlive);
 		std::vector<RuntimeBatchCommand> DrainDeduplicated();
 		void Clear();
 		[[nodiscard]] size_t Size() const;
 		[[nodiscard]] size_t Capacity() const { return m_MaxCapacity; }
 
 	private:
+		struct SequenceKey
+		{
+			uint64_t SessionId = 0;
+			uint64_t TargetInstanceId = 0;
+			uint32_t TargetGeneration = 0;
+			bool operator==(const SequenceKey&) const = default;
+		};
+
+		struct SequenceKeyHash
+		{
+			size_t operator()(const SequenceKey& k) const noexcept
+			{
+				size_t h = std::hash<uint64_t>{}(k.SessionId);
+				h ^= std::hash<uint64_t>{}(k.TargetInstanceId) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+				h ^= std::hash<uint32_t>{}(k.TargetGeneration) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+				return h;
+			}
+		};
+
 		mutable std::mutex m_Mutex;
+		uint64_t m_SessionId = 1;
 		size_t m_MaxCapacity = 256;
 		std::deque<RuntimeBatchCommand> m_Queue;
-		std::unordered_map<uint64_t, uint32_t> m_LastConsumedSequenceByTarget;
+		std::unordered_map<SequenceKey, uint32_t, SequenceKeyHash> m_LastConsumedSequenceByKey;
 	};
 
-	// Process-level hub owning the v1.2 fixed-layout batch channels and command queue.
+	// Process-level hub owning the v1.3 fixed-layout batch channels and command queue.
 	class RuntimeBatchService final
 	{
 	public:
@@ -294,6 +338,7 @@ namespace TomCat {
 
 		void BeginSession(uint64_t sessionId);
 		void RetireSession();
+		[[nodiscard]] uint64_t GetCurrentSessionId() const { return m_MapMarkers.GetSessionId(); }
 
 		RuntimeBatchChannel<MapMarkerSample>& MapMarkers() { return m_MapMarkers; }
 		RuntimeBatchChannel<SplineSamplePoint>& SplineSamples() { return m_SplineSamples; }

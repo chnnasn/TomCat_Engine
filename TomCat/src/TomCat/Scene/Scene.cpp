@@ -20,6 +20,7 @@
 #include "TomCat/Math/Math.h"
 #include "Entity.h"
 #include "EntityNameIndex.h"
+#include "SceneInstanceManager.h"
 #include "Serialization/ComponentCodecs.h"
 
 #include <algorithm>
@@ -53,8 +54,22 @@ namespace TomCat {
 	using namespace SceneDetail;
 
 	Scene::Scene()
+		: m_SceneInstances(CreateScope<SceneInstanceManager>())
 	{
 		ConnectRender3DSignals(true);
+	}
+
+	SceneInstanceManager& Scene::GetSceneInstances()
+	{
+		if (!m_SceneInstances)
+			m_SceneInstances = CreateScope<SceneInstanceManager>();
+		return *m_SceneInstances;
+	}
+
+	const SceneInstanceManager& Scene::GetSceneInstances() const
+	{
+		TC_Core_Assert(m_SceneInstances != nullptr);
+		return *m_SceneInstances;
 	}
 
 	void Scene::SetPhysics2DSettings(const Physics2DSettings& settings)

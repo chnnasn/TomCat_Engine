@@ -516,6 +516,23 @@ public unsafe struct NativeRuntimeBatchApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeSceneInstanceApiV1
+{
+	public uint Version;
+	public uint Size;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, NativeUtf8View,
+		NativeVector3, NativeVector3, NativeVector3, ulong*, int> InstantiateFromSceneAsset;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, int> IsAlive;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, NativeUtf8View,
+		NativeEntityHandleV1*, int> ResolveEntityByName;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, ulong, int, int> UnloadInstance;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, NativeUtf8View,
+		NativeUtf8View, int> SetStateValue;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeUtf8View, NativeUtf8View,
+		byte*, uint, uint*, int> GetStateValue;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeSaveDataSlotSummaryV1
 {
 	public const int MaximumSlotUtf8Bytes = 64;

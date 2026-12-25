@@ -161,8 +161,22 @@ namespace TomCat {
 			const std::vector<SplinePlacementSlot>& slots,
 			std::vector<UUID>& trackedOwnedEntities) const;
 
+		// Instantiates a real `.tcprefab` asset along `slots` with pre-validation and rollback:
+		// if Prefab loading or any instantiation fails, existing `trackedOwnedEntities` stay intact.
+		bool RebuildGeneratedPrefabs(
+			Scene& scene,
+			AssetHandle prefabHandle,
+			const std::string& generatorId,
+			const std::vector<SplinePlacementSlot>& slots,
+			std::vector<UUID>& trackedOwnedEntities,
+			std::string& outError) const;
+
+		// Converts between ECS SplinePathComponent and evaluated SplinePath.
+		[[nodiscard]] static SplinePath FromComponent(const SplinePathComponent& comp, const Transform& worldTransform);
+		static void ToComponent(const SplinePath& path, SplinePathComponent& comp);
+
 		// Publishes the current arc-length sample table into RuntimeBatchService for zero-copy consumers.
-		void PublishToRuntimeBatch() const;
+		void PublishToRuntimeBatch(uint64_t producerId = 0) const;
 
 	private:
 		glm::mat4 BuildRootMatrix() const;

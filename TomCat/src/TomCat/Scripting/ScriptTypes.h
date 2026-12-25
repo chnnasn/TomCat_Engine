@@ -870,6 +870,31 @@ namespace TomCat::Scripting {
 			const NativeRuntimeBatchCommandV1* command) = nullptr;
 	};
 
+	inline constexpr std::string_view SceneInstanceCapabilityName =
+		"TomCat.SceneInstanceApiV1";
+	struct NativeSceneInstanceApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativeSceneInstanceApiV1);
+		int32_t(TC_SCRIPT_CALL* InstantiateFromSceneAsset)(EntityHandleV1 context,
+			uint64_t sceneAssetHandle, NativeUtf8View placementKey,
+			NativeVector3 position, NativeVector3 rotation, NativeVector3 scale,
+			uint64_t* outPackedHandle) = nullptr;
+		int32_t(TC_SCRIPT_CALL* IsAlive)(EntityHandleV1 context,
+			uint64_t packedHandle) = nullptr;
+		int32_t(TC_SCRIPT_CALL* ResolveEntityByName)(EntityHandleV1 context,
+			uint64_t packedHandle, NativeUtf8View entityName,
+			EntityHandleV1* outEntity) = nullptr;
+		int32_t(TC_SCRIPT_CALL* UnloadInstance)(EntityHandleV1 context,
+			uint64_t packedHandle, int32_t saveState) = nullptr;
+		int32_t(TC_SCRIPT_CALL* SetStateValue)(EntityHandleV1 context,
+			NativeUtf8View placementKey, NativeUtf8View key,
+			NativeUtf8View value) = nullptr;
+		int32_t(TC_SCRIPT_CALL* GetStateValue)(EntityHandleV1 context,
+			NativeUtf8View placementKey, NativeUtf8View key,
+			uint8_t* buffer, uint32_t capacity, uint32_t* required) = nullptr;
+	};
+
 	enum class NativePropertyKindV1 : uint32_t
 	{
 		Bool = 1,

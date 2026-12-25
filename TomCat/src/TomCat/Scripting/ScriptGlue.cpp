@@ -20,6 +20,7 @@
 #include "TomCat/Scene/Components.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Scene.h"
+#include "TomCat/Scene/SceneInstanceManager.h"
 #include "TomCat/Scene/SceneManager.h"
 #include "TomCat/Scene/Advanced2D.h"
 #include "TomCat/Scene/SpriteAnimation.h"
@@ -1109,6 +1110,142 @@ namespace TomCat::Scripting {
                         });
                     };
                     const NativeRuntimeBatchApiV1 api{ 1, sizeof(NativeRuntimeBatchApiV1), +acquireCb, +releaseCb, +enqueueCb };
+                    *required = sizeof(api);
+                    if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+                    if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+                    std::memcpy(output, &api, sizeof(api));
+                    return Code(ScriptStatus::Success);
+                }
+                if (capability == SceneInstanceCapabilityName) {
+                    auto resolveHostScene = [](EntityHandleV1 context) -> Scene* {
+                        if (Scene* s = ResolveScene(context))
+                            return s;
+                        if (SceneManager* mgr = SceneManager::GetRuntime())
+                            return mgr->GetActiveScene().get();
+                        return nullptr;
+                    };
+                    auto instantiateCb = [](EntityHandleV1 context, uint64_t sceneAssetHandle,
+                        NativeUtf8View placementKey, NativeVector3 position, NativeVector3 rotation,
+                        NativeVector3 scale, uint64_t* outPackedHandle) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!outPackedHandle || sceneAssetHandle == 0) return Code(ScriptStatus::InvalidArgument);
+                            *outPackedHandle = 0;
+                            Scene* scene = ResolveScene(context);
+                            if (!scene) {
+                                if (SceneManager* mgr = SceneManager::GetRuntime())
+                                    scene = mgr->GetActiveScene().get();
+                            }
+                            if (!scene) return Code(ScriptStatus::InvalidState);
+                            std::string key;
+                            if (!ReadUtf8(placementKey, key)) return Code(ScriptStatus::InvalidArgument);
+                            SceneInstanceSpawnOptions opts{};
+                            opts.PlacementKey = std::move(key);
+                            opts.Position = ToGlm(position);
+                            opts.Rotation = ToGlm(rotation);
+                            opts.Scale = ToGlm(scale);
+                            std::string err;
+                            const SceneInstanceHandle handle = scene->GetSceneInstances().InstantiateFromSceneAsset(
+                                *scene, AssetHandle(sceneAssetHandle), opts, err);
+                            if (!handle.IsValid())
+                            {
+                                TC_Core_Error("SceneInstanceApiV1.InstantiateFromSceneAsset failed: {0}", err);
+                                return Code(ScriptStatus::InvalidState);
+                            }
+                            *outPackedHandle = handle.Pack();
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    auto isAliveCb = [](EntityHandleV1 context, uint64_t packedHandle) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            Scene* scene = ResolveScene(context);
+                            if (!scene) {
+                                if (SceneManager* mgr = SceneManager::GetRuntime())
+                                    scene = mgr->GetActiveScene().get();
+                            }
+                            if (!scene) return 0;
+                            return scene->GetSceneInstances().IsAlive(SceneInstanceHandle::Unpack(packedHandle)) ? 1 : 0;
+                        });
+                    };
+                    auto resolveByNameCb = [](EntityHandleV1 context, uint64_t packedHandle,
+                        NativeUtf8View entityName, EntityHandleV1* outEntity) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!outEntity) return Code(ScriptStatus::InvalidArgument);
+                            *outEntity = {};
+                            Scene* scene = ResolveScene(context);
+                            if (!scene) {
+                                if (SceneManager* mgr = SceneManager::GetRuntime())
+                                    scene = mgr->GetActiveScene().get();
+                            }
+                            if (!scene) return Code(ScriptStatus::InvalidState);
+                            std::string name;
+                            if (!ReadUtf8(entityName, name) || name.empty()) return Code(ScriptStatus::InvalidArgument);
+                            Entity found = scene->GetSceneInstances().ResolveEntityByName(
+                                *scene, SceneInstanceHandle::Unpack(packedHandle), name);
+                            if (!found) return Code(ScriptStatus::NotFound);
+                            outEntity->SceneSessionId = context.SceneSessionId;
+                            outEntity->EntityId = static_cast<uint64_t>(found.GetUUID());
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    auto unloadCb = [](EntityHandleV1 context, uint64_t packedHandle, int32_t saveState) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            Scene* scene = ResolveScene(context);
+                            if (!scene) {
+                                if (SceneManager* mgr = SceneManager::GetRuntime())
+                                    scene = mgr->GetActiveScene().get();
+                            }
+                            if (!scene) return Code(ScriptStatus::InvalidState);
+                            return scene->GetSceneInstances().UnloadInstance(
+                                *scene, SceneInstanceHandle::Unpack(packedHandle), saveState != 0)
+                                ? Code(ScriptStatus::Success) : Code(ScriptStatus::NotFound);
+                        });
+                    };
+                    auto setStateCb = [](EntityHandleV1 context, NativeUtf8View placementKey,
+                        NativeUtf8View key, NativeUtf8View value) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            Scene* scene = ResolveScene(context);
+                            if (!scene) {
+                                if (SceneManager* mgr = SceneManager::GetRuntime())
+                                    scene = mgr->GetActiveScene().get();
+                            }
+                            if (!scene) return Code(ScriptStatus::InvalidState);
+                            std::string pk, k, v;
+                            if (!ReadUtf8(placementKey, pk) || !ReadUtf8(key, k) || !ReadUtf8(value, v) || pk.empty() || k.empty())
+                                return Code(ScriptStatus::InvalidArgument);
+                            scene->GetSceneInstances().SetInstanceStateValue(pk, k, v);
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    auto getStateCb = [](EntityHandleV1 context, NativeUtf8View placementKey,
+                        NativeUtf8View key, uint8_t* buffer, uint32_t capacity, uint32_t* requiredOut) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!requiredOut) return Code(ScriptStatus::InvalidArgument);
+                            Scene* scene = ResolveScene(context);
+                            if (!scene) {
+                                if (SceneManager* mgr = SceneManager::GetRuntime())
+                                    scene = mgr->GetActiveScene().get();
+                            }
+                            if (!scene) return Code(ScriptStatus::InvalidState);
+                            std::string pk, k;
+                            if (!ReadUtf8(placementKey, pk) || !ReadUtf8(key, k) || pk.empty() || k.empty())
+                                return Code(ScriptStatus::InvalidArgument);
+                            std::string val;
+                            if (!scene->GetSceneInstances().TryGetInstanceStateValue(pk, k, val))
+                                return Code(ScriptStatus::NotFound);
+                            return WriteUtf8(val, buffer, capacity, requiredOut);
+                        });
+                    };
+                    (void)resolveHostScene;
+                    const NativeSceneInstanceApiV1 api{
+                        1, sizeof(NativeSceneInstanceApiV1),
+                        +instantiateCb, +isAliveCb, +resolveByNameCb, +unloadCb, +setStateCb, +getStateCb
+                    };
                     *required = sizeof(api);
                     if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
                     if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);

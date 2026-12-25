@@ -21,6 +21,9 @@
 #include "TomCat/Math/Math.h"
 #include "Entity.h"
 #include "EntityNameIndex.h"
+#include "SceneInstanceManager.h"
+#include "SplinePath.h"
+#include "TomCat/Core/RuntimeBatchBuffer.h"
 #include "Serialization/ComponentCodecs.h"
 
 #include <algorithm>
@@ -873,6 +876,46 @@ namespace TomCat {
 		m_ContactListener = new SceneContactListener();
 		++m_RuntimeSessionGeneration;
 		m_RuntimeRunning = true;
+		RuntimeBatchService::Get().BeginSession(m_RuntimeSessionGeneration);
+		GetSceneInstances().SetUnloadCallback([](SceneInstanceHandle handle, const std::string&)
+		{
+			RuntimeBatchService::Get().MapMarkers().RemoveProducer(handle.Pack());
+		});
+
+		// Auto-instantiate SceneInstanceAnchor entities BEFORE physics & scripts start so
+		// instantiated room colliders and MonoBehaviours initialize automatically.
+		{
+			std::vector<UUID> anchorIds;
+			for (auto raw : m_Registry.view<ID, Transform, SceneInstanceAnchor>())
+				anchorIds.push_back(m_Registry.get<ID>(raw).id);
+			std::sort(anchorIds.begin(), anchorIds.end(), [](UUID a, UUID b) { return static_cast<uint64_t>(a) < static_cast<uint64_t>(b); });
+			for (UUID anchorId : anchorIds)
+			{
+				Entity anchorEnt = FindEntityByUUID(anchorId);
+				if (!anchorEnt || !IsActiveInHierarchy(anchorEnt) || !anchorEnt.HasComponent<SceneInstanceAnchor>())
+					continue;
+				auto& anchor = anchorEnt.GetComponent<SceneInstanceAnchor>();
+				if (!anchor.Enabled || !anchor.AutoInstantiateOnStart || static_cast<uint64_t>(anchor.TemplateScene) == 0)
+					continue;
+				const auto& tc = anchorEnt.ReadComponent<Transform>();
+				SceneInstanceSpawnOptions opts{};
+				opts.PlacementKey = anchor.PlacementKey.empty()
+					? ("anchor_" + std::to_string(static_cast<uint64_t>(anchorId)))
+					: anchor.PlacementKey;
+				opts.Position = tc._Translation;
+				opts.Rotation = tc._Rotation;
+				opts.Scale = tc._Scale;
+				opts.RestoreSavedState = anchor.RestoreSavedState;
+				std::string err;
+				const SceneInstanceHandle h = GetSceneInstances().InstantiateFromSceneAsset(
+					*this, anchor.TemplateScene, opts, err);
+				if (h.IsValid())
+					anchor.RuntimeInstanceHandle = h.Pack();
+				else
+					TC_Core_Warn("SceneInstanceAnchor '{0}' failed to instantiate: {1}", opts.PlacementKey, err);
+			}
+		}
+
 		if (!RebuildRuntimePhysicsWorld(false))
 		{
 			TC_Core_Error("Failed to initialize the runtime 2D physics world");
@@ -910,6 +953,7 @@ namespace TomCat {
 	void Scene::OnRuntimeStop()
 	{
 		TC_PROFILE_SCOPE("Scene Runtime Stop");
+		const bool wasRunning = m_RuntimeRunning;
 		// Disable collection before any script/body teardown. Stop never emits
 		// synthetic Exit events for a world that is being discarded.
 		m_RuntimeRunning = false;
@@ -918,6 +962,10 @@ namespace TomCat {
 		m_PendingRuntimeEntityCreates.clear();
 		m_FlushingRuntimeEntityCreates = false;
 		DetachRuntimeScripts();
+		if (m_SceneInstances && m_SceneInstances->GetActiveInstanceCount() > 0)
+			m_SceneInstances->ClearAll(this);
+		if (wasRunning)
+			RuntimeBatchService::Get().RetireSession();
 		// OnDestroy may legally touch AudioSource while its Entity is alive. A final
 		// scene-wide sweep guarantees that no callback can leave a voice playing.
 		AudioSceneRuntime::Stop(*this);
@@ -1182,7 +1230,123 @@ void Scene::SynchronizeRuntimeTransforms()
 			GetFixedTimestep() * GetRuntimeTimeScale());
 		UpdateUnifiedParticleSystems(*this, m_Registry,
 			GetFixedTimestep() * GetRuntimeTimeScale());
+		TickRuntimeInstancesAndBatches(GetFixedTimestep());
 		return m_RuntimeRunning && m_PhysicsWorld;
+	}
+
+	void Scene::TickRuntimeInstancesAndBatches(float fixedDt)
+	{
+		if (!m_RuntimeRunning)
+			return;
+		auto& instances = GetSceneInstances();
+		// 1. Drain validated runtime commands (rejecting stale/unloaded instance handles first).
+		(void)RuntimeBatchService::Get().Commands().DrainValidated(
+			[&instances](uint64_t targetInstanceId, uint32_t targetGeneration) -> bool
+			{
+				if (targetGeneration == 0)
+					return true;
+				const SceneInstanceHandle h{ static_cast<uint32_t>(targetInstanceId & 0xFFFFFFFFULL), targetGeneration };
+				return instances.IsAlive(h);
+			});
+
+		// 2. Evaluate active SplinePathComponent curves & publish contiguous SplineSamples batches.
+		std::unordered_map<uint64_t, SplinePath> activeSplines;
+		for (auto raw : m_Registry.view<ID, Transform, SplinePathComponent>())
+		{
+			Entity ent(raw, this);
+			const auto& sp = m_Registry.get<SplinePathComponent>(raw);
+			if (!sp.Enabled || !IsActiveInHierarchy(ent) || sp.Points.size() < 2)
+				continue;
+			SplinePath evaluated = SplinePath::FromComponent(sp, m_Registry.get<Transform>(raw));
+			const uint64_t eid = static_cast<uint64_t>(m_Registry.get<ID>(raw).id);
+			if (sp.PublishToRuntimeBatch && !evaluated.IsDegenerate())
+				evaluated.PublishToRuntimeBatch(eid);
+			activeSplines.emplace(eid, std::move(evaluated));
+		}
+
+		// 3. Step active SplineFollowerComponent entities using CharacterController3D when present,
+		//    projecting post-collision position back to arc-length before crossing event intervals.
+		for (auto raw : m_Registry.view<ID, Transform, SplineFollowerComponent>())
+		{
+			Entity ent(raw, this);
+			auto& follower = m_Registry.get<SplineFollowerComponent>(raw);
+			if (!follower.Enabled || !follower.AutoMove || !IsActiveInHierarchy(ent))
+				continue;
+			auto it = activeSplines.find(static_cast<uint64_t>(follower.SplineEntity));
+			if (it == activeSplines.end() || it->second.IsDegenerate())
+				continue;
+			const SplinePath& path = it->second;
+			const UUID eid = m_Registry.get<ID>(raw).id;
+			const glm::vec3 curPos = m_Registry.get<Transform>(raw)._Translation;
+			const float prevDist = follower.CurrentDistance;
+			const SplineFollowStepResult step = path.ComputeFollowStep(
+				curPos, prevDist, follower.Speed, fixedDt, follower.LateralOffset, follower.HeightOffset);
+
+			glm::vec3 actualPos = step.TargetPosition;
+			if (ent.HasComponent<CharacterController3D>() && m_Physics3DWorld)
+			{
+				(void)MoveCharacter3D(eid, step.DesiredDisplacement, fixedDt);
+				actualPos = ent.ReadComponent<Transform>()._Translation;
+			}
+			else
+			{
+				const auto& tc = ent.ReadComponent<Transform>();
+				glm::vec3 rot = tc._Rotation;
+				if (follower.AlignRotation)
+				{
+					const SplineEvaluatedFrame f = path.SampleDistance(step.TargetDistance);
+					rot.y = std::atan2(f.Tangent.x, f.Tangent.z);
+				}
+				SetWorldTransform(ent, step.TargetPosition, rot, tc._Scale);
+				actualPos = step.TargetPosition;
+			}
+
+			float newDist = path.ProjectActualProgress(actualPos, prevDist, std::max(1.5f, std::abs(follower.Speed) * fixedDt * 4.0f));
+			if (follower.Loop && path.GetLength() > 1e-4f && newDist >= path.GetLength() - 1e-3f && follower.Speed > 0.0f)
+				newDist = 0.0f;
+			follower.CurrentDistance = newDist;
+
+			std::unordered_set<std::string> triggeredSet(follower.TriggeredKeys.begin(), follower.TriggeredKeys.end());
+			const std::string key = follower.PlacementKey.empty() ? std::to_string(static_cast<uint64_t>(eid)) : follower.PlacementKey;
+			const auto events = path.CollectCrossedEvents(prevDist, newDist, key, triggeredSet);
+			if (!events.empty())
+			{
+				follower.TriggeredKeys.assign(triggeredSet.begin(), triggeredSet.end());
+				follower.LastTriggeredEvent = events.back().Name;
+				follower.TriggeredEventCount += static_cast<uint32_t>(events.size());
+			}
+		}
+
+		// 4. Publish live MapMarkerComponent entities into RuntimeBatchService::MapMarkers().
+		//    Pack RGBA + entity flags deterministically for zero-copy UIMapView & C# consumers.
+		std::vector<MapMarkerSample> markerSamples;
+		auto markerView = m_Registry.view<ID, Transform, MapMarkerComponent>();
+		for (auto raw : markerView)
+		{
+			Entity ent(raw, this);
+			const auto& mm = markerView.get<MapMarkerComponent>(raw);
+			if (!mm.Enabled || !IsActiveInHierarchy(ent))
+				continue;
+			const auto& tc = markerView.get<Transform>(raw);
+			MapMarkerSample sample{};
+			sample.LocalX = tc._Translation.x;
+			sample.LocalY = tc._Translation.z;
+			sample.Rotation = mm.FollowEntityHeading ? tc._Rotation.y : 0.0f;
+			sample.Size = mm.IconSize;
+			sample.IconId = mm.IconId;
+			const auto clampByte = [](float c) -> uint32_t
+			{
+				return static_cast<uint32_t>(std::clamp(c, 0.0f, 1.0f) * 255.0f + 0.5f);
+			};
+			sample.ColorRGBA = (clampByte(mm.Color.r) << 24)
+				| (clampByte(mm.Color.g) << 16)
+				| (clampByte(mm.Color.b) << 8)
+				| clampByte(mm.Color.a);
+			sample.LookupSlot = static_cast<uint32_t>(static_cast<uint64_t>(markerView.get<ID>(raw).id) & 0xFFFFFFFFULL);
+			sample.Flags = mm.ClampToEdge ? 1u : 0u;
+			markerSamples.push_back(sample);
+		}
+		RuntimeBatchService::Get().MapMarkers().SetProducerBatch(1ULL, std::move(markerSamples));
 	}
 
 	void Scene::OnUpdateRuntime(Timestep ts, bool render)

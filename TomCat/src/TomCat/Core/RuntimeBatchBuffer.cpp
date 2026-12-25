@@ -3,6 +3,14 @@
 
 namespace TomCat {
 
+	void RuntimeCommandQueue::SetSession(uint64_t sessionId)
+	{
+		std::lock_guard<std::mutex> lock(m_Mutex);
+		m_SessionId = sessionId != 0 ? sessionId : 1ULL;
+		m_Queue.clear();
+		m_LastConsumedSequenceByKey.clear();
+	}
+
 	bool RuntimeCommandQueue::Enqueue(const RuntimeBatchCommand& cmd)
 	{
 		std::lock_guard<std::mutex> lock(m_Mutex);
@@ -12,7 +20,7 @@ namespace TomCat {
 		return true;
 	}
 
-	std::vector<RuntimeBatchCommand> RuntimeCommandQueue::DrainDeduplicated()
+	std::vector<RuntimeBatchCommand> RuntimeCommandQueue::DrainValidated(const TargetAlivePredicate& isTargetAlive)
 	{
 		std::lock_guard<std::mutex> lock(m_Mutex);
 		std::vector<RuntimeBatchCommand> out;
@@ -21,23 +29,41 @@ namespace TomCat {
 		{
 			const RuntimeBatchCommand cmd = m_Queue.front();
 			m_Queue.pop_front();
+
+			// Step 1: Reject commands targeting dead or stale-generation instances
+			// BEFORE consulting or updating sequence watermarks.
+			if (isTargetAlive && cmd.TargetInstanceId != 0)
+			{
+				if (!isTargetAlive(cmd.TargetInstanceId, cmd.TargetGeneration))
+					continue;
+			}
+
+			// Step 2: Deduplicate strictly per (SessionId, TargetInstanceId, TargetGeneration)
+			// so reloading a slot at generation+1 starts with a clean sequence space.
 			if (cmd.SequenceId != 0 && cmd.TargetInstanceId != 0)
 			{
-				auto it = m_LastConsumedSequenceByTarget.find(cmd.TargetInstanceId);
-				if (it != m_LastConsumedSequenceByTarget.end() && cmd.SequenceId <= it->second)
+				const SequenceKey key{ m_SessionId, cmd.TargetInstanceId, cmd.TargetGeneration };
+				auto it = m_LastConsumedSequenceByKey.find(key);
+				if (it != m_LastConsumedSequenceByKey.end() && cmd.SequenceId <= it->second)
 					continue;
-				m_LastConsumedSequenceByTarget[cmd.TargetInstanceId] = cmd.SequenceId;
+				m_LastConsumedSequenceByKey[key] = cmd.SequenceId;
 			}
+
 			out.push_back(cmd);
 		}
 		return out;
+	}
+
+	std::vector<RuntimeBatchCommand> RuntimeCommandQueue::DrainDeduplicated()
+	{
+		return DrainValidated(nullptr);
 	}
 
 	void RuntimeCommandQueue::Clear()
 	{
 		std::lock_guard<std::mutex> lock(m_Mutex);
 		m_Queue.clear();
-		m_LastConsumedSequenceByTarget.clear();
+		m_LastConsumedSequenceByKey.clear();
 	}
 
 	size_t RuntimeCommandQueue::Size() const
@@ -57,7 +83,7 @@ namespace TomCat {
 		const uint64_t effective = sessionId != 0 ? sessionId : 1ULL;
 		m_MapMarkers.ResetSession(effective);
 		m_SplineSamples.ResetSession(effective);
-		m_Commands.Clear();
+		m_Commands.SetSession(effective);
 	}
 
 	void RuntimeBatchService::RetireSession()

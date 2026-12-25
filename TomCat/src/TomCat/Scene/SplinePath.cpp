@@ -4,6 +4,7 @@
 #include "TomCat/Math/Math.h"
 #include "TomCat/Scene/Components.h"
 #include "TomCat/Scene/Entity.h"
+#include "TomCat/Scene/Serialization/PrefabArchiveCodec.h"
 
 #include <algorithm>
 #include <cmath>
@@ -482,9 +483,127 @@ namespace TomCat {
 		return trackedOwnedEntities;
 	}
 
-	void SplinePath::PublishToRuntimeBatch() const
+	bool SplinePath::RebuildGeneratedPrefabs(
+		Scene& scene,
+		AssetHandle prefabHandle,
+		const std::string& generatorId,
+		const std::vector<SplinePlacementSlot>& slots,
+		std::vector<UUID>& trackedOwnedEntities,
+		std::string& outError) const
 	{
-		RuntimeBatchService::Get().SplineSamples().Publish(m_Samples);
+		outError.clear();
+		if (static_cast<uint64_t>(prefabHandle) == 0)
+		{
+			RebuildGeneratedEntities(scene, generatorId, slots, trackedOwnedEntities);
+			return true;
+		}
+
+		// Step 1: Load and validate Prefab archive BEFORE touching any existing entities.
+		PrefabArchive archive;
+		if (!PrefabArchiveCodec::Load(prefabHandle, archive, outError))
+		{
+			if (outError.empty())
+				outError = "Failed to load InstancerPrefab asset " + std::to_string(static_cast<uint64_t>(prefabHandle));
+			return false;
+		}
+
+		// Step 2: Instantiate all new instances first; on any failure, rollback ONLY newly created entities
+		// so previously generated instances remain untouched.
+		std::vector<UUID> newlyOwned;
+		newlyOwned.reserve(slots.size());
+		auto rollbackNew = [&]()
+		{
+			for (auto it = newlyOwned.rbegin(); it != newlyOwned.rend(); ++it)
+			{
+				if (Entity e = scene.FindEntityByUUID(*it))
+					scene.DestroyEntity(e);
+			}
+		};
+
+		for (const auto& slot : slots)
+		{
+			PrefabInstantiateOptions opts{};
+			opts.RootWorldPosition = slot.Position;
+			opts.RootWorldRotation = slot.RotationEuler;
+			opts.ResolveAssets = true;
+			PrefabInstantiationResult res{};
+			std::string instErr;
+			if (!PrefabArchiveCodec::Instantiate(archive, scene, opts, res, instErr) || !res.Root)
+			{
+				outError = instErr.empty() ? "PrefabArchiveCodec::Instantiate failed for slot " + slot.PlacementKey : instErr;
+				rollbackNew();
+				return false;
+			}
+			if (!slot.PlacementKey.empty())
+				scene.RenameEntity(res.Root, slot.PlacementKey);
+			newlyOwned.push_back(res.Root.GetUUID());
+		}
+
+		// Step 3: Commit by destroying old generator-owned entities and swapping tracked list.
+		for (UUID oldId : trackedOwnedEntities)
+		{
+			if (Entity e = scene.FindEntityByUUID(oldId))
+				scene.DestroyEntity(e);
+		}
+		trackedOwnedEntities = std::move(newlyOwned);
+		return true;
+	}
+
+	SplinePath SplinePath::FromComponent(const SplinePathComponent& comp, const Transform& worldTransform)
+	{
+		SplinePath path;
+		path.Interpolation = comp.Interpolation == 0 ? SplineInterpolation::Linear : SplineInterpolation::CubicBezier;
+		path.Closed = comp.Closed;
+		path.RootTranslation = worldTransform._Translation;
+		path.RootRotation = worldTransform._Rotation;
+		path.RootScale = worldTransform._Scale;
+		path.Points.reserve(comp.Points.size());
+		for (const auto& cp : comp.Points)
+		{
+			path.AddPoint(cp.LocalPosition, cp.InTangent, cp.OutTangent, cp.Roll, cp.PointId);
+		}
+		path.Events.reserve(comp.Events.size());
+		for (const auto& ev : comp.Events)
+		{
+			SplineEventMarker m;
+			m.EventId = ev.EventId;
+			m.Name = ev.Name;
+			m.Distance = ev.Distance;
+			m.Direction = ev.Direction == 1 ? SplineEventDirection::Backward
+				: (ev.Direction == 2 ? SplineEventDirection::Both : SplineEventDirection::Forward);
+			m.TriggerOnce = ev.TriggerOnce;
+			path.Events.push_back(std::move(m));
+		}
+		path.RebuildArcLengthTable(std::max<uint32_t>(4u, comp.SubdivisionsPerSegment));
+		return path;
+	}
+
+	void SplinePath::ToComponent(const SplinePath& path, SplinePathComponent& comp)
+	{
+		comp.Interpolation = path.Interpolation == SplineInterpolation::Linear ? 0 : 1;
+		comp.Closed = path.Closed;
+		comp.Points.clear();
+		comp.Points.reserve(path.Points.size());
+		for (const auto& cp : path.Points)
+		{
+			comp.Points.push_back({ cp.PointId, cp.LocalPosition, cp.InTangent, cp.OutTangent, cp.Roll });
+		}
+		comp.Events.clear();
+		comp.Events.reserve(path.Events.size());
+		for (const auto& ev : path.Events)
+		{
+			int32_t dir = ev.Direction == SplineEventDirection::Backward ? 1
+				: (ev.Direction == SplineEventDirection::Both ? 2 : 0);
+			comp.Events.push_back({ ev.EventId, ev.Name, ev.Distance, dir, ev.TriggerOnce });
+		}
+	}
+
+	void SplinePath::PublishToRuntimeBatch(uint64_t producerId) const
+	{
+		if (producerId != 0)
+			RuntimeBatchService::Get().SplineSamples().SetProducerBatch(producerId, m_Samples);
+		else
+			RuntimeBatchService::Get().SplineSamples().Publish(m_Samples);
 	}
 
 }

@@ -39,6 +39,7 @@ namespace TomCat {
 	class SceneContactListener;
 	// Components.h type used through pointers in Scene member signatures.
 	struct Grid2D;
+	class SceneInstanceManager;
 
 	enum class ColliderDebugShapeType
 	{
@@ -299,6 +300,9 @@ namespace TomCat {
 		static void SetRuntimeTimeScale(float scale);
 		static float GetRuntimeTimeScale();
 		bool IsRuntimeRunning() const { return m_RuntimeRunning; }
+		SceneInstanceManager& GetSceneInstances();
+		const SceneInstanceManager& GetSceneInstances() const;
+		void TickRuntimeInstancesAndBatches(float fixedDt);
 		// Marks runtime subsystems (such as 2D physics definition scanning) dirty
 		// after an Inspector edit directly mutates components on a running scene.
 		void NotifyRuntimeComponentEdited();
@@ -650,6 +654,7 @@ namespace TomCat {
 		std::unordered_map<UUID, UUID> m_ParentMap;
 		std::unordered_map<UUID, std::vector<UUID>> m_ChildrenMap;
 		std::vector<UUID> m_EntityOrder;
+		Scope<SceneInstanceManager> m_SceneInstances;
 		glm::dvec3 m_WorldOriginOffset{ 0.0, 0.0, 0.0 };
 		float m_OpenWorldTime = 0.0f;
 

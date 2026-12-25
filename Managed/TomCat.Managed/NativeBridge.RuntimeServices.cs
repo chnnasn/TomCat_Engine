@@ -16,6 +16,8 @@ internal static unsafe partial class NativeBridge
 	private static bool s_dataAssetBound;
 	private static NativeRuntimeBatchApiV1 s_runtimeBatchApi;
 	private static bool s_runtimeBatchBound;
+	private static NativeSceneInstanceApiV1 s_sceneInstanceApi;
+	private static bool s_sceneInstanceBound;
 
 	private static bool TryQueryCapability<T>(NativeApiV1* api, string capability,
 		out T result) where T : unmanaged
@@ -92,6 +94,132 @@ internal static unsafe partial class NativeBridge
 		{
 			s_runtimeBatchApi = batchApi;
 			Volatile.Write(ref s_runtimeBatchBound, true);
+		}
+		if (!s_sceneInstanceBound && TryQueryCapability(api, "TomCat.SceneInstanceApiV1", out NativeSceneInstanceApiV1 instApi)
+			&& instApi.Version >= 1 && instApi.Size >= (uint)sizeof(NativeSceneInstanceApiV1)
+			&& instApi.InstantiateFromSceneAsset != null && instApi.IsAlive != null
+			&& instApi.ResolveEntityByName != null && instApi.UnloadInstance != null
+			&& instApi.SetStateValue != null && instApi.GetStateValue != null)
+		{
+			s_sceneInstanceApi = instApi;
+			Volatile.Write(ref s_sceneInstanceBound, true);
+		}
+	}
+
+	private static NativeEntityHandleV1 ToContextHandle(Entity? context) =>
+		context is null
+			? default
+			: new NativeEntityHandleV1(context.SceneSessionId, context.Id, context.RuntimeGeneration);
+
+	internal static ulong SceneInstanceInstantiate(Entity? context, ulong sceneAssetHandle,
+		string placementKey, Vector3 position, Vector3 rotation, Vector3 scale)
+	{
+		if (!Volatile.Read(ref s_sceneInstanceBound) || sceneAssetHandle == 0)
+			return 0;
+		EnsureMainThread();
+		byte[] keyBytes = Encoding.UTF8.GetBytes(placementKey ?? string.Empty);
+		ulong packed = 0;
+		fixed (byte* keyPtr = keyBytes)
+		{
+			int status = s_sceneInstanceApi.InstantiateFromSceneAsset(
+				ToContextHandle(context),
+				sceneAssetHandle,
+				new NativeUtf8View(keyPtr, (ulong)keyBytes.Length),
+				ToNative(position),
+				ToNative(rotation),
+				ToNative(scale),
+				&packed);
+			return status == 0 ? packed : 0;
+		}
+	}
+
+	internal static bool SceneInstanceIsAlive(Entity? context, ulong packedHandle)
+	{
+		if (!Volatile.Read(ref s_sceneInstanceBound) || packedHandle == 0)
+			return false;
+		EnsureMainThread();
+		return s_sceneInstanceApi.IsAlive(ToContextHandle(context), packedHandle) == 1;
+	}
+
+	internal static Entity? SceneInstanceResolveEntityByName(Entity? context, ulong packedHandle, string entityName)
+	{
+		if (!Volatile.Read(ref s_sceneInstanceBound) || packedHandle == 0 || string.IsNullOrEmpty(entityName))
+			return null;
+		EnsureMainThread();
+		byte[] nameBytes = Encoding.UTF8.GetBytes(entityName);
+		NativeEntityHandleV1 found = default;
+		fixed (byte* namePtr = nameBytes)
+		{
+			int status = s_sceneInstanceApi.ResolveEntityByName(
+				ToContextHandle(context),
+				packedHandle,
+				new NativeUtf8View(namePtr, (ulong)nameBytes.Length),
+				&found);
+			if (status != 0 || found.EntityId == 0)
+				return null;
+			ulong sessionId = found.SceneSessionId != 0 ? found.SceneSessionId : (context?.SceneSessionId ?? 0UL);
+			ulong gen = context?.RuntimeGeneration ?? 0UL;
+			return new Entity(sessionId, found.EntityId, gen);
+		}
+	}
+
+	internal static bool SceneInstanceUnload(Entity? context, ulong packedHandle, bool saveState)
+	{
+		if (!Volatile.Read(ref s_sceneInstanceBound) || packedHandle == 0)
+			return false;
+		EnsureMainThread();
+		return s_sceneInstanceApi.UnloadInstance(ToContextHandle(context), packedHandle, saveState ? 1 : 0) == 0;
+	}
+
+	internal static bool SceneInstanceSetState(Entity? context, string placementKey, string key, string value)
+	{
+		if (!Volatile.Read(ref s_sceneInstanceBound) || string.IsNullOrEmpty(placementKey) || string.IsNullOrEmpty(key))
+			return false;
+		EnsureMainThread();
+		byte[] pkBytes = Encoding.UTF8.GetBytes(placementKey);
+		byte[] kBytes = Encoding.UTF8.GetBytes(key);
+		byte[] vBytes = Encoding.UTF8.GetBytes(value ?? string.Empty);
+		fixed (byte* pkPtr = pkBytes)
+		fixed (byte* kPtr = kBytes)
+		fixed (byte* vPtr = vBytes)
+		{
+			return s_sceneInstanceApi.SetStateValue(
+				ToContextHandle(context),
+				new NativeUtf8View(pkPtr, (ulong)pkBytes.Length),
+				new NativeUtf8View(kPtr, (ulong)kBytes.Length),
+				new NativeUtf8View(vPtr, (ulong)vBytes.Length)) == 0;
+		}
+	}
+
+	internal static bool SceneInstanceTryGetState(Entity? context, string placementKey, string key, out string value)
+	{
+		value = string.Empty;
+		if (!Volatile.Read(ref s_sceneInstanceBound) || string.IsNullOrEmpty(placementKey) || string.IsNullOrEmpty(key))
+			return false;
+		EnsureMainThread();
+		byte[] pkBytes = Encoding.UTF8.GetBytes(placementKey);
+		byte[] kBytes = Encoding.UTF8.GetBytes(key);
+		fixed (byte* pkPtr = pkBytes)
+		fixed (byte* kPtr = kBytes)
+		{
+			var pkView = new NativeUtf8View(pkPtr, (ulong)pkBytes.Length);
+			var kView = new NativeUtf8View(kPtr, (ulong)kBytes.Length);
+			uint required = 0;
+			int probe = s_sceneInstanceApi.GetStateValue(ToContextHandle(context), pkView, kView, null, 0, &required);
+			if (probe == 0 && required == 0)
+				return true;
+			if (required == 0)
+				return false;
+			byte[] buf = new byte[required];
+			fixed (byte* bufPtr = buf)
+			{
+				uint written = 0;
+				int status = s_sceneInstanceApi.GetStateValue(ToContextHandle(context), pkView, kView, bufPtr, required, &written);
+				if (status != 0)
+					return false;
+				value = Encoding.UTF8.GetString(buf, 0, (int)Math.Min(written, (uint)buf.Length));
+				return true;
+			}
 		}
 	}
 
