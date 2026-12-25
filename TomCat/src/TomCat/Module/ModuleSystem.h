@@ -135,6 +135,8 @@ namespace TomCat {
 		int32_t RegisterRenderPass(const char* id, TomCatModule::RenderPassHookPoint hook,
 			TomCatModule::RenderPassCallback execute, const char* explicitOwner = nullptr);
 		std::vector<ModuleRenderPass> GetRenderPasses() const;
+		bool EnableRenderPass(const std::string& id, bool enabled);
+		bool MoveRenderPass(const std::string& id, bool earlier);
 		uint32_t ExecuteRenderPasses(TomCatModule::RenderPassHookPoint hook,
 			const TomCatModule::RenderPassContextV1& context);
 		void UnregisterRenderPassesForOwner(const std::string& owner);

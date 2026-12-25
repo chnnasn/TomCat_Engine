@@ -3,6 +3,7 @@
 #include "TomCat/Debug/Instrumentor.h"
 #include "../EditorVisuals.h"
 #include "ProfilerPanel.h"
+#include "TomCat/Module/ModuleSystem.h"
 
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Renderer/Font.h"
@@ -409,6 +410,31 @@ namespace TomCat {
                 if (frame.HasLightGridStats)
                     ImGui::TextWrapped("Lights %u | clusters %u | overflow tiles %u | pool %u / %u",frame.LightGrid.SubmittedLights,
                         frame.LightGrid.Clusters,frame.LightGrid.OverflowTiles,frame.LightGrid.PoolUsed,frame.LightGrid.PoolCapacity);
+                if (ImGui::CollapsingHeader("Module render passes"))
+                {
+                    auto& modulesApi=ModuleSystem::Get();
+                    const auto passes=modulesApi.GetRenderPasses();
+                    if (passes.empty()) ImGui::TextDisabled("No registered passes");
+                    const char* hooks[]={"After opaque","Before transparent","Before tonemap","After tonemap"};
+                    for (int hook=0;hook<4;++hook)
+                    {
+                        bool first=true;
+                        for (auto& pass:passes) if (int(pass.Hook)==hook)
+                        {
+                            if (first) ImGui::TextDisabled("%s",hooks[hook]);
+                            first=false;
+                            ImGui::PushID(pass.Id.c_str());
+                            bool enabled=!pass.Disabled;
+                            if (ImGui::Checkbox(pass.Id.c_str(),&enabled)) modulesApi.EnableRenderPass(pass.Id,enabled);
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Up")) modulesApi.MoveRenderPass(pass.Id,true);
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Down")) modulesApi.MoveRenderPass(pass.Id,false);
+                            if (!pass.FailureReason.empty()) ImGui::TextWrapped("%s",pass.FailureReason.c_str());
+                            ImGui::PopID();
+                        }
+                    }
+                }
                 if (ImGui::Button("Capture latest 3D graphs"))
                 {
                     m_SceneGraph=Renderer3D::GetLastRenderGraphReport();

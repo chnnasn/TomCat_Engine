@@ -898,6 +898,37 @@ namespace TomCat {
 		return ModuleStatusSuccess;
 	}
 
+	bool ModuleSystem::EnableRenderPass(const std::string& id, bool enabled)
+	{
+		std::lock_guard lock(m_Mutex);
+		for (auto& pass : m_RenderPasses)
+			if (pass.Id==id)
+			{
+				pass.Disabled=!enabled;
+				if (enabled) pass.FailureReason.clear();
+				return true;
+			}
+		return false;
+	}
+
+	bool ModuleSystem::MoveRenderPass(const std::string& id, bool earlier)
+	{
+		std::lock_guard lock(m_Mutex);
+		for (int i=0;i<int(m_RenderPasses.size());++i)
+		{
+			if (m_RenderPasses[i].Id!=id) continue;
+			const int step=earlier ? -1 : 1;
+			for (int j=i+step;j>=0 && j<int(m_RenderPasses.size());j+=step)
+				if (m_RenderPasses[i].Hook==m_RenderPasses[j].Hook)
+				{
+					std::swap(m_RenderPasses[i],m_RenderPasses[j]);
+					return true;
+				}
+			break;
+		}
+		return false;
+	}
+
 	std::vector<ModuleRenderPass> ModuleSystem::GetRenderPasses() const
 	{
 		std::lock_guard lock(m_Mutex);

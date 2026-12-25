@@ -514,6 +514,12 @@ namespace {
 			"expected 1 successful render pass on second frame");
 		Require(s_okCalls == 2 && s_failCalls == 1,
 			"failing render pass was not disabled after error");
+		Require(ms.MoveRenderPass("TestRenderMod.fail_pass", true)
+			&& !ms.MoveRenderPass("TestRenderMod.fail_pass", true), "hook-local pass ordering");
+		Require(ms.EnableRenderPass("TestRenderMod.ok_pass", false)
+			&& ms.EnableRenderPass("TestRenderMod.fail_pass", true)
+			&& ms.ExecuteRenderPasses(ctx.Hook, ctx)==0 && s_failCalls==2 && s_okCalls==2,
+			"manual pass disable and explicit retry");
 		ms.UnregisterRenderPassesForOwner("TestRenderMod");
 		Require(ms.ExecuteRenderPasses(TomCatModule::RenderPassHookPoint::AfterOpaque, ctx) == 0,
 			"render pass was not drained on owner unregister");
