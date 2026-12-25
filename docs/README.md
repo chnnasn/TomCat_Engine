@@ -13,6 +13,8 @@
 | 功能演进、提交映射与历史归档 | [Git 主线记录](PROJECT_HISTORY.zh-CN.md) | — |
 | 新建游戏、目录结构与 Git 规则 | [TomCat 游戏项目模板](../Templates/GameProject/README.md) | [GameProject Template](../Templates/GameProject/README.en.md) |
 | 项目配置、资产、场景、格式与发布 | [项目系统](../PROJECT_SYSTEM.md) | — |
+| PathVillage 可玩样例、首版范围与九项工具分级 | [v1.2 交付提案](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.md) · [阅读版](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.html) | — |
+| RuntimeData、Actor 独测、场景实例、Spline、UI 地图与九项编辑器工具 | [v1.1 完整规划](RUNTIME_AND_GAMEPLAY_PLAN.zh-CN.md) · [阅读版](RUNTIME_AND_GAMEPLAY_PLAN.zh-CN.html) | — |
 | 模型、碰撞、骨骼物理、纹理与声音制作工具 | [专业资产制作工具方案（提案）](ASSET_AUTHORING_PLAN.zh-CN.md) · [交互示意](asset-authoring-preview.zh-CN.html) | — |
 | 引擎使用全流程：资产/场景/C#/Tilemap/后处理/打包/排障/Godot 移植 | [引擎使用指南](ENGINE_USAGE_GUIDE.zh-CN.md) | — |
 | C# 脚本、原生 ABI 与生命周期 | [托管脚本](../Managed/README.zh-CN.md) | [Managed scripting](../Managed/README.md) |
