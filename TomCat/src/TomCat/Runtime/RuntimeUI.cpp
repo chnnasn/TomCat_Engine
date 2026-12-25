@@ -1,5 +1,8 @@
 #include "tcpch.h"
 #include "RuntimeUI.h"
+#include "UIMapSystem.h"
+#include "TomCat/Core/RuntimeBatchBuffer.h"
+#include "TomCat/Scene/SplinePath.h"
 #include "UnicodeText.h"
 #include "TomCat/Renderer/TextShaper.h"
 
@@ -153,7 +156,8 @@ namespace TomCat {
 					&& entity.GetComponent<UIText>().RaycastTarget)
 				|| (entity.HasComponent<UISlider>() && entity.GetComponent<UISlider>().Enabled)
 				|| (entity.HasComponent<UIInputField>() && entity.GetComponent<UIInputField>().Enabled)
-				|| (entity.HasComponent<UIScrollView>() && entity.GetComponent<UIScrollView>().Enabled);
+				|| (entity.HasComponent<UIScrollView>() && entity.GetComponent<UIScrollView>().Enabled)
+				|| (entity.HasComponent<UIMapViewComponent>() && entity.GetComponent<UIMapViewComponent>().Enabled);
 		}
 
 		float CalculateCanvasScale(const Canvas& canvas, uint32_t width,
@@ -305,35 +309,14 @@ namespace TomCat {
 			return polygon.size() >= 3 ? polygon : std::vector<UIClipVertex>{};
 		}
 
-		std::vector<UIClipVertex> BuildClippedUIPolygon(
-			const UIRect& rectangle, const glm::mat4& elementTransform,
-			const std::vector<RuntimeUIClipRegion>& clipRegions,
-			const glm::vec2& uvMin, const glm::vec2& uvMax)
+		std::vector<UIClipVertex> ClipPolygonToClipRegions(
+			std::vector<UIClipVertex> polygon,
+			const std::vector<RuntimeUIClipRegion>& clipRegions)
 		{
-			if (rectangle.IsEmpty() || !Finite(uvMin) || !Finite(uvMax))
+			if (polygon.size() < 3)
 				return {};
-			const glm::vec2 localPositions[4] = {
-				{ rectangle.X, rectangle.Y },
-				{ rectangle.X + rectangle.Width, rectangle.Y },
-				{ rectangle.X + rectangle.Width, rectangle.Y + rectangle.Height },
-				{ rectangle.X, rectangle.Y + rectangle.Height }
-			};
-			const glm::vec2 textureCoordinates[4] = {
-				{ uvMin.x, uvMin.y }, { uvMax.x, uvMin.y },
-				{ uvMax.x, uvMax.y }, { uvMin.x, uvMax.y }
-			};
-			std::vector<UIClipVertex> polygon;
-			polygon.reserve(8);
-			for (size_t index = 0; index < 4; ++index)
-			{
-				glm::vec2 transformed;
-				if (!TransformUIPosition(elementTransform, localPositions[index],
-					transformed))
-					return {};
-				polygon.push_back({ transformed, textureCoordinates[index] });
-			}
 
-			// v1.2 single-layer non-rectangular mask enforcement: at most 1 Circle/RoundedRect
+			// v1.3 single-layer non-rectangular mask enforcement: at most 1 Circle/RoundedRect
 			// mask per ancestor chain; deeper non-rect combinations conservatively hide output.
 			uint32_t nonRectMaskCount = 0;
 			for (const RuntimeUIClipRegion& region : clipRegions)
@@ -455,7 +438,7 @@ namespace TomCat {
 					vertex.Position = local;
 				}
 				polygon = clipPolygonToConvexMask(std::move(polygon), region);
-				if (polygon.empty())
+				if (polygon.size() < 3)
 					return {};
 				for (UIClipVertex& vertex : polygon)
 				{
@@ -467,6 +450,36 @@ namespace TomCat {
 				}
 			}
 			return polygon;
+		}
+
+		std::vector<UIClipVertex> BuildClippedUIPolygon(
+			const UIRect& rectangle, const glm::mat4& elementTransform,
+			const std::vector<RuntimeUIClipRegion>& clipRegions,
+			const glm::vec2& uvMin, const glm::vec2& uvMax)
+		{
+			if (rectangle.IsEmpty() || !Finite(uvMin) || !Finite(uvMax))
+				return {};
+			const glm::vec2 localPositions[4] = {
+				{ rectangle.X, rectangle.Y },
+				{ rectangle.X + rectangle.Width, rectangle.Y },
+				{ rectangle.X + rectangle.Width, rectangle.Y + rectangle.Height },
+				{ rectangle.X, rectangle.Y + rectangle.Height }
+			};
+			const glm::vec2 textureCoordinates[4] = {
+				{ uvMin.x, uvMin.y }, { uvMax.x, uvMin.y },
+				{ uvMax.x, uvMax.y }, { uvMin.x, uvMax.y }
+			};
+			std::vector<UIClipVertex> polygon;
+			polygon.reserve(8);
+			for (size_t index = 0; index < 4; ++index)
+			{
+				glm::vec2 transformed;
+				if (!TransformUIPosition(elementTransform, localPositions[index],
+					transformed))
+					return {};
+				polygon.push_back({ transformed, textureCoordinates[index] });
+			}
+			return ClipPolygonToClipRegions(std::move(polygon), clipRegions);
 		}
 
 		void DrawClippedUIQuad(const UIRect& rectangle,
@@ -523,30 +536,7 @@ namespace TomCat {
 			};
 			auto clipAndDrawTriangle = [&](const UIClipVertex& a, const UIClipVertex& b, const UIClipVertex& c)
 			{
-				std::vector<UIClipVertex> poly{ a, b, c };
-				for (const RuntimeUIClipRegion& region : clipRegions)
-				{
-					glm::mat4 inverse(1.0f);
-					if (!InvertUITransform(region.Transform, inverse))
-						return;
-					for (UIClipVertex& v : poly)
-					{
-						glm::vec2 local;
-						if (!TransformUIPosition(inverse, v.Position, local))
-							return;
-						v.Position = local;
-					}
-					poly = ClipPolygonToRectangle(std::move(poly), region.Rectangle);
-					if (poly.size() < 3)
-						return;
-					for (UIClipVertex& v : poly)
-					{
-						glm::vec2 transformed;
-						if (!TransformUIPosition(region.Transform, v.Position, transformed))
-							return;
-						v.Position = transformed;
-					}
-				}
+				std::vector<UIClipVertex> poly = ClipPolygonToClipRegions({ a, b, c }, clipRegions);
 				for (size_t i = 1; i + 1 < poly.size(); ++i)
 				{
 					const std::array<glm::vec3, 4> positions = {{
@@ -594,6 +584,285 @@ namespace TomCat {
 				// Emit CCW winding matching DrawClippedUIQuad.
 				clipAndDrawTriangle(center, v1, v0);
 			}
+		}
+
+		glm::vec4 UnpackRGBA32(uint32_t rgba)
+		{
+			return {
+				static_cast<float>((rgba >> 24) & 0xFFu) / 255.0f,
+				static_cast<float>((rgba >> 16) & 0xFFu) / 255.0f,
+				static_cast<float>((rgba >> 8) & 0xFFu) / 255.0f,
+				static_cast<float>(rgba & 0xFFu) / 255.0f
+			};
+		}
+
+		void BuildUIMapViewState(Scene& scene, Entity mapEntity,
+			const UIMapViewComponent& mapView, const UIRect& rect,
+			const std::vector<RuntimeUIClipRegion>& clipRegions,
+			UIMapViewConfig& outView,
+			std::vector<UIMapTrackedMarker>& outMarkers)
+		{
+			outView = {};
+			outView.WidgetSize = { rect.Width, rect.Height };
+			outView.WidgetCenter = { rect.Width * 0.5f, rect.Height * 0.5f };
+			outView.PixelsPerMeter = std::max(0.1f, mapView.PixelsPerMeter);
+			outView.MaskShape = UIMaskShape::Rect;
+			outView.CornerRadius = 0.0f;
+			outView.EdgeMargin = 10.0f;
+
+			if (mapEntity.HasComponent<RectTransform>())
+			{
+				const auto& rt = mapEntity.ReadComponent<RectTransform>();
+				if (rt.ClipChildren && rt.MaskShape != UIMaskShape::Rect)
+				{
+					outView.MaskShape = rt.MaskShape;
+					outView.CornerRadius = rt.MaskCornerRadius;
+				}
+			}
+			if (outView.MaskShape == UIMaskShape::Rect)
+			{
+				for (auto it = clipRegions.rbegin(); it != clipRegions.rend(); ++it)
+				{
+					if (it->Shape != UIMaskShape::Rect)
+					{
+						outView.MaskShape = it->Shape;
+						outView.CornerRadius = it->CornerRadius;
+						break;
+					}
+				}
+			}
+
+			int32_t plane = 0; // 0 = XZ
+			if (static_cast<uint64_t>(mapView.AnchorEntity) != 0)
+			{
+				Entity anchorEnt = scene.FindEntityByUUID(mapView.AnchorEntity);
+				if (anchorEnt && anchorEnt.HasComponent<MapAnchorComponent>())
+					plane = anchorEnt.ReadComponent<MapAnchorComponent>().ProjectionPlane;
+			}
+
+			auto toPlane = [plane](const glm::vec3& pos) -> glm::vec2
+			{
+				return plane == 1 ? glm::vec2(pos.x, pos.y) : glm::vec2(pos.x, pos.z);
+			};
+
+			bool foundCenter = false;
+			if (static_cast<uint64_t>(mapView.FollowTargetEntity) != 0)
+			{
+				Entity follow = scene.FindEntityByUUID(mapView.FollowTargetEntity);
+				if (follow && follow.HasComponent<Transform>())
+				{
+					const auto& tc = follow.ReadComponent<Transform>();
+					outView.WorldCenter = toPlane(tc._Translation);
+					outView.RotationRadians = mapView.RotateWithTarget ? tc._Rotation.y : 0.0f;
+					foundCenter = true;
+				}
+			}
+
+			outMarkers.clear();
+			bool readFromBatch = false;
+			if (scene.IsRuntimeRunning())
+			{
+				RuntimeBatchChannel<MapMarkerSample>::ScopedRead lease(RuntimeBatchService::Get().MapMarkers());
+				if (lease.Valid() && !lease.Span().empty())
+				{
+					readFromBatch = true;
+					outMarkers.reserve(lease.Span().size());
+					for (const MapMarkerSample& s : lease.Span())
+					{
+						UIMapTrackedMarker m{};
+						m.TargetId = s.LookupSlot;
+						m.WorldPos = { s.LocalX, s.LocalY };
+						m.Rotation = s.Rotation;
+						m.IconRadius = std::max(2.0f, s.Size * 0.5f);
+						m.IconId = s.IconId;
+						m.ColorRGBA = s.ColorRGBA;
+						m.ClampToEdgeWhenOutside = (s.Flags & 1u) != 0u;
+						m.Visible = true;
+						if (!foundCenter && s.IconId == 1u)
+						{
+							outView.WorldCenter = m.WorldPos;
+							outView.RotationRadians = mapView.RotateWithTarget ? m.Rotation : 0.0f;
+							foundCenter = true;
+						}
+						outMarkers.push_back(m);
+					}
+				}
+			}
+
+			if (!readFromBatch)
+			{
+				auto& reg = scene.GetRegistry();
+				for (auto raw : reg.view<ID, Transform, MapMarkerComponent>())
+				{
+					Entity ent(raw, &scene);
+					const auto& mm = reg.get<MapMarkerComponent>(raw);
+					if (!mm.Enabled || !scene.IsActiveInHierarchy(ent))
+						continue;
+					const auto& tc = reg.get<Transform>(raw);
+					UIMapTrackedMarker m{};
+					m.TargetId = static_cast<uint64_t>(reg.get<ID>(raw).id);
+					m.WorldPos = toPlane(tc._Translation);
+					m.Rotation = mm.FollowEntityHeading ? tc._Rotation.y : 0.0f;
+					m.IconRadius = std::max(2.0f, mm.IconSize * 0.5f);
+					m.IconId = mm.IconId;
+					const auto clampByte = [](float c) -> uint32_t
+					{
+						return static_cast<uint32_t>(std::clamp(c, 0.0f, 1.0f) * 255.0f + 0.5f);
+					};
+					m.ColorRGBA = (clampByte(mm.Color.r) << 24) | (clampByte(mm.Color.g) << 16)
+						| (clampByte(mm.Color.b) << 8) | clampByte(mm.Color.a);
+					m.ClampToEdgeWhenOutside = mm.ClampToEdge;
+					m.Visible = true;
+					if (!foundCenter && mm.IconId == 1u)
+					{
+						outView.WorldCenter = m.WorldPos;
+						outView.RotationRadians = mapView.RotateWithTarget ? m.Rotation : 0.0f;
+						foundCenter = true;
+					}
+					outMarkers.push_back(m);
+				}
+			}
+		}
+
+		void DrawClippedOrientedUILine(const glm::vec2& aLocal, const glm::vec2& bLocal,
+			float thickness, const glm::mat4& elementTransform,
+			const std::vector<RuntimeUIClipRegion>& clipRegions,
+			const glm::vec4& color, int entityID)
+		{
+			const glm::vec2 d = bLocal - aLocal;
+			const float len = glm::length(d);
+			if (len <= 1e-4f || thickness <= 0.0f)
+				return;
+			const glm::vec2 n(-d.y / len, d.x / len);
+			const glm::vec2 half = n * (thickness * 0.5f);
+			const glm::vec2 pts[4] = { aLocal - half, bLocal - half, bLocal + half, aLocal + half };
+			std::vector<UIClipVertex> poly;
+			poly.reserve(4);
+			for (int i = 0; i < 4; ++i)
+			{
+				glm::vec2 tr;
+				if (!TransformUIPosition(elementTransform, pts[i], tr))
+					return;
+				poly.push_back({ tr, { 0.0f, 0.0f } });
+			}
+			poly = ClipPolygonToClipRegions(std::move(poly), clipRegions);
+			for (size_t i = 1; i + 1 < poly.size(); ++i)
+			{
+				const std::array<glm::vec3, 4> positions = {{
+					{ poly[0].Position, 0.0f },
+					{ poly[i].Position, 0.0f },
+					{ poly[i + 1].Position, 0.0f },
+					{ poly[0].Position, 0.0f }
+				}};
+				const std::array<glm::vec2, 4> uvs = {{
+					{ 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f }
+				}};
+				Renderer2D::DrawTexturedQuadVertices(positions, {}, uvs, color, entityID);
+			}
+		}
+
+		void DrawUIMapViewWidget(Scene& scene, Entity entity,
+			UIMapViewComponent& mapView, const UIRect& rect,
+			const glm::mat4& elementTransform,
+			const std::vector<RuntimeUIClipRegion>& clipRegions,
+			float groupAlpha, int entityID)
+		{
+			if (rect.IsEmpty())
+				return;
+
+			UIMapViewConfig view{};
+			std::vector<UIMapTrackedMarker> tracked;
+			BuildUIMapViewState(scene, entity, mapView, rect, clipRegions, view, tracked);
+
+			Ref<Texture2D> mapTex;
+			if (static_cast<uint64_t>(mapView.MapTexture) != 0)
+				mapTex = AssetManager::Get().LoadTexture(mapView.MapTexture);
+			glm::vec4 bg = mapView.BackgroundColor;
+			bg.a *= groupAlpha;
+			DrawClippedUIQuad(rect, elementTransform, clipRegions, mapTex,
+				{ 0.0f, 0.0f }, { 1.0f, 1.0f }, mapTex ? glm::vec4(1.0f, 1.0f, 1.0f, groupAlpha) : bg, entityID);
+
+			if (!mapTex)
+			{
+				glm::vec4 gridColor = mapView.BorderColor;
+				gridColor.a *= 0.25f * groupAlpha;
+				const glm::vec2 mid(rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f);
+				DrawClippedOrientedUILine({ rect.X, mid.y }, { rect.X + rect.Width, mid.y },
+					1.0f, elementTransform, clipRegions, gridColor, entityID);
+				DrawClippedOrientedUILine({ mid.x, rect.Y }, { mid.x, rect.Y + rect.Height },
+					1.0f, elementTransform, clipRegions, gridColor, entityID);
+			}
+
+			uint32_t routeSegCount = 0;
+			if (mapView.ShowSplineRoute)
+			{
+				std::vector<glm::vec2> splinePts;
+				bool gotBatch = false;
+				if (scene.IsRuntimeRunning())
+				{
+					RuntimeBatchChannel<SplineSamplePoint>::ScopedRead lease(RuntimeBatchService::Get().SplineSamples());
+					if (lease.Valid() && lease.Span().size() >= 2)
+					{
+						gotBatch = true;
+						splinePts.reserve(lease.Span().size());
+						for (const SplineSamplePoint& s : lease.Span())
+							splinePts.push_back({ s.PosX, s.PosZ });
+					}
+				}
+				if (!gotBatch)
+				{
+					auto& reg = scene.GetRegistry();
+					for (auto raw : reg.view<Transform, SplinePathComponent>())
+					{
+						Entity spEnt(raw, &scene);
+						const auto& sp = reg.get<SplinePathComponent>(raw);
+						if (!sp.Enabled || !sp.ShowInMinimap || !scene.IsActiveInHierarchy(spEnt) || sp.Points.size() < 2)
+							continue;
+						SplinePath evaluated = SplinePath::FromComponent(sp, reg.get<Transform>(raw));
+						for (const auto& s : evaluated.GetSamples())
+							splinePts.push_back({ s.PosX, s.PosZ });
+						break;
+					}
+				}
+				if (splinePts.size() >= 2)
+				{
+					const auto segments = UIMapSystem::ClipWorldPolylineToView(view, splinePts);
+					glm::vec4 routeCol = mapView.RouteColor;
+					routeCol.a *= groupAlpha;
+					for (const auto& seg : segments)
+					{
+						DrawClippedOrientedUILine(
+							{ rect.X + seg.A.x, rect.Y + seg.A.y },
+							{ rect.X + seg.B.x, rect.Y + seg.B.y },
+							3.0f, elementTransform, clipRegions, routeCol, entityID);
+						++routeSegCount;
+					}
+				}
+			}
+			mapView.LastRenderedRouteSegments = routeSegCount;
+
+			const auto projected = UIMapSystem::ProjectMarkers(view, tracked);
+			uint32_t renderedMarkers = 0;
+			for (const auto& m : projected)
+			{
+				if (m.ClampedToEdge && !mapView.ShowEdgeIndicators)
+					continue;
+				const float size = (m.IconId == 1u) ? 10.0f : (m.ClampedToEdge ? 9.0f : 8.0f);
+				const glm::vec2 center(rect.X + m.WidgetLocalPos.x, rect.Y + m.WidgetLocalPos.y);
+				glm::vec4 col = UnpackRGBA32(m.ColorRGBA);
+				col.a *= groupAlpha;
+				const UIRect iconRect{ center.x - size * 0.5f, center.y - size * 0.5f, size, size };
+				DrawClippedUIQuad(iconRect, elementTransform, clipRegions, {},
+					{ 0.0f, 0.0f }, { 1.0f, 1.0f }, col, entityID);
+				if (m.IconId == 1u || m.ClampedToEdge)
+				{
+					const float ang = m.Rotation - view.RotationRadians;
+					const glm::vec2 tip = center + glm::vec2(std::sin(ang), std::cos(ang)) * (size * 0.95f);
+					DrawClippedOrientedUILine(center, tip, 2.5f, elementTransform, clipRegions, col, entityID);
+				}
+				++renderedMarkers;
+			}
+			mapView.LastRenderedMarkerCount = renderedMarkers;
 		}
 
 		glm::vec4 MultiplyColor(const glm::vec4& first, const glm::vec4& second)
@@ -887,6 +1156,12 @@ namespace TomCat {
 						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, trackColor, static_cast<int>(static_cast<entt::entity>(entity)));
 					DrawClippedUIQuad(fill, elementTransform->second, clipRegions->second,
 						{}, { 0.0f, 0.0f }, { 1.0f, 1.0f }, accent, static_cast<int>(static_cast<entt::entity>(entity)));
+				}
+				if (entity.HasComponent<UIMapViewComponent>() && entity.GetComponent<UIMapViewComponent>().Enabled)
+				{
+					DrawUIMapViewWidget(scene, entity, entity.GetComponent<UIMapViewComponent>(),
+						rectangle->second, elementTransform->second, clipRegions->second,
+						groupAlpha, static_cast<int>(static_cast<entt::entity>(entity)));
 				}
 				if (entity.HasComponent<UIText>() || entity.HasComponent<UIInputField>())
 				{
@@ -2928,6 +3203,47 @@ namespace TomCat {
 			{
 				s_PointerCaptureScene = &scene;
 				s_PointerCaptureTarget = pointerTarget;
+
+				// Interactive UIMapView click -> World/Target hit test & RuntimeBatchCommand enqueue
+				Entity mapTarget = scene.FindEntityByUUID(*pointerTarget);
+				if (mapTarget && mapTarget.HasComponent<UIMapViewComponent>()
+					&& mapTarget.GetComponent<UIMapViewComponent>().Enabled)
+				{
+					auto rectIt = layout.Rectangles.find(*pointerTarget);
+					auto trIt = layout.Transforms.find(*pointerTarget);
+					auto clipIt = layout.ClipRegions.find(*pointerTarget);
+					if (rectIt != layout.Rectangles.end() && trIt != layout.Transforms.end()
+						&& clipIt != layout.ClipRegions.end())
+					{
+						glm::mat4 inv(1.0f);
+						glm::vec2 localPt(0.0f);
+						if (InvertUITransform(trIt->second, inv) && TransformUIPosition(inv, mousePoint, localPt))
+						{
+							auto& mapView = mapTarget.GetComponent<UIMapViewComponent>();
+							UIMapViewConfig cfg{};
+							std::vector<UIMapTrackedMarker> tracked;
+							BuildUIMapViewState(scene, mapTarget, mapView, rectIt->second, clipIt->second, cfg, tracked);
+							const auto projected = UIMapSystem::ProjectMarkers(cfg, tracked);
+							const glm::vec2 widgetLocal(localPt.x - rectIt->second.X, localPt.y - rectIt->second.Y);
+							glm::vec2 clickedWorld(0.0f);
+							uint64_t hitTargetId = 0;
+							if (UIMapSystem::HitTestMap(cfg, projected, widgetLocal, mapView.MarkerHitRadius, clickedWorld, hitTargetId))
+							{
+								mapView.LastClickedWorldPos = clickedWorld;
+								mapView.LastClickedTargetId = hitTargetId;
+								++mapView.ClickSerial;
+								RuntimeBatchCommand cmd{};
+								cmd.CommandType = hitTargetId != 0 ? 101u : 100u;
+								cmd.TargetInstanceId = hitTargetId;
+								cmd.TargetGeneration = 0;
+								cmd.SequenceId = mapView.ClickSerial;
+								cmd.Param0 = clickedWorld.x;
+								cmd.Param1 = clickedWorld.y;
+								(void)RuntimeBatchService::Get().Commands().Enqueue(cmd);
+							}
+						}
+					}
+				}
 			}
 			else
 				ClearPointerCapture();
