@@ -488,7 +488,7 @@ namespace TomCat {
 			try
 			{
 				const YAML::Node root = YAML::Load(std::string(json));
-				if (!HasExactFields(root, { "version", "scripts" }, {},
+				if (!HasExactFields(root, { "version", "scripts" }, { "scriptableObjects" },
 					"script manifest", errorMessage)
 					|| root["version"].as<uint32_t>()
 						!= Scripting::ScriptManifestVersion)

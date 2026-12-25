@@ -439,7 +439,7 @@ namespace TomCat {
 			{
 				if (rawHandle == 0
 					|| rawType == static_cast<uint16_t>(AssetType::None)
-					|| rawType > static_cast<uint16_t>(AssetType::SoundGraph)
+					|| rawType > static_cast<uint16_t>(AssetType::DataAsset)
 					|| flags != 0 || reserved != 0)
 					return false;
 				const AssetHandle handle(rawHandle);

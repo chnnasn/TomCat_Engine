@@ -281,7 +281,8 @@ namespace TomCat {
 				|| type == AssetType::TilePalette
 				|| type == AssetType::MeshCollider
 				|| type == AssetType::PhysicsAsset
-				|| type == AssetType::SoundGraph;
+				|| type == AssetType::SoundGraph
+				|| type == AssetType::DataAsset;
 		}
 
 		bool IsLiveDependencyGraphOwner(const AssetRegistry* registry,
@@ -2407,6 +2408,59 @@ namespace TomCat {
 							visitorError)
 							&& TilePaletteAssetCodec::VisitAssetReferences(asset,
 								collectAuthoring, visitorError);
+					}
+				}
+				else if (metadata.Type == AssetType::DataAsset)
+				{
+					try
+					{
+						const YAML::Node root = YAML::Load(std::string(bytes.begin(), bytes.end()));
+						std::function<void(const YAML::Node&)> scanJson = [&](const YAML::Node& node)
+						{
+							if (node.IsMap())
+							{
+								if (const YAML::Node ah = node["$assetHandle"]; ah && ah.IsScalar())
+								{
+									try
+									{
+										const uint64_t raw = ah.as<uint64_t>();
+										if (raw != 0 && AssetHandle(raw) != metadata.Handle)
+											found.push_back(AssetHandle(raw));
+									}
+									catch (...) {}
+								}
+								for (const auto& kv : node)
+								{
+									const std::string k = kv.first.IsScalar() ? kv.first.as<std::string>() : std::string{};
+									if (k.size() >= 11 && k.rfind("AssetHandle") == k.size() - 11 && kv.second.IsScalar())
+									{
+										try
+										{
+											const uint64_t raw = kv.second.as<uint64_t>();
+											if (raw != 0 && AssetHandle(raw) != metadata.Handle)
+												found.push_back(AssetHandle(raw));
+										}
+										catch (...) {}
+									}
+									else
+									{
+										scanJson(kv.second);
+									}
+								}
+							}
+							else if (node.IsSequence())
+							{
+								for (const auto& elem : node)
+									scanJson(elem);
+							}
+						};
+						scanJson(root);
+						visited = true;
+					}
+					catch (const std::exception& e)
+					{
+						visitorError = e.what();
+						visited = false;
 					}
 				}
 				else

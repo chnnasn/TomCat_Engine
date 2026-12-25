@@ -167,7 +167,58 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
         }
 
         manifests.Sort(static (left, right) => left.AssetHandle.CompareTo(right.AssetHandle));
-        EmitManifest(context, manifests);
+
+        // E4: Discover concrete ScriptableObject types and [CreateAssetMenu] metadata.
+        List<ManifestDataAsset>? dataAssets = null;
+        INamedTypeSymbol? soBase = compilation.GetTypeByMetadataName("TomCat.ScriptableObject");
+        if (soBase is not null)
+        {
+            var seenSo = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+            foreach (SyntaxTree tree in compilation.SyntaxTrees)
+            {
+                SemanticModel model = compilation.GetSemanticModel(tree);
+                foreach (ClassDeclarationSyntax declaration in tree.GetRoot(context.CancellationToken)
+                             .DescendantNodes().OfType<ClassDeclarationSyntax>())
+                {
+                    if (model.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol symbol ||
+                        !seenSo.Add(symbol) || !DerivesFrom(symbol, soBase) ||
+                        symbol.IsAbstract || symbol.IsGenericType || symbol.ContainingType is not null)
+                        continue;
+                    if (!symbol.InstanceConstructors.Any(static c => !c.IsStatic && c.Parameters.Length == 0))
+                        continue;
+                    AttributeData? menuAttr = FindAttribute(symbol, "TomCat.CreateAssetMenuAttribute");
+                    string? menuName = null;
+                    string? fileName = null;
+                    int order = 0;
+                    if (menuAttr is not null)
+                    {
+                        foreach (KeyValuePair<string, TypedConstant> kv in menuAttr.NamedArguments)
+                        {
+                            if (kv.Key == "MenuName" && kv.Value.Value is string mn) menuName = mn;
+                            else if (kv.Key == "FileName" && kv.Value.Value is string fn) fileName = fn;
+                            else if (kv.Key == "Order" && kv.Value.Value is int ord) order = ord;
+                        }
+                    }
+                    ulong soHandle = FindAssetHandle(tree.FilePath, assets);
+                    dataAssets ??= [];
+                    dataAssets.Add(new ManifestDataAsset
+                    {
+                        TypeName = symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+                        MenuName = menuName,
+                        FileName = fileName,
+                        Order = order,
+                        Fields = BuildFields(symbol, behaviour, soHandle != 0 ? soHandle : 1UL, context)
+                    });
+                }
+            }
+            dataAssets?.Sort(static (a, b) =>
+            {
+                int cmp = a.Order.CompareTo(b.Order);
+                return cmp != 0 ? cmp : string.Compare(a.TypeName, b.TypeName, StringComparison.Ordinal);
+            });
+        }
+
+        EmitManifest(context, manifests, dataAssets);
     }
 
     private static Dictionary<string, ulong> ParseAssets(AdditionalText file,
@@ -531,7 +582,8 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
         symbol.GetAttributes().FirstOrDefault(attribute =>
             attribute.AttributeClass?.ToDisplayString() == metadataName);
 
-    private static void EmitManifest(SourceProductionContext context, List<ManifestScript> scripts)
+    private static void EmitManifest(SourceProductionContext context, List<ManifestScript> scripts,
+        List<ManifestDataAsset>? dataAssets = null)
     {
         // This project references only Roslyn, so it cannot read
         // ManagedAbi.ScriptManifestVersion and has to hardcode the version.
@@ -540,7 +592,7 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
         // equals ManagedAbi.ScriptManifestVersion, so a bump that misses this line
         // fails the Managed regression rather than shipping silently.
         string json = JsonSerializer.Serialize(
-            new ManifestRoot { Version = 1, Scripts = scripts },
+            new ManifestRoot { Version = 1, Scripts = scripts, ScriptableObjects = dataAssets },
             ManifestJsonContext.Default.ManifestRoot);
         string literal = SymbolDisplay.FormatLiteral(json, quote: true);
         string source = $$"""
@@ -565,6 +617,16 @@ public sealed partial class ScriptGenerator : IIncrementalGenerator
     {
         public uint Version { get; init; }
         public List<ManifestScript> Scripts { get; init; } = [];
+        public List<ManifestDataAsset>? ScriptableObjects { get; init; }
+    }
+
+    private sealed class ManifestDataAsset
+    {
+        public string TypeName { get; init; } = string.Empty;
+        public string? MenuName { get; init; }
+        public string? FileName { get; init; }
+        public int Order { get; init; }
+        public List<ManifestField> Fields { get; init; } = [];
     }
 
     private sealed class ManifestScript

@@ -57,6 +57,9 @@ public sealed partial class ScriptManifest
     [JsonPropertyName("scripts")]
     public List<ScriptTypeManifest> Scripts { get; init; } = [];
 
+    [JsonPropertyName("scriptableObjects")]
+    public List<DataAssetTypeManifest>? ScriptableObjects { get; init; }
+
     internal static ScriptManifest Parse(string json)
     {
         ScriptManifest? manifest = JsonSerializer.Deserialize(json,
@@ -86,6 +89,24 @@ public sealed class ScriptTypeManifest
 
 	[JsonPropertyName("methods")]
 	public List<string> Methods { get; init; } = [];
+
+    [JsonPropertyName("fields")]
+    public List<ScriptFieldManifest> Fields { get; init; } = [];
+}
+
+public sealed class DataAssetTypeManifest
+{
+    [JsonPropertyName("typeName")]
+    public string TypeName { get; init; } = string.Empty;
+
+    [JsonPropertyName("menuName")]
+    public string? MenuName { get; init; }
+
+    [JsonPropertyName("fileName")]
+    public string? FileName { get; init; }
+
+    [JsonPropertyName("order")]
+    public int Order { get; init; }
 
     [JsonPropertyName("fields")]
     public List<ScriptFieldManifest> Fields { get; init; } = [];

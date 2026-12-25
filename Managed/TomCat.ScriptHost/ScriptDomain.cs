@@ -102,6 +102,7 @@ public sealed class ScriptDomain : IDisposable
             throw new ArgumentOutOfRangeException(nameof(sceneSessionId), "Scene session and generation must be nonzero.");
 
         ulong id = unchecked((ulong)Interlocked.Increment(ref s_nextSceneId));
+        ScriptableObject.SetPlayModeActive(true);
 		var scene = new ScriptSceneRuntime(id, sceneSessionId, runtimeGeneration, _descriptors,
 			DomainCancellationToken, () => _scenes.Remove(id));
         _scenes.Add(id, scene);
@@ -123,6 +124,7 @@ public sealed class ScriptDomain : IDisposable
 		if (Kind == ScriptDomainKind.Play)
 		{
 			TweenRunner.ClearAll();
+			ScriptableObject.SetPlayModeActive(false);
 			ScriptableObject.ClearCache();
 			Gizmos.color = Color.White;
 		}

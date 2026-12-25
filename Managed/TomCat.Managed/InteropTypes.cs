@@ -473,6 +473,49 @@ public unsafe struct NativeRuntimeServicesApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeDataAssetApiV1
+{
+	public uint Version;
+	public uint Size;
+	public delegate* unmanaged[Cdecl]<ulong, byte*, uint, uint*, int> ReadAssetBytes;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeRuntimeBatchViewV1
+{
+	public byte* Data;
+	public uint Count;
+	public uint Stride;
+	public uint LayoutVersion;
+	public uint DataVersion;
+	public ulong SessionId;
+	public ulong PublishGeneration;
+	public ulong LeaseToken;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct NativeRuntimeBatchCommandV1
+{
+	public uint CommandType;
+	public uint TargetGeneration;
+	public uint SequenceId;
+	public uint Flags;
+	public ulong TargetInstanceId;
+	public float Param0;
+	public float Param1;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeRuntimeBatchApiV1
+{
+	public uint Version;
+	public uint Size;
+	public delegate* unmanaged[Cdecl]<uint, uint, uint, NativeRuntimeBatchViewV1*, int> AcquireRead;
+	public delegate* unmanaged[Cdecl]<uint, ulong, int> ReleaseRead;
+	public delegate* unmanaged[Cdecl]<NativeRuntimeBatchCommandV1*, int> EnqueueCommand;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeSaveDataSlotSummaryV1
 {
 	public const int MaximumSlotUtf8Bytes = 64;

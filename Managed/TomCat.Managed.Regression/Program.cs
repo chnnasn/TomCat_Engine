@@ -151,6 +151,7 @@ internal static unsafe partial class Program
 				return WriteInteropAbi();
 			Check(args.Length == 0, $"usage: TomCat.Managed.Regression [{WriteInteropAbiArgument}]");
 			VerifyInteropAbiIsCurrent();
+			VerifyScriptableObjectIsolationAndBatchStructs();
 			VerifyDescriptorConstructorFactory();
 			VerifyConstructorGuard();
 			VerifySaveDocumentCodec();
@@ -3413,6 +3414,59 @@ internal static unsafe partial class Program
         if (actual is T typed && EqualityComparer<T>.Default.Equals(expected, typed))
             return;
         throw new InvalidOperationException($"{message}: expected {expected}, got {actual ?? "<null>"}");
+    }
+
+    private static void VerifyScriptableObjectIsolationAndBatchStructs()
+    {
+        Equal(32, System.Runtime.InteropServices.Marshal.SizeOf<MapMarkerSample>(), "MapMarkerSample must be 32 bytes");
+        Equal(32, System.Runtime.InteropServices.Marshal.SizeOf<SplineSamplePoint>(), "SplineSamplePoint must be 32 bytes");
+        Equal(32, System.Runtime.InteropServices.Marshal.SizeOf<NativeRuntimeBatchCommandV1>(), "NativeRuntimeBatchCommandV1 must be 32 bytes");
+
+        string tempFile = Path.Combine(Path.GetTempPath(), $"tomcat_so_test_{Guid.NewGuid():N}.tcdata");
+        try
+        {
+            ScriptableObject.SetPlayModeActive(false);
+            var authored = ScriptableObject.CreateInstance<RegressionDoorConfig>();
+            authored.OpenSpeed = 2.5f;
+            authored.LockedByDefault = false;
+            authored.Save(tempFile);
+
+            // Isolated copy: mutating A must not affect B or disk
+            var copyA = ScriptableObject.LoadIsolated<RegressionDoorConfig>(tempFile);
+            var copyB = ScriptableObject.LoadIsolated<RegressionDoorConfig>(tempFile);
+            copyA.OpenSpeed = 9.0f;
+            copyA.LockedByDefault = true;
+            Equal(2.5f, copyB.OpenSpeed, "LoadIsolated copy B must remain unaffected by mutations to copy A");
+            Equal(false, copyB.LockedByDefault, "LoadIsolated copy B lock flag must remain unaffected");
+
+            // Play-mode isolation: Save() must be rejected while Play domain is active
+            ScriptableObject.SetPlayModeActive(true);
+            Throws<InvalidOperationException>(() => copyA.Save(tempFile),
+                "ScriptableObject.Save must throw during Play mode to protect source config assets");
+
+            // Cooked handle load without disk file paths
+            byte[] cookedBytes = Encoding.UTF8.GetBytes("{\"Name\":\"CookedDoor\",\"OpenSpeed\":4.25,\"LockedByDefault\":true}");
+            ScriptableObject.SetAssetBytesProvider(handle => handle == 777UL ? cookedBytes : null);
+            var fromPakA = ScriptableObject.LoadByHandle<RegressionDoorConfig>(777UL, isolatedCopy: true);
+            var fromPakB = ScriptableObject.LoadByHandle<RegressionDoorConfig>(777UL, isolatedCopy: true);
+            Equal(4.25f, fromPakA.OpenSpeed, "LoadByHandle must deserialize cooked JSON bytes");
+            fromPakA.OpenSpeed = 1.0f;
+            Equal(4.25f, fromPakB.OpenSpeed, "LoadByHandle isolated copies must not share mutable state");
+        }
+        finally
+        {
+            ScriptableObject.SetAssetBytesProvider(null);
+            ScriptableObject.SetPlayModeActive(false);
+            ScriptableObject.ClearCache();
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+        Console.WriteLine("PASS ScriptableObject isolation, Play-mode Save guard, LoadByHandle, and 32B RuntimeBatch PODs");
+    }
+
+    private sealed class RegressionDoorConfig : ScriptableObject
+    {
+        public float OpenSpeed = 2.0f;
+        public bool LockedByDefault = false;
     }
 
     private static void Check(bool condition, string message)

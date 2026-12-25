@@ -794,7 +794,7 @@ namespace TomCat {
 	void ImporterRegistry::RegisterBuiltInImporters()
 	{
 		struct Descriptor { AssetType Type; const char* ID; const char* Format; };
-		static constexpr std::array<Descriptor, 12> descriptors = {{
+		static constexpr std::array<Descriptor, 13> descriptors = {{
 			{ AssetType::Other, "tomcat.other.passthrough", "source-other/v1" },
 			{ AssetType::Scene, "tomcat.scene.passthrough", "scene-archive/v1" },
 			{ AssetType::Prefab, "tomcat.prefab.passthrough", "prefab-archive/v1" },
@@ -806,7 +806,8 @@ namespace TomCat {
 			{ AssetType::TilePalette, "tomcat.tile-palette.passthrough", "tile-palette/v1" },
 			{ AssetType::MeshCollider, "tomcat.mesh-collider.passthrough", "mesh-collider/v1" },
 			{ AssetType::PhysicsAsset, "tomcat.physics-asset.passthrough", "physics-asset/v1" },
-			{ AssetType::SoundGraph, "tomcat.sound-graph.passthrough", "sound-graph/v1" }
+			{ AssetType::SoundGraph, "tomcat.sound-graph.passthrough", "sound-graph/v1" },
+			{ AssetType::DataAsset, "tomcat.data-asset.passthrough", "data-asset/v1" }
 		}};
 		(void)Register(std::make_shared<SpriteTextureImporter>(), false);
 		(void)Register(std::make_shared<CanonicalAudioImporter>(), false);

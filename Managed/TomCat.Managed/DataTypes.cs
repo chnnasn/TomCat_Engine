@@ -238,6 +238,16 @@ public abstract class ScriptableObject
     private static readonly object s_cacheGate = new();
     private static JsonSerializerOptions? s_jsonOptions;
     private static readonly Dictionary<string, ScriptableObject> s_cache = new(StringComparer.OrdinalIgnoreCase);
+    private static volatile bool s_playModeReadOnly;
+    private static Func<ulong, byte[]?>? s_assetBytesProvider;
+
+    /// <summary>True while a Play domain is active. Blocks writing source config assets via Save().</summary>
+    public static bool IsPlayModeReadOnly => s_playModeReadOnly;
+
+    internal static void SetPlayModeActive(bool active) => s_playModeReadOnly = active;
+
+    /// <summary>Registers a cooked/runtime byte provider so LoadByHandle works in packed Players without disk paths.</summary>
+    internal static void SetAssetBytesProvider(Func<ulong, byte[]?>? provider) => s_assetBytesProvider = provider;
 
     private static JsonSerializerOptions GetJsonOptions()
     {
@@ -290,11 +300,7 @@ public abstract class ScriptableObject
             }
         }
         string json = File.ReadAllText(filePath);
-        T asset = (T)(JsonSerializer.Deserialize(json, typeof(T), GetJsonOptions())
-            ?? throw new InvalidDataException($"Could not deserialize '{filePath}' as '{typeof(T).Name}'."));
-        if (string.IsNullOrEmpty(asset.Name))
-            asset.Name = Path.GetFileNameWithoutExtension(filePath);
-        asset.OnEnable();
+        T asset = LoadFromJson<T>(json, Path.GetFileNameWithoutExtension(filePath));
         if (useCache)
         {
             lock (s_cacheGate)
@@ -303,9 +309,59 @@ public abstract class ScriptableObject
         return asset;
     }
 
+    /// <summary>Loads an isolated mutable copy so modifying instance A never mutates instance B or the shared cache.</summary>
+    public static T LoadIsolated<T>(string filePath) where T : ScriptableObject
+    {
+        T cached = Load<T>(filePath, useCache: true);
+        return Instantiate(cached);
+    }
+
+    /// <summary>Deserializes a ScriptableObject from raw JSON (used by both disk and cooked package byte paths).</summary>
+    public static T LoadFromJson<T>(string json, string? fallbackName = null) where T : ScriptableObject
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        T asset = (T)(JsonSerializer.Deserialize(json, typeof(T), GetJsonOptions())
+            ?? throw new InvalidDataException($"Could not deserialize JSON as '{typeof(T).Name}'."));
+        if (string.IsNullOrEmpty(asset.Name) && !string.IsNullOrEmpty(fallbackName))
+            asset.Name = fallbackName;
+        asset.OnEnable();
+        return asset;
+    }
+
+    /// <summary>Loads a data asset by AssetHandle from the mounted cooked package or project asset manager (no source path needed).</summary>
+    public static T LoadByHandle<T>(ulong assetHandle, bool isolatedCopy = true) where T : ScriptableObject
+    {
+        if (assetHandle == 0)
+            throw new ArgumentException("AssetHandle must be nonzero.", nameof(assetHandle));
+        string key = $"{typeof(T).FullName}::handle::{assetHandle}";
+        T? cachedTyped = null;
+        lock (s_cacheGate)
+        {
+            if (s_cache.TryGetValue(key, out ScriptableObject? cached) && cached is T typed)
+                cachedTyped = typed;
+        }
+        if (cachedTyped is null)
+        {
+            Func<ulong, byte[]?>? provider = s_assetBytesProvider;
+            byte[]? bytes = provider is not null
+                ? provider(assetHandle)
+                : NativeBridge.TryReadDataAssetBytes(assetHandle);
+            if (bytes is null || bytes.Length == 0)
+                throw new FileNotFoundException($"Data asset handle {assetHandle} could not be read from active package or project.");
+            string json = System.Text.Encoding.UTF8.GetString(bytes);
+            cachedTyped = LoadFromJson<T>(json, $"Asset_{assetHandle}");
+            lock (s_cacheGate)
+                s_cache[key] = cachedTyped;
+        }
+        return isolatedCopy ? Instantiate(cachedTyped) : cachedTyped;
+    }
+
     public void Save(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        if (s_playModeReadOnly)
+            throw new InvalidOperationException(
+                "ScriptableObject.Save is blocked during Play mode to protect authoring configuration assets. Use SaveData for runtime persistence.");
         string? directory = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);

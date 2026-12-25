@@ -8,6 +8,7 @@
 #include "ScriptEngine.h"
 #include "ScriptDiagnosticSink.h"
 #include "TomCat/Audio/AudioEngine.h"
+#include "TomCat/Core/RuntimeBatchBuffer.h"
 #include "TomCat/Audio/AudioSceneRuntime.h"
 #include "TomCat/Asset/AssetManager.h"
 #include "TomCat/Core/Application.h"
@@ -1038,6 +1039,82 @@ namespace TomCat::Scripting {
 					std::memcpy(output, &api, sizeof(api));
 					return Code(ScriptStatus::Success);
 				}
+                if (capability == DataAssetCapabilityName) {
+                    auto readCb = [](uint64_t rawHandle, uint8_t* buffer, uint32_t capacity, uint32_t* required) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!required || rawHandle == 0) return Code(ScriptStatus::InvalidArgument);
+                            std::vector<uint8_t> bytes;
+                            AssetType type = AssetType::None;
+                            if (!AssetManager::Get().ReadAssetBytes(AssetHandle(rawHandle), bytes, &type))
+                                return Code(ScriptStatus::NotFound);
+                            *required = static_cast<uint32_t>(bytes.size());
+                            if (!buffer || capacity < *required)
+                                return Code(ScriptStatus::BufferTooSmall);
+                            if (!bytes.empty())
+                                std::memcpy(buffer, bytes.data(), bytes.size());
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    const NativeDataAssetApiV1 api{ 1, sizeof(NativeDataAssetApiV1), +readCb };
+                    *required = sizeof(api);
+                    if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+                    if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+                    std::memcpy(output, &api, sizeof(api));
+                    return Code(ScriptStatus::Success);
+                }
+                if (capability == RuntimeBatchCapabilityName) {
+                    auto acquireCb = [](uint32_t channelId, uint32_t expectedStride, uint32_t expectedLayoutVersion, NativeRuntimeBatchViewV1* outView) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!outView) return Code(ScriptStatus::InvalidArgument);
+                            RuntimeBatchReadLease lease{};
+                            if (!RuntimeBatchService::Get().AcquireRead(
+                                static_cast<RuntimeBatchChannelId>(channelId),
+                                expectedStride, expectedLayoutVersion, lease))
+                                return Code(ScriptStatus::InvalidState);
+                            outView->Data = lease.Data;
+                            outView->Count = lease.Count;
+                            outView->Stride = lease.Stride;
+                            outView->LayoutVersion = lease.LayoutVersion;
+                            outView->DataVersion = lease.DataVersion;
+                            outView->SessionId = lease.SessionId;
+                            outView->PublishGeneration = lease.PublishGeneration;
+                            outView->LeaseToken = lease.LeaseToken;
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    auto releaseCb = [](uint32_t channelId, uint64_t leaseToken) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            return RuntimeBatchService::Get().ReleaseRead(
+                                static_cast<RuntimeBatchChannelId>(channelId), leaseToken)
+                                ? Code(ScriptStatus::Success) : Code(ScriptStatus::InvalidState);
+                        });
+                    };
+                    auto enqueueCb = [](const NativeRuntimeBatchCommandV1* cmd) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!cmd) return Code(ScriptStatus::InvalidArgument);
+                            RuntimeBatchCommand nativeCmd;
+                            nativeCmd.CommandType = cmd->CommandType;
+                            nativeCmd.TargetGeneration = cmd->TargetGeneration;
+                            nativeCmd.SequenceId = cmd->SequenceId;
+                            nativeCmd.Flags = cmd->Flags;
+                            nativeCmd.TargetInstanceId = cmd->TargetInstanceId;
+                            nativeCmd.Param0 = cmd->Param0;
+                            nativeCmd.Param1 = cmd->Param1;
+                            return RuntimeBatchService::Get().Commands().Enqueue(nativeCmd)
+                                ? Code(ScriptStatus::Success) : Code(ScriptStatus::BufferTooSmall);
+                        });
+                    };
+                    const NativeRuntimeBatchApiV1 api{ 1, sizeof(NativeRuntimeBatchApiV1), +acquireCb, +releaseCb, +enqueueCb };
+                    *required = sizeof(api);
+                    if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+                    if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+                    std::memcpy(output, &api, sizeof(api));
+                    return Code(ScriptStatus::Success);
+                }
                 if (capability == "TomCat.AudioBusApiV1") {
                     const auto api=BuildAudioBusApiV1(); *required=sizeof(api);
                     if (minimumVersion>api.Version) return Code(ScriptStatus::VersionMismatch);

@@ -12,6 +12,10 @@ internal static unsafe partial class NativeBridge
 	private static bool s_mouseInjectionBound;
 	private static NativeRuntimeServicesApiV1 s_runtimeServicesApi;
 	private static bool s_runtimeServicesBound;
+	private static NativeDataAssetApiV1 s_dataAssetApi;
+	private static bool s_dataAssetBound;
+	private static NativeRuntimeBatchApiV1 s_runtimeBatchApi;
+	private static bool s_runtimeBatchBound;
 
 	private static bool TryQueryCapability<T>(NativeApiV1* api, string capability,
 		out T result) where T : unmanaged
@@ -74,6 +78,72 @@ internal static unsafe partial class NativeBridge
 		{
 			s_runtimeServicesApi = services;
 			Volatile.Write(ref s_runtimeServicesBound, true);
+		}
+		if (!s_dataAssetBound && TryQueryCapability(api, "TomCat.DataAssetApiV1", out NativeDataAssetApiV1 dataApi)
+			&& dataApi.Version >= 1 && dataApi.Size >= (uint)sizeof(NativeDataAssetApiV1)
+			&& dataApi.ReadAssetBytes != null)
+		{
+			s_dataAssetApi = dataApi;
+			Volatile.Write(ref s_dataAssetBound, true);
+		}
+		if (!s_runtimeBatchBound && TryQueryCapability(api, "TomCat.RuntimeBatchApiV1", out NativeRuntimeBatchApiV1 batchApi)
+			&& batchApi.Version >= 1 && batchApi.Size >= (uint)sizeof(NativeRuntimeBatchApiV1)
+			&& batchApi.AcquireRead != null && batchApi.ReleaseRead != null && batchApi.EnqueueCommand != null)
+		{
+			s_runtimeBatchApi = batchApi;
+			Volatile.Write(ref s_runtimeBatchBound, true);
+		}
+	}
+
+	internal static bool RuntimeBatchTryAcquireRead(uint channelId, uint expectedStride, uint expectedLayoutVersion,
+		out NativeRuntimeBatchViewV1 view)
+	{
+		view = default;
+		if (!Volatile.Read(ref s_runtimeBatchBound))
+			return false;
+		EnsureMainThread();
+		fixed (NativeRuntimeBatchViewV1* ptr = &view)
+			return s_runtimeBatchApi.AcquireRead(channelId, expectedStride, expectedLayoutVersion, ptr) == 0;
+	}
+
+	internal static bool RuntimeBatchReleaseRead(uint channelId, ulong leaseToken)
+	{
+		if (!Volatile.Read(ref s_runtimeBatchBound) || leaseToken == 0)
+			return false;
+		EnsureMainThread();
+		return s_runtimeBatchApi.ReleaseRead(channelId, leaseToken) == 0;
+	}
+
+	internal static bool RuntimeBatchEnqueueCommand(in NativeRuntimeBatchCommandV1 command)
+	{
+		if (!Volatile.Read(ref s_runtimeBatchBound))
+			return false;
+		EnsureMainThread();
+		NativeRuntimeBatchCommandV1 copy = command;
+		return s_runtimeBatchApi.EnqueueCommand(&copy) == 0;
+	}
+
+	internal static byte[]? TryReadDataAssetBytes(ulong assetHandle)
+	{
+		if (assetHandle == 0 || !Volatile.Read(ref s_dataAssetBound))
+			return null;
+		EnsureMainThread();
+		uint required = 0;
+		int probe = s_dataAssetApi.ReadAssetBytes(assetHandle, null, 0, &required);
+		if (probe == 0 && required == 0)
+			return Array.Empty<byte>();
+		if (required == 0)
+			return null;
+		byte[] buffer = new byte[required];
+		fixed (byte* ptr = buffer)
+		{
+			uint written = 0;
+			int status = s_dataAssetApi.ReadAssetBytes(assetHandle, ptr, required, &written);
+			if (status != 0)
+				return null;
+			if (written != required)
+				Array.Resize(ref buffer, (int)written);
+			return buffer;
 		}
 	}
 

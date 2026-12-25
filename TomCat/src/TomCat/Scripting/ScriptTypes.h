@@ -820,6 +820,56 @@ namespace TomCat::Scripting {
 			NativeVector2 screen, NativeVector2* local) = nullptr;
 	};
 
+	// Optional data-asset byte reader (E4): enables ScriptableObject.LoadByHandle in cooked Players.
+	inline constexpr std::string_view DataAssetCapabilityName =
+		"TomCat.DataAssetApiV1";
+	struct NativeDataAssetApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativeDataAssetApiV1);
+		int32_t(TC_SCRIPT_CALL* ReadAssetBytes)(uint64_t handle,
+			uint8_t* buffer, uint32_t capacity, uint32_t* required) = nullptr;
+	};
+
+	// Minimal read-only batch buffer & command queue protocol (v1.2 Ch.02).
+	struct NativeRuntimeBatchViewV1
+	{
+		const uint8_t* Data = nullptr;
+		uint32_t Count = 0;
+		uint32_t Stride = 0;
+		uint32_t LayoutVersion = 0;
+		uint32_t DataVersion = 0;
+		uint64_t SessionId = 0;
+		uint64_t PublishGeneration = 0;
+		uint64_t LeaseToken = 0;
+	};
+
+	struct NativeRuntimeBatchCommandV1
+	{
+		uint32_t CommandType = 0;
+		uint32_t TargetGeneration = 0;
+		uint32_t SequenceId = 0;
+		uint32_t Flags = 0;
+		uint64_t TargetInstanceId = 0;
+		float Param0 = 0.0f;
+		float Param1 = 0.0f;
+	};
+
+	inline constexpr std::string_view RuntimeBatchCapabilityName =
+		"TomCat.RuntimeBatchApiV1";
+	struct NativeRuntimeBatchApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativeRuntimeBatchApiV1);
+		int32_t(TC_SCRIPT_CALL* AcquireRead)(uint32_t channelId,
+			uint32_t expectedStride, uint32_t expectedLayoutVersion,
+			NativeRuntimeBatchViewV1* outView) = nullptr;
+		int32_t(TC_SCRIPT_CALL* ReleaseRead)(uint32_t channelId,
+			uint64_t leaseToken) = nullptr;
+		int32_t(TC_SCRIPT_CALL* EnqueueCommand)(
+			const NativeRuntimeBatchCommandV1* command) = nullptr;
+	};
+
 	enum class NativePropertyKindV1 : uint32_t
 	{
 		Bool = 1,

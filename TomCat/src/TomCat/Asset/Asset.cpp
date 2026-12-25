@@ -34,6 +34,7 @@ namespace TomCat {
 			case AssetType::MeshCollider: return "MeshCollider";
 			case AssetType::PhysicsAsset: return "PhysicsAsset";
 			case AssetType::SoundGraph: return "SoundGraph";
+			case AssetType::DataAsset: return "DataAsset";
 		}
 		return "None";
 	}
@@ -63,6 +64,7 @@ namespace TomCat {
 		if (value == "MeshCollider") return AssetType::MeshCollider;
 		if (value == "PhysicsAsset") return AssetType::PhysicsAsset;
 		if (value == "SoundGraph") return AssetType::SoundGraph;
+		if (value == "DataAsset") return AssetType::DataAsset;
 		return AssetType::None;
 	}
 
@@ -100,6 +102,7 @@ namespace TomCat {
 		if (extension == ".tccollider") return AssetType::MeshCollider;
 		if (extension == ".tcphysics") return AssetType::PhysicsAsset;
 		if (extension == ".tcsound") return AssetType::SoundGraph;
+		if (extension == ".tcdata") return AssetType::DataAsset;
 		return AssetType::Other;
 	}
 
