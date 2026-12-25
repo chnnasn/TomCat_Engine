@@ -2,6 +2,7 @@
 #include "TomCat/Debug/Instrumentor.h"
 #include "SceneInspectorPanel.h"
 #include "TomCat/Scene/MontagePlayer.h"
+#include "TomCat/Runtime/RuntimeUI.h"
 #include "SceneHierarchyDetail.h"
 
 #include <ImGui/imgui.h>
@@ -3470,6 +3471,80 @@ namespace TomCat {
 		}, onModified);
 		});
 
+		richInspectors.emplace(ComponentIds::UILayoutGroup, [&]()
+		{
+			DrawComponent<UILayoutGroup>("UI Layout Group",entity,m_Shared.Icons,EditorIcon::Move,
+				[this,entity](UILayoutGroup& group)
+			{
+				const char* directions[]={"Horizontal","Vertical","Grid"};
+				int mode=int(group.Direction);
+				bool changed=InspectorUI::Checkbox("Enabled",&group.Enabled);
+				if (InspectorUI::Combo("Direction",&mode,directions,3))
+				{
+					group.Direction=UILayoutDirection(mode);
+					changed=true;
+				}
+				if (mode==2 && InspectorUI::InputInt("Columns",&group.GridColumns))
+				{
+					group.GridColumns=std::clamp(group.GridColumns,1,256);
+					changed=true;
+				}
+				auto distance=[&](const char* label,float& v)
+				{
+					changed |= InspectorUI::DragFloat(label,&v,.25f,0,100000,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+				};
+				distance("Spacing",group.Spacing);
+				if (ImGui::TreeNode("Padding"))
+				{
+					distance("Left",group.Padding.x);
+					distance("Right",group.Padding.z);
+					distance("Top",group.Padding.w);
+					distance("Bottom",group.Padding.y);
+					ImGui::TreePop();
+				}
+				changed |= InspectorUI::Checkbox("Control Child Size",&group.ControlChildSize);
+				if (group.ControlChildSize)
+					changed |= InspectorUI::DragFloat2("Child Size",&group.ChildSize.x,.25f,0,100000,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+				if (changed) m_Shared.MarkModified();
+				if (!m_Shared.Context || !ImGui::TreeNode("Layout Preview")) return;
+				auto& scene=*m_Shared.Context;
+				const auto layout=RuntimeUISystem::BuildEditorLayout(scene);
+				auto it=layout.Rectangles.find(entity.GetUUID());
+				if (it==layout.Rectangles.end() || it->second.IsEmpty())
+					ImGui::TextWrapped("Place the group under a Canvas with a non-empty Rect Transform.");
+				else
+				{
+					const auto& bounds=it->second;
+					float scale=std::min(std::max(1.f,ImGui::GetContentRegionAvail().x)/bounds.Width,180.f/bounds.Height);
+					ImVec2 origin=ImGui::GetCursorScreenPos();
+					ImVec2 size(std::max(1.f,scale*bounds.Width),std::max(1.f,scale*bounds.Height));
+					ImGui::InvisibleButton("##LayoutMap",size);
+					auto* draw=ImGui::GetWindowDrawList();
+					ImVec2 end(origin.x+size.x,origin.y+size.y);
+					draw->AddRectFilled(origin,end,ImGui::GetColorU32(ImGuiCol_FrameBg));
+					draw->PushClipRect(origin,end,true);
+					int count=0, overflow=0;
+					for (auto child:scene.GetChildrenUUIDsRef(entity))
+					{
+						auto found=layout.Rectangles.find(child);
+						if (found==layout.Rectangles.end()) continue;
+						const auto& r=found->second;
+						ImVec2 a(origin.x+(r.X-bounds.X)*scale,end.y-(r.Y+r.Height-bounds.Y)*scale);
+						ImVec2 b(a.x+r.Width*scale,a.y+r.Height*scale);
+						bool outside=a.x<origin.x-.1f || a.y<origin.y-.1f || b.x>end.x+.1f || b.y>end.y+.1f;
+						++count;
+						if (outside) ++overflow;
+						draw->AddRectFilled(a,b,outside?IM_COL32(210,114,55,164):IM_COL32(66,139,208,164));
+						draw->AddRect(a,b,ImGui::GetColorU32(ImGuiCol_Border));
+						if (ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(a,b))
+							ImGui::SetTooltip("%s   %.1f x %.1f",scene.FindEntityByUUID(child).GetName().c_str(),r.Width,r.Height);
+					}
+					draw->PopClipRect();
+					ImGui::TextDisabled("%d children, %d outside layout bounds",count,overflow);
+				}
+				ImGui::TreePop();
+			},onModified);
+		});
 		richInspectors.emplace(ComponentIds::RectTransform, [&]()
 		{
 		DrawComponent<RectTransform>("Rect Transform", entity, m_Shared.Icons,
