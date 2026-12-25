@@ -2,6 +2,8 @@
 
 **v1.2 范围提案 · 核对提交 `3e47e603` · 未实施、未验收**
 
+**历史版本。下一阶段请按 [v1.3 集成方案](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.md)（[阅读版](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.html)）执行。** 独立制作与测试统一归入 Prefab，不增加 Actor 资产类型。本文保留当时的评审范围。
+
 **先交付一个能玩的关卡。** 玩家沿弯道经过两个同模板房间，触发 A 的门，小地图同步更新。卸载 A 后 B 仍能交互，重建 A 后旧回调不能影响新门。编辑器内能单独测试门，独立 Player 能运行同一关卡。
 
 [完整设计 v1.1](RUNTIME_AND_GAMEPLAY_PLAN.zh-CN.md) 保留九项工具与长期架构。本提案只调整首版交付边界。若采用本提案，首版排期和验收按本文执行，v1.1 的 M6 联合验收与通用框架要求延期。本文的 V0–V4 是样例步骤，与[引擎功能路线图](ENGINE_FEATURE_ROADMAP.zh-CN.md)的 P0–P2 独立编号。

@@ -2,6 +2,8 @@
 
 **设计提案 · v1.1 · 源码基线 `3e47e603` · 尚未实施或验收**
 
+**历史版本。下一阶段请按 [v1.3 集成方案](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.md)（[阅读版](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.html)）执行。** 独立制作与测试统一归入 Prefab，不增加 Actor 资产类型。本文保留当时的评审范围。
+
 **首版排期另见 [v1.2 PathVillage 交付提案](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.md)（[阅读版](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.html)）。** 本文保留完整规划，v1.2 将可玩样例与九项工具分开验收。
 
 目标是让开发者能选中一组对象制作并测试 Actor，沿一条曲线重复放置房间，用同一条路径驱动玩家和导航线，最后在 UI 上显示可裁剪、可交互的小地图。运行时数据由原生内存持有，整条流程可以在项目中没有任何 ScriptableObject（SO）的条件下工作。
