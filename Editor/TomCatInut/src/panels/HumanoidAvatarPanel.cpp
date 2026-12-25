@@ -1,4 +1,6 @@
 #include "panels/HumanoidAvatarPanel.h"
+#include "../WeightCurveEditor.h"
+#include "../DocumentCommands.h"
 #include "SceneHierarchyDetail.h"
 #include "TomCat/Editor/EditorControls.h"
 #include "TomCat/Renderer/Model.h"
@@ -176,7 +178,11 @@ namespace TomCat {
                         if (draft.Weights[wi] > 1e-4f) p.Weights[shapes[wi].Name] = draft.Weights[wi];
                     avatar.Presets.push_back(std::move(p));
                 }
-                EditorUI::DragFloat("Duration",&avatar.ExpressionDuration,.01f,.01f,3600.f,"%.2f s");
+                float minimum=.01f;
+                for (const auto& curve:avatar.Expressions)
+                    if (!curve.Keys.empty()) minimum=std::max(minimum,curve.Keys.back().x);
+                EditorUI::DragFloat("Duration",&avatar.ExpressionDuration,.01f,minimum,3600.f,"%.2f s",ImGuiSliderFlags_AlwaysClamp);
+                draft.Time=std::clamp(draft.Time,0.f,avatar.ExpressionDuration);
                 EditorUI::SliderFloat("Sample time",&draft.Time,0.f,avatar.ExpressionDuration,"%.3f s");
                 for (size_t i=0;i<draft.Weights.size();++i) {
                     const auto& name=shapes[i].Name;
@@ -195,6 +201,25 @@ namespace TomCat {
                     if (curve!=curves.end()) {
                         ImGui::SameLine();
                         ImGui::TextDisabled("Sample %.3f",curve->Sample(draft.Time));
+                        if (ImGui::TreeNode("Edit Curve"))
+                        {
+                            const auto keyId=ImGui::GetID("##SelectedKey");
+                            std::vector<LayerWeightKey> keys;
+                            for (const auto& k:curve->Keys) keys.push_back({k.x,k.y});
+                            int selected=ImGui::GetStateStorage()->GetInt(keyId,-1);
+                            if (DrawWeightCurve(keys,selected,avatar.ExpressionDuration,false,draft.Time))
+                            {
+                                curve->Keys.clear();
+                                for (const auto& k:keys) curve->Keys.push_back({k.Phase,k.Weight});
+                                if (selected>=0)
+                                {
+                                    draft.Time=keys[selected].Phase;
+                                    draft.Weights[i]=keys[selected].Weight;
+                                }
+                            }
+                            ImGui::GetStateStorage()->SetInt(keyId,selected);
+                            ImGui::TreePop();
+                        }
                         for (auto it=curve->Keys.begin();it!=curve->Keys.end();++it) {
                             ImGui::PushID(int(it-curve->Keys.begin()));
                             if (ImGui::SmallButton("Load")) { draft.Time=it->x; draft.Weights[i]=it->y; }
@@ -223,7 +248,7 @@ namespace TomCat {
         const bool needsRig=draft.Retarget || std::any_of(avatar.Goals.begin(),avatar.Goals.end(),
             [](const LimbGoal& goal){return goal.Weight>0;});
         ImGui::BeginDisabled(needsRig && !report.Valid);
-        bool apply=ImGui::Button("Apply to Animator 3D");
+        bool apply=DocumentCommands::Button("Apply to Animator 3D");
         ImGui::EndDisabled();
         if (!apply) return false;
         const auto yaml=avatar.SerializeToYaml();

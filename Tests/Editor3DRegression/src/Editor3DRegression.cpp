@@ -925,6 +925,56 @@ int main(int argc, char** argv) {
 
             frame("Animator","New Controller");
             frame("Animator");
+            {
+                AnimatorControllerAsset controller;
+                controller.Version=2;
+                controller.TargetKind=AnimatorTargetKind::Skeletal;
+                controller.InitialState="Idle";
+                controller.States.push_back({"Idle",AssetHandle(0),1,1,AnimatorMotionKind::SkeletalClipName,"Idle"});
+                std::string encoded,diagnostic;
+                Require(AnimatorControllerAssetCodec::Encode(controller,encoded,diagnostic),"encode test Controller");
+                auto controllerPath=fixture.Root/"Assets/Layers.tccontroller";
+                std::ofstream(controllerPath,std::ios::binary)<<encoded;
+                auto controllerId=AssetManager::Get().ImportAsset(controllerPath);
+                Require(editor.OpenAuthoringAsset(controllerId,AssetType::AnimatorController),"open layer Controller");
+                auto checkLayers=[&](size_t expected) {
+                    std::ifstream saved(controllerPath,std::ios::binary);
+                    std::string after((std::istreambuf_iterator<char>(saved)),std::istreambuf_iterator<char>());
+                    Require(AnimatorControllerAssetCodec::Decode(after,controller,diagnostic) &&
+                        controller.PoseNodes.size()==expected,"layer count on disk");
+                };
+                frame("Animator");
+                frame("Animator","Layers & Curves");
+                frame("Animator","+ Layer");
+                frame("Animator","Save");
+                checkLayers(4);
+                frame("Animator","Undo");
+                frame("Animator","Save");
+                checkLayers(0);
+                auto shortcut=[&](ImGuiKey key) {
+                    auto& io=ImGui::GetIO();
+                    ImGui::SetNavWindow(ImGui::FindWindowByName("Animator"));
+                    io.AddKeyEvent(ImGuiMod_Ctrl,true);
+                    io.AddKeyEvent(key,true);
+                    frame("Animator");
+                    io.AddKeyEvent(key,false);
+                    io.AddKeyEvent(ImGuiMod_Ctrl,false);
+                    frame("Animator");
+                };
+                shortcut(ImGuiKey_Y);
+                shortcut(ImGuiKey_S);
+                checkLayers(4);
+                Require(std::filesystem::exists(fixture.Root/"Library"/("Recovery-"+std::to_string(uint64_t(controllerId))+".bak")),
+                    "Controller recovery file missing");
+                shortcut(ImGuiKey_Z);
+                std::ofstream(controllerPath,std::ios::binary)<<encoded<<"\n# external change\n";
+                shortcut(ImGuiKey_S);
+                std::ifstream external(controllerPath,std::ios::binary);
+                std::string externalText((std::istreambuf_iterator<char>(external)),std::istreambuf_iterator<char>());
+                Require(externalText==encoded+"\n# external change\n","shortcut overwrote external changes");
+                std::cout<<"Animator layers, shortcuts, undo and disk conflict regression: PASS\n";
+                frame("Animator","Revert");
+            }
             frame("Tile Palette","Select");
             Require(editor.TileBrushTarget()==map,"No Scene brush target");
             shared.SelectionContext=grid;

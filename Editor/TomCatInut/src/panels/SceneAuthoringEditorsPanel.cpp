@@ -24,6 +24,7 @@
 #include "../EditorDragDrop.h"
 #include "../EditorVisuals.h"
 #include "../DocumentCommands.h"
+#include "../WeightCurveEditor.h"
 
 namespace TomCat {
 	using namespace HierarchyDetail;
@@ -193,7 +194,9 @@ namespace TomCat {
 			editor.Baseline=document;
 			editor.Tree=editor.Leaf=0;
 			editor.Graph={};
-			editor.ShowPose=false;
+			editor.ShowPose=editor.ShowLayers=false;
+			editor.Layer=0;
+			editor.CurveKey=-1;
 			m_AnimatorMessage.clear();
 			auto current=m_Shared.SelectionContext;
 			m_AnimatorSelection=current ? uint64_t(current.GetUUID()) : 0;
@@ -505,6 +508,19 @@ namespace TomCat {
 			{
 				ImGui::TextUnformatted("Base Layer");
 				ImGui::TextDisabled("%zu states",asset.States.size());
+				for (auto& layer : asset.PoseNodes)
+					if (layer.Op==PoseOp::LayerMask || layer.Op==PoseOp::Additive)
+					{
+						ImGui::PushID(std::to_string(layer.Id).c_str());
+						if (ImGui::Selectable(layer.Name.empty() ? "Layer" : layer.Name.c_str(), editor.Layer==layer.Id))
+						{
+							editor.Layer=layer.Id;
+							editor.ShowLayers=true;
+							editor.ShowPose=false;
+							editor.CurveKey=-1;
+						}
+						ImGui::PopID();
+					}
 			}
 			else ImGui::TextDisabled("List is Empty");
 			ImGui::EndTabItem();
@@ -526,7 +542,9 @@ namespace TomCat {
 					ImGui::SameLine();
 					const char* types[] = { "Bool", "Int", "Float", "Trigger" };
 					int type = static_cast<int>(parameter.Type);
-					const bool used = std::any_of(asset.BlendTrees.begin(),asset.BlendTrees.end(),
+					const bool used = std::any_of(asset.PoseNodes.begin(),asset.PoseNodes.end(),
+						[&](const auto& n){return parameter.Id && n.Parameter==parameter.Id;}) ||
+						std::any_of(asset.BlendTrees.begin(),asset.BlendTrees.end(),
 						[&](auto& tree){return tree.ParameterXId==parameter.Id || tree.ParameterYId==parameter.Id;}) || std::any_of(asset.Transitions.begin(), asset.Transitions.end(),
 						[&](const AnimatorTransition& transition)
 						{
@@ -560,6 +578,13 @@ namespace TomCat {
 				const auto parameterAction = InspectorUI::ListFooter("ControllerParametersFooter", true, !asset.Parameters.empty(),
 					"Add parameter", "Remove last parameter and its conditions");
 				if (parameterAction == InspectorUI::ListAction::Remove) removeParameter = asset.Parameters.size() - 1;
+				if (removeParameter && std::any_of(asset.PoseNodes.begin(),asset.PoseNodes.end(),[&](const auto& n){
+					return n.Parameter && n.Parameter==asset.Parameters[*removeParameter].Id;
+				}))
+				{
+					editor.Message="Remove the parameter binding from the pose graph first.";
+					removeParameter.reset();
+				}
 				if (removeParameter)
 					for (auto& tree : asset.BlendTrees)
 						if (tree.ParameterXId==asset.Parameters[*removeParameter].Id || tree.ParameterYId==asset.Parameters[*removeParameter].Id)
@@ -586,6 +611,7 @@ namespace TomCat {
 						std::string("Parameter"), [](const AnimatorParameter& value)
 						{ return value.Name; });
 					asset.Parameters.push_back(std::move(parameter));
+					AnimatorControllerAssetCodec::UpgradeToV2(asset);
 					editor.Dirty = true;
 				}
 			}
@@ -645,7 +671,21 @@ namespace TomCat {
 		if (asset.TargetKind == AnimatorTargetKind::Skeletal)
 		{
 			if (ImGui::Button(editor.ShowPose ? "State Machine" : "Pose Graph"))
+			{
 				editor.ShowPose = !editor.ShowPose;
+				editor.ShowLayers = false;
+			}
+			ImGui::SameLine();
+			if (ImGui::Button(editor.ShowLayers ? "Back to States" : "Layers & Curves"))
+			{
+				editor.ShowLayers = !editor.ShowLayers;
+				editor.ShowPose = false;
+			}
+			if (editor.ShowLayers)
+			{
+#include "AnimatorLayers.inl"
+				return;
+			}
 			if (editor.ShowPose)
 			{
 #include "PoseGraphEditor.inl"
@@ -695,7 +735,25 @@ namespace TomCat {
             DrawControllerSidebar(true);
         ImGui::EndChild();
         if (workspace) ImGui::TableNextColumn();
-        DrawAnimatorGraphView(editor.Graph,graphStates,graphEdges,asset.InitialState,workspace);
+        std::string playing,previous;
+        float phase=0;
+        auto actor=m_Shared.SelectionContext;
+        if (actor && actor.HasComponent<AnimatorComponent>())
+        {
+            const auto& runtime=actor.ReadComponent<AnimatorComponent>().Runtime;
+            const auto& live=runtime.Graph;
+            if (runtime.BoundController==editor.Handle && live.Graph && live.CurrentStateIndex<live.Graph->States.size())
+            {
+                playing=live.Graph->States[live.CurrentStateIndex].Name;
+                phase=live.ActiveDuration>0 ? float(live.Clock.LoopTime/live.ActiveDuration) : 0;
+                if (live.TransitionActive && live.TransitionSourceStateIndex<live.Graph->States.size())
+                    previous=live.Graph->States[live.TransitionSourceStateIndex].Name;
+                ImGui::Text("Live  %s%s%s  %.3f / %.3f s",previous.c_str(),previous.empty()?"":" -> ",
+                    playing.c_str(),live.Clock.LoopTime,live.ActiveDuration);
+                if (live.TransitionLoopLimitHit) ImGui::TextColored({1,.45f,.25f,1},"Transition loop limit reached");
+            }
+        }
+        DrawAnimatorGraphView(editor.Graph,graphStates,graphEdges,asset.InitialState,workspace,true,playing,phase,previous);
 		if (std::exchange(editor.Graph.OpenSelected,false))
 			for (auto& st : asset.States)
 				if (st.Name==editor.Graph.SelectedState && st.TreeId) editor.Tree=st.TreeId;
@@ -735,6 +793,7 @@ namespace TomCat {
 						state.TreeId=0;
 						state.ClipName=state.Name;
 						if (std::none_of(asset.States.begin(),asset.States.end(),[&](auto& st){return st.TreeId==id;}) &&
+							std::none_of(asset.PoseNodes.begin(),asset.PoseNodes.end(),[&](auto& n){return n.Tree==id;}) &&
 							std::none_of(asset.BlendTrees.begin(),asset.BlendTrees.end(),[&](auto& t){
 								return std::any_of(t.Children.begin(),t.Children.end(),[&](auto& c){return c.TreeId==id;});
 							}))
@@ -831,6 +890,13 @@ namespace TomCat {
 			"Add state from New State Clip", "Remove selected state and its transitions");
 		if (stateAction == InspectorUI::ListAction::Remove)
 			removeState = static_cast<size_t>(selectedState - asset.States.begin());
+		if (removeState && std::any_of(asset.PoseNodes.begin(),asset.PoseNodes.end(),[&](const auto& n){
+			return n.EntryState && n.EntryState==asset.States[*removeState].Id;
+		}))
+		{
+			editor.Message="Choose a different layer entry before removing this state.";
+			removeState.reset();
+		}
 		if (removeState)
 		{
 			const std::string removed = asset.States[*removeState].Name;

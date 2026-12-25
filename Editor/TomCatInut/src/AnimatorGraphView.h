@@ -15,7 +15,8 @@ struct AnimatorGraphView {
 };
 struct AnimatorGraphEdge { std::string From,To; bool AnyState=false; };
 inline void DrawAnimatorGraphView(AnimatorGraphView& view,const std::vector<std::string>& states,
-    const std::vector<AnimatorGraphEdge>& edges,const std::string& initial,bool fillHeight=false,bool hasDocument=true)
+    const std::vector<AnimatorGraphEdge>& edges,const std::string& initial,bool fillHeight=false,bool hasDocument=true,
+    const std::string& playing={},float phase=0.f,const std::string& previous={})
 {
     if(ImGui::SmallButton("Reset View")) { view.Zoom=1;view.Pan={20,20}; }
     ImGui::SameLine(); const bool fit=ImGui::SmallButton("Frame All");
@@ -76,7 +77,8 @@ inline void DrawAnimatorGraphView(AnimatorGraphView& view,const std::vector<std:
             const bool forward=a.x<=b.x;
             const float lane=forward?-4*z:4*z;
             const ImVec2 start(a.x+(forward?w:0),a.y+h/2+lane),end(b.x+(forward?0:w),b.y+h/2+lane);
-            const ImU32 color=i==view.SelectedTransition?IM_COL32(117,183,233,255):IM_COL32(173,173,173,255);
+            const bool blending=!previous.empty() && (e.AnyState || e.From==previous) && e.To==playing;
+            const ImU32 color=blending?IM_COL32(91,225,161,255):i==view.SelectedTransition?IM_COL32(117,183,233,255):IM_COL32(173,173,173,255);
             if(!e.AnyState&&e.From==e.To) {
                 draw->AddBezierCubic(start,ImVec2(start.x+40*z,start.y-80*z),ImVec2(end.x-40*z,end.y-80*z),end,color,2);
             } else line(start,end,color);
@@ -94,6 +96,11 @@ inline void DrawAnimatorGraphView(AnimatorGraphView& view,const std::vector<std:
                 position.x+=ImGui::GetIO().MouseDelta.x/z;position.y+=ImGui::GetIO().MouseDelta.y/z;p=screen(position);
             }
             draw->AddRectFilled(p,ImVec2(p.x+w,p.y+h),color,3*z);
+            if (editable && !playing.empty() && name==playing)
+            {
+                draw->AddRectFilled({p.x,p.y+h-5*z},{p.x+w*std::clamp(phase,0.f,1.f),p.y+h},IM_COL32(91,225,161,255));
+                draw->AddRect({p.x-2,p.y-2},{p.x+w+2,p.y+h+2},IM_COL32(91,225,161,255),3*z,0,2);
+            }
             draw->AddRect(p,ImVec2(p.x+w,p.y+h),view.SelectedState==name?IM_COL32(117,183,233,255):IM_COL32(30,30,30,255),3*z,0,view.SelectedState==name?2.0f:1.0f);
             const float font=ImGui::GetFontSize()*z;
             const auto textSize=ImGui::GetFont()->CalcTextSizeA(font,w-12*z,0,name.c_str());
