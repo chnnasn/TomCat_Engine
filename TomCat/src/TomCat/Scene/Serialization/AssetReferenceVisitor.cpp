@@ -460,6 +460,10 @@ namespace TomCat {
                         SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
                     || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.Ragdoll","PhysicsAsset",entityPath,AssetType::PhysicsAsset,
                         SerializedAssetReferenceKind::ScriptField,visitor,errorMessage)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.SceneInstanceAnchor","TemplateScene",entityPath,AssetType::Scene,
+                        SerializedAssetReferenceKind::ScriptField,visitor,errorMessage,true)
+                    || !VisitRegisteredAssetProperty(registeredComponents,"TomCat.UIMapView","MapTexture",entityPath,AssetType::Texture2D,
+                        SerializedAssetReferenceKind::UIImage,visitor,errorMessage,true)
                     || !VisitRegisteredAssetProperty(registeredComponents,
 						"TomCat.ParticleSystem2D", "Sprite", entityPath,
 						AssetType::Texture2D, SerializedAssetReferenceKind::Particle,
@@ -543,6 +547,17 @@ namespace TomCat {
 											return false;
 									}
 								}
+							}
+						}
+						else if (cName == "TomCat.SplinePath")
+						{
+							const YAML::Node props = comp["Properties"];
+							if (props && props.IsMap() && props["InstancerPrefab"])
+							{
+								if (!VisitHandle(props, "InstancerPrefab", compPath + ".Properties",
+									AssetType::Prefab, SerializedAssetReferenceKind::ScriptField,
+									false, visitor, errorMessage))
+									return false;
 							}
 						}
 						else if (cName == "TomCat.ParticleSystem")

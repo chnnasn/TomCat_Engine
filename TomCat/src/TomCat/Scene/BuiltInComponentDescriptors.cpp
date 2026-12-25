@@ -153,6 +153,24 @@ namespace TomCat {
             ResetRuntime(static_cast<MeshComponent&>(component));
             component.Palette.reset();component.Bones.clear();component.SkeletonRevision=~uint64_t(0);
         }
+		void ResetRuntime(SceneInstanceAnchor& component)
+		{
+			component.RuntimeInstanceHandle = 0;
+		}
+		void ResetRuntime(SplineFollowerComponent& component)
+		{
+			component.LastTriggeredEvent.clear();
+			component.TriggeredEventCount = 0;
+			component.TriggeredKeys.clear();
+		}
+		void ResetRuntime(UIMapViewComponent& component)
+		{
+			component.LastClickedWorldPos = glm::vec2(0.0f);
+			component.LastClickedTargetId = 0;
+			component.ClickSerial = 0;
+			component.LastRenderedMarkerCount = 0;
+			component.LastRenderedRouteSegments = 0;
+		}
 
 		template<typename Component>
 		ComponentDescriptor BaseDescriptor(uint64_t typeId, const char* stableName,
@@ -376,6 +394,39 @@ namespace TomCat {
 				{ return entity.GetComponent<Component>().*member; });
 			result.Get = [member](Entity entity) -> PropertyValue
 			{ return static_cast<uint64_t>(entity.ReadComponent<Component>().*member); };
+			return result;
+		}
+
+		template<typename Component>
+		PropertyDescriptor StringProperty(uint64_t id, const char* name,
+			std::string Component::* member)
+		{
+			PropertyDescriptor result = Property(id, name, PropertyKind::String,
+				[member](Entity entity) -> PropertyValue
+				{ return entity.ReadComponent<Component>().*member; },
+				[member](Entity entity, const PropertyValue& value, std::string&)
+				{
+					entity.GetComponent<Component>().*member = std::get<std::string>(value);
+					return true;
+				});
+			result.DefaultValue = Component{}.*member;
+			return result;
+		}
+
+		template<typename Component>
+		PropertyDescriptor EntityRefProperty(uint64_t id, const char* name,
+			UUID Component::* member)
+		{
+			PropertyDescriptor result = Property(id, name, PropertyKind::UInt64,
+				[member](Entity entity) -> PropertyValue
+				{ return static_cast<uint64_t>(entity.ReadComponent<Component>().*member); },
+				[member](Entity entity, const PropertyValue& value, std::string&)
+				{
+					entity.GetComponent<Component>().*member = UUID(std::get<uint64_t>(value));
+					return true;
+				});
+			result.DefaultValue = uint64_t(0);
+			result.EntityReference = true;
 			return result;
 		}
 
@@ -4148,6 +4199,261 @@ namespace TomCat {
 			return d;
 		}
 
+		ComponentDescriptor MakeSceneInstanceAnchorDescriptor()
+		{
+			using C = SceneInstanceAnchor;
+			auto d = BaseDescriptor<C>(ComponentIds::SceneInstanceAnchor, "TomCat.SceneInstanceAnchor", "Scene Instance Anchor");
+			d.ScriptAccessible = true;
+			d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4400, "Enabled", &C::Enabled),
+				AssetProperty<C>(4401, "TemplateScene", AssetType::Scene, &C::TemplateScene),
+				StringProperty<C>(4402, "PlacementKey", &C::PlacementKey),
+				BoolProperty<C>(4403, "AutoInstantiateOnStart", &C::AutoInstantiateOnStart),
+				BoolProperty<C>(4404, "RestoreSavedState", &C::RestoreSavedState)
+			};
+			return d;
+		}
+
+		bool EncodeSplinePath(const ComponentDescriptor&, Entity entity,
+			YAML::Emitter& output, std::string& error)
+		{
+			try
+			{
+				const auto& sp = entity.ReadComponent<SplinePathComponent>();
+				output << YAML::BeginMap
+					<< YAML::Key << "Enabled" << YAML::Value << sp.Enabled
+					<< YAML::Key << "Interpolation" << YAML::Value << sp.Interpolation
+					<< YAML::Key << "Closed" << YAML::Value << sp.Closed
+					<< YAML::Key << "SubdivisionsPerSegment" << YAML::Value << sp.SubdivisionsPerSegment
+					<< YAML::Key << "PublishToRuntimeBatch" << YAML::Value << sp.PublishToRuntimeBatch
+					<< YAML::Key << "ShowInMinimap" << YAML::Value << sp.ShowInMinimap
+					<< YAML::Key << "InstancerPrefab" << YAML::Value << static_cast<uint64_t>(sp.InstancerPrefab)
+					<< YAML::Key << "GeneratorId" << YAML::Value << sp.GeneratorId
+					<< YAML::Key << "Spacing" << YAML::Value << sp.Spacing
+					<< YAML::Key << "LateralOffset" << YAML::Value << sp.LateralOffset
+					<< YAML::Key << "AlignToTangent" << YAML::Value << sp.AlignToTangent
+					<< YAML::Key << "Points" << YAML::Value << YAML::BeginSeq;
+				for (const auto& pt : sp.Points)
+				{
+					output << YAML::BeginMap
+						<< YAML::Key << "PointId" << YAML::Value << pt.PointId
+						<< YAML::Key << "LocalPosition" << YAML::Value;
+					EmitVector(output, pt.LocalPosition);
+					output << YAML::Key << "InTangent" << YAML::Value;
+					EmitVector(output, pt.InTangent);
+					output << YAML::Key << "OutTangent" << YAML::Value;
+					EmitVector(output, pt.OutTangent);
+					output << YAML::Key << "Roll" << YAML::Value << pt.Roll
+						<< YAML::EndMap;
+				}
+				output << YAML::EndSeq
+					<< YAML::Key << "Events" << YAML::Value << YAML::BeginSeq;
+				for (const auto& ev : sp.Events)
+				{
+					output << YAML::BeginMap
+						<< YAML::Key << "EventId" << YAML::Value << ev.EventId
+						<< YAML::Key << "Name" << YAML::Value << ev.Name
+						<< YAML::Key << "Distance" << YAML::Value << ev.Distance
+						<< YAML::Key << "Direction" << YAML::Value << ev.Direction
+						<< YAML::Key << "TriggerOnce" << YAML::Value << ev.TriggerOnce
+						<< YAML::EndMap;
+				}
+				output << YAML::EndSeq
+					<< YAML::Key << "GeneratedEntities" << YAML::Value << YAML::BeginSeq;
+				for (UUID id : sp.GeneratedEntities)
+					output << static_cast<uint64_t>(id);
+				output << YAML::EndSeq << YAML::EndMap;
+				return output.good();
+			}
+			catch (const std::exception& ex)
+			{
+				error = ex.what();
+				return false;
+			}
+		}
+
+		bool DecodeSplinePath(const ComponentDescriptor&, Entity entity,
+			const YAML::Node& node, std::string& error)
+		{
+			try
+			{
+				if (!node || !node.IsMap())
+				{
+					error = "SplinePath.Properties must be a map";
+					return false;
+				}
+				SplinePathComponent sp;
+				if (node["Enabled"]) sp.Enabled = node["Enabled"].as<bool>();
+				if (node["Interpolation"]) sp.Interpolation = std::clamp(node["Interpolation"].as<int32_t>(), 0, 1);
+				if (node["Closed"]) sp.Closed = node["Closed"].as<bool>();
+				if (node["SubdivisionsPerSegment"]) sp.SubdivisionsPerSegment = std::clamp(node["SubdivisionsPerSegment"].as<uint32_t>(), 4u, 256u);
+				if (node["PublishToRuntimeBatch"]) sp.PublishToRuntimeBatch = node["PublishToRuntimeBatch"].as<bool>();
+				if (node["ShowInMinimap"]) sp.ShowInMinimap = node["ShowInMinimap"].as<bool>();
+				if (node["InstancerPrefab"]) sp.InstancerPrefab = AssetHandle(node["InstancerPrefab"].as<uint64_t>());
+				if (node["GeneratorId"]) sp.GeneratorId = node["GeneratorId"].as<std::string>();
+				if (node["Spacing"]) sp.Spacing = std::max(0.05f, node["Spacing"].as<float>());
+				if (node["LateralOffset"]) sp.LateralOffset = node["LateralOffset"].as<float>();
+				if (node["AlignToTangent"]) sp.AlignToTangent = node["AlignToTangent"].as<bool>();
+
+				if (const YAML::Node pts = node["Points"]; pts && pts.IsSequence())
+				{
+					for (const YAML::Node& p : pts)
+					{
+						SplinePathComponent::ControlPoint cp;
+						if (p["PointId"]) cp.PointId = p["PointId"].as<uint64_t>();
+						if (p["LocalPosition"]) cp.LocalPosition = ReadVector3(p["LocalPosition"]);
+						if (p["InTangent"]) cp.InTangent = ReadVector3(p["InTangent"]);
+						if (p["OutTangent"]) cp.OutTangent = ReadVector3(p["OutTangent"]);
+						if (p["Roll"]) cp.Roll = p["Roll"].as<float>();
+						sp.Points.push_back(cp);
+					}
+				}
+				if (const YAML::Node evs = node["Events"]; evs && evs.IsSequence())
+				{
+					for (const YAML::Node& e : evs)
+					{
+						SplinePathComponent::EventMarker em;
+						if (e["EventId"]) em.EventId = e["EventId"].as<uint64_t>();
+						if (e["Name"]) em.Name = e["Name"].as<std::string>();
+						if (e["Distance"]) em.Distance = std::max(0.0f, e["Distance"].as<float>());
+						if (e["Direction"]) em.Direction = std::clamp(e["Direction"].as<int32_t>(), 0, 2);
+						if (e["TriggerOnce"]) em.TriggerOnce = e["TriggerOnce"].as<bool>();
+						sp.Events.push_back(std::move(em));
+					}
+				}
+				if (const YAML::Node gen = node["GeneratedEntities"]; gen && gen.IsSequence())
+				{
+					for (const YAML::Node& g : gen)
+						sp.GeneratedEntities.push_back(UUID(g.as<uint64_t>()));
+				}
+				entity.AddOrReplaceComponent<SplinePathComponent>(std::move(sp));
+				return true;
+			}
+			catch (const std::exception& ex)
+			{
+				error = ex.what();
+				return false;
+			}
+		}
+
+		ComponentDescriptor MakeSplinePathDescriptor()
+		{
+			using C = SplinePathComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::SplinePath, "TomCat.SplinePath", "Spline Path");
+			d.ScriptAccessible = true;
+			d.UseGenericInspector = false;
+			d.Encode = &EncodeSplinePath;
+			d.Decode = &DecodeSplinePath;
+			d.RemapEntityReferences = [](Entity entity, const EntityReferenceMapper& mapper, std::string& error)
+			{
+				auto& gen = entity.GetComponent<C>().GeneratedEntities;
+				for (size_t i = 0; i < gen.size(); ++i)
+				{
+					uint64_t raw = static_cast<uint64_t>(gen[i]);
+					if (!mapper(raw, "TomCat.SplinePath.GeneratedEntities[" + std::to_string(i) + "]", error))
+						return false;
+					gen[i] = UUID(raw);
+				}
+				return true;
+			};
+			d.Properties = {
+				BoolProperty<C>(4500, "Enabled", &C::Enabled),
+				IntProperty<C>(4501, "Interpolation", &C::Interpolation),
+				BoolProperty<C>(4502, "Closed", &C::Closed),
+				UIntProperty<C>(4503, "SubdivisionsPerSegment", &C::SubdivisionsPerSegment),
+				BoolProperty<C>(4504, "PublishToRuntimeBatch", &C::PublishToRuntimeBatch),
+				BoolProperty<C>(4505, "ShowInMinimap", &C::ShowInMinimap),
+				AssetProperty<C>(4506, "InstancerPrefab", AssetType::Prefab, &C::InstancerPrefab),
+				StringProperty<C>(4507, "GeneratorId", &C::GeneratorId),
+				FloatProperty<C>(4508, "Spacing", &C::Spacing, 0.05f),
+				FloatProperty<C>(4509, "LateralOffset", &C::LateralOffset),
+				BoolProperty<C>(4510, "AlignToTangent", &C::AlignToTangent)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeSplineFollowerDescriptor()
+		{
+			using C = SplineFollowerComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::SplineFollower, "TomCat.SplineFollower", "Spline Follower");
+			d.ScriptAccessible = true;
+			d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4600, "Enabled", &C::Enabled),
+				EntityRefProperty<C>(4601, "SplineEntity", &C::SplineEntity),
+				StringProperty<C>(4602, "PlacementKey", &C::PlacementKey),
+				FloatProperty<C>(4603, "Speed", &C::Speed, -200.0f, 200.0f),
+				FloatProperty<C>(4604, "CurrentDistance", &C::CurrentDistance, 0.0f),
+				FloatProperty<C>(4605, "LateralOffset", &C::LateralOffset),
+				FloatProperty<C>(4606, "HeightOffset", &C::HeightOffset),
+				BoolProperty<C>(4607, "Loop", &C::Loop),
+				BoolProperty<C>(4608, "AlignRotation", &C::AlignRotation),
+				BoolProperty<C>(4609, "AutoMove", &C::AutoMove)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeMapAnchorDescriptor()
+		{
+			using C = MapAnchorComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::MapAnchor, "TomCat.MapAnchor", "Map Anchor");
+			d.ScriptAccessible = true;
+			d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4700, "Enabled", &C::Enabled),
+				IntProperty<C>(4701, "ProjectionPlane", &C::ProjectionPlane),
+				IntProperty<C>(4702, "CalibrationMode", &C::CalibrationMode),
+				Vector2Property<C>(4703, "WorldPointA", &C::WorldPointA),
+				Vector2Property<C>(4704, "MapUVA", &C::MapUVA),
+				Vector2Property<C>(4705, "WorldPointB", &C::WorldPointB),
+				Vector2Property<C>(4706, "MapUVB", &C::MapUVB),
+				Vector2Property<C>(4707, "WorldPointC", &C::WorldPointC),
+				Vector2Property<C>(4708, "MapUVC", &C::MapUVC)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeMapMarkerDescriptor()
+		{
+			using C = MapMarkerComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::MapMarker, "TomCat.MapMarker", "Map Marker");
+			d.ScriptAccessible = true;
+			d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4800, "Enabled", &C::Enabled),
+				UIntProperty<C>(4801, "IconId", &C::IconId),
+				ColorProperty<C>(4802, "Color", &C::Color),
+				FloatProperty<C>(4803, "IconSize", &C::IconSize, 2.0f, 128.0f),
+				BoolProperty<C>(4804, "ClampToEdge", &C::ClampToEdge),
+				BoolProperty<C>(4805, "FollowEntityHeading", &C::FollowEntityHeading)
+			};
+			return d;
+		}
+
+		ComponentDescriptor MakeUIMapViewDescriptor()
+		{
+			using C = UIMapViewComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::UIMapView, "TomCat.UIMapView", "UI Map View");
+			d.ScriptAccessible = true;
+			d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(4900, "Enabled", &C::Enabled),
+				AssetProperty<C>(4901, "MapTexture", AssetType::Texture2D, &C::MapTexture),
+				EntityRefProperty<C>(4902, "FollowTargetEntity", &C::FollowTargetEntity),
+				EntityRefProperty<C>(4903, "AnchorEntity", &C::AnchorEntity),
+				FloatProperty<C>(4904, "PixelsPerMeter", &C::PixelsPerMeter, 0.1f, 200.0f),
+				BoolProperty<C>(4905, "RotateWithTarget", &C::RotateWithTarget),
+				BoolProperty<C>(4906, "ShowSplineRoute", &C::ShowSplineRoute),
+				BoolProperty<C>(4907, "ShowEdgeIndicators", &C::ShowEdgeIndicators),
+				FloatProperty<C>(4908, "MarkerHitRadius", &C::MarkerHitRadius, 2.0f, 128.0f),
+				ColorProperty<C>(4909, "BackgroundColor", &C::BackgroundColor),
+				ColorProperty<C>(4910, "RouteColor", &C::RouteColor),
+				ColorProperty<C>(4911, "BorderColor", &C::BorderColor)
+			};
+			return d;
+		}
+
 	}
 
 	std::vector<ComponentDescriptor> MakeBuiltInComponentDescriptors()
@@ -4216,6 +4522,12 @@ namespace TomCat {
 		result.emplace_back(MakeVehicleDescriptor());
 		result.emplace_back(MakeClothDescriptor());
 		result.emplace_back(MakeSoftBodyDescriptor());
+		result.emplace_back(MakeSceneInstanceAnchorDescriptor());
+		result.emplace_back(MakeSplinePathDescriptor());
+		result.emplace_back(MakeSplineFollowerDescriptor());
+		result.emplace_back(MakeMapAnchorDescriptor());
+		result.emplace_back(MakeMapMarkerDescriptor());
+		result.emplace_back(MakeUIMapViewDescriptor());
 		return result;
 	}
 

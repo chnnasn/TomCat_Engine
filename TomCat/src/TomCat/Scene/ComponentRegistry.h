@@ -59,6 +59,12 @@ namespace TomCat {
         inline constexpr uint64_t Vehicle = 0x9f0000000000003fULL;
         inline constexpr uint64_t Cloth = 0x9f00000000000040ULL;
         inline constexpr uint64_t SoftBody = 0x9f00000000000041ULL;
+        inline constexpr uint64_t SceneInstanceAnchor = 0x9f00000000000042ULL;
+        inline constexpr uint64_t SplinePath = 0x9f00000000000043ULL;
+        inline constexpr uint64_t SplineFollower = 0x9f00000000000044ULL;
+        inline constexpr uint64_t MapAnchor = 0x9f00000000000045ULL;
+        inline constexpr uint64_t MapMarker = 0x9f00000000000046ULL;
+        inline constexpr uint64_t UIMapView = 0x9f00000000000047ULL;
         inline constexpr uint64_t Animator = 0x9f0000000000002dULL;
         inline constexpr uint64_t ParticleSystem = 0x9f0000000000002eULL;
         inline constexpr uint64_t ParticleSystem3D=0x9f0000000000001eULL;

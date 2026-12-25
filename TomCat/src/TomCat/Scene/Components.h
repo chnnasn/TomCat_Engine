@@ -1825,4 +1825,122 @@ namespace TomCat {
 		uint32_t ActiveCollisions = 0;
 	};
 
+	// Repeatable lightweight scene placement anchor (v1.3 I2).
+	struct SceneInstanceAnchor
+	{
+		bool Enabled = true;
+		AssetHandle TemplateScene{ 0 };
+		std::string PlacementKey;
+		bool AutoInstantiateOnStart = true;
+		bool RestoreSavedState = true;
+		// Runtime-only handle (packed slot/generation); not persisted.
+		uint64_t RuntimeInstanceHandle = 0;
+	};
+
+	// Authored Spline curve + event markers + optional Prefab instancer (v1.3 I3).
+	struct SplinePathComponent
+	{
+		struct ControlPoint
+		{
+			uint64_t PointId = 0;
+			glm::vec3 LocalPosition{ 0.0f };
+			glm::vec3 InTangent{ 0.0f };
+			glm::vec3 OutTangent{ 0.0f };
+			float Roll = 0.0f;
+		};
+
+		struct EventMarker
+		{
+			uint64_t EventId = 0;
+			std::string Name;
+			float Distance = 0.0f;
+			int32_t Direction = 0; // 0=Forward, 1=Backward, 2=Both
+			bool TriggerOnce = true;
+		};
+
+		bool Enabled = true;
+		int32_t Interpolation = 1; // 0=Linear, 1=CubicBezier
+		bool Closed = false;
+		uint32_t SubdivisionsPerSegment = 24;
+		bool PublishToRuntimeBatch = true;
+		bool ShowInMinimap = true;
+		std::vector<ControlPoint> Points;
+		std::vector<EventMarker> Events;
+
+		// Optional deterministic Prefab placement along the curve.
+		AssetHandle InstancerPrefab{ 0 };
+		std::string GeneratorId = "SplineGen";
+		float Spacing = 6.0f;
+		float LateralOffset = 0.0f;
+		bool AlignToTangent = true;
+		std::vector<UUID> GeneratedEntities;
+	};
+
+	// Collision-aware character/actor follower on a SplinePathComponent (v1.3 I3).
+	struct SplineFollowerComponent
+	{
+		bool Enabled = true;
+		UUID SplineEntity{ 0 };
+		std::string PlacementKey;
+		float Speed = 4.0f;
+		float CurrentDistance = 0.0f;
+		float LateralOffset = 0.0f;
+		float HeightOffset = 0.0f;
+		bool Loop = false;
+		bool AlignRotation = true;
+		bool AutoMove = true;
+		// Runtime-only event telemetry (cleared on copy/stop).
+		std::string LastTriggeredEvent;
+		uint32_t TriggeredEventCount = 0;
+		std::vector<std::string> TriggeredKeys;
+	};
+
+	// World <-> Map UV calibration anchor (v1.3 I4).
+	struct MapAnchorComponent
+	{
+		bool Enabled = true;
+		int32_t ProjectionPlane = 0; // 0=XZ (3D), 1=XY (2D)
+		int32_t CalibrationMode = 0; // 0=TwoPointAxisAligned, 1=ThreePointAffine
+		glm::vec2 WorldPointA{ -30.0f, -30.0f };
+		glm::vec2 MapUVA{ 0.0f, 0.0f };
+		glm::vec2 WorldPointB{ 30.0f, 30.0f };
+		glm::vec2 MapUVB{ 1.0f, 1.0f };
+		glm::vec2 WorldPointC{ 30.0f, -30.0f };
+		glm::vec2 MapUVC{ 1.0f, 0.0f };
+	};
+
+	// Entity marker published to RuntimeBatchService::MapMarkers() (v1.3 I4).
+	struct MapMarkerComponent
+	{
+		bool Enabled = true;
+		uint32_t IconId = 1; // 1=Player, 2=DoorClosed, 3=DoorOpen, 4=DoorLocked, 5=Room, 6=Waypoint
+		glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f };
+		float IconSize = 14.0f;
+		bool ClampToEdge = false;
+		bool FollowEntityHeading = false;
+	};
+
+	// No-camera UI Minimap/Map widget rendered directly by RuntimeUISystem (v1.3 I4).
+	struct UIMapViewComponent
+	{
+		bool Enabled = true;
+		AssetHandle MapTexture{ 0 };
+		UUID FollowTargetEntity{ 0 };
+		UUID AnchorEntity{ 0 };
+		float PixelsPerMeter = 4.0f;
+		bool RotateWithTarget = false;
+		bool ShowSplineRoute = true;
+		bool ShowEdgeIndicators = true;
+		float MarkerHitRadius = 14.0f;
+		glm::vec4 BackgroundColor{ 0.08f, 0.12f, 0.16f, 0.90f };
+		glm::vec4 RouteColor{ 0.95f, 0.78f, 0.25f, 0.95f };
+		glm::vec4 BorderColor{ 0.35f, 0.65f, 0.90f, 0.90f };
+		// Runtime-only telemetry updated by RuntimeUISystem.
+		glm::vec2 LastClickedWorldPos{ 0.0f };
+		uint64_t LastClickedTargetId = 0;
+		uint32_t ClickSerial = 0;
+		uint32_t LastRenderedMarkerCount = 0;
+		uint32_t LastRenderedRouteSegments = 0;
+	};
+
 }
