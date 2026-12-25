@@ -360,7 +360,9 @@ void SceneAuthoringEditorsPanel::DrawTimelineContent(bool edit)
 		std::string baseline,document,error;
 		if (!ReadAuthoringAssetDocument(path,baseline,error) || baseline!=draft.Baseline)
 			draft.Message="Asset changed on disk. Revert to reload.";
-		else if (!asset.Encode(document,error) || !FileSystem::WriteFileAtomically(path,document,error)) draft.Message=error;
+		else if (!asset.Encode(document,error) ||
+			!AuthoringRecovery::KeepPrevious(AssetManager::Get().GetRegistry(),AssetHandle(m_TimelineHandle),baseline,error) ||
+			!FileSystem::WriteFileAtomically(path,document,error)) draft.Message=error;
 		else
 		{
 			draft.Baseline=document;

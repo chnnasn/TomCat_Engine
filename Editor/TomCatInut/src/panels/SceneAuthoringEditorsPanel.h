@@ -178,6 +178,7 @@ namespace TomCat {
 			std::filesystem::path Path;
 			AnimationClipAsset Asset;
 			DraftHistory<AnimationClipAsset> History;
+			std::string Baseline;
 			size_t SelectedFrame = 0;
 			bool PreviewPlaying = false;
 			float PreviewTime = 0;

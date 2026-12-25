@@ -699,6 +699,7 @@ bool PrefabLinkedInstance::Apply(const Ref<Scene>& scene, UUID rootID, std::stri
 		std::string document, sceneDocument;
 		if (!PrefabArchiveCodec::Encode(applied, document, error)
 			|| !SceneArchiveCodec::Encode(candidate, sceneDocument, error)) return false;
+		if (!AuthoringRecovery::KeepPrevious(assets.GetRegistry(),source,previous,error)) return false;
 		if (readTarget() != previous)
 			throw std::runtime_error("Apply target changed during validation; retry after reviewing the template");
 		if (!FileSystem::WriteFileAtomically(path, document, error)) return false;
@@ -818,7 +819,7 @@ bool PrefabLinkedInstance::ApplyProperty(const Ref<Scene>& scene, UUID rootID, U
         }
         if(!property->Set(target,value,error)) return false;
         }
-        if(!applied.TemplateScene->SyncTransformHierarchy()) return false;
+        if(!applied.TemplateScene->SyncTransformHierarchy() || !ValidateApplyDependencies(applied,source,error)) return false;
         auto candidate=Scene::Copy(scene);
         if(!candidate) throw std::runtime_error("Cannot stage property Apply");
         for(UUID id:LinkedRoots(candidate))
@@ -826,6 +827,7 @@ bool PrefabLinkedInstance::ApplyProperty(const Ref<Scene>& scene, UUID rootID, U
                 if(!Update(candidate,id,applied,false,error)) return false;
         std::string document, sceneDocument;
         if(!PrefabArchiveCodec::Encode(applied,document,error) || !SceneArchiveCodec::Encode(candidate,sceneDocument,error)) return false;
+        if(!AuthoringRecovery::KeepPrevious(assets.GetRegistry(),source,previous,error)) return false;
         if(read()!=previous) throw std::runtime_error("Source changed during Apply; retry after reviewing changes");
         if(!FileSystem::WriteFileAtomically(path,document,error)) return false;
         if(assets.ImportAsset(path)!=source || !CommitLinkScene(candidate,scene,error))

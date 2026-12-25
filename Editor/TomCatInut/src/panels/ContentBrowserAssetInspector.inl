@@ -462,6 +462,29 @@ void ContentBrowserPanel::DrawAssetInspector(const std::filesystem::path& reques
         }
         if (liveMetadata) AssetProperty("Asset ID", std::to_string(static_cast<uint64_t>(metadata.Handle)));
         if (ImGui::Button("Copy Path")) ImGui::SetClipboardText(PathToUTF8(path).c_str());
+        const bool supported = type==AssetType::Prefab || type==AssetType::AnimationClip ||
+            type==AssetType::AnimatorController || type==AssetType::AnimationMontage ||
+            type==AssetType::Timeline || type==AssetType::TilePalette;
+        if (liveMetadata && supported && IsWithinLexicalRoot(GetAssetRoot(),path) && !(cachedFile && cachedFile->ReadOnly))
+        {
+            auto& manager=AssetManager::Get();
+            const auto previous=AuthoringRecovery::Path(manager.GetRegistry(),metadata.Handle);
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(previous,ec) && ImGui::Button("Recover previous as copy"))
+            {
+                auto dest=path.parent_path()/path.stem();
+                dest+="-recovered-";
+                dest+=std::to_string(uint64_t(UUID()));
+                dest+=path.extension();
+                if (!manager.GetRegistry().IsManagedPath(dest,true) ||
+                    !std::filesystem::copy_file(previous,dest,std::filesystem::copy_options::none,ec))
+                    m_AssetInspectorMessage="Cannot create recovery copy. Check the project directory.";
+                else if (!uint64_t(manager.ImportAsset(dest)))
+                    m_AssetInspectorMessage="Recovered file could not be imported. Check Console.";
+                else m_AssetInspectorMessage="Recovered "+PathToUTF8(dest.filename());
+            }
+            if (!m_AssetInspectorMessage.empty()) ImGui::TextWrapped("%s",m_AssetInspectorMessage.c_str());
+        }
     }
     ImGui::PopID();
 }

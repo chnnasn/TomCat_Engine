@@ -49,7 +49,9 @@ void SceneAuthoringEditorsPanel::DrawMontageContent(bool edit)
 		std::string previous,document,error;
 		if (!ReadAuthoringAssetDocument(path,previous,error) || previous!=d.Baseline)
 			d.Message="External change detected. Revert to reload.";
-		else if (!a.Encode(document,error) || !FileSystem::WriteFileAtomically(path,document,error)) d.Message=error;
+		else if (!a.Encode(document,error) ||
+			!AuthoringRecovery::KeepPrevious(AssetManager::Get().GetRegistry(),handle,previous,error) ||
+			!FileSystem::WriteFileAtomically(path,document,error)) d.Message=error;
 		else
 		{
 			d.Baseline=document; d.Dirty=false;

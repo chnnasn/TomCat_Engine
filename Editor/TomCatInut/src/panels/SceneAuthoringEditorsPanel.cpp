@@ -1,4 +1,5 @@
 #include "SceneAuthoringEditorsPanel.h"
+#include "TomCat/Asset/AuthoringRecovery.h"
 #include "AuthoringTemplates.h"
 #include "SceneHierarchyDetail.h"
 
@@ -166,6 +167,7 @@ namespace TomCat {
 			AnimationClipAsset decoded;
 			editor.Loaded = ReadAuthoringAssetDocument(path, document, error)
 				&& AnimationClipAssetCodec::Decode(document, decoded, error);
+			editor.Baseline=document;
 			if (editor.Loaded)
 			{
 				editor.Asset = std::move(decoded);
@@ -257,13 +259,23 @@ namespace TomCat {
 			return false;
 		}
 		editor.Path = currentPath;
+		std::string current;
+		if (!WritableCinematicAsset(currentPath) || !ReadAuthoringAssetDocument(currentPath,current,error)
+			|| current!=editor.Baseline)
+		{
+			editor.Message="Read-only or externally modified Clip. Revert to reload.";
+			return false;
+		}
 		if (!editor.Loaded || !AnimationClipAssetCodec::Encode(editor.Asset,
-			document, error) || !FileSystem::WriteFileAtomically(editor.Path,
+			document, error)
+			|| !AuthoringRecovery::KeepPrevious(AssetManager::Get().GetRegistry(),editor.Handle,editor.Baseline,error)
+			|| !FileSystem::WriteFileAtomically(editor.Path,
 			document, error))
 		{
 			editor.Message = error.empty() ? "Animation Clip is not loaded." : error;
 			return false;
 		}
+		editor.Baseline=document;
 		const AssetHandle imported = AssetManager::Get().ImportAsset(editor.Path);
 		if (static_cast<uint64_t>(imported) == 0)
 		{
@@ -302,7 +314,9 @@ namespace TomCat {
 		}
 		if (!editor.Asset.BlendTrees.empty() || !editor.Asset.PoseNodes.empty()) AnimatorControllerAssetCodec::UpgradeToV2(editor.Asset);
 		if (!editor.Loaded || !AnimatorControllerAssetCodec::Encode(editor.Asset,
-			document, error) || !FileSystem::WriteFileAtomically(editor.Path,
+			document, error)
+			|| !AuthoringRecovery::KeepPrevious(AssetManager::Get().GetRegistry(),editor.Handle,editor.Baseline,error)
+			|| !FileSystem::WriteFileAtomically(editor.Path,
 			document, error))
 		{
 			editor.Message = error.empty() ? "Animator Controller is not loaded." : error;
@@ -346,7 +360,9 @@ namespace TomCat {
 			return false;
 		}
 		if (!editor.Loaded || !TilePaletteAssetCodec::Encode(editor.Asset,
-			document, error) || !FileSystem::WriteFileAtomically(editor.Path,
+			document, error)
+			|| !AuthoringRecovery::KeepPrevious(AssetManager::Get().GetRegistry(),editor.Handle,editor.Baseline,error)
+			|| !FileSystem::WriteFileAtomically(editor.Path,
 			document, error))
 		{
 			editor.Message = error.empty() ? "Tile Palette is not loaded." : error;

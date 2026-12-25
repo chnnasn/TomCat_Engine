@@ -5,6 +5,7 @@
 #include "ComponentCodecs.h"
 #include "SceneArchiveCodec.h"
 #include "TomCat/Asset/AssetManager.h"
+#include "TomCat/Asset/AuthoringRecovery.h"
 #include "TomCat/Scene/Components.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/SceneSerializer.h"

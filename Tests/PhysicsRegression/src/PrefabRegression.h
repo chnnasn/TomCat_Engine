@@ -235,6 +235,12 @@ namespace PrefabRegression {
 			const auto addedID = added.GetUUID();
 			Check(level->SetParent(added, first.Root), "Apply child parent failed");
 			Check(TomCat::PrefabLinkedInstance::Apply(level, firstID, error), error);
+			const auto recovery=fixture.Root/"Library"/("Recovery-"+std::to_string(uint64_t(handle))+".bak");
+			std::ifstream previous(recovery,std::ios::binary);
+			std::vector<uint8_t> backup((std::istreambuf_iterator<char>(previous)),std::istreambuf_iterator<char>());
+			TomCat::PrefabArchive before;
+			Check(TomCat::PrefabArchiveCodec::Decode(backup,path,before,error) &&
+				before.Entities.size()==original.Entities.size(),"Prefab recovery did not retain the original template");
 			Check(level->FindEntityByUUID(addedID)
 				&& level->FindEntityByUUID(secondID).GetComponent<TomCat::HealthComponent>().Maximum == 300
 				&& level->FindEntityByUUID(secondID).GetComponent<TomCat::HealthComponent>().Current == 20,

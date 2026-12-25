@@ -1,5 +1,6 @@
 #include "../EditorVisuals.h"
 #include "../DocumentCommands.h"
+#include "TomCat/Asset/AuthoringRecovery.h"
 #include "../InspectorControls.h"
 #include "tcpch.h"
 
