@@ -285,6 +285,13 @@ namespace TomCat {
 		m_ContentBrowserPanel.SetAuthoringAssetOpenCallback(
 			[this](AssetHandle handle, AssetType type)
 			{
+				if (type == AssetType::InputActions && m_CurrentProject)
+				{
+					m_InputActionsPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());
+					m_InputActionsPanel.Open(AssetManager::Get().ResolvePath(handle), handle);
+					FocusEditorPanel("Input Actions", m_ShowInputActionsPanel);
+					return;
+				}
 				if (DefaultAuthoringToolForAssetType(type).has_value())
 				{
 					if (m_AssetAuthoringPanel.OpenAsset(handle))
@@ -956,7 +963,7 @@ namespace TomCat {
 			enabled = enabled && x >= m_GameViewportBounds[0].x && y >= m_GameViewportBounds[0].y
 				&& x < m_GameViewportBounds[1].x && y < m_GameViewportBounds[1].y;
 		}
-		Scripting::ScriptEngine::Get().SetInputEnabled(enabled);
+		Scripting::ScriptEngine::Get().SetInputEnabled(enabled && !m_InputActionsPanel.Capturing());
 	}
 
 	void EditorLayer::OnEvent(Event& e)
@@ -981,6 +988,7 @@ namespace TomCat {
 
 	bool EditorLayer::OnKeyPressed(KeyPressedEvent& e)
 	{
+		if (m_ShowInputActionsPanel && m_InputActionsPanel.Capturing()) return true;
 		if (m_ViewportCameraDragOwned && !m_EditorCamera.IsOrthographic() &&
 			m_CameraDragButton == Mouse::ButtonRight)
 		{

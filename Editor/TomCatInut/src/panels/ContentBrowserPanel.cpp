@@ -3,6 +3,7 @@
 #include "TomCat/Asset/AuthoringRecovery.h"
 #include "../InspectorControls.h"
 #include "tcpch.h"
+#include "TomCat/Core/InputActionAsset.h"
 
 #include "ContentBrowserPanel.h"
 #include "AuthoringTemplates.h"
@@ -987,7 +988,7 @@ namespace TomCat {
 			|| metadata->Type == AssetType::TilePalette
 			|| metadata->Type == AssetType::Mesh || metadata->Type == AssetType::Texture2D
 			|| metadata->Type == AssetType::Material || metadata->Type == AssetType::MeshCollider
-			|| metadata->Type == AssetType::PhysicsAsset || metadata->Type == AssetType::SoundGraph)
+			|| metadata->Type == AssetType::PhysicsAsset || metadata->Type == AssetType::SoundGraph || metadata->Type == AssetType::InputActions)
 			&& m_AuthoringAssetOpenCallback)
 			m_AuthoringAssetOpenCallback(handle, metadata->Type);
 		else if (metadata && metadata->Type == AssetType::CSharpScript)
@@ -1433,6 +1434,11 @@ namespace TomCat {
 				extension = ".tcphysics";
 				contents = "TomCatPhysicsAsset:\n  Version: 1\n  SourceMesh: 0\n  SkeletonSignature: 0\n  TotalMass: 75\n  RecoverBlendDuration: 0.35\n  StartPhysical: false\n  Bones:\n    - BonePath: Hips\n      ParentPath: \"\"\n      MassWeight: 1\n      CapsuleRadius: 0.16\n      CapsuleHalfHeight: 0.2\n      FitLocked: false\n      LimitsEnabled: true\n      SwingConeDeg: 45\n      TwistMinDeg: -30\n      TwistMaxDeg: 30\n";
 				break;
+			case AuthoringAssetKind::InputActions:
+				baseName = "PlayerControls";
+				extension = ".tcinput";
+				contents = InputActionAsset::CreateDefault().SerializeToYaml();
+				break;
 			case AuthoringAssetKind::SoundGraph:
 				baseName = "New Sound Graph";
 				extension = ".tcsound";
@@ -1627,6 +1633,11 @@ namespace TomCat {
 			{
 				m_PendingCreateAuthoringAssetParent = createParent;
 				m_PendingCreateAuthoringAsset = AuthoringAssetKind::PhysicsAsset;
+			}
+			if (ImGui::MenuItem("Input Actions (.tcinput)"))
+			{
+				m_PendingCreateAuthoringAssetParent = createParent;
+				m_PendingCreateAuthoringAsset = AuthoringAssetKind::InputActions;
 			}
 			if (ImGui::MenuItem("Sound Graph (.tcsound)"))
 			{

@@ -201,6 +201,7 @@ namespace TomCat {
 			MeshCollider,
 			PhysicsAsset,
 			SoundGraph,
+			InputActions,
 			DataAsset
 		};
 		std::filesystem::path m_PendingCreateAuthoringAssetParent;

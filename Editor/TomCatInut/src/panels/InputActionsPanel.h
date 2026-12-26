@@ -1,43 +1,43 @@
 #pragma once
-
 #include "TomCat/Core/InputActionAsset.h"
-
-#include <filesystem>
-#include <string>
+#include <map>
+#include <optional>
 
 namespace TomCat {
-
 	class InputActionsPanel
 	{
 	public:
-		InputActionsPanel();
-
-		void SetProjectRoot(const std::filesystem::path& projectRoot);
+		void SetProjectRoot(const std::filesystem::path& root);
+		void Open(const std::filesystem::path& path, uint64_t handle);
 		void OnImGuiRender(bool* open, double currentTime);
-
-		InputActionAsset& GetAsset() { return m_Asset; }
-		const InputActionAsset& GetAsset() const { return m_Asset; }
+		bool Capturing() const;
+		void Cancel() { m_Session.Cancel(); }
 
 	private:
-		void EnsureLoaded();
-		bool SaveAsset();
-		bool SaveOverrides();
-
-		std::filesystem::path m_ProjectRoot;
-		std::filesystem::path m_AssetPath;
-		std::filesystem::path m_OverridePath;
-		bool m_Loaded = false;
-
-		InputActionAsset m_DefaultAsset;
-		InputActionAsset m_Asset;
-		InputPlayerOverrideSet m_Overrides;
-		InputDeviceTracker m_DeviceTracker;
-		InteractiveRebindSession m_RebindSession;
-
-		int m_SelectedMapIndex = 0;
-		int m_SelectedActionIndex = 0;
-		std::string m_StatusMessage;
-		bool m_StatusIsError = false;
+		struct Draft
+		{
+			InputActionAsset Asset;
+			std::vector<InputActionAsset> Undo, Redo;
+			std::optional<std::string> Baseline;
+			bool Dirty = false, Blocked = false;
+		};
+		struct Document
+		{
+			std::filesystem::path Path, OverridePath;
+			Draft Project, Player;
+			InputPlayerOverrideSet Overrides;
+			bool Preview = false, Editing = false;
+			int Map = 0, Action = 0, Binding = 0, Pane = 0;
+			std::string Status;
+			Draft& Current() { return Preview ? Player : Project; }
+		};
+		void Load(Document& doc);
+		void Save(Document& doc);
+		void SyncOverrides(Document& doc);
+		std::filesystem::path m_Root;
+		std::map<uint64_t, Document> m_Documents;
+		uint64_t m_Active = 0;
+		InputDeviceTracker m_Tracker;
+		InteractiveRebindSession m_Session;
 	};
-
-} // namespace TomCat
+}

@@ -427,6 +427,10 @@ namespace TomCat {
         bool m_ShowRuntimeScenes = false;
         bool m_ShowLightingPanel = false;
         bool m_ShowInputActionsPanel = false;
+        bool m_ShowInputDebugger = false, m_ShowPhysicsCapture = false;
+        std::string m_InputReplayStatus, m_CaptureStatus;
+        int m_CaptureFrame = 0;
+        char m_ActionFilter[96]{};
         InputActionsPanel m_InputActionsPanel;
         bool m_ShowFoliagePanel = false;
         FoliagePanel m_FoliagePanel;

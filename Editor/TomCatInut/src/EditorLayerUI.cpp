@@ -1,4 +1,6 @@
 #include "EditorLayer.h"
+#include "TomCat/Gameplay/PhysicsRecorder.h"
+#include "TomCat/Scripting/ActionBridge.h"
 #include "EditorTileGrid.h"
 #include "TomCat/Lighting/LightmapBaker.h"
 #include "TomCat/Scene/SceneOpenWorld.h"
@@ -281,6 +283,8 @@ namespace TomCat {
                 ImGui::MenuItem("Runtime Scenes", nullptr, &m_ShowRuntimeScenes);
                 ImGui::MenuItem("Lighting & GI", nullptr, &m_ShowLightingPanel);
                 ImGui::MenuItem("Input Actions", nullptr, &m_ShowInputActionsPanel);
+                ImGui::MenuItem("Input Debugger", nullptr, &m_ShowInputDebugger);
+                ImGui::MenuItem("Physics Capture", nullptr, &m_ShowPhysicsCapture);
                 ImGui::MenuItem("Foliage", nullptr, &m_ShowFoliagePanel);
                 ImGui::MenuItem("World Partition", nullptr, &m_ShowWorldPartitionPanel);
                 ImGui::MenuItem("Shader Graph", nullptr, &m_ShowShaderGraphPanel);
@@ -619,10 +623,107 @@ namespace TomCat {
         m_ConsolePanel.SetOpenSourceCallback([this](const std::filesystem::path& path, uint32_t line, uint32_t column) { m_ContentBrowserPanel.OpenDiagnosticSource(path, line, column); });
         if (ShouldRenderDockPanel("Profiler")) m_ProfilerPanel.OnImGuiRender(&m_ShowProfilerPanel, m_AutomationCapturing);
         if (m_ProfilerPanel.ConsumePause() && m_SceneState==SceneState::Play) OnScenePause();
+        if (m_ShowInputDebugger)
+        {
+            if (ImGui::Begin("Input Debugger",&m_ShowInputDebugger))
+            {
+                auto players=Scripting::InspectPlayerActions();
+                if (players.empty()) ImGui::TextWrapped("Enter Play with an active PlayerActions script.");
+                else InspectorUI::InputText("Action filter",m_ActionFilter,sizeof(m_ActionFilter));
+                for (const auto& player:players)
+                {
+                    ImGui::PushID(int(player.Instance));
+                    std::string label="Player "+std::to_string(player.Slot)+" / "+player.Context;
+                    if (ImGui::CollapsingHeader(label.c_str(),ImGuiTreeNodeFlags_DefaultOpen))
+                    {
+                        ImGui::TextWrapped("Owner %llu   Dropped %llu   Last confirmed %llu   Buffered %.2f ms",
+                            player.Owner,player.Dropped,player.Consumed,player.LastBufferAgeMs);
+                        if (ImGui::Button(player.Recording ? "Stop" : "Record"))
+                        {
+                            Scripting::RecordPlayerActions(player.Instance,!player.Recording);
+                            m_InputReplayStatus.clear();
+                        }
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%zu / 4096 frames",player.Recorded);
+                        if (player.Recorded && !player.Recording && ImGui::Button("Compare Replay"))
+                        {
+                            auto index=Scripting::ReplayPlayerActions(player.Instance);
+                            m_InputReplayStatus=index==player.Recorded ? "All samples match" :
+                                "First difference at frame "+std::to_string(index);
+                        }
+                        if (ImGui::BeginTable("Samples",5,ImGuiTableFlags_RowBg|ImGuiTableFlags_Resizable|ImGuiTableFlags_ScrollX))
+                        {
+                            for (auto title:{"Action","Value","Binding","Sequence","Phase"})
+                                ImGui::TableSetupColumn(title,ImGuiTableColumnFlags_WidthFixed,ImGui::GetFontSize()*9);
+                            ImGui::TableHeadersRow();
+                            for (auto& row:player.Rows)
+                            {
+                                if (row.Name.find(m_ActionFilter)==std::string::npos) continue;
+                                ImGui::TableNextColumn(); ImGui::TextUnformatted(row.Name.c_str());
+                                ImGui::TableNextColumn(); ImGui::Text("%.2f, %.2f",row.X,row.Y);
+                                ImGui::TableNextColumn(); ImGui::Text("%llu",row.Binding);
+                                ImGui::TableNextColumn(); ImGui::Text("%llu",row.Sequence);
+                                ImGui::TableNextColumn(); ImGui::Text("%s %.0f%%",row.Flags&8 ? "Canceled" : row.Flags&2 ?
+                                    "Pressed" : row.Flags&4 ? "Released" : row.Flags&1 ? "Held" : "Idle",row.Progress*100);
+                            }
+                            ImGui::EndTable();
+                        }
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::TextWrapped("%s",m_InputReplayStatus.c_str());
+            }
+            ImGui::End();
+        }
+        if (m_ShowPhysicsCapture)
+        {
+            if (ImGui::Begin("Physics Capture",&m_ShowPhysicsCapture))
+            {
+                auto& recorder=PhysicsRecorder::Get();
+                auto& frames=recorder.Frames();
+                if (recorder.Recording())
+                {
+                    if (ImGui::Button("Stop")) recorder.Stop();
+                    m_CaptureFrame=std::max(0,int(frames.size())-1);
+                }
+                else if (m_ActiveScene && IsSceneRunning())
+                {
+                    if (ImGui::Button(frames.empty() ? "Record 3D" : "Replace recording"))
+                    {
+                        recorder.Start(*m_ActiveScene);
+                        m_CaptureStatus.clear();
+                    }
+                }
+                else ImGui::TextWrapped("Enter Play to record 3D bodies and characters.");
+                ImGui::TextDisabled("%zu steps   Dropped %llu",frames.size(),recorder.Dropped());
+                if (!frames.empty())
+                {
+                    if (m_CurrentProject && !recorder.Recording() && ImGui::Button("Save Capture"))
+                    {
+                        auto path=m_CurrentProject->GetLibraryPath()/("Capture-"+std::to_string(uint64_t(UUID()))+".tcphyscap");
+                        if (recorder.Save(path,m_CaptureStatus)) m_CaptureStatus=path.string();
+                    }
+                    ImGui::TextWrapped("%s",m_CaptureStatus.c_str());
+                    m_CaptureFrame=std::clamp(m_CaptureFrame,0,int(frames.size())-1);
+                    ImGui::SliderInt("Frame",&m_CaptureFrame,0,int(frames.size())-1);
+                    auto& frame=frames[m_CaptureFrame];
+                    ImGui::Text("Step %llu   %zu bodies",frame.Step,frame.Bodies.size());
+                    ImGuiListClipper clip;
+                    clip.Begin(int(frame.Bodies.size()));
+                    while (clip.Step()) for(int i=clip.DisplayStart;i<clip.DisplayEnd;i++)
+                    {
+                        auto& b=frame.Bodies[i];
+                        ImGui::Text("%llu   (%.2f, %.2f, %.2f)   %.2f m/s   Flags %u",b.Id,
+                            b.Position.x,b.Position.y,b.Position.z,glm::length(b.Velocity),b.Flags);
+                    }
+                }
+            }
+            ImGui::End();
+        }
+        if (!m_ShowInputActionsPanel) m_InputActionsPanel.Cancel();
         if (m_ShowInputActionsPanel)
         {
-            if (m_CurrentProject)
-                m_InputActionsPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());
+            m_InputActionsPanel.SetProjectRoot(m_CurrentProject ? m_CurrentProject->GetAssetPath().parent_path() : std::filesystem::path{});
             m_InputActionsPanel.OnImGuiRender(&m_ShowInputActionsPanel, ImGui::GetTime());
         }
         if (m_ShowFoliagePanel)

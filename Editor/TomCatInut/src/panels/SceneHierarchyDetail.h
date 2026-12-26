@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "TomCat/Scene/Components.h"
+#include "TomCat/Core/InputActionAsset.h"
 #include "TomCat/Scene/ComponentRegistry.h"
 #include "TomCat/Scene/Advanced2D.h"
 #include "TomCat/Scene/SpriteAnimatorAuthoring.h"
@@ -51,6 +52,7 @@
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Components.h"
+#include "TomCat/Core/InputActionAsset.h"
 #include "TomCat/Asset/Asset.h"
 #include "../EditorIcons.h"
 #include "Scripting/ScriptEditorMetadata.h"
@@ -2483,7 +2485,32 @@ inline void DrawComponent(const std::string& name, Entity entity,
 					case PropertyKind::UInt64:
 					{
 						uint64_t item = std::get<uint64_t>(value);
-						if (componentType==ComponentIds::VirtualCamera && property.EntityReference)
+						if (componentType==ComponentIds::PlayerInput && property.StableName=="DefaultMap")
+                        {
+                            auto& manager=AssetManager::Get();
+                            const auto handle=entity.ReadComponent<PlayerInputComponent>().Actions;
+                            const auto revision=manager.GetAssetImportRevision(handle);
+                            static uint64_t last=0, version=0, project=0;
+                            static InputActionAsset actions;
+                            if (last!=uint64_t(handle) || version!=revision || project!=manager.GetProjectGeneration())
+                            {
+                                last=handle; version=revision; project=manager.GetProjectGeneration();
+                                actions={};
+                                if (last) actions.LoadFromFile(manager.ResolvePath(handle));
+                            }
+                            auto* selected=actions.FindMapById(UUID(item));
+                            auto preview=mixed ? "Mixed" : !last ? "Assign Actions first" : !item ?
+                                "First map" : selected ? selected->Name.c_str() : "Missing map";
+                            if (InspectorUI::BeginCombo(caption.c_str(),preview))
+                            {
+                                if (ImGui::Selectable("First map",!item)) { item=0; changed=true; }
+                                for (const auto& map:actions.Maps)
+                                    if (ImGui::Selectable(map.Name.c_str(),uint64_t(map.Id)==item))
+                                    { item=map.Id; changed=true; }
+                                ImGui::EndCombo();
+                            }
+                        }
+                        else if (componentType==ComponentIds::VirtualCamera && property.EntityReference)
 							changed=DrawCinematicEntity(*entity.GetScene(),item);
 						else if (property.AssetReference)
 						{
