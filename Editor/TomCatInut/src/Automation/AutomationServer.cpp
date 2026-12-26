@@ -24,7 +24,7 @@ static int ioctlsocket(SOCKET socket, unsigned long command, unsigned long* valu
 
 namespace TomCat {
 namespace {
-    constexpr size_t MaximumBody = 1024 * 1024;
+    constexpr size_t MaximumBody = 4 * 1024 * 1024;
     constexpr size_t MaximumHeader = 8192;
 
     std::string Environment(const char* name)

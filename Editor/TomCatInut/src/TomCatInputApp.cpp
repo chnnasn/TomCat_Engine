@@ -2,8 +2,10 @@
 #include <TomCat/Editor/EditorRuntimeBundle.h>
 #include "EditorStartupWindow.h"
 #include <TomCat/Utils/PathUtils.h>
+#include "Automation/AutomationRegistry.h"
 #include <yaml-cpp/yaml.h>
 #include <fstream>
+#include <iostream>
 
 #include <optional>
 #include <stdexcept>
@@ -141,6 +143,28 @@ namespace TomCat {
 	std::optional<int> BootstrapTomCatEditor(int argc, wchar_t** argv,
 		const std::filesystem::path& launchWorkingDirectory)
 	{
+		for (int index = 1; index < argc; ++index)
+		{
+			if (argv && argv[index] && std::wstring_view(argv[index]) == L"--export-automation-tools")
+			{
+				const bool legacyOnly = (index + 2 < argc && argv[index + 2]
+					&& std::wstring_view(argv[index + 2]) == L"--legacy-only");
+				std::filesystem::path outPath = (index + 1 < argc && argv[index + 1])
+					? std::filesystem::path(argv[index + 1])
+					: (launchWorkingDirectory / "AutomationTools.json");
+				if (outPath.is_relative() && !launchWorkingDirectory.empty())
+					outPath = launchWorkingDirectory / outPath;
+				std::string error;
+				if (!AutomationRegistry::Get().WriteToolsManifest(PathToUTF8(outPath), error, legacyOnly))
+				{
+					std::cerr << "Failed to export AutomationTools.json: " << error << "\n";
+					return 1;
+				}
+				std::cout << "Exported " << AutomationRegistry::Get().All().size()
+					<< " automation tools to " << PathToUTF8(outPath) << "\n";
+				return 0;
+			}
+		}
 		const bool showStartup = !IsCliProxyRequested(argc, argv);
 		if (showStartup) {
 			std::filesystem::path project;

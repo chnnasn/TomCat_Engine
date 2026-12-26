@@ -573,6 +573,10 @@ namespace TomCat {
         m_TerrainPanel.Voxel={};
         m_Surface={};
         m_AutomationServer.Stop();
+        m_AutomationJobs.Shutdown();
+        m_AutomationTransaction.Reset();
+        for (auto voice : m_AutomationAudioVoices) AudioEngine::Get().DestroyVoice(voice);
+        m_AutomationAudioVoices.clear();
 		Scripting::ScriptEngine::Get().SetInputEnabled(true);
 		TC_PROFILE_FUNCTION();
 		RestorePanelLayoutBeforePersistence();
@@ -948,6 +952,7 @@ namespace TomCat {
 
 	void EditorLayer::OnBeforeInputCapture()
 	{
+        m_AutomationJobs.Tick();
         m_AutomationServer.Pump([this](const std::string& request) {
             return ExecuteAutomation(request);
         });

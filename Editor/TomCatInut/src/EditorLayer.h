@@ -38,6 +38,10 @@
 #include "TomCat/Lighting/GpuLightmapper.h"
 #include "EditorBuildController.h"
 #include "Automation/AutomationServer.h"
+#include "Automation/AutomationTransaction.h"
+#include "Automation/AutomationJobManager.h"
+#include "TomCat/Gameplay/Navigation.h"
+#include "TomCat/Audio/AudioEngine.h"
 #include "TomCat/Core/Input.h"
 #include <map>
 #include <unordered_set>
@@ -75,9 +79,18 @@ namespace TomCat {
 		virtual void OnImGuiRender() override;
 		void OnEvent(Event& e) override;
 	private:
+        friend struct AutomationBridge;
         std::string ExecuteAutomation(const std::string& request);
+        std::string DispatchAutomationTool(const std::string& tool, const YAML::Node& args, bool& outMutatedScene);
+        bool PublishStagedScene(const Ref<Scene>& staged, const std::string& historyLabel, std::string& outError);
         bool ApplyPrefabAction(Entity root, int action, UUID target, UUID component, UUID property, std::string& error);
         AutomationServer m_AutomationServer;
+        AutomationTransactionState m_AutomationTransaction;
+        AutomationJobManager m_AutomationJobs;
+        NavigationMesh m_AutomationNavMesh;
+        AgentProfile m_AutomationNavProfile;
+        bool m_HasAutomationNavMesh = false;
+        std::vector<AudioVoiceHandle> m_AutomationAudioVoices;
         bool m_AutomationStarting = false;
         bool m_AutomationCapturing = false;
         InputEventQueue m_AutomationInputQueue;
