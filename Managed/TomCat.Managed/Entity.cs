@@ -389,13 +389,6 @@ internal static class ComponentProxy<T> where T : class, IEntityComponent
 			|| TryGetExtensionTypeId(out typeId);
 	}
 
-	internal static ulong GetRegisteredTypeId(string operation)
-	{
-		if (TryGetRegisteredTypeId(out ulong typeId))
-			return typeId;
-		throw new TomCatException($"{operation} is not backed by a registered component type.");
-	}
-
 	private static RegisteredComponentAttribute? GetExtensionAttribute() =>
 		typeof(T).GetCustomAttributes(typeof(RegisteredComponentAttribute), inherit: false)
 			.OfType<RegisteredComponentAttribute>().SingleOrDefault();

@@ -159,17 +159,6 @@ public sealed class ScriptFieldManifest
 	public object? DefaultValue { get; set; }
 }
 
-internal static class JsonOptions
-{
-    internal static readonly JsonSerializerOptions Instance = new()
-    {
-        PropertyNameCaseInsensitive = false,
-        // ScriptLifecycle is a flags bitmask in the native package ABI and must
-        // stay numeric. ScriptFieldType carries its own string-enum converter.
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
-    };
-}
-
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = false,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
 [JsonSerializable(typeof(ScriptManifest))]

@@ -93,21 +93,6 @@ namespace TomCat {
 		OnRuntimeStop();
 	}
 
-	template<typename Component>
-	static void CopyComponent(entt::registry& dst, entt::registry& src, const std::unordered_map<UUID, entt::entity>& enttMap)
-	{
-		auto view = src.view<Component>();
-		for (auto e : view)
-		{
-			UUID uuid = src.get<ID>(e).id;
-			TC_Core_Assert(enttMap.find(uuid) != enttMap.end());
-			entt::entity dstEnttID = enttMap.at(uuid);
-
-			auto& component = src.get<Component>(e);
-			dst.emplace_or_replace<Component>(dstEnttID, component);
-		}
-	}
-
 	static Entity DuplicateEntityRecursive(Scene* scene, Entity source, Entity parent,
 		std::unordered_map<UUID, UUID>& duplicateUUIDs)
 	{

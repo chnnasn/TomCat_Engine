@@ -58,13 +58,6 @@ namespace TomCat {
 		float SkyWeight = 1.0f;
 	};
 
-	struct ReflectionProbeBudgetStats
-	{
-		uint32_t ResidentProbes = 0;
-		uint32_t UpdatedThisFrame = 0;
-		uint32_t DeferredByBudget = 0;
-	};
-
 	glm::vec3 ComputeBoxProjectedDirection(
 		const glm::vec3& worldPos,
 		const glm::vec3& worldReflDir,

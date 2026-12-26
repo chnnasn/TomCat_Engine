@@ -39,7 +39,6 @@ internal static unsafe partial class NativeBridge
 		s_deferredCallbackTransactionsApi;
 	private static NativeComponentSchemaApiV1 s_componentSchemaApi;
 	private static NativeAudioApiV1 s_audioApi;
-	private static NativeAudioSpatialApiV1 s_audioSpatialApi;
 	private static NativeAudioOneShotApiV1 s_audioOneShotApi;
 	private static NativeRuntimeUIApiV1 s_runtimeUIApi;
 	private static NativeGraphicsApiV1 s_graphicsApi;
@@ -57,7 +56,6 @@ internal static unsafe partial class NativeBridge
 	private static bool s_deferredCallbackTransactionsBound;
 	private static bool s_componentSchemaBound;
 	private static bool s_audioBound;
-	private static bool s_audioSpatialBound;
 	private static bool s_audioOneShotBound;
 	private static bool s_runtimeUIBound;
 	private static bool s_graphicsBound;
@@ -131,9 +129,6 @@ internal static unsafe partial class NativeBridge
         bool hasBusCandidate = TryReadBusCapability(api, out var busCandidate);
         NativeAudioApiV1 audioCandidate = default;
 		bool hasAudioCandidate = TryReadAudioCapability(api, out audioCandidate);
-		NativeAudioSpatialApiV1 audioSpatialCandidate = default;
-		bool hasAudioSpatialCandidate = TryReadAudioSpatialCapability(api,
-			out audioSpatialCandidate);
 		NativeAudioOneShotApiV1 audioOneShotCandidate = default;
 		bool hasAudioOneShotCandidate = TryReadAudioOneShotCapability(api,
 			out audioOneShotCandidate);
@@ -238,11 +233,6 @@ internal static unsafe partial class NativeBridge
 			{
 				s_audioApi = audioCandidate;
 				Volatile.Write(ref s_audioBound, true);
-			}
-			if (hasAudioSpatialCandidate && !s_audioSpatialBound)
-			{
-				s_audioSpatialApi = audioSpatialCandidate;
-				Volatile.Write(ref s_audioSpatialBound, true);
 			}
 			if (hasAudioOneShotCandidate && !s_audioOneShotBound)
 			{
@@ -552,35 +542,6 @@ internal static unsafe partial class NativeBridge
 			&& audio.GetListenerEnabled != null && audio.SetListenerEnabled != null
 			&& audio.GetListenerPrimary != null && audio.SetListenerPrimary != null
 			&& audio.GetMixerVolume != null && audio.SetMixerVolume != null;
-	}
-
-	private static bool TryReadAudioSpatialCapability(NativeApiV1* api,
-		out NativeAudioSpatialApiV1 audio)
-	{
-		audio = default;
-		if (api->Size < (uint)sizeof(NativeApiV2))
-			return false;
-		NativeApiV2* envelope = (NativeApiV2*)api;
-		if (envelope->QueryCapability == null)
-			return false;
-		byte[] name = Encoding.UTF8.GetBytes("TomCat.AudioSpatialApiV1");
-		NativeAudioSpatialApiV1 candidate = default;
-		fixed (byte* namePointer = name)
-		{
-			uint required = 0;
-			int status = envelope->QueryCapability(
-				new NativeUtf8View(namePointer, (ulong)name.Length), 1,
-				&candidate, (uint)sizeof(NativeAudioSpatialApiV1), &required);
-			if (status != 0 || required > (uint)sizeof(NativeAudioSpatialApiV1))
-				return false;
-		}
-		audio = candidate;
-		return audio.Version == 1
-			&& audio.Size >= (uint)sizeof(NativeAudioSpatialApiV1)
-			&& audio.GetStreaming != null && audio.SetStreaming != null
-			&& audio.GetSpatialBlend != null && audio.SetSpatialBlend != null
-			&& audio.GetMinDistance != null && audio.SetMinDistance != null
-			&& audio.GetMaxDistance != null && audio.SetMaxDistance != null;
 	}
 
 	private static bool TryReadAudioOneShotCapability(NativeApiV1* api,
@@ -1473,47 +1434,6 @@ internal static unsafe partial class NativeBridge
 				propertyId, new NativeUtf8View(pointer, (ulong)bytes.Length)), operation);
 	}
 
-	internal static string GetRuntimeUIText(Entity entity, ulong typeId,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireRuntimeUI(s_runtimeUIApi.GetText != null, operation);
-		uint required = 0;
-		int probe = s_runtimeUIApi.GetText(ToNative(entity), typeId, null, 0,
-			&required);
-		if (probe != 0 && probe != NativeBufferTooSmall)
-			Check(probe, operation);
-		if (required == 0)
-			return string.Empty;
-		if (required > 65536)
-			throw new TomCatException($"{operation} returned an invalid UTF-8 length.");
-		byte[] bytes = GC.AllocateUninitializedArray<byte>((int)required);
-		fixed (byte* buffer = bytes)
-		{
-			uint actual = required;
-			Check(s_runtimeUIApi.GetText(ToNative(entity), typeId, buffer,
-				required, &actual), operation);
-			if (actual > required)
-				throw new TomCatException($"{operation} changed length while being read.");
-			return s_strictUtf8.GetString(bytes, 0, (int)actual);
-		}
-	}
-
-	internal static void SetRuntimeUIText(Entity entity, ulong typeId,
-		string value, string operation)
-	{
-		ArgumentNullException.ThrowIfNull(value);
-		EnsureMainThread();
-		RequireRuntimeUI(s_runtimeUIApi.SetText != null, operation);
-		byte[] bytes = s_strictUtf8.GetBytes(value);
-		if (bytes.Length > 65536)
-			throw new ArgumentOutOfRangeException(nameof(value),
-				"Runtime UI text may contain at most 65536 UTF-8 bytes.");
-		fixed (byte* pointer = bytes)
-			Check(s_runtimeUIApi.SetText(ToNative(entity), typeId,
-				new NativeUtf8View(pointer, (ulong)bytes.Length)), operation);
-	}
-
 	internal static bool RuntimeUIButtonWasClicked(Entity entity)
 	{
 		EnsureMainThread();
@@ -1695,17 +1615,6 @@ internal static unsafe partial class NativeBridge
 		}
 	}
 
-	internal static int GetGameplayInt32(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, string operation)
-	{
-		NativePropertyValueV1 value = GetGameplayProperty(entity, type, propertyId,
-			operation);
-		if (value.Kind != NativePropertyKindV1.Int32
-			|| value.Integer < int.MinValue || value.Integer > int.MaxValue)
-			throw new TomCatException($"{operation} returned an incompatible value.");
-		return (int)value.Integer;
-	}
-
 	internal static uint GetGameplayUInt32(Entity entity, NativeComponentTypeV1 type,
 		uint propertyId, string operation)
 	{
@@ -1717,107 +1626,6 @@ internal static unsafe partial class NativeBridge
 		return (uint)value.Integer;
 	}
 
-	internal static ulong GetGameplayUInt64(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, string operation)
-	{
-		NativePropertyValueV1 value = GetGameplayProperty(entity, type, propertyId,
-			operation);
-		if (value.Kind != NativePropertyKindV1.UInt64)
-			throw new TomCatException($"{operation} returned an incompatible value.");
-		return unchecked((ulong)value.Integer);
-	}
-
-	internal static float GetGameplayFloat(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, string operation)
-	{
-		NativePropertyValueV1 value = GetGameplayProperty(entity, type, propertyId,
-			operation);
-		if (value.Kind != NativePropertyKindV1.Float || !double.IsFinite(value.Number)
-			|| value.Number < -float.MaxValue || value.Number > float.MaxValue)
-			throw new TomCatException($"{operation} returned an incompatible value.");
-		return (float)value.Number;
-	}
-
-	internal static Vector2 GetGameplayVector2(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, string operation)
-	{
-		NativePropertyValueV1 value = GetGameplayProperty(entity, type, propertyId,
-			operation);
-		if (value.Kind != NativePropertyKindV1.Vector2)
-			throw new TomCatException($"{operation} returned an incompatible value.");
-		return new Vector2(value.X, value.Y);
-	}
-
-	internal static Color GetGameplayColor(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, string operation)
-	{
-		NativePropertyValueV1 value = GetGameplayProperty(entity, type, propertyId,
-			operation);
-		if (value.Kind != NativePropertyKindV1.Vector4)
-			throw new TomCatException($"{operation} returned an incompatible value.");
-		return new Color(value.X, value.Y, value.Z, value.W);
-	}
-
-	internal static void SetGameplayBool(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, bool value, string operation) => SetGameplayProperty(entity,
-		type, propertyId, new NativePropertyValueV1
-		{
-			Kind = NativePropertyKindV1.Bool,
-			Integer = value ? 1 : 0
-		}, operation);
-
-	internal static void SetGameplayInt32(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, int value, string operation) => SetGameplayProperty(entity,
-		type, propertyId, new NativePropertyValueV1
-		{
-			Kind = NativePropertyKindV1.Int32,
-			Integer = value
-		}, operation);
-
-	internal static void SetGameplayUInt32(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, uint value, string operation) => SetGameplayProperty(entity,
-		type, propertyId, new NativePropertyValueV1
-		{
-			Kind = NativePropertyKindV1.UInt32,
-			Integer = value
-		}, operation);
-
-	internal static void SetGameplayUInt64(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, ulong value, string operation) => SetGameplayProperty(entity,
-		type, propertyId, new NativePropertyValueV1
-		{
-			Kind = NativePropertyKindV1.UInt64,
-			Integer = unchecked((long)value)
-		}, operation);
-
-	internal static void SetGameplayFloat(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, float value, string operation) => SetGameplayProperty(entity,
-		type, propertyId, new NativePropertyValueV1
-		{
-			Kind = NativePropertyKindV1.Float,
-			Number = value
-		}, operation);
-
-	internal static void SetGameplayVector2(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, Vector2 value, string operation) => SetGameplayProperty(entity,
-		type, propertyId, new NativePropertyValueV1
-		{
-			Kind = NativePropertyKindV1.Vector2,
-			X = value.X,
-			Y = value.Y
-		}, operation);
-
-	internal static void SetGameplayColor(Entity entity, NativeComponentTypeV1 type,
-		uint propertyId, Color value, string operation) => SetGameplayProperty(entity,
-		type, propertyId, new NativePropertyValueV1
-		{
-			Kind = NativePropertyKindV1.Vector4,
-			X = value.R,
-			Y = value.G,
-			Z = value.B,
-			W = value.A
-		}, operation);
-
 	private static NativePropertyValueV1 GetGameplayProperty(Entity entity,
 		NativeComponentTypeV1 type, uint propertyId, string operation)
 	{
@@ -1827,16 +1635,6 @@ internal static unsafe partial class NativeBridge
 		Check(s_gameplayApi.GetComponentProperty(ToNative(entity), (int)type,
 			propertyId, &value), operation);
 		return value;
-	}
-
-	private static void SetGameplayProperty(Entity entity,
-		NativeComponentTypeV1 type, uint propertyId, NativePropertyValueV1 value,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireGameplay(s_gameplayApi.SetComponentProperty != null, operation);
-		Check(s_gameplayApi.SetComponentProperty(ToNative(entity), (int)type,
-			propertyId, value), operation);
 	}
 
     internal static Vector3 GetTransformVector(Entity entity,
@@ -2316,164 +2114,6 @@ internal static unsafe partial class NativeBridge
 		Check(s_inputApi.GetGamepadAxis(gamepad, axis, &value),
 			"Input.GetGamepadAxis");
 		return value;
-	}
-
-	internal static bool AudioHasSource(Entity entity)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.HasSource != null, "Entity.HasComponent<AudioSource>");
-		return ReadBoolean(s_audioApi.HasSource(ToNative(entity)),
-			"Entity.HasComponent<AudioSource>");
-	}
-
-	internal static void AudioAddSource(Entity entity)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.AddSource != null, "Entity.AddComponent<AudioSource>");
-		Check(s_audioApi.AddSource(ToNative(entity)), "Entity.AddComponent<AudioSource>");
-	}
-
-	internal static void AudioRemoveSource(Entity entity)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.RemoveSource != null, "Entity.RemoveComponent<AudioSource>");
-		Check(s_audioApi.RemoveSource(ToNative(entity)), "Entity.RemoveComponent<AudioSource>");
-	}
-
-	internal static bool AudioHasListener(Entity entity)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.HasListener != null, "Entity.HasComponent<AudioListener>");
-		return ReadBoolean(s_audioApi.HasListener(ToNative(entity)),
-			"Entity.HasComponent<AudioListener>");
-	}
-
-	internal static void AudioAddListener(Entity entity)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.AddListener != null, "Entity.AddComponent<AudioListener>");
-		Check(s_audioApi.AddListener(ToNative(entity)), "Entity.AddComponent<AudioListener>");
-	}
-
-	internal static void AudioRemoveListener(Entity entity)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.RemoveListener != null,
-			"Entity.RemoveComponent<AudioListener>");
-		Check(s_audioApi.RemoveListener(ToNative(entity)),
-			"Entity.RemoveComponent<AudioListener>");
-	}
-
-	internal static ulong AudioGetClip(Entity entity)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.GetClip != null, "AudioSource.Clip");
-		ulong value = 0;
-		Check(s_audioApi.GetClip(ToNative(entity), &value), "AudioSource.Clip");
-		return value;
-	}
-
-	internal static void AudioSetClip(Entity entity, ulong value)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.SetClip != null, "AudioSource.Clip");
-		Check(s_audioApi.SetClip(ToNative(entity), value), "AudioSource.Clip");
-	}
-
-	internal static bool AudioGetSourceBool(Entity entity,
-		delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> callback,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireAudio(callback != null, operation);
-		return ReadBoolean(callback(ToNative(entity)), operation);
-	}
-
-	internal static void AudioSetSourceBool(Entity entity, bool value,
-		delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> callback,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireAudio(callback != null, operation);
-		Check(callback(ToNative(entity), value ? 1 : 0), operation);
-	}
-
-	internal static float AudioGetSourceFloat(Entity entity,
-		delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float*, int> callback,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireAudio(callback != null, operation);
-		float value = 0.0f;
-		Check(callback(ToNative(entity), &value), operation);
-		return value;
-	}
-
-	internal static void AudioSetSourceFloat(Entity entity, float value,
-		delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float, int> callback,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireAudio(callback != null, operation);
-		Check(callback(ToNative(entity), value), operation);
-	}
-
-	internal static bool AudioGetSpatialBool(Entity entity,
-		delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> callback,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireAudioSpatial(callback != null, operation);
-		return ReadBoolean(callback(ToNative(entity)), operation);
-	}
-
-	internal static void AudioSetSpatialBool(Entity entity, bool value,
-		delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> callback,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireAudioSpatial(callback != null, operation);
-		Check(callback(ToNative(entity), value ? 1 : 0), operation);
-	}
-
-	internal static float AudioGetSpatialFloat(Entity entity,
-		delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float*, int> callback,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireAudioSpatial(callback != null, operation);
-		float value = 0.0f;
-		Check(callback(ToNative(entity), &value), operation);
-		return value;
-	}
-
-	internal static void AudioSetSpatialFloat(Entity entity, float value,
-		delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float, int> callback,
-		string operation)
-	{
-		EnsureMainThread();
-		RequireAudioSpatial(callback != null, operation);
-		Check(callback(ToNative(entity), value), operation);
-	}
-
-	internal static AudioMixerGroup AudioGetMixerGroup(Entity entity)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.GetMixerGroup != null, "AudioSource.MixerGroup");
-		int value = 0;
-		Check(s_audioApi.GetMixerGroup(ToNative(entity), &value),
-			"AudioSource.MixerGroup");
-		if (value is < 0 or > 2)
-			throw new TomCatException("AudioSource.MixerGroup returned an invalid value.");
-		return (AudioMixerGroup)value;
-	}
-
-	internal static void AudioSetMixerGroup(Entity entity, AudioMixerGroup value)
-	{
-		EnsureMainThread();
-		RequireAudio(s_audioApi.SetMixerGroup != null, "AudioSource.MixerGroup");
-		Check(s_audioApi.SetMixerGroup(ToNative(entity), (int)value),
-			"AudioSource.MixerGroup");
 	}
 
 	internal static void AudioSourceCommand(Entity entity,
@@ -3052,13 +2692,6 @@ internal static unsafe partial class NativeBridge
 				$"{operation} requires the optional TomCat.AudioApiV1 capability.");
 	}
 
-	private static void RequireAudioSpatial(bool condition, string operation)
-	{
-		if (!Volatile.Read(ref s_audioSpatialBound) || !condition)
-			throw new TomCatException(
-				$"{operation} requires the optional TomCat.AudioSpatialApiV1 capability.");
-	}
-
 	private static void RequireAudioOneShot(bool condition, string operation)
 	{
 		if (!Volatile.Read(ref s_audioOneShotBound) || !condition)
@@ -3137,29 +2770,7 @@ internal static unsafe partial class NativeBridge
 	internal static delegate* unmanaged[Cdecl]<byte*, uint, uint*, int> ApplicationGetSaveDirectory => s_applicationPathsApi.GetSaveDirectory;
 	internal static delegate* unmanaged[Cdecl]<byte*, uint, uint*, int> ApplicationGetLogDirectory => s_applicationPathsApi.GetLogDirectory;
 	internal static delegate* unmanaged[Cdecl]<byte*, uint, uint*, int> ApplicationGetCrashDirectory => s_applicationPathsApi.GetCrashDirectory;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioGetEnabled => s_audioApi.GetEnabled;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> AudioSetEnabled => s_audioApi.SetEnabled;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioGetPlayOnStart => s_audioApi.GetPlayOnStart;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> AudioSetPlayOnStart => s_audioApi.SetPlayOnStart;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioGetLoop => s_audioApi.GetLoop;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> AudioSetLoop => s_audioApi.SetLoop;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float*, int> AudioGetVolume => s_audioApi.GetVolume;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float, int> AudioSetVolume => s_audioApi.SetVolume;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float*, int> AudioGetPitch => s_audioApi.GetPitch;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float, int> AudioSetPitch => s_audioApi.SetPitch;
 	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioPlay => s_audioApi.Play;
 	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioPause => s_audioApi.Pause;
 	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioStop => s_audioApi.Stop;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioGetListenerEnabled => s_audioApi.GetListenerEnabled;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> AudioSetListenerEnabled => s_audioApi.SetListenerEnabled;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioGetListenerPrimary => s_audioApi.GetListenerPrimary;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> AudioSetListenerPrimary => s_audioApi.SetListenerPrimary;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int> AudioGetStreaming => s_audioSpatialApi.GetStreaming;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> AudioSetStreaming => s_audioSpatialApi.SetStreaming;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float*, int> AudioGetSpatialBlend => s_audioSpatialApi.GetSpatialBlend;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float, int> AudioSetSpatialBlend => s_audioSpatialApi.SetSpatialBlend;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float*, int> AudioGetMinDistance => s_audioSpatialApi.GetMinDistance;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float, int> AudioSetMinDistance => s_audioSpatialApi.SetMinDistance;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float*, int> AudioGetMaxDistance => s_audioSpatialApi.GetMaxDistance;
-	internal static delegate* unmanaged[Cdecl]<NativeEntityHandleV1, float, int> AudioSetMaxDistance => s_audioSpatialApi.SetMaxDistance;
 }

@@ -8,9 +8,6 @@
 #endif
 #include <algorithm>
 namespace TomCat {
-inline ImTextureID EditorTextureID(const Ref<Texture2D>& texture) {
-  return texture ? reinterpret_cast<ImTextureID>(static_cast<uintptr_t>(texture->GetUITextureID())) : nullptr;
-}
 // Shared desktop/Web Play controls. Keep dimensions, icons and behavior identical.
 // While running, Shift+click on the Stop button restarts only the script
 // assembly on the live scene (fast Play re-entry).
