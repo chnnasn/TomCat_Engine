@@ -1,0 +1,231 @@
+schema: 2
+name: PlayerControls
+maps:
+- id: 1
+  name: Gameplay
+  context: Gameplay
+  actions:
+  - id: 101
+    name: Move
+    type: Axis2D
+    bindings:
+    - id: 1010
+      kind: Composite2D
+      compositeUp: 87
+      compositeDown: 83
+      compositeLeft: 65
+      compositeRight: 68
+    - id: 1011
+      kind: GamepadStick2D
+      code: 0
+      deviceScheme: Gamepad
+  - id: 102
+    name: Look
+    type: Axis2D
+    bindings:
+    - id: 1020
+      kind: MouseDelta2D
+      modifiers:
+      - kind: MouseButton
+        code: 1
+  - id: 103
+    name: Orbit
+    type: Axis2D
+    bindings:
+    - id: 1030
+      kind: GamepadStick2D
+      code: 1
+      deviceScheme: Gamepad
+  - id: 104
+    name: Turn
+    type: Axis1D
+    bindings:
+    - id: 1040
+      kind: Key
+      code: 262
+    - id: 1041
+      kind: Key
+      code: 263
+      scale: -1
+  - id: 105
+    name: Attack
+    type: Button
+    bindings:
+    - id: 1050
+      kind: Key
+      code: 74
+    - id: 1051
+      kind: MouseButton
+      code: 0
+    - id: 1052
+      kind: GamepadButton
+      code: 2
+      deviceScheme: Gamepad
+  - id: 106
+    name: Skill
+    type: Button
+    bindings:
+    - id: 1060
+      kind: Key
+      code: 81
+    - id: 1061
+      kind: GamepadButton
+      code: 3
+      deviceScheme: Gamepad
+  - id: 107
+    name: Finish
+    type: Button
+    bindings:
+    - id: 1070
+      kind: Key
+      code: 70
+    - id: 1071
+      kind: GamepadButton
+      code: 3
+      deviceScheme: Gamepad
+      modifiers:
+      - kind: GamepadButton
+        code: 5
+  - id: 108
+    name: Tide
+    type: Button
+    bindings:
+    - id: 1080
+      kind: Key
+      code: 49
+    - id: 1081
+      kind: GamepadButton
+      code: 14
+      deviceScheme: Gamepad
+  - id: 109
+    name: Forge
+    type: Button
+    bindings:
+    - id: 1090
+      kind: Key
+      code: 50
+    - id: 1091
+      kind: GamepadButton
+      code: 12
+      deviceScheme: Gamepad
+  - id: 110
+    name: Dodge
+    type: Button
+    bindings:
+    - id: 1100
+      kind: Key
+      code: 340
+    - id: 1101
+      kind: GamepadButton
+      code: 1
+      deviceScheme: Gamepad
+  - id: 111
+    name: Potion
+    type: Button
+    bindings:
+    - id: 1110
+      kind: Key
+      code: 72
+    - id: 1111
+      kind: GamepadButton
+      code: 11
+      deviceScheme: Gamepad
+  - id: 112
+    name: Interact
+    type: Button
+    bindings:
+    - id: 1120
+      kind: Key
+      code: 69
+    - id: 1121
+      kind: GamepadButton
+      code: 0
+      deviceScheme: Gamepad
+  - id: 113
+    name: Lock
+    type: Button
+    bindings:
+    - id: 1130
+      kind: Key
+      code: 258
+    - id: 1131
+      kind: GamepadButton
+      code: 10
+      deviceScheme: Gamepad
+  - id: 114
+    name: CycleTarget
+    type: Button
+    bindings:
+    - id: 1140
+      kind: Key
+      code: 71
+    - id: 1141
+      kind: GamepadButton
+      code: 9
+      deviceScheme: Gamepad
+  - id: 115
+    name: Respawn
+    type: Button
+    bindings:
+    - id: 1150
+      kind: Key
+      code: 82
+  - id: 116
+    name: Restart
+    type: Button
+    bindings:
+    - id: 1160
+      kind: Key
+      code: 78
+    - id: 1161
+      kind: GamepadButton
+      code: 7
+      deviceScheme: Gamepad
+  - id: 117
+    name: Menu
+    type: Button
+    bindings:
+    - id: 1170
+      kind: Key
+      code: 256
+    - id: 1171
+      kind: GamepadButton
+      code: 6
+      deviceScheme: Gamepad
+- id: 2
+  name: UI
+  context: UI
+  actions:
+  - id: 201
+    name: Submit
+    type: Button
+    bindings:
+    - id: 2010
+      kind: Key
+      code: 257
+    - id: 2011
+      kind: GamepadButton
+      code: 0
+      deviceScheme: Gamepad
+  - id: 202
+    name: Cancel
+    type: Button
+    bindings:
+    - id: 2020
+      kind: Key
+      code: 256
+    - id: 2021
+      kind: GamepadButton
+      code: 1
+      deviceScheme: Gamepad
+  - id: 203
+    name: Remap
+    type: Button
+    bindings:
+    - id: 2030
+      kind: Key
+      code: 291
+- id: 3
+  name: Cinematic
+  context: Cinematic
+  actions: []

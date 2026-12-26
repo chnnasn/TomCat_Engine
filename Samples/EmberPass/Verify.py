@@ -11,6 +11,9 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("player", type=Path)
 parser.add_argument("out", type=Path)
 parser.add_argument("--backend", default="none", choices=["none","opengl","vulkan"])
+parser.add_argument("--attack-key",default="J",choices=["J","K"])
+parser.add_argument("--ai", action="store_true", help="Run the data-driven guard tree replay")
+parser.add_argument("--actions", action="store_true", help="Check synthetic attack and rebind across two independent players")
 parser.add_argument("--validate", action="store_true")
 parser.add_argument("--project", type=Path, help="Check source assets against the registry of this Player")
 parser.add_argument("--survival", action="store_true", help="Also stand still after aggro and test death / revive")
@@ -34,6 +37,8 @@ if args.validate:
 def run(name, mode, frames, screenshot=False):
     cmd = [player/"TomCatPlayer.exe","--headless","--frames",str(frames),"--fixed-delta","0.016666667",
            "--test-arg","ember="+mode]
+    if mode in ("bind", "rebind"):
+        cmd.extend(["--test-arg", "input-qa","--test-arg","attack-key="+args.attack_key])
     if name == "story":
         cmd.extend(["--test-arg","audit"])
     if screenshot:
@@ -80,6 +85,10 @@ def check_single_terrain(project):
             raise RuntimeError(f"missing terrain tile {x}/{z}")
 
 
+if args.actions:
+    for mode in ("bind", "rebind"):
+        if "[Ember] actions verified "+mode not in run(mode,mode,240):
+            raise RuntimeError("input verification failed: "+mode)
 if args.project:
     check_single_terrain(args.project)
 if args.backend!="none":
@@ -90,6 +99,15 @@ if args.survival and "[Ember] revived hp=130 step=1" not in run("survival","surv
 if "[Ember] lock switch release OK" not in run("lock","lock",2400):
     raise RuntimeError("target acquisition, cycling or release failed")
 story = run("story","test",6000)
+voice = re.search(r"\[Ember\] audio bank=True voice=([1-9]\d*)",story)
+if not voice:
+    raise RuntimeError("Hit did not start a Sound Bank voice. See story.log")
+decisions = []
+if args.ai:
+    ai = run("ai","ai",6000)
+    decisions = sorted(set(re.findall(r"\[Ember\] guard=0 task=(\w+)",ai)))
+    if "Chase" not in decisions or "[Ember] checkpoint 8 kills=8" not in ai:
+        raise RuntimeError(f"Guard tree replay failed. Tasks observed: {decisions}")
 points = [tuple(map(int,p)) for p in re.findall(r"\[Ember\] checkpoint (\d+) kills=(\d+) hits=(\d+) hp=(\d+)",story)]
 if [p[0] for p in points]!=list(range(1,9)) or [p[1] for p in points]!=[0,1,3,4,4,7,8,8]:
     raise RuntimeError(f"unexpected checkpoints: {points}")
@@ -103,6 +121,6 @@ if "[Ember] restore check 8 / 8" not in restore:
 if args.project:
     subprocess.run([sys.executable,"-B",Path(__file__).resolve().parents[2]/"Scripts/Audit-Projects.py",
                     out/"story.log",out/"audit.json",args.project],check=True)
-result = dict(backend=args.backend, validation=args.validate, checkpoints=points, restored=True, targetLock=True, terrainTiles=49)
+result = dict(guardTasks=decisions, firstHitVoice=int(voice[1]), actions=args.actions, attackKey=args.attack_key if args.actions else None, ai=args.ai, backend=args.backend, validation=args.validate, checkpoints=points, restored=True, targetLock=True, terrainTiles=49)
 (out/"result.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
 print(result)

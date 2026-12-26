@@ -1,0 +1,83 @@
+{
+  "Version": 1,
+  "Root": {
+    "Kind": "Selector",
+    "Key": "Guard",
+    "Children": [
+      {
+        "Kind": "Sequence",
+        "Key": "IfLeash",
+        "Children": [
+          {
+            "Kind": "Condition",
+            "Key": "Leash"
+          },
+          {
+            "Kind": "Task",
+            "Key": "Return"
+          }
+        ]
+      },
+      {
+        "Kind": "Sequence",
+        "Key": "IfWithinReach",
+        "Children": [
+          {
+            "Kind": "Condition",
+            "Key": "WithinReach"
+          },
+          {
+            "Kind": "Task",
+            "Key": "Attack"
+          }
+        ]
+      },
+      {
+        "Kind": "Sequence",
+        "Key": "IfVisible",
+        "Children": [
+          {
+            "Kind": "Condition",
+            "Key": "Visible"
+          },
+          {
+            "Kind": "Task",
+            "Key": "Chase"
+          }
+        ]
+      },
+      {
+        "Kind": "Sequence",
+        "Key": "IfRemembered",
+        "Children": [
+          {
+            "Kind": "Condition",
+            "Key": "Remembered"
+          },
+          {
+            "Kind": "Task",
+            "Key": "Investigate"
+          }
+        ]
+      },
+      {
+        "Kind": "Sequence",
+        "Key": "IfAway",
+        "Children": [
+          {
+            "Kind": "Condition",
+            "Key": "Away"
+          },
+          {
+            "Kind": "Task",
+            "Key": "Return"
+          }
+        ]
+      },
+      {
+        "Kind": "Task",
+        "Key": "Watch"
+      }
+    ]
+  }
+}

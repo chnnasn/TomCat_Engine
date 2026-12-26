@@ -1,5 +1,6 @@
 using System;
 using TomCat;
+using TomCat.Generated;
 
 // Build.py inserts the move table before cooking. Local Y is up, forward is +Z.
 public sealed class EmberPass : MonoBehaviour
@@ -31,6 +32,8 @@ public sealed class EmberPass : MonoBehaviour
         public float Delay, Blocked;
         public int HP, Armor, Index;
         public bool Elite;
+        public readonly Perception Senses = new();
+        public BehaviorTree.Runner? Brain;
         public void Enter(Mind next, float duration = 0)
         {
             State = next;
@@ -53,12 +56,24 @@ public sealed class EmberPass : MonoBehaviour
     private IDisposable? subscription;
     private MontageHandle strike;
     private Vector3 feet, dashDir, facing = new(0,0,1);
-    private float yaw, pitch = .28f, invulnerable, dash, cooldown, skill, flash, buffer, time, chainTime;
+    private float yaw, pitch = .28f, invulnerable, dash, cooldown, skill, flash, time, chainTime;
+    private PlayerControls controls = null!;
+    private IDisposable? menu;
+    private bool listening;
+    private string? actionTest;
+    private int actionFrame;
+    private IDisposable? directorTest;
     private int step, hp, mana, potions, kills, weapon, chain, hits;
     private bool replay, retrySave, walking, ready, restoreTest;
     private readonly Transform[] sparks = new Transform[8];
     private Vector3 impact;
-    private float sparkTime;
+    private SoundBank? combatAudio;
+    private ParticleEffect hitEffect = null!;
+    private readonly GameplayEvents events = new();
+    private ulong eventSequence;
+    private bool useTree, logDecisions;
+    private string? lastDecision;
+    private bool visibleSparks;
     private int checkpointKills;
     private bool heavy;
     private bool portrait, survivalTest, revived;
@@ -81,11 +96,20 @@ public sealed class EmberPass : MonoBehaviour
 
     private void OnEnable()
     {
+        controls = new PlayerControls(Entity);
         string? mode = Application.GetTestArgument("ember");
+        useTree = mode is "ai" || mode == null;
+        logDecisions = mode == "ai";
+        lastDecision = null;
+        var tree = BehaviorTree.Load(840000000000000052UL);
+        try { combatAudio=new SoundBank(Entity,840000000000000056UL); }
+        catch (Exception ex) { Log.Info("[Ember] audio unavailable "+ex.Message); }
+        hitEffect = ParticleEffect.Load(840000000000000053UL);
+        actionTest = mode is "bind" or "rebind" ? mode : null;
         portrait = mode == "encounter";
         survivalTest = mode == "survival";
         lockTest = mode == "lock";
-        replay = mode == "test" || portrait || survivalTest || lockTest;
+        replay = mode is "ai" or "test" || portrait || survivalTest || lockTest;
         restoreTest = mode == "restore";
         slot = replay || restoreTest ? "EmberPassQA" : "EmberPassStory";
         if (replay) SaveData.Delete(slot);
@@ -105,6 +129,7 @@ public sealed class EmberPass : MonoBehaviour
             guard.Bar=Find<Transform>("Health"+guard.Index);
             guard.Back=Find<Transform>("Back"+guard.Index);
             guard.Fill=guard.Bar.Entity.GetComponent<MeshRenderer>();
+            if (useTree && guard.Index==0) guard.Brain=new BehaviorTree.Runner(tree);
             guard.Body.Entity.ActiveSelf=false;
             guard.Bar.Entity.ActiveSelf=false;
             guard.Back.Entity.ActiveSelf=false;
@@ -155,7 +180,7 @@ public sealed class EmberPass : MonoBehaviour
         flash = hintLife = 0;
         facing = new(0,0,1);
         hero.CrossFade("Idle",.05f);
-        dash = cooldown = skill = buffer = chainTime = time = 0;
+        dash = cooldown = skill = chainTime = time = 0;
         chain = 0;
         feet = Route[Math.Max(0,step-1)];
         yaw = 0;
@@ -194,6 +219,8 @@ public sealed class EmberPass : MonoBehaviour
         int number = step switch { 1=>1, 2=>2, 3=>1, 5=>3, 6=>1, _=>0 };
         foreach (var g in guards)
         {
+            g.Senses.Clear();
+            g.Brain?.Stop();
             g.Body.Entity.ActiveSelf = g.Index < number;
             if (g.Index >= number) { g.State=Mind.Dead; continue; }
             g.Elite = step is 3 or 6;
@@ -224,7 +251,19 @@ public sealed class EmberPass : MonoBehaviour
             if (heavy) power=power*5/4;
             if (e.SectionId==7) power*=2;
             impact=p+Vector3.up*1.23f;
-            sparkTime=.26f;
+            var hit = new GameplayEvent(Time.FixedFrameCount,body.Entity.Id,body.Entity.RuntimeGeneration,
+                ++eventSequence,"Hit",impact,8);
+            if (events.Publish(hit))
+            {
+                hitEffect.Burst(hit);
+                ulong voice=combatAudio?.Play(hit) ?? 0;
+                if (eventSequence==1) Log.Info($"[Ember] audio bank={combatAudio!=null} voice={voice}");
+                visibleSparks=true;
+                foreach (var witness in guards)
+                    if (witness.Brain!=null && !witness.Elite && witness.State!=Mind.Dead)
+                        witness.Senses.Observe(body.Entity.Id,body.Entity.RuntimeGeneration,witness.Body.Position,
+                            witness==g ? feet : p,witness==g ? Sense.Damage : Sense.Noise,hit.Radius,time,2);
+            }
             bool broken=g.State==Mind.Broken;
             int damage=broken ? power*2 : g.Armor>0 ? power*2/3 : power;
             g.HP-=damage;
@@ -234,6 +273,7 @@ public sealed class EmberPass : MonoBehaviour
             if (g.HP<=0)
             {
                 g.State=Mind.Dead;
+                g.Brain?.Stop();
                 g.Body.Entity.ActiveSelf=false;
                 kills++;
                 Message(g.Elite ? "SENTINEL FALLEN    + 1 shard" : "Warden defeated    + 1 shard");
@@ -305,15 +345,48 @@ public sealed class EmberPass : MonoBehaviour
             if (g.State==Mind.Broken) g.Armor=g.Elite?5:2;
             g.Enter(Mind.Chase);
         }
-        if (g.State==Mind.Watch)
+        var destination=feet;
+        bool attack=false;
+        if (g.Brain is { } brain && !g.Elite)
         {
-            if (d>Sight || !Clear(p,feet)) return;
-            g.Enter(Mind.Chase);
+            bool visible=d<=Sight && Clear(p,feet);
+            g.Senses.Observe(body.Entity.Id,body.Entity.RuntimeGeneration,p,feet,Sense.Sight,Sight,time,2,visible);
+            var known=g.Senses.Best(time);
+            if (known.HasValue) destination=known.Value.Position;
+            brain.Blackboard["Leash"]=Range(g.Home,p)>16 || g.Blocked>1.8f;
+            brain.Blackboard["Visible"]=visible;
+            brain.Blackboard["Remembered"]=known.HasValue;
+            brain.Blackboard["WithinReach"]=visible && d<1.84f;
+            brain.Blackboard["Away"]=Range(g.Home,p)>.3f;
+            var task=brain.Tick();
+            if (logDecisions && task!=lastDecision)
+            {
+                Log.Info($"[Ember] guard={g.Index} task={task} visible={visible} sense={known?.Sense}");
+                lastDecision=task;
+            }
+            if (task=="Watch")
+            {
+                if (g.State!=Mind.Watch) g.Enter(Mind.Watch);
+                return;
+            }
+            attack=task=="Attack";
+            var nextMind=task=="Return" ? Mind.Return : Mind.Chase;
+            if (nextMind!=g.State) { g.Blocked=0; g.Enter(nextMind); }
+            if (task=="Investigate" && Range(destination,p)<.1f) return;
         }
-        if (g.State!=Mind.Return && (Range(g.Home,p)>16 || d>Sight*1.6f || g.Blocked>1.8f))
+        else
         {
-            g.Enter(Mind.Return);
-            g.Blocked=0;
+            if (g.State==Mind.Watch)
+            {
+                if (d>Sight || !Clear(p,feet)) return;
+                g.Enter(Mind.Chase);
+            }
+            if (g.State!=Mind.Return && (Range(g.Home,p)>16 || d>Sight*1.6f || g.Blocked>1.8f))
+            {
+                g.Enter(Mind.Return);
+                g.Blocked=0;
+            }
+            attack=g.State==Mind.Chase && d<1.84f && Clear(p,feet);
         }
         if (g.State==Mind.Return && (Range(p,g.Home)<.3f || g.Blocked>2))
         {
@@ -323,14 +396,14 @@ public sealed class EmberPass : MonoBehaviour
             return;
         }
         var aim=Flat(feet-p).Normalized;
-        if (g.State==Mind.Chase && d<1.84f && Clear(p,feet))
+        if (attack)
         {
             g.Facing=aim;
             Turn(g.Body,aim);
             g.Enter(Mind.Windup,g.Elite?.42f:.55f);
             return;
         }
-        Vector3 destination=g.State==Mind.Return ? g.Home : feet;
+        if (g.State==Mind.Return) destination=g.Home;
         var velocity=Flat(destination-p).Normalized;
         foreach (var other in guards)
         {
@@ -345,9 +418,9 @@ public sealed class EmberPass : MonoBehaviour
         Turn(g.Body,velocity);
     }
 
-    private void Attack(int index, Guard? opponent)
+    private bool Attack(int index, Guard? opponent)
     {
-        if (strike.IsPlaying || dash>0 || hp<=0) return;
+        if (strike.IsPlaying || dash>0 || hp<=0) return false;
         if (opponent!=null && Range(feet,opponent.Body.Position)<6)
         {
             facing=Flat(opponent.Body.Position-feet).Normalized;
@@ -357,13 +430,13 @@ public sealed class EmberPass : MonoBehaviour
         {
             Message("Blade unavailable");
             if (replay) throw new InvalidOperationException("Blade montage failed");
-            return;
+            return false;
         }
         if (index==6) skill=3;
         if (index==7) mana=0;
         chain=index<5 ? (index+1)%5 : 0;
         chainTime=1.15f;
-        buffer=0;
+        return true;
     }
 
     private float energy=100;
@@ -398,20 +471,22 @@ public sealed class EmberPass : MonoBehaviour
 
     private void Control(float dt, Guard? opponent, Vector3 target)
     {
-        if (Input.GetKeyDown(KeyCode.Alpha1)) { heavy=false; Message("Tide    +focus and movement"); }
-        if (Input.GetKeyDown(KeyCode.Alpha2)) { heavy=true; Message("Forge    +25% damage"); }
-        if (!replay && Input.IsMouseButtonHeld(MouseButton.Right))
+        if (controls.Gameplay.Tide.WasPressedThisFrame()) { heavy=false; Message("Tide    +focus and movement"); }
+        if (controls.Gameplay.Forge.WasPressedThisFrame()) { heavy=true; Message("Forge    +25% damage"); }
+        var look=controls.Gameplay.Look.ReadValue();
+        var orbit=controls.Gameplay.Orbit.ReadValue();
+        if (!replay)
         {
-            if (locked==null) yaw+=Input.MouseDelta.X*.006f;
-            pitch=Math.Clamp(pitch+Input.MouseDelta.Y*.004f,-.08f,.92f);
+            if (locked==null) yaw+=look.X*.006f+dt*2*(controls.Gameplay.Turn.ReadAxis()+orbit.X);
+            pitch=Math.Clamp(pitch+look.Y*.004f-orbit.Y*dt,-.08f,.92f);
         }
-        if (locked==null) yaw+=dt*2*((Input.GetKey(KeyCode.Right)?1:0)-(Input.GetKey(KeyCode.Left)?1:0));
-        float x=(Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0);
-        float z=(Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0);
+        var move=controls.Gameplay.Move.ReadValue();
+        float x=move.X, z=move.Y;
         var dir=(Forward(yaw)*z+Forward(yaw+1.570796f)*x).Normalized;
         float range=opponent==null?999:Range(feet,opponent.Body.Position);
-        bool hit=Input.WasMouseButtonPressed(MouseButton.Left) || Input.GetKeyDown(KeyCode.J);
-        bool special=Input.GetKeyDown(KeyCode.Q), finish=Input.GetKeyDown(KeyCode.F);
+        var attack=controls.Gameplay.Attack;
+        bool hit=attack.TryPeekBuffered(.25,out var pending);
+        bool special=controls.Gameplay.Skill.WasPressedThisFrame(), finish=controls.Gameplay.Finish.WasPressedThisFrame();
         if (replay)
         {
             var p=opponent?.Body.Position??target;
@@ -422,13 +497,13 @@ public sealed class EmberPass : MonoBehaviour
             special=hit && skill<=0 && step>=3;
             if(dir.Length>.1f) yaw=MathF.Atan2(dir.X,dir.Z);
         }
-        if (Input.GetKeyDown(KeyCode.H) && potions>0 && hp<MaxHP)
+        if (controls.Gameplay.Potion.WasPressedThisFrame() && potions>0 && hp<MaxHP)
         {
             --potions;
             hp=Math.Min(MaxHP,hp+70);
             Message("Tonic    +70 HP");
         }
-        if (Input.GetKeyDown(KeyCode.LeftShift) && energy>=30 && cooldown<=0)
+        if (controls.Gameplay.Dodge.WasPressedThisFrame() && energy>=30 && cooldown<=0)
         {
             strike.Stop(0);
             strike=default;
@@ -437,11 +512,10 @@ public sealed class EmberPass : MonoBehaviour
             invulnerable=.29f;
             cooldown=.68f;
             energy-=30;
-            buffer=0;
+            attack.Clear();
             Turn(body,dashDir);
             hero.CrossFade("Evade",.05f);
         }
-        if (hit) buffer=.25f;
         if (dash>0)
         {
             feet=Walk(feet,dashDir,MathF.Min(dash,dt)*14);
@@ -451,16 +525,17 @@ public sealed class EmberPass : MonoBehaviour
         }
         if (finish && mana>=100) Attack(7,opponent);
         else if (special && skill<=0) Attack(6,opponent);
-        else if (buffer>0)
+        else if (hit)
         {
             if (strike.IsPlaying && chainTime>0 && chain>0 &&
                 strike.TryQueueNext(Moves[chain-1].Name,Moves[chain].Name,"Chain"))
             {
-                buffer=0;
+                if (!replay) attack.Confirm(pending.Sequence);
                 chain=(chain+1)%5;
                 chainTime=1.6f;
             }
-            else if (!strike.IsPlaying) Attack(cooldown>.27f?5:chainTime>0?chain:0,opponent);
+            else if (!strike.IsPlaying && Attack(cooldown>.27f?5:chainTime>0?chain:0,opponent) && !replay)
+                attack.Confirm(pending.Sequence);
         }
         bool moving=dir.Length>.1f;
         if (moving)
@@ -507,14 +582,12 @@ public sealed class EmberPass : MonoBehaviour
                 Mind.Windup => new Color(1,.15f,.09f), Mind.Broken=>new Color(.15f,1,.93f),
                 _=> new Color(1,.68f,.16f) };
         }
-        if (sparkTime>0)
+        if (hitEffect.Alive>0)
         {
-            float t=.26f-sparkTime;
-            for (int i=0;i<sparks.Length;i++)
+            for (int i=0;i<Math.Min(hitEffect.Alive,sparks.Length);i++)
             {
-                var offset=Forward(i*.7854f)*t*5+Vector3.up*(t*(4+i%3)-21*t*t);
-                sparks[i].Position=impact+offset;
-                sparks[i].RotationEuler=new(t*4,i*.7854f,0);
+                sparks[i].Position=hitEffect.Position(i);
+                sparks[i].RotationEuler=new(time*4,i*.7854f,0);
             }
         }
         string info=enemy==null ? "Area clear    /    Follow the amber light" :
@@ -528,8 +601,110 @@ public sealed class EmberPass : MonoBehaviour
         if (hp<=0) objective.Text="FALLEN     /     R    Revive at the last checkpoint";
     }
 
+    // Used by Verify.py on a fresh QA project with its own generated action handle.
+    private void VerifyActions()
+    {
+        var attack = controls.Gameplay.Attack;
+        bool restart = actionTest == "rebind";
+        var defaultKey=Application.GetTestArgument("attack-key")=="K" ? KeyCode.K : KeyCode.J;
+        switch (actionFrame++)
+        {
+            case 0:
+                Input.SimulateMousePosition(new Vector2(4,4));
+                Input.SimulateKeyTap(restart ? KeyCode.L : defaultKey);
+                break;
+            case 1:
+                if (!attack.WasPressedThisFrame() || !attack.TryPeekBuffered(.25,out var hit)
+                    || !attack.Confirm(hit.Sequence) || attack.Confirm(hit.Sequence))
+                    throw new InvalidOperationException("Action missing or consumed twice");
+                if (!controls.RebindKey(1050,restart ? defaultKey : KeyCode.L))
+                    throw new InvalidOperationException("Override was not persisted");
+                Input.SimulateKeyTap(restart ? KeyCode.L : defaultKey);
+                break;
+            case 2:
+                if (attack.WasPressedThisFrame()) throw new InvalidOperationException("Old key still active");
+                Input.SimulateMouseClick(new Vector2(4,4));
+                Input.SimulateKeyTap(restart ? defaultKey : KeyCode.L);
+                break;
+            case 3:
+                if (!attack.WasPressedThisFrame() || !attack.Confirm(attack.Sample.Sequence))
+                    throw new InvalidOperationException("Combined attack missing");
+                break;
+            case 4:
+                if (attack.Sample.Sequence!=0) throw new InvalidOperationException("Duplicate attack");
+                directorTest=controls.PushContext(controls.Cinematic.MapId);
+                menu=controls.PushContext(controls.UI.MapId);
+                break;
+            case 5:
+                Input.SimulateKey(restart ? defaultKey : KeyCode.L,true);
+                Input.SimulateKeyTap(KeyCode.Enter);
+                break;
+            case 6:
+                if (!controls.UI.Submit.WasPressedThisFrame() || attack.Sample.Sequence!=0)
+                    throw new InvalidOperationException("Menu input leaked");
+                menu!.Dispose();
+                menu=null;
+                if (controls.ActiveMap!=controls.Cinematic.MapId)
+                    throw new InvalidOperationException("Nested director lost ownership");
+                break;
+            case 7:
+                directorTest!.Dispose();
+                break;
+            case 8:
+                if (attack.WasPressedThisFrame() || attack.Sample.Sequence!=0)
+                    throw new InvalidOperationException("Held key triggered after menu");
+                Input.ReleaseSimulatedKeys();
+                Log.Info("[Ember] actions verified "+actionTest+" default="+defaultKey);
+                Application.Quit(0);
+                break;
+        }
+    }
+
+    private void FixedUpdate()
+    {
+        hitEffect.Advance(Time.FixedFrameCount,Time.FixedDeltaTime);
+    }
+
     private void Update()
     {
+        if (!replay)
+        {
+            controls.Update();
+            if (actionTest != null && Application.HasTestArgument("input-qa")) { VerifyActions(); return; }
+            if (menu == null && controls.Gameplay.Menu.WasPressedThisFrame())
+            {
+                menu=controls.PushContext(controls.UI.MapId);
+                threat.Text="Paused    Enter / Esc resume    F2 change attack key";
+                return;
+            }
+            if (menu != null)
+            {
+                if (controls.UI.Cancel.WasPressedThisFrame() || controls.UI.Submit.WasPressedThisFrame())
+                {
+                    menu.Dispose();
+                    menu=null;
+                    listening=false;
+                }
+                else if (controls.UI.Remap.WasPressedThisFrame())
+                {
+                    listening=true;
+                    threat.Text="Press A-Z to bind attack    Esc cancels";
+                }
+                else if (listening)
+                {
+                    for (int code=65; code<=90; code++)
+                        if (Input.WasKeyPressed((KeyCode)code))
+                        {
+                            listening=false;
+                            threat.Text=controls.RebindKey(1050,(KeyCode)code)
+                                ? $"Attack bound to {(char)code}    Enter resume"
+                                : "Key conflict or save failed    F2 retry";
+                            break;
+                        }
+                }
+                return;
+            }
+        }
         float dt=Math.Min(.0667f,Time.DeltaTime);
         if (Ground(feet+Vector3.up,2)==null)
         {
@@ -570,11 +745,14 @@ public sealed class EmberPass : MonoBehaviour
             if (retrySave) { objective.Text="Saving checkpoint failed. Retrying..."; return; }
             if (step==8 && replay) Application.Quit(kills==8 && hits>8 ? 0:4);
         }
-        if (sparkTime>0 && (sparkTime-=dt)<=0)
+        if (visibleSparks && hitEffect.Alive==0)
+        {
+            visibleSparks=false;
             foreach (var s in sparks) s.Position=new(0,-20,0);
+        }
         if (hp<=0)
         {
-            if (Input.GetKeyDown(KeyCode.R) || survivalTest)
+            if (controls.Gameplay.Respawn.WasPressedThisFrame() || survivalTest)
             {
                 kills=checkpointKills;
                 if (survivalTest)
@@ -587,14 +765,14 @@ public sealed class EmberPass : MonoBehaviour
             }
             return;
         }
-        if (step==8 && Input.GetKeyDown(KeyCode.N))
+        if (step==8 && controls.Gameplay.Restart.WasPressedThisFrame())
         {
             step=kills=weapon=0;
             potions=3;
             ResetHero(); Encounter(); Save();
         }
         invulnerable-=dt; cooldown-=dt; skill-=dt; flash-=dt;
-        buffer-=dt; chainTime-=dt; hintLife-=dt;
+        chainTime-=dt; hintLife-=dt;
         energy=Math.Min(100,energy+dt*23);
         var target=Route[Math.Min(step,Route.Length-1)];
         Guard? nearest=null;
@@ -624,7 +802,7 @@ public sealed class EmberPass : MonoBehaviour
         }
         if (!replay && hp>0)
         {
-            UpdateLock(dt,Input.GetKeyDown(KeyCode.Tab),Input.GetKeyDown(KeyCode.G));
+            UpdateLock(dt,controls.Gameplay.Lock.WasPressedThisFrame(),controls.Gameplay.CycleTarget.WasPressedThisFrame());
             nearest=locked??nearest;
         }
         bool pose = portrait && nearest!=null && Range(feet,nearest.Body.Position)<=3.4f;
@@ -638,7 +816,7 @@ public sealed class EmberPass : MonoBehaviour
         Draw(target,nearest);
         if (hp<=0 && replay && !survivalTest) { Application.Quit(5); return; }
         if (step==8 || hp<=0 || nearest!=null || Range(feet,target)>(replay?.22f:1.65f)
-            || MathF.Abs(feet.Y-target.Y)>1 || (!replay && !Input.GetKeyDown(KeyCode.E))) return;
+            || MathF.Abs(feet.Y-target.Y)>1 || (!replay && !controls.Gameplay.Interact.WasPressedThisFrame())) return;
         ++step;
         if (step is 3 or 6)
         {
@@ -655,6 +833,8 @@ public sealed class EmberPass : MonoBehaviour
 
     private void OnDisable()
     {
+        controls?.Dispose();
+        menu=null;
         subscription?.Dispose();
         strike.Stop(0);
         if (retrySave) retrySave = !FlushCheckpoint();

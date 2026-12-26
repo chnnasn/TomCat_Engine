@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import re
 import struct
+import random
+import wave
 import sys
 import yaml
 
@@ -63,6 +65,35 @@ class SceneWriter(yaml.SafeDumper):
     def represent_sequence(self, tag, sequence, flow_style=None):
         return super().represent_sequence(tag, sequence, flow_style=all(
             not isinstance(v, (dict, list)) for v in sequence))
+
+
+def make_combat_audio(assets):
+    # A short seeded impact transient. Keep audio randomness independent of combat.
+    rng = random.Random(572)
+    pcm = bytearray()
+    low = 0.
+    for i in range(7200):
+        t = i / 48000
+        noise = rng.uniform(-1,1)
+        low += .13 * (noise-low)
+        value = (.22*noise*(.001**(t/.04)) + low*(.001**(t/.15)))
+        pcm.extend(struct.pack("<h", round(25000*value)))
+    with wave.open(str(assets/"Strike.wav"),"wb") as clip:
+        clip.setparams((1,2,48000,0,"NONE","not compressed"))
+        clip.writeframes(pcm)
+    graph = dict(Version=1,EventName="Hit",MaxPolyphony=8,
+        Nodes=[dict(Id=1,Kind="EventEntry",Name="Hit",Pos=[0,0]),
+               dict(Id=2,Kind="Clip",Name="Strike",ClipHandle=BASE+54,Pos=[220,0]),
+               dict(Id=3,Kind="Output",Name="SFX",BusId=2,MixerGroup=2,Pos=[440,0])],
+        Edges=[dict(Id=1,FromNode=1,FromPort="Out",ToNode=2,ToPort="In",Kind="Trigger"),
+               dict(Id=2,FromNode=2,FromPort="Clip",ToNode=3,ToPort="In",Kind="ClipRef")])
+    (assets/"Strike.tcsound").write_text(yaml.safe_dump(dict(TomCatSoundGraph=graph)),encoding="utf-8")
+    bank=dict(Version=1,Events=[dict(Key="Hit",GraphAssetHandle=BASE+55)])
+    (assets/"Combat.tcaudiobank").write_text(json.dumps(bank),encoding="utf-8")
+    for offset,name,kind in [(54,"Strike.wav","Audio"),(55,"Strike.tcsound","SoundGraph"),(56,"Combat.tcaudiobank","AudioBank")]:
+        settings={"AlwaysPackage":"true"} if kind=="AudioBank" else {}
+        meta=dict(SchemaVersion=2,Asset=dict(Handle=BASE+offset,Type=kind,ImportSettings=settings,SubAssets=[]))
+        (assets/(name+".tcmeta")).write_text(json.dumps(meta),encoding="utf-8")
 
 
 def configure_scene(assets):
@@ -150,6 +181,10 @@ def configure_scene(assets):
             for v in node:
                 bind(v)
     bind(by_name["Main Camera"])
+    by_name["Main Camera"]["Components"].append(dict(TypeId=0x9f00000000000048,
+        StableName="TomCat.PlayerInput", SchemaVersion=1,
+        Properties=[dict(PropertyId=5100+i, StableName=k, Value=v) for i,(k,v) in enumerate([
+            ("Enabled",True), ("Actions",BASE+51), ("DefaultMap",1), ("PlayerSlot",0)])]))
     for index, (name, y, offset, size, px, caption) in enumerate([
             ("Objective", 1, -52, [880, 50], 23, "EMBER PASS     /     The lost flame"),
             ("Vitals", 0, 100, [880, 48], 21, "Preparing expedition"),
@@ -177,10 +212,17 @@ def build(folder, reference):
     write_ranger(assets, BASE, combat="hero")
     write_ranger(assets, BASE+40, "Warden", combat="guard")
     make_moves(assets, values)
+    make_combat_audio(assets)
     configure_scene(assets)
     (assets/"BeaconValley.cs").rename(assets/"EmberPass.cs")
     (assets/"BeaconValley.cs.tcmeta").rename(assets/"EmberPass.cs.tcmeta")
     write_script(assets, values, speed, sight)
+    for offset, name, kind in [(51,"PlayerControls.tcinput","InputActions"),
+                               (52,"Guard.tcbt","BehaviorTree"), (53,"Hit.tcvfx","VisualEffect")]:
+        (assets/name).write_bytes((HERE/name).read_bytes())
+        meta = dict(SchemaVersion=2, Asset=dict(Handle=BASE+offset, Type=kind,
+                    ImportSettings={"AlwaysPackage":"true"}, SubAssets=[]))
+        (assets/(name+".tcmeta")).write_text(json.dumps(meta), encoding="utf-8")
     for f in (folder/"Project.tcproj",folder/"ProjectSettings/PlayerSettings.json"):
         f.write_text(f.read_text(encoding="utf-8").replace("BeaconValley","EmberPass").replace("Beacon Valley","Ember Pass"),encoding="utf-8")
     hashes = {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()

@@ -17,6 +17,7 @@
 | 移动、转动视角 | WASD、按住右键拖动或左右方向键 |
 | 锁定、切换目标 | Tab 锁定或解除，G 切换。锁定时可横移，保持角色朝向敌人。目标被遮挡、死亡或远于 14 米时解除 |
 | 普攻、五段连招 | 左键或 J，连按进入下一段 |
+| 改普攻键 | Esc 打开菜单，F2 开始监听，按未占用的 A–Z，Enter 或 Esc 返回。独立 Player 会保存个人改键 |
 | 闪避、冲刺斩 | 左 Shift 消耗 30 体力，翻身后紧接普攻 |
 | 破甲技能、终结技 | Q 冷却 3 秒，F 要求 100 专注 |
 | 切换架势 | 1 潮汐，移动快且专注回复多。2 熔炉，增加 25% 基础伤害 |
@@ -42,10 +43,16 @@ python -B Samples/EmberPass/Build.py build/EmberPass-Source
 
 ## 编辑和验证
 
-打开生成目录的 `Project.tcproj` 和 `Assets/Root.tomcat`。玩家 Ranger 使用统一 Animator，Warden 使用 Animator3D。选择 Animation 布局，在 Project 打开 `Blade.tcmontage` 查看 Hit 通知和 Chain 接招窗口，选择 Ranger 预览。关卡中的 Guard 逻辑采用状态机，包含观察、追击、前摇、恢复、破甲、回巢和死亡。脚本执行器只消费当前动作实例的 Hit 通知。限于小型关卡，敌人用射线、近邻分离和阻挡超时回巢，复杂迷宫寻路、完整行为树、原项目角色动作导入和长篇剧情不在本样例内。
+打开生成目录的 `Project.tcproj` 和 `Assets/Root.tomcat`。玩家 Ranger 使用统一 Animator，Warden 使用 Animator3D。选择 Animation 布局，在 Project 打开 `Blade.tcmontage` 查看 Hit 通知和 Chain 接招窗口，选择 Ranger 预览。普攻最多缓冲 250 ms，成功起手或排入连招后确认消费。命中事件驱动 `Combat.tcaudiobank` 和 `Hit.tcvfx` 的 CPU 火花。
+
+双击 `Assets/PlayerControls.tcinput` 修改默认绑定，点击 Save Asset 后重新 Cook。跟随主相机的脚本使用自动生成的 `TomCat.Generated.PlayerControls`。Player Preview 保存在编辑器工程的 Library 下，独立游戏另外按玩家槽保存。修改默认键后，已有个人改键仍然优先。
+
+正常游玩时，首名普通守卫根据 `Guard.tcbt`、视线和感知记忆选择任务。前摇、恢复、破甲、死亡仍由战斗逻辑执行。其余守卫和精英保留状态机。敌人使用射线、近邻分离和阻挡超时回巢。
 
 ```powershell
-python -B Samples/EmberPass/Verify.py build/EmberPass-Release build/EmberQA --backend vulkan --validate --survival --project build/EmberPass-Source
+python -B Samples/EmberPass/Verify.py build/EmberPass-Release build/EmberQA --backend vulkan --validate --survival --actions --ai --project build/EmberPass-Source
 ```
 
 验证脚本使用独立的 `EmberPassQA` 槽。正式游玩使用 `EmberPassStory`。不同后端测试需串行执行。脚本检查遭遇截图、目标锁定与切换、复活、八个节点、击杀数、命中和跨进程恢复。读档时在 49 块地形的中心分别向下发射射线，要求都命中 Pass。提供 --project 时还检查单场景构建、地形数据完整性和工程引用。Vulkan 模式在测试子进程内隔离第三方隐式浮层并启用同步验证。删除 `--validate` 后可选 `--backend opengl` 或 `none`。人工操作手感、镜头舒适度和难度仍需试玩。
+
+`--actions` 在独立输入槽中把 J 改为 L，重启复核后还原。若在测试工程中将绑定 1050 改为 K 并重新 Cook，加上 `--attack-key K`。`--ai` 在原状态机回放之外再跑一次行为树回放，检查追击任务和第八个检查点。
