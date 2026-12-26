@@ -17,7 +17,7 @@ public readonly record struct WorldCellSnapshot(WorldCell Cell, ulong Generation
 }
 
 /// <summary>Controls additive scenes from a permanent entry scene. Call Tick once per Update.</summary>
-public sealed class WorldPartition
+public sealed class WorldPartition : IRegionStreaming
 {
     private readonly Dictionary<WorldCell, SceneAsset> tiles = new();
     private readonly Dictionary<SceneAsset, WorldCell> byScene = new();
@@ -26,6 +26,14 @@ public sealed class WorldPartition
     private ulong[] sceneHandles = new ulong[16];
     private readonly HashSet<SceneAsset> owned = new();
     private readonly Dictionary<WorldCell, WorldCellSnapshot> snapshots = new();
+    private readonly Dictionary<WorldCell,double> demand = new();
+    /// <summary>Renew once per update while an agent needs a cell. A canceled route expires automatically.</summary>
+    public bool RequestCell(WorldCell cell)
+    {
+        if (!tiles.ContainsKey(cell)) return false;
+        demand[cell] = time + 1;
+        return true;
+    }
     private ulong generation;
     private readonly string slot;
     private SaveDocument? state;
@@ -154,6 +162,12 @@ public sealed class WorldPartition
         foreach (var (cell, scene) in tiles)
         {
             long d = Distance(cell);
+            if (demand.TryGetValue(cell,out var until))
+            {
+                if (until >= time) d=0;
+                else demand.Remove(cell);
+            }
+            if (cell == Focus) d=-1;
             if (d <= RetainRadius || !loaded.Contains(scene)) outside.Remove(scene);
             else outside.TryAdd(scene, time);
             if (d <= ActiveRadius && d < closest && !loaded.Contains(scene)) { closest = d; next = scene; }

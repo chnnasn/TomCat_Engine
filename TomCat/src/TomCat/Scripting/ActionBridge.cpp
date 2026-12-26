@@ -61,6 +61,7 @@ namespace {
 		NavigationGeometry Geometry;
 		NavigationMesh Mesh;
 		AgentProfile Agent;
+		glm::vec4 Window{};
 	};
 	std::unordered_map<uint64_t, WorldMesh> s_Navigation;
 	std::unordered_map<uint64_t, std::unordered_map<uint64_t, SoundGraphProgram>> s_Sounds;
@@ -306,15 +307,22 @@ NavigationApi BuildNavigationApi()
 				auto& controller = e.ReadComponent<CharacterController3D>();
 				profile = { controller.Radius, controller.Height, controller.StepOffset, controller.SlopeLimit };
 			}
-			if (!world.Mesh.Revision() || geo.Vertices != world.Geometry.Vertices ||
+			// Bound the raster to this leg. Quantize so nearby agents reuse the same mesh.
+			auto from=e.ReadComponent<Transform>()._Translation;
+			auto to=detail::ToGlm(goal);
+			glm::vec2 a(from.x,from.z), b(to.x,to.z);
+			glm::vec4 window(glm::floor(glm::min(a,b)/32.f)*32.f-32.f,
+				glm::ceil(glm::max(a,b)/32.f)*32.f+32.f);
+			if (!world.Mesh.Revision() || window!=world.Window || geo.Vertices != world.Geometry.Vertices ||
 				world.Agent.Radius != profile.Radius || world.Agent.Height != profile.Height ||
 				world.Agent.Climb != profile.Climb || world.Agent.Slope != profile.Slope)
 			{
-				if (!world.Mesh.Bake(geo, profile)) return 0;
+				if (!world.Mesh.Bake(geo, profile,window)) return 0;
+				world.Window=window;
 				world.Geometry = std::move(geo);
 				world.Agent = profile;
 			}
-			auto path = world.Mesh.Find(e.ReadComponent<Transform>()._Translation, detail::ToGlm(goal));
+			auto path = world.Mesh.Find(from,to);
 			if (path.Status != PathStatus::Complete || path.Corners.size() > capacity) return 0;
 			for (auto corner : path.Corners) corners[(*count)++] = detail::ToNative(corner);
 			return 0;

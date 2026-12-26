@@ -46,7 +46,7 @@ NavigationGeometry NavigationGeometry::FromScene(Scene& scene)
 	return geo;
 }
 
-bool NavigationMesh::Bake(const NavigationGeometry& geo, const AgentProfile& p)
+bool NavigationMesh::Bake(const NavigationGeometry& geo, const AgentProfile& p, std::optional<glm::vec4> window)
 {
 	const auto& verts = geo.Vertices;
 	const auto& tris = geo.Indices;
@@ -64,6 +64,14 @@ bool NavigationMesh::Bake(const NavigationGeometry& geo, const AgentProfile& p)
 	const int climb = int(std::floor(p.Climb/p.CellHeight));
 	float lo[3], hi[3];
 	rcCalcBounds(verts.data(), int(verts.size()/3), lo, hi);
+	if (window)
+	{
+		auto b=*window;
+		if (!std::isfinite(b.x+b.y+b.z+b.w)) return false;
+		lo[0]=std::max(lo[0],b.x); lo[2]=std::max(lo[2],b.y);
+		hi[0]=std::min(hi[0],b.z); hi[2]=std::min(hi[2],b.w);
+		if (lo[0]>=hi[0] || lo[2]>=hi[2]) return false;
+	}
 	hi[1] += p.Height;
 	lo[1] -= p.CellHeight;
 	int w, h;

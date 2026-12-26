@@ -4,5 +4,19 @@
   "Repath": 0.35,
   "ProgressWindow": 0.75,
   "MinimumProgress": 0.1,
-  "RetryLimit": 3
+  "RetryLimit": 3,
+  "Portals": [
+    {
+      "Id": 1, "From": {"X":0,"Z":0}, "To": {"X":0,"Z":1},
+      "Entry": {"X":2.4,"Y":0,"Z":2.5}, "Exit": {"X":2.4,"Y":0,"Z":3.5}
+    },
+    {
+      "Id": 2, "From": {"X":0,"Z":1}, "To": {"X":1,"Z":1},
+      "Entry": {"X":2,"Y":0,"Z":5.4}, "Exit": {"X":2,"Y":0,"Z":7.8}
+    },
+    {
+      "Id": 3, "From": {"X":0,"Z":1}, "To": {"X":2,"Z":1},
+      "Entry": {"X":10,"Y":0,"Z":5.4}, "Exit": {"X":10,"Y":0,"Z":7.8}
+    }
+  ]
 }

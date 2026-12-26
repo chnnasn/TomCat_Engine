@@ -9,8 +9,14 @@ namespace PathVillage;
 /// </summary>
 public sealed class PlayerMover : MonoBehaviour
 {
-    private NavigationAgent agent = new(new RouteSettings());
+    private RegionAgent agent = new(new RouteSettings(),new RegionNetwork([]));
+    private bool hasRegions;
+    private WorldCell RegionAt(Vector3 p) => new(0,hasRegions && p.Z>=3 ? 1 : 0);
+    private void Plan(Vector3 target) =>
+        agent.SetDestination(RegionAt(Entity.GetComponent<Transform>().Position),RegionAt(target),target);
     private bool navTest;
+    private RoomRoute? rooms;
+    private int leg;
     private SceneInstanceHandle targetInstance;
     public bool UseNavigation = true;
     public float MoveSpeed = 5.5f;
@@ -30,16 +36,27 @@ public sealed class PlayerMover : MonoBehaviour
     public void Start()
     {
         navTest=Application.HasTestArgument("nav-qa");
-        try { agent = new NavigationAgent(RouteSettings.Load(821000000000000098UL)); }
+        if (Application.HasTestArgument("room-qa")) rooms=new RoomRoute(Entity);
+        try
+        {
+            const ulong asset = 821000000000000098UL;
+            agent = new RegionAgent(RouteSettings.Load(asset),RegionNetwork.Load(asset),rooms);
+            hasRegions=true;
+        }
         catch (Exception ex)
         {
-            if (navTest) throw;
+            if (navTest || rooms!=null) throw;
             Log.Info($"[Village] Using default navigation settings. {ex.Message}");
         }
         if (navTest)
         {
             MapWaypoint=new Vector3(4,0,5);
-            agent.SetDestination(MapWaypoint.Value);
+            Plan(MapWaypoint.Value);
+        }
+        if (rooms!=null)
+        {
+            MapWaypoint=new Vector3(2,0,9.5f);
+            agent.SetDestination(new(0,0),new(1,1),MapWaypoint.Value);
         }
         var road = World.Find("VillageRoad");
         if (road is not null && road.HasComponent<LineRenderer>())
@@ -72,13 +89,14 @@ public sealed class PlayerMover : MonoBehaviour
                 SelectedMapTarget = command.TargetInstanceId;
                 targetInstance = new SceneInstanceHandle(((ulong)command.TargetGeneration<<32) | (uint)command.TargetInstanceId);
                 MapWaypoint = new Vector3(command.Param0, 0, command.Param1);
-                agent.SetDestination(MapWaypoint.Value);
+                Plan(MapWaypoint.Value);
                 if (FollowSplineMode && RuntimeBatch.SetSplineFollowing(Entity, false)) FollowSplineMode = false;
             }
         }
         if (Input.WasKeyPressed(KeyCode.F) && RuntimeBatch.SetSplineFollowing(Entity, !FollowSplineMode))
         {
             FollowSplineMode = !FollowSplineMode;
+            agent.Cancel();
             MapWaypoint = null;
         }
 
@@ -114,6 +132,7 @@ public sealed class PlayerMover : MonoBehaviour
             {
                 MapWaypoint=null;
                 SelectedMapTarget=0;
+                agent.Cancel();
                 return;
             }
             var pos = Entity.GetComponent<Transform>().Position;
@@ -121,13 +140,32 @@ public sealed class PlayerMover : MonoBehaviour
             {
                 var state=agent.Steer(Entity,pos,Time.unscaledTimeAsDouble,out target);
                 if (state==RouteState.Waiting) { ActiveHint="Planning route"; return; }
-                if (state==RouteState.Blocked) { ActiveHint="Path blocked"; if (navTest) Application.Quit(2); return; }
+                if (state==RouteState.Blocked) { ActiveHint="Path blocked"; if (navTest || rooms!=null) {
+                    Log.Info($"[Village] blocked at {pos.X}/{pos.Z} in {agent.Current}");
+                    Application.Quit(2);
+                } return; }
                 if (state==RouteState.Arrived)
                 {
+                    if (rooms!=null)
+                    {
+                        if (leg==0 && agent.Crossings==2)
+                        {
+                            ++leg;
+                            MapWaypoint=new Vector3(10,0,9.5f);
+                            agent.SetDestination(agent.Current,new(2,1),MapWaypoint.Value);
+                            return;
+                        }
+                        bool ok=leg==1 && agent.Crossings==2 && MathF.Abs(pos.X-10)<.11f &&
+                            MathF.Abs(pos.Z-9.5f)<.11f && rooms.Complete();
+                        Log.Info($"[Village] streamed rooms={ok} crossings={agent.Crossings} XZ={pos.X:F2}/{pos.Z:F2}");
+                        Application.Quit(ok ? 0 : 2);
+                        return;
+                    }
                     if (navTest)
                     {
+                        Log.Info($"[Village] crossings={agent.Crossings}");
                         Log.Info($"[Village] reached {pos.X:F2}/{pos.Z:F2}");
-                        Application.Quit(MathF.Abs(pos.X-4)<.11f && MathF.Abs(pos.Z-5)<.11f ? 0 : 2);
+                        Application.Quit(agent.Crossings==1 && MathF.Abs(pos.X-4)<.11f && MathF.Abs(pos.Z-5)<.11f ? 0 : 2);
                     }
                     MapWaypoint=null;
                     return;

@@ -53,10 +53,16 @@ def verify(out, template):
         return run(name, cmd, True)
 
     cook("PathVillage")
-    point = re.search(r"\[Village\] reached (.*)", play("route", "nav-qa"))
+    route_log = play("route", "nav-qa")
+    if "[Village] crossings=1" not in route_log:
+        raise RuntimeError("PathVillage did not cross the authored navigation portal exactly once")
+    point = re.search(r"\[Village\] reached (.*)", route_log)
     if not point:
         raise RuntimeError("PathVillage did not reach the waypoint")
     results["villageXZ"] = point[1]
+    if "[Village] streamed rooms=True crossings=2" not in play("rooms","room-qa"):
+        raise RuntimeError("Streamed rooms failed to open, traverse or unload")
+    results["streamedRooms"] = True
 
     cook("NightStation")
     clips = re.findall(r"\[Station\] selected clip=(\d+)", play("gait", "motion-qa"))

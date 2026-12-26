@@ -1,6 +1,7 @@
 #pragma once
 #include <glm/glm.hpp>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -27,7 +28,9 @@ struct NavigationPath
 class NavigationMesh
 {
 public:
-	bool Bake(const NavigationGeometry& geo, const AgentProfile& profile = {});
+	// Optional world XZ raster window for a single leg in a large streamed world.
+	bool Bake(const NavigationGeometry& geo, const AgentProfile& profile = {},
+		std::optional<glm::vec4> window = {});
 	NavigationPath Find(glm::vec3 from, glm::vec3 to, uint64_t revision = 0) const;
 	uint64_t Revision() const { return m_Revision; }
 private:

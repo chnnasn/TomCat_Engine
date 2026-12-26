@@ -77,7 +77,8 @@ public sealed class NavigationAgent
         }
         if (count==0) return State=RouteState.Waiting;
         while (corner<count && Distance(position,corners[corner])<=settings.Arrival) ++corner;
-        if (corner==count) return State=RouteState.Arrived;
+        // A snapped endpoint can lie on the wrong side of a portal or wall.
+        if (corner==count) return State=RouteState.Blocked;
         aim=corners[corner];
         return State=RouteState.Moving;
     }
