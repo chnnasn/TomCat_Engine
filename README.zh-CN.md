@@ -169,7 +169,7 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
 - **独立 Player 与 CLI**：按 Handle 寻址且无作者路径的 `.tcpak` **v9**（逐条目 SHA-256）、独立运行程序、启动视频与 `--render-diag`/`--screenshot`/`--test-arg`、版本化 PlayerSettings/BootManifest、win-x64 / linux-x64 Player Template、私有 .NET Runtime，以及 `TomCatCLI` 的 `cook`、`build`、`pak --inspect`、`fix-scene` 与 `--asset-report`
 - **Hub 项目管理器**：项目创建与发现、基于产品身份扫描 Editor 安装、版本选择、按准确可执行文件路径启动和用户级最近项目状态
 - **性能分析**：可视化 CPU 时间线、异步 GPU 帧计时、绘制统计、进程内存和资源分配估算；详见 [Profiler 与 C# 断点流程](docs/DEBUGGING_AND_PROFILING.md)
-- **回归测试**：统一 Release 入口覆盖托管 ABI/生命周期、**17 个原生回归程序**（含 OpenGL RHI、Renderer3D、`Editor3DRegression`、`Physics3DRegression`）、应用构建、Player 模板、C# Player 启动、CoinRunner、模块发布与 72 项 Editor 自动化；Vulkan 验证层/多窗口和 Web 浏览器测试有独立入口
+- **回归测试**：统一 Release 入口覆盖托管 ABI/生命周期、**17 个原生回归程序**（含 OpenGL RHI、Renderer3D、`Editor3DRegression`、`Physics3DRegression`）、应用构建、Player 模板、C# Player 启动、CoinRunner、模块发布与 205 项 Editor 原生自动化框架；Vulkan 验证层/多窗口和 Web 浏览器测试有独立入口
 
 ## 当前范围
 
@@ -387,7 +387,15 @@ Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的
 
 ## AI 自动化
 
-按需启用的[原生自动化服务](docs/Automation.md)提供 72 项结构化操作，覆盖项目创建、场景与资产编辑、C# 编译、隔离的运行时输入测试、帧缓冲截图和 Player 构建。[工具目录](docs/AutomationTools.json)描述协议。运行 `Scripts/Run-AutomationRegression.ps1` 可验证完整流程，支持通过 `TC_RENDERER` 选择任一桌面后端。
+按需启用的[原生自动化框架](docs/Automation.md)（协议 v1 / Workflow v2）通过 `AutomationRegistry` 统一注册 **205 项结构化原生操作**（完整兼容原有 85 项 v1 接口）：
+
+- **动态发现与统一组件反射**：`engine_get_info`、`capability_list`、`tool_search`、`tool_get_schema`、`operation_execute`、`operation_validate`、`operation_preview`、`component_list`、`component_describe`，以及按稳定组件名直接配置（如 `component_configure` 传入 `"component": "TomCat.Rigidbody3D"`）。
+- **显式事务、原子批处理与异步任务**：`transaction_begin`/`commit`/`rollback`、`batch_execute`（单次最多 1000 步、支持 `$step_id.id` 引用链、失败整体回滚与单条 Undo）以及 `job_list`/`get_status`/`get_progress`/`get_result`/`cancel`/`get_logs`。
+- **视口视觉反馈与自动诊断**：`viewport_capture`（Scene/Game PNG/PPM）、`viewport_capture_depth`、`viewport_capture_normals`、`viewport_focus_entity`、`viewport_set_camera`、`viewport_pick_entity`、`viewport_get_visibility`，以及 `project_validate`、`scene_validate`、`asset_find_missing`、`asset_find_references`、`script_get_diagnostics`、`physics_validate`、`navigation_validate`、`rendering_validate`、`performance_analyze`。
+- **15 个引擎子系统原生接口**：覆盖地形、开放世界（分区/植被/异步 HLOD/PCG）、骨骼动画（Avatar/IK/Montage/Animator3D）、Timeline、导航、AI 行为树与黑板、输入动作、3D 物理、粒子/VFX、Shader Graph、音频混音、渲染与灯光、UI 画布与控件、数据资产及编辑器控制。
+- **Web Editor 协议适配**：`tomcat.web.v1`（`WebEditorSession`）同步扩展了 `automation.discover`、`scene.validate` 与按稳定名称配置的 `component.configure`。
+
+可通过 `TomCatInut.exe --export-automation-tools docs/AutomationTools.json` 无窗口直接导出权威[工具目录](docs/AutomationTools.json)，并与配套的 [TomCat Engine Skills](https://github.com/chnnasn/TomCat_Engine_Skills) MCP 服务自动同步。运行 `Scripts/Run-AutomationRegression.ps1` 可验证完整流程，支持通过 `TC_RENDERER` 选择任一桌面后端。
 
 ## 相关项目
 

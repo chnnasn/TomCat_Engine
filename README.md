@@ -169,7 +169,7 @@ Watch the block land, then operate Pause, Step and Stop.
 - **Standalone Player & CLI**: path-free `.tcpak` **v9** packages with per-entry SHA-256, independent non-Editor executable, startup video & `--render-diag`/`--screenshot`/`--test-arg`, versioned PlayerSettings/BootManifest, hashed win-x64 and linux-x64 Player Templates, bundled private .NET runtime, plus `TomCatCLI` `cook`, `build`, `pak --inspect`, `fix-scene`, and `--asset-report`
 - **Hub**: project creation and discovery, identity-based Editor installation scanning and version selection, exact executable-path launching, and per-user recent-project state
 - **Performance tools**: visual CPU timeline, asynchronous GPU frame timing, draw statistics, process memory and tracked resource estimates; see [profiling and C# debugger setup](docs/DEBUGGING_AND_PROFILING.md)
-- **Regression coverage**: one Release entry point for managed ABI/lifecycle, **17 native regression executables** (including OpenGL RHI, Renderer3D, `Editor3DRegression`, `Physics3DRegression`), application builds, Player templates, C# Player startup, CoinRunner, module publishing and 72-tool Editor automation; separate Vulkan validation/multi-viewport and Web browser suites
+- **Regression coverage**: one Release entry point for managed ABI/lifecycle, **17 native regression executables** (including OpenGL RHI, Renderer3D, `Editor3DRegression`, `Physics3DRegression`), application builds, Player templates, C# Player startup, CoinRunner, module publishing and 85-tool Editor automation; separate Vulkan validation/multi-viewport and Web browser suites
 
 ## Current Scope
 
@@ -399,7 +399,15 @@ Authoring audio playback uses validated imported DDC artifacts; cooked Players r
 
 ## AI automation
 
-The opt-in [native automation service](docs/Automation.md) exposes 72 structured operations for project creation, scene and asset authoring, C# compilation, isolated runtime input tests, framebuffer capture, and Player builds. The [tool catalog](docs/AutomationTools.json) describes the protocol. Run `Scripts/Run-AutomationRegression.ps1` to verify the complete workflow without desktop input automation; it supports either desktop backend selected by `TC_RENDERER`.
+The opt-in [native automation framework](docs/Automation.md) (Protocol v1 / Workflow v2) exposes **205 structured native operations** registered in `AutomationRegistry` (preserving full backward compatibility with all 85 legacy v1 tools). It covers:
+
+- **Dynamic discovery & unified component reflection**: `engine_get_info`, `capability_list`, `tool_search`, `tool_get_schema`, `operation_execute`, `operation_validate`, `operation_preview`, `component_list`, `component_describe`, and stable component-name configuration (`component_configure` with `"component": "TomCat.Rigidbody3D"`).
+- **Atomic transactions, batches & async jobs**: `transaction_begin`/`commit`/`rollback`, `batch_execute` (up to 1,000 staged ops with `$step_id.id` references and single-undo rollback), and `job_list`/`get_status`/`get_progress`/`get_result`/`cancel`/`get_logs`.
+- **Visual feedback & auto-diagnostics**: `viewport_capture` (Scene/Game PNG/PPM), `viewport_capture_depth`, `viewport_capture_normals`, `viewport_focus_entity`, `viewport_set_camera`, `viewport_pick_entity`, `viewport_get_visibility`, plus `project_validate`, `scene_validate`, `asset_find_missing`, `asset_find_references`, `script_get_diagnostics`, `physics_validate`, `navigation_validate`, `rendering_validate`, and `performance_analyze`.
+- **15 native engine subsystem modules**: Terrain, Open World (World Partition, Foliage, async HLOD, PCG), Skeletal Animation (Avatar, IK, Montage, Animator3D), Timeline, Navigation, AI (Behavior Tree & Blackboard), Input Actions, 3D Physics, VFX/Particles, Shader Graph, Audio & Mixer, Rendering & Lighting, UI, Data Assets, and Editor Control.
+- **Web Editor RPC extensions**: `tomcat.web.v1` (`WebEditorSession`) adds `automation.discover`, `scene.validate`, and `component.configure` by stable name.
+
+Export the authoritative [tool catalog](docs/AutomationTools.json) directly from the compiled Editor binary via `TomCatInut.exe --export-automation-tools docs/AutomationTools.json` and sync it with the companion [TomCat Engine Skills](https://github.com/chnnasn/TomCat_Engine_Skills) MCP adapter. Run `Scripts/Run-AutomationRegression.ps1` to verify the complete workflow without desktop input automation; it supports either desktop backend selected by `TC_RENDERER`.
 
 ## Related Projects
 

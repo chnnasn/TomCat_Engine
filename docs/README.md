@@ -33,7 +33,7 @@
 | 3D 六种内置图元示例 | [Primitives3D](../Samples/Primitives3D/README.md) | [Primitives3D (EN)](../Samples/Primitives3D/README.en.md) |
 | 3D 骨骼动画、粒子挂点与半透明材质示例 | [Production3D 中文说明](../Samples/Production3D/README.zh-CN.md) | [Production3D](../Samples/Production3D/README.md) |
 | 3D 模型导入、>128 骨骼蒙皮与 NPR/PBR 混合渲染示例 | [模型导入与渲染](../Samples/ModelImportAndRendering/README.zh-CN.md) | [ModelImportAndRendering](../Samples/ModelImportAndRendering/README.md) |
-| Editor 结构化操作、输入测试与截图 | [原生自动化](Automation.md) | [工具协议目录](AutomationTools.json) |
+| Editor 原生自动化框架（205 项工具、动态发现、事务/异步任务、视口截图与自动诊断） | [原生自动化](Automation.md) | [工具协议目录](AutomationTools.json) |
 | 桌面实机录制、历史档案与复现 | [录制说明](portfolio/README.md) | [Recording Archive](portfolio/README.en.md) |
 | Prefab、场景、调试与 UI 原始目标（历史） | [开发方案归档](PRODUCT_CAPABILITIES_PLAN.zh-CN.md) | — |
 | 制作工具和发布检查 | [本轮实现、操作与验证范围](PRODUCTION_TOOLS.zh-CN.md) | — |

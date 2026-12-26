@@ -12,7 +12,7 @@ $env:TOMCAT_AUTOMATION_PORT = '8091'
 $env:TOMCAT_AUTOMATION_TOKEN = [guid]::NewGuid().ToString('N')
 $env:TOMCAT_AUTOMATION_WORKSPACE = 'C:/Projects'
 # Start with no arguments for project_create, or pass an existing .tcproj.
-& ./Editor/bin/Release-windows-x86_64/TomCatInut/TomCatInut.exe
+& ./build/windows/bin/Release/TomCatInut/TomCatInut.exe
 ```
 
 Keep the token private. No port means no server. A bad token/port or occupied port
@@ -67,6 +67,79 @@ tombstoned; at 65,536 writes save and restart. Queued-but-unstarted calls can be
 cancelled on timeout. A dispatched call may finish after the 60-second transport
 deadline, especially a build: a timeout is not a rollback. Inspect/recover the
 original response before issuing another write.
+
+## Desktop authoring extensions
+
+The original v1.0.0 tag exposes 72 tools. The 85-tool source build advertises
+its tool names, product_version, engine_build, managed_api, tcpak and features
+through `automation_get_capabilities`. Use feature and tool discovery on each
+connection. Both builds use protocol v1. For `project_open` with `async=true`,
+poll health until `project_open_pending` clears, check `project_open_error`
+and confirm the bound project before editing. The first enabled scene in
+`build_set_scenes` starts the Player. The legacy `entry_scene` input is ignored.
+
+- Discover component schema versions, accepted asset types and sub-asset support
+  via `component_get_schema`. In Edit mode `component_configure` accepts one
+  entity, one component ID, optional add_if_missing and a map of 1–64 stable
+  property names to values. It validates on a copy and commits one undo entry.
+- Query `asset_get_schema` without arguments to list supported extensions, or
+  specify an extension such as `.tcinput` for its template. A `.tcsound`
+  template needs an imported audio_handle. Montage and motion database sources
+  require project-specific clips. Use `asset_check_text` before `asset_write_text`.
+  The latter checks new formats again before writing. For managed JSON documents
+  marked structure, the client checks JSON syntax and the native service checks
+  top-level shape. Test game-specific references and behavior in Play.
+- Use `spline_set_points` for local control points. It resets roll and tangents.
+  Read world frames via `spline_sample`. Query a saved TCS2 surface in local XZ
+  with `terrain_sample`. `navigation_find_path` bakes a temporary navigation
+  mesh from the active scene's eligible box colliders and returns path status.
+- Inspect `graphics_get_capabilities` before interpreting GPU measurements.
+  In Play, `runtime_get_actions`, `runtime_get_world` and `runtime_raycast_3d`
+  read live state. `runtime_spawn_vfx` and `runtime_set_spline_following` affect
+  the running scene only.
+
+## Native Automation Framework (Workflow v2)
+
+`TomCatInut` now registers all automation operations through `AutomationRegistry`
+(205 native tools across 30+ modules, keeping full protocol v1 wire compatibility
+and all 85 legacy v1 tools intact). Export the authoritative catalog directly from
+the compiled binary without opening an Editor window:
+
+```powershell
+& ./build/windows/bin/Release/TomCatInut/TomCatInut.exe --export-automation-tools docs/AutomationTools.json
+```
+
+Key framework capabilities advertised via `automation_get_capabilities`:
+
+- **Dynamic Discovery (`automation.discovery`)**: `engine_get_info`, `capability_list`,
+  `tool_search`, `tool_get_schema`, `operation_execute`, `operation_validate`,
+  `operation_preview`.
+- **Unified Component Reflection (`component.by_name`)**: `component_list`,
+  `component_describe`, and stable component-name resolution (`"component": "TomCat.Rigidbody3D"`)
+  on `component_configure`, `component_add`, `component_remove`, and `component_set`.
+- **Explicit Transactions & Atomic Batch (`automation.transactions`, `automation.batch`)**:
+  `transaction_begin`, `transaction_commit`, `transaction_rollback`, and `batch_execute`
+  (up to 1000 operations in one staged `Scene::Copy` with `$step_id.id` / `$prev.id`
+  chaining, automatic rollback on error, and one undo entry). Request body limit raised to 4 MiB.
+- **Async Job Manager (`automation.jobs`)**: `job_list`, `job_get_status`,
+  `job_get_progress`, `job_get_result`, `job_cancel`, `job_get_logs` (integrated
+  with `hlod_bake`, `navigation_bake`, `script_compile`, `build_player`, `rendering_bake_lightmap`).
+- **Viewport Visual Feedback & Editor Control (`automation.viewport`)**:
+  `viewport_capture` (Scene/Game PNG or PPM), `viewport_capture_depth`,
+  `viewport_capture_normals`, `viewport_focus_entity`, `viewport_set_camera`,
+  `viewport_pick_entity`, `viewport_get_visibility`, plus `editor_select_entities`,
+  `editor_get_selection`, `editor_set_visibility`, `editor_set_gizmo`,
+  `editor_align_entities`, `editor_get_panels`, `editor_set_panel`.
+- **Auto-Diagnostics (`automation.diagnostics`)**: `project_validate`,
+  `scene_validate`, `asset_find_missing`, `asset_find_references`,
+  `script_get_diagnostics`, `physics_validate`, `navigation_validate`,
+  `rendering_validate`, `performance_analyze`.
+- **15 Domain Subsystems**: Native authoring and query tools for Terrain, Open World
+  (World Partition, Foliage, HLOD, PCG), Skeletal Animation (Avatar, IK, Montage, Animator3D),
+  Timeline, Navigation, AI (Behavior Tree & Blackboard), Input Actions, 3D Physics,
+  VFX/Particles, Shader Graph, Audio, Rendering/Lighting, UI, Data Assets, and Editor Control.
+- **Web Editor RPC Extensions (`tomcat.web.v1`)**: `WebEditorSession` adds
+  `automation.discover`, `scene.validate`, and `component.configure` by stable name.
 
 ## Complete workflow
 

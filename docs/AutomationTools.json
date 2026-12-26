@@ -211,7 +211,7 @@
   },
   {
     "name": "component_add",
-    "description": "Add an engine-owned component supported by the discovered schema, in Edit mode.",
+    "description": "Add an engine-owned component supported by the discovered schema, in Edit mode. Accepts component_id or component name.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -225,6 +225,10 @@
           "pattern": "^[0-9]+$",
           "description": "Decimal uint64 string; never convert IDs to floating point."
         },
+        "component": {
+          "type": "string",
+          "description": "Stable component name from component_get_schema (e.g. TomCat.Rigidbody3D). Alternative to component_id."
+        },
         "request_id": {
           "type": "string",
           "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
@@ -235,8 +239,7 @@
         }
       },
       "required": [
-        "entity_id",
-        "component_id"
+        "entity_id"
       ],
       "additionalProperties": false
     },
@@ -248,7 +251,7 @@
   },
   {
     "name": "component_remove",
-    "description": "Remove a removable engine-owned component in Edit mode.",
+    "description": "Remove a removable engine-owned component in Edit mode. Accepts component_id or component name.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -262,6 +265,10 @@
           "pattern": "^[0-9]+$",
           "description": "Decimal uint64 string; never convert IDs to floating point."
         },
+        "component": {
+          "type": "string",
+          "description": "Stable component name from component_get_schema (e.g. TomCat.Rigidbody3D). Alternative to component_id."
+        },
         "request_id": {
           "type": "string",
           "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
@@ -272,8 +279,7 @@
         }
       },
       "required": [
-        "entity_id",
-        "component_id"
+        "entity_id"
       ],
       "additionalProperties": false
     },
@@ -299,10 +305,17 @@
           "pattern": "^[0-9]+$",
           "description": "Decimal uint64 string; never convert IDs to floating point."
         },
+        "component": {
+          "type": "string",
+          "description": "Stable component name from component_get_schema (e.g. TomCat.Rigidbody3D). Alternative to component_id."
+        },
         "property_id": {
           "type": "string",
           "pattern": "^[0-9]+$",
           "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "property": {
+          "type": "string"
         },
         "value": {
           "anyOf": [
@@ -336,8 +349,6 @@
       },
       "required": [
         "entity_id",
-        "component_id",
-        "property_id",
         "value"
       ],
       "additionalProperties": false
@@ -573,13 +584,16 @@
   },
   {
     "name": "project_open",
-    "description": "Open a project within the configured automation workspace. Current scene must be saved.",
+    "description": "Open a project within the configured automation workspace. Use async=true to return early, then poll editor_get_status until project_open_pending clears.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "path": {
           "type": "string",
           "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "async": {
+          "type": "boolean"
         },
         "request_id": {
           "type": "string",
@@ -1041,14 +1055,14 @@
   },
   {
     "name": "build_set_scenes",
-    "description": "Validate and persist the ordered scene list. The first enabled scene (build index 0) is the startup scene.",
+    "description": "Save scenes in order. The first enabled scene starts the Player.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "entry_scene": {
           "type": "string",
           "pattern": "^[0-9]+$",
-          "description": "Deprecated compatibility argument; ignored. Startup is derived from the first enabled scene."
+          "description": "Legacy argument. Ignored on 1.0, use scene order."
         },
         "scenes": {
           "type": "array",
@@ -2075,9 +2089,6 @@
         "version": {
           "type": "string"
         },
-        "native_resolution": {
-          "type": "boolean"
-        },
         "window_mode": {
           "type": "string"
         },
@@ -2101,6 +2112,9 @@
         "height": {
           "type": "integer"
         },
+        "native_resolution": {
+          "type": "boolean"
+        },
         "resizable": {
           "type": "boolean"
         },
@@ -2123,6 +2137,5157 @@
       "readOnlyHint": false,
       "openWorldHint": false,
       "destructiveHint": true
+    }
+  },
+  {
+    "name": "asset_get_schema",
+    "description": "List authoring formats or request a template for one extension including the dot. For .tcsound supply a registered audio_handle. Check validation level.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "extension": {
+          "type": "string",
+          "pattern": "^\\.[a-z0-9]+$"
+        },
+        "audio_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "asset_check_text",
+    "description": "Preflight a draft without writing. Managed gameplay documents only get structural checks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "extension": {
+          "type": "string",
+          "pattern": "^\\.[a-z0-9]+$"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "extension",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "graphics_get_capabilities",
+    "description": "Inspect active renderer, device, compute, readback, texture and MSAA limits.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "navigation_find_path",
+    "description": "Bake or query navigation mesh over active static box colliders. Query world-space corners and path status.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "end": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "spline_sample",
+    "description": "Read world-space frame and length at an arc distance. Use zero for the start.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "distance": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "entity_id",
+        "distance"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "terrain_sample",
+    "description": "Read saved TCS2 height in metres at local XZ. Unsaved brushes are excluded.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "entity_id",
+        "x",
+        "z"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "runtime_get_actions",
+    "description": "Inspect live player slots, gamepads, action values and progress during Play.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "runtime_get_world",
+    "description": "Read instance count, world origin, world time and runtime time scale during Play.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "runtime_raycast_3d",
+    "description": "Cast against runtime 3D physics, excluding triggers.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "direction": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "distance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "origin",
+        "direction",
+        "distance"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "runtime_spawn_vfx",
+    "description": "Spawn a VFX graph by asset handle in Play at a world position.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "seed": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "handle",
+        "position"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "runtime_set_spline_following",
+    "description": "Enable or disable a spline follower in Play.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "spline_set_points",
+    "description": "Replace local positions, reset rolls and regenerate cubic tangents. Preserves markers. One undo step.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 2,
+          "maxItems": 1024
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "points"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "component_configure",
+    "description": "Apply stable property names from component_get_schema as one undoable edit. Accepts component_id or stable component name; may add a missing component.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "component_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "component": {
+          "type": "string",
+          "description": "Stable component name from component_get_schema (e.g. TomCat.Rigidbody3D). Alternative to component_id."
+        },
+        "values": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 4
+              }
+            ]
+          }
+        },
+        "add_if_missing": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "engine_get_info",
+    "description": "Read engine version, build ID, automation protocol, graphics/audio backends, registered component/asset/tool counts and project summary.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "capability_list",
+    "description": "List all automation modules with tool counts, feature flags, supported asset extensions and registered component names.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "include_components": {
+          "type": "boolean"
+        },
+        "include_assets": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "tool_search",
+    "description": "Dynamically discover native automation tools by module, keyword query or read-only filter with parameters, limits and examples.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "module": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "tool_get_schema",
+    "description": "Retrieve full MCP JSON Schema, module, limits and examples for one tool or a list of tools.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "operation_execute",
+    "description": "Execute any registered native automation tool dynamically by name and arguments. Used with dynamic discovery core mode.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "operation_validate",
+    "description": "Dry-run validate a tool invocation or staged scene edit without modifying the live scene or creating undo history.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "operation_preview",
+    "description": "Execute a staged scene edit on a temporary copy and return entity/component diff without publishing to the Editor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "component_list",
+    "description": "List registered components in ComponentRegistry filtered by substring or addable/removable flags.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "addable_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "component_describe",
+    "description": "Inspect complete PropertyDescriptor metadata for a component by stable name or uint64 component_id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "component_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "transaction_begin",
+    "description": "Begin an explicit multi-step staged scene transaction. Subsequent edits accumulate until transaction_commit or transaction_rollback.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "transaction_commit",
+    "description": "Validate and atomically publish the active staged transaction as a single undo entry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transaction_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "transaction_rollback",
+    "description": "Discard the active staged transaction without modifying the live scene.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transaction_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "batch_execute",
+    "description": "Execute up to 1000 operations atomically in one staged scene copy with one undo entry and automatic rollback on error. Supports $step_id.id and $prev.id argument references.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1000,
+          "items": {
+            "type": "object"
+          }
+        },
+        "atomic": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "job_list",
+    "description": "List asynchronous engine automation jobs, optionally filtered by status.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "all",
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "job_get_status",
+    "description": "Read current status, progress, stage, elapsed seconds and error of an async job.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "job_get_progress",
+    "description": "Read normalized progress [0..1] and active stage of an async job.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "job_get_result",
+    "description": "Read the structured JSON result payload of a completed async job.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "job_cancel",
+    "description": "Request cancellation of a running or queued async job.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "job_get_logs",
+    "description": "Read incremental log lines emitted by an async job.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "viewport_capture",
+    "description": "Render the Scene or Game viewport and export a PNG or PPM image artifact for visual inspection.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "scene",
+            "game"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
+        },
+        "format": {
+          "enum": [
+            "png",
+            "ppm"
+          ]
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "viewport_focus_entity",
+    "description": "Select and frame an entity in the Scene viewport camera, returning updated camera pose.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "distance": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 100000
+        },
+        "select": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "viewport_set_camera",
+    "description": "Position and orient the Scene EditorCamera directly by position/target or focal_point/pitch/yaw/distance.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "target": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "focal_point": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "pitch": {
+          "type": "number"
+        },
+        "yaw": {
+          "type": "number"
+        },
+        "distance": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 100000
+        },
+        "orthographic": {
+          "type": "boolean"
+        },
+        "mode_2d": {
+          "type": "boolean"
+        },
+        "axis_view": {
+          "enum": [
+            "+x",
+            "-x",
+            "+y",
+            "-y",
+            "+z",
+            "-z"
+          ]
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "viewport_pick_entity",
+    "description": "Pick the entity rendered at pixel (x, y) in the Scene viewport using the entity-ID attachment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "viewport_get_visibility",
+    "description": "Inspect camera frustum visibility, screen projection and editor hide state for one entity or the active scene.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "viewport_capture_depth",
+    "description": "Render a linearized scene depth visualization PNG/PPM from the current EditorCamera for spatial analysis.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 2048
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 2048
+        },
+        "near_clip": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "far_clip": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "format": {
+          "enum": [
+            "png",
+            "ppm"
+          ]
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "viewport_capture_normals",
+    "description": "Render a world-space normal visualization PNG/PPM from the current EditorCamera for surface/lighting analysis.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 2048
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 2048
+        },
+        "format": {
+          "enum": [
+            "png",
+            "ppm"
+          ]
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "editor_select_entities",
+    "description": "Select an entity (or clear selection with null) in the Editor hierarchy.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]+$",
+              "description": "Decimal uint64 string; never convert IDs to floating point."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "editor_get_selection",
+    "description": "Read the currently selected entity, hovered entity, gizmo mode and EditorCamera pose.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "editor_set_visibility",
+    "description": "Hide, show, isolate an entity or unhide all entities in the Scene viewport.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "hide",
+            "show",
+            "toggle_hide",
+            "isolate",
+            "unhide_all"
+          ]
+        },
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "editor_set_gizmo",
+    "description": "Configure Scene gizmo mode (none/translate/rotate/scale), coordinate space (local/world) and pivot.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "translate",
+            "rotate",
+            "scale"
+          ]
+        },
+        "space": {
+          "enum": [
+            "local",
+            "world"
+          ]
+        },
+        "pivot": {
+          "enum": [
+            "pivot",
+            "center"
+          ]
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "editor_align_entities",
+    "description": "Run native editor alignment actions (drop_to_ground, align_camera_to_view).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "enum": [
+            "drop_to_ground",
+            "align_camera_to_view"
+          ]
+        },
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "editor_get_panels",
+    "description": "Inspect visibility state of Editor panels.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "editor_set_panel",
+    "description": "Show or hide a named Editor panel.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "panel": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "panel",
+        "visible"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "project_validate",
+    "description": "Validate project metadata, build scene configuration, script compilation state and missing assets.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "scene_validate",
+    "description": "Validate active scene hierarchy, transforms, asset references, cameras, lights and scripts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "asset_find_missing",
+    "description": "Find missing assets in AssetRegistry and broken asset handles referenced by the active scene.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "asset_find_references",
+    "description": "Query bidirectional asset references (used_by and depends_on) via AssetReferenceIndex.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        }
+      },
+      "required": [
+        "handle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "script_get_diagnostics",
+    "description": "Read structured C# script compiler status and error/warning diagnostics.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "severity_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "physics_validate",
+    "description": "Validate 2D and 3D physics components, rigidbody masses, collider extents and collision matrix.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "navigation_validate",
+    "description": "Validate walkable scene geometry and run a dry-run navigation mesh bake diagnostic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "radius": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "climb": {
+          "type": "number"
+        },
+        "slope": {
+          "type": "number"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "rendering_validate",
+    "description": "Validate cameras, 3D lights, environment, missing meshes/materials and GPU capability limits.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "performance_analyze",
+    "description": "Analyze profiler frames, draw calls, entity/component counts and texture budgets with recommendations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "terrain_create",
+    "description": "Create a Terrain entity backed by a new TCS2 TerrainSurfaceV2 directory, baked mesh and albedo texture.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "asset_path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "chunks_x": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "chunks_z": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "chunk_cells": {
+          "enum": [
+            64,
+            128,
+            256,
+            512
+          ]
+        },
+        "spacing": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 32
+        },
+        "base_height": {
+          "type": "number"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "name",
+        "asset_path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "terrain_get_info",
+    "description": "Inspect TCS2 terrain dimensions, chunk coords, spacing, height range, active PBR layers and hole count.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "terrain_sculpt",
+    "description": "Apply raise, lower, smooth, set_height or flatten sculpt operations to a TCS2 terrain and persist updated mesh.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "mode": {
+          "enum": [
+            "raise",
+            "lower",
+            "smooth",
+            "set_height",
+            "flatten"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 4096
+        },
+        "strength": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "target_height": {
+          "type": "number"
+        },
+        "falloff": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.99
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "terrain_paint_layer",
+    "description": "Paint a PBR terrain splatmap layer at local (x, z) and persist composite albedo.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 4096
+        },
+        "strength": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "layer_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "falloff": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.99
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "x",
+        "z",
+        "radius",
+        "layer_index"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "terrain_set_holes",
+    "description": "Dig or fill terrain holes by cell coordinates or circular brush.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "radius": {
+          "type": "number"
+        },
+        "hole": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "terrain_grade_road",
+    "description": "Grade a road polyline across TCS2 terrain using native GradeTerrainRoad with height cut/fill and texture painting.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 2,
+          "maxItems": 256
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 512
+        },
+        "strength": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "falloff": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.99
+        },
+        "layer_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "max_cut_fill": {
+          "type": "number",
+          "minimum": 0
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "points",
+        "radius"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "terrain_manage_chunks",
+    "description": "Add, remove or batch-expand sparse chunks on a TCS2 terrain.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "action": {
+          "enum": [
+            "add",
+            "remove",
+            "batch_expand"
+          ]
+        },
+        "chunk_x": {
+          "type": "integer"
+        },
+        "chunk_z": {
+          "type": "integer"
+        },
+        "min_x": {
+          "type": "integer"
+        },
+        "min_z": {
+          "type": "integer"
+        },
+        "max_x": {
+          "type": "integer"
+        },
+        "max_z": {
+          "type": "integer"
+        },
+        "init_mode": {
+          "enum": [
+            "continue_boundary",
+            "flat"
+          ]
+        },
+        "flat_height": {
+          "type": "number"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "terrain_configure_layers",
+    "description": "List, add or remove PBR surface layers on a TCS2 terrain.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "action": {
+          "enum": [
+            "list",
+            "add",
+            "remove"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "albedo": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "normal": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "roughness": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "tiling_scale": {
+          "type": "number"
+        },
+        "default_albedo": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "default_roughness": {
+          "type": "number"
+        },
+        "layer_index": {
+          "type": "integer"
+        },
+        "fallback_index": {
+          "type": "integer"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "world_partition_create",
+    "description": "Create and validate a versioned WorldManifest grid asset (.tcworld).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "name": {
+          "type": "string"
+        },
+        "min_x": {
+          "type": "integer"
+        },
+        "max_x": {
+          "type": "integer"
+        },
+        "min_z": {
+          "type": "integer"
+        },
+        "max_z": {
+          "type": "integer"
+        },
+        "cell_size": {
+          "type": "number",
+          "minimum": 16,
+          "maximum": 4096
+        },
+        "active_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "retain_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "world_partition_get_info",
+    "description": "Load and validate a WorldManifest asset, returning cells, bounds and streaming radii.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "world_partition_set_cell",
+    "description": "Assign a scene handle, bounds or HLOD proxy to a cell in a WorldManifest asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "x": {
+          "type": "integer"
+        },
+        "z": {
+          "type": "integer"
+        },
+        "scene_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "scene_path": {
+          "type": "string"
+        },
+        "hlod_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "x",
+        "z"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "foliage_paint",
+    "description": "Generate deterministic foliage instances along a brush path on a FoliageComponent using FoliageBrushEngine.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "terrain_entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "from_xz": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "to_xz": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1000
+        },
+        "density": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "min_spacing": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 200
+        },
+        "min_slope_deg": {
+          "type": "number"
+        },
+        "max_slope_deg": {
+          "type": "number"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "scale_min": {
+          "type": "number"
+        },
+        "scale_max": {
+          "type": "number"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "from_xz",
+        "to_xz"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "foliage_erase",
+    "description": "Erase foliage instances within a radius along a path on a FoliageComponent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "from_xz": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "to_xz": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1000
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "from_xz",
+        "to_xz",
+        "radius"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "foliage_get_info",
+    "description": "Inspect foliage instance counts, bounds and LOD tier buckets for a FoliageComponent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "camera_position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "hlod_bake",
+    "description": "Collect static meshes from the active scene and build simplified HLOD proxy meshes via BatchHlodBuilder. Supports async=true job execution.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "output_dir": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "cell_size": {
+          "type": "number",
+          "minimum": 16,
+          "maximum": 4096
+        },
+        "target_triangles": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 50000
+        },
+        "incremental": {
+          "type": "boolean"
+        },
+        "async": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "output_dir"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "pcg_bake",
+    "description": "Validate a .tcpcg procedural placement graph and spawn bounded placed entities in Edit mode.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "parent_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "extent": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "max_instances": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "avatar_guess",
+    "description": "Auto-guess humanoid bone mappings from a registered skeleton/model asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "skeleton_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        }
+      },
+      "required": [
+        "skeleton_handle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "avatar_validate",
+    "description": "Validate a humanoid avatar mapping JSON/YAML against a registered skeleton asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "skeleton_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "mapping_text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "skeleton_handle",
+        "mapping_text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "avatar_set_ik_goal",
+    "description": "Configure humanoid IK goal or bone override on an Animator3DComponent entity.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "bone": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "additive": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "bone"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "montage_create",
+    "description": "Create and validate a .tcmontage AnimationMontage asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "slot_key": {
+          "type": "string"
+        },
+        "blend_in_ticks": {
+          "type": "integer"
+        },
+        "blend_out_ticks": {
+          "type": "integer"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "notifies": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "montage_edit",
+    "description": "Update slot, blend timings, segments, sections or notifies of an existing .tcmontage asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "slot_key": {
+          "type": "string"
+        },
+        "blend_in_ticks": {
+          "type": "integer"
+        },
+        "blend_out_ticks": {
+          "type": "integer"
+        },
+        "add_section": {
+          "type": "object"
+        },
+        "add_notify": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "animator_3d_configure",
+    "description": "Configure Animator3DComponent clip, controller, speed, blend duration, looping, avatar mapping and overlay layer.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "clip_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "clip_name": {
+          "type": "string"
+        },
+        "controller_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "speed": {
+          "type": "number"
+        },
+        "blend_duration": {
+          "type": "number"
+        },
+        "playing": {
+          "type": "boolean"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "enable_retargeting": {
+          "type": "boolean"
+        },
+        "avatar_mapping": {
+          "type": "string"
+        },
+        "overlay_clip": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "overlay_mask_bone": {
+          "type": "string"
+        },
+        "overlay_weight": {
+          "type": "number"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "animator_3d_control",
+    "description": "Control or inspect a running 3D Animator3DComponent during Play (status/play/pause/set_speed/set_clip).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "action": {
+          "enum": [
+            "status",
+            "play",
+            "pause",
+            "set_speed",
+            "set_clip"
+          ]
+        },
+        "speed": {
+          "type": "number"
+        },
+        "clip_name": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "timeline_create",
+    "description": "Create and register a validated .tctimeline TimelineAsset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "duration_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 3600
+        },
+        "display_rate": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "timeline_add_track",
+    "description": "Add a typed track and slot (brain/camera/animator/signal/audio/transform) to a .tctimeline asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "brain",
+            "camera",
+            "animator",
+            "signal",
+            "audio",
+            "transform"
+          ]
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "timeline_add_clip",
+    "description": "Add a clip to an existing track in a .tctimeline asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "track_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "start_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "duration_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "source_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "rate": {
+          "type": "number"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "volume": {
+          "type": "number"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "track_id",
+        "start_seconds",
+        "duration_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "timeline_bind_entity",
+    "description": "Bind a timeline slot ID to a scene entity on a TimelineDirector component.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "timeline_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "slot_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "target_entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "play_on_start": {
+          "type": "boolean"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "timeline_control",
+    "description": "Control or inspect a TimelineDirector component (status/play/stop/skip/seek).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "action": {
+          "enum": [
+            "status",
+            "play",
+            "stop",
+            "skip",
+            "seek"
+          ]
+        },
+        "time_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "navigation_bake",
+    "description": "Bake NavigationMesh from active scene static colliders with custom AgentProfile. Supports async=true job execution.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "radius": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "climb": {
+          "type": "number",
+          "minimum": 0
+        },
+        "slope": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 89
+        },
+        "cell": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "cell_height": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "window": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "async": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "navigation_get_info",
+    "description": "Inspect current baked NavigationMesh revision, geometry counts and AgentProfile.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "navigation_configure_agent",
+    "description": "Create or update a .tcnav navigation portal/agent configuration asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "portals": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ai_bt_create",
+    "description": "Create and validate a structured .tcbt Behavior Tree asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "root": {
+          "type": "object"
+        },
+        "blackboard": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "root"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ai_bt_edit_node",
+    "description": "Add, update or remove a node by path or key in an existing .tcbt Behavior Tree asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "action": {
+          "enum": [
+            "replace_root",
+            "append_child",
+            "update_blackboard"
+          ]
+        },
+        "node": {
+          "type": "object"
+        },
+        "blackboard": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ai_bt_inspect",
+    "description": "Inspect a .tcbt Behavior Tree asset structure, node count and blackboard keys.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "ai_blackboard_configure",
+    "description": "Read or update blackboard default key-value pairs in a .tcbt or .tcdata asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "values": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ai_debug_inspect",
+    "description": "Inspect AI-related entities, attached scripts, navigation state and transforms in the active scene.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tag_filter": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "input_asset_get",
+    "description": "Parse a .tcinput InputActionAsset into structured action maps, actions and bindings.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "input_action_upsert",
+    "description": "Create or update an action map and action in a .tcinput asset using InputActionAsset codec.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "map": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "value_type": {
+          "enum": [
+            "button",
+            "axis1d",
+            "axis2d"
+          ]
+        },
+        "press_point": {
+          "type": "number"
+        },
+        "context": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "map",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "input_binding_upsert",
+    "description": "Add or remap a key/mouse/gamepad/composite2d binding on an action in a .tcinput asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "map": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "key",
+            "mouse_button",
+            "gamepad_button",
+            "gamepad_axis",
+            "gamepad_stick2d",
+            "composite2d"
+          ]
+        },
+        "code": {
+          "type": "integer"
+        },
+        "up": {
+          "type": "integer"
+        },
+        "down": {
+          "type": "integer"
+        },
+        "left": {
+          "type": "integer"
+        },
+        "right": {
+          "type": "integer"
+        },
+        "scale": {
+          "type": "number"
+        },
+        "dead_zone": {
+          "type": "number"
+        },
+        "interaction": {
+          "enum": [
+            "press",
+            "tap",
+            "hold",
+            "double_tap"
+          ]
+        },
+        "replace_existing": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "map",
+        "action",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "input_player_assign",
+    "description": "Inspect or configure player input slot metadata and device scheme overrides in a .tcinput asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "player_slot": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "scheme": {
+          "enum": [
+            "keyboard_mouse",
+            "gamepad",
+            "touch"
+          ]
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "player_slot"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "physics3d_configure_body",
+    "description": "Atomically configure Rigidbody3D and Box/Sphere/Capsule collider on an entity in one undo step.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "body_type": {
+          "enum": [
+            "static",
+            "kinematic",
+            "dynamic"
+          ]
+        },
+        "mass": {
+          "type": "number",
+          "minimum": 0
+        },
+        "gravity_factor": {
+          "type": "number"
+        },
+        "linear_damping": {
+          "type": "number"
+        },
+        "angular_damping": {
+          "type": "number"
+        },
+        "collider": {
+          "enum": [
+            "none",
+            "box",
+            "sphere",
+            "capsule"
+          ]
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "radius": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "is_trigger": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "physics3d_configure_joint",
+    "description": "Configure a 3D joint component (Fixed/Hinge/Distance/Slider/Spring) on an entity or inspect/update a .tcphysics asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "joint_component": {
+          "type": "string"
+        },
+        "connected_entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "values": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "joint_component"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "physics3d_raycast",
+    "description": "Cast a ray against the runtime 3D physics world (single or all hits, optional triggers and layer mask).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "direction": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "distance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "all": {
+          "type": "boolean"
+        },
+        "include_triggers": {
+          "type": "boolean"
+        },
+        "layer_mask": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "origin",
+        "direction",
+        "distance"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "physics3d_overlap",
+    "description": "Perform a runtime 3D physics sphere or box overlap query.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "enum": [
+            "sphere",
+            "box"
+          ]
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "radius": {
+          "type": "number"
+        },
+        "half_extents": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "include_triggers": {
+          "type": "boolean"
+        },
+        "layer_mask": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "shape",
+        "center"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "physics3d_sweep",
+    "description": "Perform a runtime 3D physics sphere or box sweep cast.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "shape": {
+          "enum": [
+            "sphere",
+            "box"
+          ]
+        },
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "direction": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "distance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "radius": {
+          "type": "number"
+        },
+        "half_extents": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "include_triggers": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "shape",
+        "origin",
+        "direction",
+        "distance"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "physics3d_get_settings",
+    "description": "Read active scene Physics3DSettings (gravity, fixed timestep, solver steps).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "physics3d_set_settings",
+    "description": "Update active scene Physics3DSettings (gravity, fixed timestep, collision steps).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "gravity": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "fixed_timestep": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.1
+        },
+        "collision_steps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "physics3d_debug_info",
+    "description": "Inspect active 3D physics runtime stats, body counts, capacities and sync state.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "vfx_graph_get",
+    "description": "Parse a .tcvfx VfxGraph asset into structured parameters and DAG nodes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "vfx_graph_edit",
+    "description": "Create or edit a .tcvfx VfxGraph asset (emitter settings, nodes, links), compile-validate and register it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "lifetime": {
+          "type": "number"
+        },
+        "speed": {
+          "type": "number"
+        },
+        "lift": {
+          "type": "number"
+        },
+        "gravity": {
+          "type": "number"
+        },
+        "drag": {
+          "type": "number"
+        },
+        "size": {
+          "type": "number"
+        },
+        "end_size": {
+          "type": "number"
+        },
+        "color": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "end_color": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "sphere": {
+          "type": "boolean"
+        },
+        "stretched": {
+          "type": "boolean"
+        },
+        "additive": {
+          "type": "boolean"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "vfx_graph_compile",
+    "description": "Compile a .tcvfx VfxGraph asset and report generated draw program count and diagnostics.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "particle_system_configure",
+    "description": "Configure 2D or 3D ParticleSystem component properties on an entity in one undoable edit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "dimension": {
+          "enum": [
+            "2D",
+            "3D"
+          ]
+        },
+        "values": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "shader_graph_create",
+    "description": "Create a new PBR or Unlit .tcshadergraph asset and register it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "name": {
+          "type": "string"
+        },
+        "is_pbr": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "shader_graph_get",
+    "description": "Parse a .tcshadergraph asset into structured nodes and links.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "shader_graph_edit",
+    "description": "Add, update or remove nodes and links in a .tcshadergraph asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "add_node": {
+          "type": "object"
+        },
+        "remove_node_id": {
+          "type": "integer"
+        },
+        "add_link": {
+          "type": "object"
+        },
+        "remove_link": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "shader_graph_compile",
+    "description": "Compile a .tcshadergraph asset with ShaderGraphCompiler and return reflection bindings, sampler count and diagnostics.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "shader_graph_export_material",
+    "description": "Compile a .tcshadergraph, export .glsl shader and .tcmat material asset, and register both.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "shader_path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "material_path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "material_path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "audio_get_status",
+    "description": "Inspect AudioEngine backend, hardware availability, streaming capability, bus volumes and voice counts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "audio_set_mixer",
+    "description": "Set volume, mute or solo for Master, Music or SFX mixer group on AudioEngine.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "enum": [
+            "master",
+            "music",
+            "sfx"
+          ]
+        },
+        "volume": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "group"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "audio_sound_graph_create",
+    "description": "Create a validated .tcsound SoundGraphAsset referencing an audio clip.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "event_name": {
+          "type": "string"
+        },
+        "clip_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "bus_name": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "clip_handle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "audio_sound_graph_edit",
+    "description": "Edit event metadata, parameters, nodes or edges in an existing .tcsound SoundGraphAsset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "event_name": {
+          "type": "string"
+        },
+        "max_polyphony": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "add_node": {
+          "type": "object"
+        },
+        "add_edge": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "audio_preview_play",
+    "description": "Play an audio clip preview voice through AudioEngine and return its voice handle.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_handle": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "volume": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "pitch": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 4
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "clip_handle"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "audio_preview_stop",
+    "description": "Stop one preview voice or all active automation audio preview voices.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "voice_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "rendering_get_settings",
+    "description": "Read active scene Environment3D settings, light/probe counts and Renderer3D statistics.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "rendering_configure_environment",
+    "description": "Configure or create the scene Environment3D component (sky, ambient, exposure, bloom, AO, fog, AA, GI).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "sky_color": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "ground_color": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "intensity": {
+          "type": "number"
+        },
+        "ambient_intensity": {
+          "type": "number"
+        },
+        "exposure": {
+          "type": "number"
+        },
+        "bloom_strength": {
+          "type": "number"
+        },
+        "ao_strength": {
+          "type": "number"
+        },
+        "fog_enabled": {
+          "type": "boolean"
+        },
+        "fog_color": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "fog_start": {
+          "type": "number"
+        },
+        "fog_end": {
+          "type": "number"
+        },
+        "aa_mode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "realtime_gi": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "rendering_create_light",
+    "description": "Create a configured 3D light entity (directional/point/spot) in one undoable edit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "directional",
+            "point",
+            "spot"
+          ]
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "color": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "intensity": {
+          "type": "number"
+        },
+        "range": {
+          "type": "number"
+        },
+        "inner_angle": {
+          "type": "number"
+        },
+        "outer_angle": {
+          "type": "number"
+        },
+        "cast_shadows": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "rendering_create_reflection_probe",
+    "description": "Create a configured ReflectionProbeComponent entity in one undoable edit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "box_size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000000,
+            "maximum": 1000000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "intensity": {
+          "type": "number"
+        },
+        "resolution": {
+          "enum": [
+            32,
+            64,
+            128,
+            256,
+            512
+          ]
+        },
+        "box_projection": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "rendering_bake_lightmap",
+    "description": "Trigger or query asynchronous scene lightmap baking via AsyncLightmapBakeJob / AutomationJobManager.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "resolution": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 2048
+        },
+        "bounces": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "use_gpu": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ui_create_canvas",
+    "description": "Create a Canvas entity (and UIEventSystem if absent) in one undoable edit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "render_mode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "reference_resolution": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ui_create_widget",
+    "description": "Create a UI widget entity (panel/image/text/button/slider/input_field/scroll_view) with RectTransform under a parent Canvas/node.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "widget": {
+          "enum": [
+            "panel",
+            "image",
+            "text",
+            "button",
+            "slider",
+            "input_field",
+            "scroll_view"
+          ]
+        },
+        "parent_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "anchor_min": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "anchor_max": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "text": {
+          "type": "string"
+        },
+        "color": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "font_size": {
+          "type": "number"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "name",
+        "widget"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ui_configure_layout",
+    "description": "Configure UILayoutGroup on a UI container entity.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "values": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ui_configure_theme",
+    "description": "Configure UITheme or UILocalization component on an entity.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Decimal uint64 string; never convert IDs to floating point."
+        },
+        "component": {
+          "enum": [
+            "TomCat.UITheme",
+            "TomCat.UILocalization",
+            "TomCat.UILocalizedText"
+          ]
+        },
+        "values": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "entity_id",
+        "component",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "ui_inspect_layout",
+    "description": "Compute and inspect UI layout rectangles and resolved text for the active scene at a target viewport resolution.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "data_asset_list_types",
+    "description": "List discovered .tcdata ScriptableObject types in the project and compiled C# metadata.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "data_asset_create",
+    "description": "Create and register a new .tcdata data asset using ScriptableObjectDraft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "type_name": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "type_name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "data_asset_get",
+    "description": "Read typed fields and metadata from a .tcdata asset via ScriptableObjectDraft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "data_asset_set_fields",
+    "description": "Update fields on a .tcdata asset with atomic roundtrip validation via ScriptableObjectDraft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object"
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only for retrying an ambiguous call: use its returned request_id in this same MCP session. Omit for a new operation."
+        },
+        "scene_version": {
+          "type": "string",
+          "description": "Optional optimistic precondition from editor_get_status or scene_get_tree."
+        }
+      },
+      "required": [
+        "path",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "openWorldHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "data_asset_get_references",
+    "description": "Extract asset handles referenced inside a .tcdata asset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path. Asset operations are relative to Assets; project operations to TOMCAT_AUTOMATION_WORKSPACE."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false,
+      "destructiveHint": false
     }
   }
 ]
