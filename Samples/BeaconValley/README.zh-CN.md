@@ -57,6 +57,16 @@ python Samples/BeaconValley/Generate.py build/Beacon49 --world
 - Apply to Animator 3D 将草稿写入场景并提交一次历史操作，随后保存场景。Revert 放弃当前草稿。尚未逐项人工验证手柄操作、撤销、重开、Prefab 覆盖和编辑器拖动。
 - 地形工具 Settings 中可切换 Runtime dynamic LOD。修改图层或绘制权重后使用 Save and bake GPU layers，随后保存场景。生成的图集按内容命名，撤销时旧图集仍可用。Use composite albedo 切回合成色。新烘焙会保留历史文件，清理前需检查引用。
 
+## 在编辑器中写回 PCG 植被
+
+用 `--single-terrain --pcg` 生成项目副本。[Generate.py](Generate.py) 写出的 `Meadow.tcpcg` 使用固定种子，每格覆盖 256 × 256 米，包含 8 × 8 个候选点和 3 个原型。
+
+1. 进入 3D 编辑模式，双击 `Meadow.tcpcg`，选择 Terrain V2，在 PCG Placement 中按地形局部坐标设置 Tile X 和 Tile Z。
+2. 点击 Preview tile，核对新增、更新、未变化和受保护的实例组。点击 Apply to scene 写回，支持场景撤销。移动实例或重命名组后，再次写回会保护整组。修改规则或地形后请重新预览。
+3. 保存场景，检查 Console 的 HLOD 构建结果。代理写入 `Assets/HLOD/PCG-<场景句柄>/`，输入未变化时复用缓存。已有 `Assets/WorldManifest.tcworld` 时只回填当前场景中坐标匹配的分区。没有清单时仍导出代理。
+
+[联合回归](../../Scripts/VerifyGameplaySamples.py)对单地形执行两轮只读巡检。本轮每次覆盖 49 格，接受 3,062 个点，签名均为 `B3F140ED242F3D82`。自动巡检验证采样可重复性，编辑器保存与清单回填还需手动检查。详见[写回与验证记录](../../docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md#pcg-写回)。
+
 ## 分区巡游与长期压力测试
 
 ```powershell

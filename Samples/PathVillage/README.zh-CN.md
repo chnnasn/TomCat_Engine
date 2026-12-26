@@ -14,7 +14,7 @@
 - 用 WASD 或方向键移动。按 F 从当前位置投影到路径，再按一次恢复手动控制。黄色路线和小地图使用同一组采样点。
 - 靠近门后按 E 开关，L 锁定或解锁，K 重置。操作只影响范围内最近的一扇门。重载按房间的放置键和门的模板实体 ID 恢复开关状态，退出运行会清除会话数据。
 - 点击小地图设置目的地。默认用 Recast 和 Detour 在当前场景的非动态盒碰撞体上规划路线，角色控制器负责移动。手动移动或按 F 可取消目标。关闭 `UseNavigation` 可恢复直线移动。
-- `Assets/Data/Village.tcnav` 设置到达距离、重算间隔和停滞重试次数。路径不可达时停下，提示 `Path blocked`。门仍需按 E 交互。独立 Player 使用 `--test-arg nav-qa` 检查是否到达 XZ 坐标 (4, 5)。
+- [Village.tcnav](Assets/Data/Village.tcnav) 设置到达距离、重算间隔和停滞重试次数。`Portals` 中的 `From` 和 `To` 指定区域，`Entry` 和 `Exit` 指定通道两侧的落点。`Cost` 必须为正，`Bidirectional` 和 `Enabled` 默认开启。路径不可达时停下，提示 `Path blocked`。手动游玩时按 E 开门，`room-qa` 自动操作房门。独立 Player 使用 `--test-arg nav-qa` 检查是否到达 XZ 坐标 (4, 5)。
 - 场景内的玩法命令由 `PlayerMover` 统一读取。标记的 `LookupSlot` 只在对应的发布版本内有效，不能作为持久化实体 ID。
 - 在 C# 回调中卸载实例后，实例句柄立即失效。实体和脚本在回调结束后的安全点销毁。
 
@@ -47,3 +47,7 @@ cmake --build build/windows --config Release --target PathVillageRegression -- /
 脚本在 `build/PathVillageSmoke-*` 中生成样例副本和测试包，检查初始双房间、控制器移动、动态加载、开门后卸载重载、旧上下文拒绝和地图命令送达。它会保留第 60 帧截图和日志，并在画面缺少玩家或门的代表色时报错。修改样例配色、相机或构图时需同步检查取样范围。
 
 此测试通过脚本调用玩法接口。编辑器 F6、真实键鼠操作与图形窗口通关仍需按 v1.3 第 07 章单独验收。
+
+### 跨房间寻路回归
+
+在独立包运行 `.\TomCatPlayer.exe --headless --frames 3000 --fixed-delta 0.016666667 --test-arg room-qa`。控制器会根据 Village.tcnav 的入口和出口前往第一个房间，再经室外路段进入第二个房间。RoomRoute 用场景实例代次验证卸载与复用，等待门扇碰撞关闭、目标房间地板可落脚后才放行。成功日志包含 `streamed rooms=True crossings=2`。运行仓库的 [Scripts/VerifyGameplaySamples.py](../../Scripts/VerifyGameplaySamples.py) 同样会检查这条路线。

@@ -27,6 +27,16 @@ Animator 的 Root Motion Target 可选 Legacy Transform、Character Controller �
 
 [RTX 5060 Laptop 实测记录](VALIDATION.zh-CN.md) 包含六组负载的耗时、显存、进程内存和回归范围。
 
+### 验证步态检索
+
+在打包后的 Player 目录运行以下命令。
+
+```powershell
+.\TomCatPlayer.exe --headless --frames 3000 --fixed-delta 0.016666667 --test-arg motion-qa
+```
+
+[SprintSignals.cs](Assets/SprintSignals.cs) 每 30 帧切换一次目标速度，依次传入 0、2、6。检查日志中的 `[Station] selected clip=`，应依次选中 [Gait.tcmotiondb](Assets/Gait.tcmotiondb) 中的站立、行走和跑步片段。[联合回归脚本](../../Scripts/VerifyGameplaySamples.py)会核对三个片段的句柄和顺序。样例把匹配速度写入现有 Animator 混合树的 `Speed` 参数，尚未烘焙骨骼姿态特征。
+
 ### 无 GPU 的检查
 
 在仓库根目录可用以下命令。第一条模拟异常退出、超时、启动保护和损坏的帧记录。第二条在 Visual Studio 开发者终端中编译独立的边界测试，第三条只运行这个 CPU 测试。

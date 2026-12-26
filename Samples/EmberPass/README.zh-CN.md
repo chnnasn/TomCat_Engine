@@ -43,7 +43,9 @@ python -B Samples/EmberPass/Build.py build/EmberPass-Source
 
 ## 编辑和验证
 
-打开生成目录的 `Project.tcproj` 和 `Assets/Root.tomcat`。玩家 Ranger 使用统一 Animator，Warden 使用 Animator3D。选择 Animation 布局，在 Project 打开 `Blade.tcmontage` 查看 Hit 通知和 Chain 接招窗口，选择 Ranger 预览。普攻最多缓冲 250 ms，成功起手或排入连招后确认消费。命中事件驱动 `Combat.tcaudiobank` 和 `Hit.tcvfx` 的 CPU 火花。
+调整默认按键时编辑 [PlayerControls.tcinput](PlayerControls.tcinput)，调整敌人决策时编辑 [Guard.tcbt](Guard.tcbt)，修改命中特效时编辑 [Hit.tcvfx](Hit.tcvfx)。若直接修改样例源文件，重新生成项目并打包后再运行[联合回归](../../README.zh-CN.md#玩法回归)。在编辑器里修改生成项目时请直接保存并重新打包，避免重新生成覆盖修改。
+
+打开生成目录的 `Project.tcproj` 和 `Assets/Root.tomcat`。玩家 Ranger 使用统一 Animator，Warden 使用 Animator3D。选择 Animation 布局，在 Project 打开 `Blade.tcmontage` 查看 Hit 通知和 Chain 接招窗口，选择 Ranger 预览。普攻最多缓冲 250 ms，成功起手或排入连招后确认消费。命中事件驱动 `Combat.tcaudiobank` 和 `Hit.tcvfx`。双击特效资产可编辑拉伸火花和短寿命光点两条分支并预览。运行时优先绘制 GPU 火花，加入 `--test-arg cpu-effects` 可强制使用 CPU 回退。
 
 双击 `Assets/PlayerControls.tcinput` 修改默认绑定，点击 Save Asset 后重新 Cook。跟随主相机的脚本使用自动生成的 `TomCat.Generated.PlayerControls`。Player Preview 保存在编辑器工程的 Library 下，独立游戏另外按玩家槽保存。修改默认键后，已有个人改键仍然优先。
 
