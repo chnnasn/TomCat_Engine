@@ -9,6 +9,14 @@
 5. **无额外摄像机 UI 地图（I4）**：`MapAnchorComponent`、`MapMarkerComponent` 与 `UIMapViewComponent` 在 `RuntimeUI` 中直接绘制底图、路线、状态图标与边缘箭头并支持点击反查，零新增场景相机。
 6. **可选 ScriptableObject 配置（E4）**：默认无需 SO 即可运行；`Assets/Data/DoorConfigA.tcdata` / `DoorConfigB.tcdata` 演示动态菜单创建、独立草稿编辑、Play 只读隔离与打包后按 `AssetHandle` 读取。
 
+## 操作与运行边界
+
+- 用 WASD 或方向键移动。按 F 从当前位置投影到路径，再按一次恢复手动控制。黄色路线和小地图使用同一组采样点。
+- 靠近门后按 E 开关，L 锁定或解锁，K 重置。操作只影响范围内最近的一扇门。重载按房间的放置键和门的模板实体 ID 恢复开关状态，退出运行会清除会话数据。
+- 点击小地图可设置直线移动目标。角色控制器仍参与碰撞，遇到障碍物不会自动绕路。手动移动或按 F 可取消目标。
+- 场景内的玩法命令由 `PlayerMover` 统一读取。标记的 `LookupSlot` 只在对应的发布版本内有效，不能作为持久化实体 ID。
+- 在 C# 回调中卸载实例后，实例句柄立即失效。实体和脚本在回调结束后的安全点销毁。
+
 ## 验证入口
 
 ### 1. 原生自动化回归（隔离副本、不改源工程）
@@ -25,4 +33,16 @@ cmake --build build/windows --config Release --target PathVillageRegression -- /
 .\build\windows\bin\Release\TomCatCLI\TomCatCLI.exe pak --inspect build\PathVillage.tcpak
 ```
 
-> 说明：自动化回归覆盖算法、序列化、只读样例校验、Cook 与包内加载；编辑器实机交互与独立 Player 图形窗口通关需按 v1.3 第 07 章另行运行 `TomCatInut.exe` 与 `TomCatPlayer.exe` 并分别记录结果。
+### 3. 独立 Player 玩法回归（Windows Release）
+
+先构建与当前代码匹配的 CLI、Player 和托管程序集，然后生成模板。在仓库根目录运行以下命令。
+
+```powershell
+.\Scripts\Build-PlayerTemplate.ps1 -Configuration Release
+.\Tests\PathVillageRegression\RunPlayerSmoke.ps1 -Renderer vulkan
+.\Tests\PathVillageRegression\RunPlayerSmoke.ps1 -Renderer opengl
+```
+
+脚本在 `build/PathVillageSmoke-*` 中生成样例副本和测试包，检查初始双房间、控制器移动、动态加载、开门后卸载重载、旧上下文拒绝和地图命令送达。它会保留第 60 帧截图和日志，并在画面缺少玩家或门的代表色时报错。修改样例配色、相机或构图时需同步检查取样范围。
+
+此测试通过脚本调用玩法接口。编辑器 F6、真实键鼠操作与图形窗口通关仍需按 v1.3 第 07 章单独验收。

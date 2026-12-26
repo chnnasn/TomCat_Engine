@@ -1,0 +1,59 @@
+    private int probeTick;
+    private SceneInstanceHandle probeRoom;
+    private Entity? previousDoor;
+
+    private static void CheckProbe(bool ok, string reason)
+    {
+        if (!ok) throw new InvalidOperationException(reason);
+    }
+
+    private static DoorController ProbeDoor(string key)
+    {
+        foreach (var door in DoorController.ActiveDoors)
+            if (door.PlacementKey == key && door.DoorLeaf?.IsValid == true) return door;
+        throw new InvalidOperationException("Missing door " + key);
+    }
+
+    private void RunProbe()
+    {
+        switch (++probeTick)
+        {
+            case 4:
+                CheckProbe(DoorController.ActiveDoors.Count == 2, "Expected two startup doors");
+                CheckProbe(ProbeDoor("village/a") != ProbeDoor("village/b"), "Room isolation");
+                CheckProbe(RuntimeBatch.SetSplineFollowing(Entity, true), "Enable spline");
+                goto case 26;
+            case 26:
+                probeRoom = SceneInstances.InstantiateFromSceneAsset(Entity, ROOM_HANDLEUL,
+                    "probe/room", new Vector3(20, 0, 0));
+                CheckProbe(probeRoom.IsValid, "Spawn failed");
+                break;
+            case 10:
+                previousDoor = SceneInstances.ResolveEntityByName(null, probeRoom, "FrontDoor");
+                var door = ProbeDoor("probe/room");
+                CheckProbe(previousDoor?.IsValid == true && previousDoor.Id == door.Entity.Id, "Null context resolution");
+                door.OpenSpeed = 100;
+                CheckProbe(door.RequestOpen(), "Door did not start opening");
+                break;
+            case 20:
+                CheckProbe(Entity.GetComponent<Transform>().Position.Z > 0.1f, "Spline did not move controller");
+                CheckProbe(RuntimeBatch.SetSplineFollowing(Entity, false), "Disable spline");
+                CheckProbe(ProbeDoor("probe/room").IsOpen, "Door did not finish opening");
+                CheckProbe(SceneInstances.UnloadInstance(Entity, probeRoom) && !SceneInstances.IsAlive(Entity, probeRoom),
+                    "Unload did not expire handle immediately");
+                break;
+            case 36:
+                CheckProbe(!SceneInstances.UnloadInstance(previousDoor, probeRoom) &&
+                    SceneInstances.IsAlive(Entity, probeRoom), "Stale context accepted");
+                var restored = ProbeDoor("probe/room");
+                CheckProbe(restored.IsOpen && restored.OpenEventCount == 0, "Reload lost or replayed open state");
+                CheckProbe(DoorController.ActiveDoors.Count == 3 && !ProbeDoor("village/a").IsOpen &&
+                    !ProbeDoor("village/b").IsOpen, "Other rooms changed");
+                CheckProbe(RuntimeBatch.EnqueueCommand(100, 0, 0, 1, 3, 2), "Map command enqueue");
+                break;
+            case 48:
+                CheckProbe(MapWaypoint is Vector3 point && point.X == 3 && point.Z == 2, "Map command delivery");
+                Log.Info("PathVillage gameplay PASS");
+                break;
+        }
+    }
