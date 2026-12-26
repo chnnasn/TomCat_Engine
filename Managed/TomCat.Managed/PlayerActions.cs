@@ -45,7 +45,7 @@ internal static unsafe partial class NativeBridge
 }
 
 /// <summary>One native action instance per player. Call Update once before display-frame gameplay.</summary>
-public class PlayerActions : IDisposable
+public class PlayerActions : IDisposable, IGamepadPlayer
 {
     private NativeBridge.ActionRequest request;
     private readonly PlayerActionSample[] samples;
@@ -61,6 +61,7 @@ public class PlayerActions : IDisposable
         request.Asset = asset;
         request.Slot = slot;
         NativeBridge.PlayerAction(ref request);
+        PlayerSlot=request.Slot;
         defaultMap = request.Map;
         samples = new PlayerActionSample[request.Capacity];
     }
@@ -80,6 +81,31 @@ public class PlayerActions : IDisposable
         frame = Time.FrameCount;
     }
 
+    public uint PlayerSlot { get; private set; }
+    public int PairedGamepad
+    {
+        get
+        {
+            var query=request;
+            query.Operation=9;
+            NativeBridge.PlayerAction(ref query);
+            return query.Slot<16 ? (int)query.Slot : -1;
+        }
+    }
+    public bool PairGamepad(uint device) => ChangeDevice(7,device);
+    public void UnpairGamepad() => ChangeDevice(8,0);
+    public bool TryJoinGamepad(uint button=7) => ChangeDevice(10,button);
+    private bool ChangeDevice(uint operation,uint value)
+    {
+        ObjectDisposedException.ThrowIf(request.Instance==0,this);
+        var change=request;
+        change.Operation=operation;
+        change.Slot=value;
+        change.Action=value;
+        if (!NativeBridge.PlayerAction(ref change,false)) return false;
+        request.Count=0;
+        return true;
+    }
     public ActionValue Get(ulong id) => new(this, id);
     public bool RebindKey(ulong bindingId, KeyCode key)
     {

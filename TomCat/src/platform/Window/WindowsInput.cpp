@@ -167,6 +167,16 @@ namespace TomCat {
 		return s_AutomationFrame ? s_AutomationFrame->Focused : s_FrameWindowFocused;
 	}
 
+	std::string GamepadModel(uint32_t index)
+	{
+		if (index >= Input::MaximumGamepads || !s_FrameGamepads[index].Connected || s_AutomationFrame) return {};
+#ifndef TC_PLATFORM_WEB
+		if (auto guid = glfwGetJoystickGUID(GLFW_JOYSTICK_1 + int(index))) return guid;
+#endif
+		const auto& name = s_FrameGamepads[index].Name;
+		return name.empty() ? "Standard Gamepad" : name;
+	}
+
 	Input::GamepadSnapshot Input::GetGamepadSnapshot(uint32_t index)
 	{
 		if (s_AutomationFrame) return {};

@@ -33,6 +33,7 @@ public:
 	bool Confirm(uint64_t action, uint64_t sequence);
 	void Clear(uint64_t action);
 	void Reset();
+	void DeviceChanged() { Reset(); m_Connected=false; m_SuppressJoin=true; }
 	bool SetKey(uint64_t binding, uint32_t code, const std::filesystem::path& path, std::string& error);
 	bool LoadOverrides(const std::filesystem::path& path, std::string& error);
 	const InputActionAsset& Asset() const { return m_Asset; }
@@ -53,7 +54,7 @@ private:
 	std::vector<ActionSample> m_Samples;
 	uint64_t m_Map = 0, m_Sequence = 0, m_Dropped = 0;
 	uint32_t m_Slot;
-	bool m_Focused = true, m_Connected = false;
+	bool m_Focused = true, m_Connected = false, m_SuppressJoin = false;
 };
 
 struct ActionRecording

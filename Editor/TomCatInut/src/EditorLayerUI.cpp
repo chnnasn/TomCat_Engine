@@ -636,6 +636,8 @@ namespace TomCat {
                     std::string label="Player "+std::to_string(player.Slot)+" / "+player.Context;
                     if (ImGui::CollapsingHeader(label.c_str(),ImGuiTreeNodeFlags_DefaultOpen))
                     {
+                        if (player.Gamepad<0) ImGui::TextDisabled("Gamepad disconnected or unpaired");
+                        else ImGui::Text("Gamepad %d",player.Gamepad);
                         ImGui::TextWrapped("Owner %llu   Dropped %llu   Last confirmed %llu   Buffered %.2f ms",
                             player.Owner,player.Dropped,player.Consumed,player.LastBufferAgeMs);
                         if (ImGui::Button(player.Recording ? "Stop" : "Record"))

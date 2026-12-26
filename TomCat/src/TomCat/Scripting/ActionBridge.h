@@ -3,7 +3,7 @@
 #include <vector>
 #include <string>
 
-namespace TomCat { struct ActionSample; }
+namespace TomCat { class Scene; struct ActionSample; }
 namespace TomCat::Scripting {
 	struct PlayerActionRequest
 	{
@@ -40,11 +40,13 @@ namespace TomCat::Scripting {
 		size_t Recorded;
 		bool Recording;
 		std::string Context;
+		int32_t Gamepad = -1;
 		struct Row { std::string Name; uint64_t Binding, Sequence; float X,Y,Progress; uint32_t Flags; };
 		std::vector<Row> Rows;
 	};
 	std::vector<PlayerActionDebug> InspectPlayerActions();
 	bool RecordPlayerActions(uint64_t instance, bool start);
 	size_t ReplayPlayerActions(uint64_t instance);
+	uint32_t PairedGamepad(Scene& scene, uint32_t slot);
 	void ReleasePlayerActions(uint64_t session);
 }

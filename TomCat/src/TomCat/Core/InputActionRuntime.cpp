@@ -82,7 +82,8 @@ std::span<const ActionSample> InputActionRuntime::Evaluate(const ActionFrame& fr
 	const bool unplugged = m_Connected && !pad.Connected;
 	const bool changed = m_Map && m_Map != mapID;
 	const bool resumed = !m_Focused && frame.Focused;
-	const bool reconnected = m_Map && !m_Connected && pad.Connected;
+	const bool reconnected = (m_Map || m_SuppressJoin) && !m_Connected && pad.Connected;
+	if (frame.Focused && pad.Connected) m_SuppressJoin=false;
 	m_Samples.clear();
 	if (changed || !frame.Focused || unplugged)
 	{

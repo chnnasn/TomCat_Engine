@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Scripting/ActionBridge.h"
 #include "RuntimeUI.h"
 #include "UIMapSystem.h"
 #include "TomCat/Core/RuntimeBatchBuffer.h"
@@ -2872,7 +2873,7 @@ namespace TomCat {
 			if (player.Enabled && player.PlayerSlot < slot && scene.IsActiveInHierarchy(Entity(raw,&scene)))
 				slot = player.PlayerSlot;
 		}
-		return slot == Input::MaximumGamepads ? 0 : slot;
+		return Scripting::PairedGamepad(scene,slot == Input::MaximumGamepads ? 0 : slot);
 	}
 
 	void RuntimeUISystem::PrepareFixedInputCapture(Scene& scene,
