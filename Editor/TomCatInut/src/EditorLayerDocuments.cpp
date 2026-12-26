@@ -108,6 +108,7 @@ namespace TomCat {
 
 	void EditorLayer::InitializeSceneHistory(bool isSaved)
 	{
+		m_GameplayTools.PlacementChanged=false;
 		m_PrefabFileEdits.clear();
 		CancelSceneTransaction();
 		std::string archive;
@@ -349,6 +350,18 @@ namespace TomCat {
 			return;
 		}
 		m_SceneHistory.MarkSaved();
+		// Keep tracking this scene through undo/redo. The HLOD input hash skips unchanged clusters.
+		if (m_CurrentProject && m_GameplayTools.PlacementChanged) {
+			m_WorldPartitionPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());
+			auto handle=GetSavedEditorSceneHandle();
+			if (!uint64_t(handle)) handle=AssetManager::Get().ImportAsset(m_EditorScenePath);
+			std::string message;
+			bool ok=m_WorldPartitionPanel.RebuildPlacement(*m_EditorScene,handle,message);
+			if (!ok) {
+				m_ConsolePanel.Push(ConsoleMessageSeverity::Error,message,"PCG HLOD");
+				FocusEditorPanel("Console",m_ShowConsolePanel);
+			}
+		}
 		std::string recoveryError;
 		if (!m_RecoveryService.RemoveRecovery(
 			m_EditorScenePath, recoveryError))

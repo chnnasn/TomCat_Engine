@@ -43,7 +43,7 @@ namespace TomCat {
         void History(bool forward);
         bool Save();
         const std::string& Error() const { return error; }
-        const TerrainSurfaceV2* GetActiveTerrainV2() const { return data.get(); }
+        const TerrainSurfaceV2* GetActiveTerrainV2() const { return preview.owner ? data.get() : nullptr; }
         const glm::mat4& GetActiveTerrainWorld() const { return preview.world; }
 
         // Programmatic control for editor UI regression and layout verification.

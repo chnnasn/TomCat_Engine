@@ -17,6 +17,7 @@ namespace TomCat {
 	public:
 		WorldPartitionPanel();
 
+		bool RebuildPlacement(Scene& scene,AssetHandle sceneID,std::string& message);
 		void SetProjectRoot(const std::filesystem::path& projectRoot);
 		void OnImGuiRender(bool* open, Scene* scene, const glm::vec3& cameraWorldPos, bool isPlayMode);
 

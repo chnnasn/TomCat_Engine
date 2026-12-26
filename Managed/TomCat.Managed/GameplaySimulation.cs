@@ -89,7 +89,7 @@ public sealed class ParticleEffect
 }
 
 public readonly record struct Placement(ulong Id, Vector3 Position, float Yaw, int Prototype);
-public sealed record PlacementRule(int Version, ulong Seed, int Side, float CellSize, int Prototypes)
+public sealed record PlacementRule(int Version, ulong Seed, int Side, float CellSize, int Prototypes, float MinNormalY=.8f)
 {
     public static PlacementRule Load(ulong asset) => NativeBridge.ReadGameplay<PlacementRule>(asset,27);
     private static ulong Mix(ulong x)
@@ -105,7 +105,8 @@ public sealed record PlacementRule(int Version, ulong Seed, int Side, float Cell
     public IEnumerable<Placement> Generate(int tileX, int tileZ, Func<float,float,float?> sample,
         CancellationToken cancel=default)
     {
-        if (Version!=1 || Side is <=0 or >1024 || !(CellSize>0) || !float.IsFinite(CellSize) || Prototypes<=0)
+        if (Version!=1 || Side is <=0 or >256 || !(CellSize>=.001f && CellSize<=10000) ||
+            Prototypes is <=0 or >16 || !(MinNormalY>=0 && MinNormalY<=1))
             throw new InvalidDataException("Invalid placement rule");
         for (int z=0; z<Side; ++z)
         for (int x=0; x<Side; ++x)

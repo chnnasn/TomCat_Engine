@@ -883,6 +883,93 @@ namespace TomCat {
 			outEntries.push_back(std::move(entry));
 			++added;
 		}
+		// One source per instance so fields spanning partition boundaries are split correctly.
+		// Use CPU primitive geometry so command-line bakes work without a rendering context.
+		auto foliage=registry.view<ID,Transform,FoliageComponent>();
+		for (auto raw:foliage)
+		{
+			Entity entity(raw,&scene);
+			auto& fc=foliage.get<FoliageComponent>(raw);
+			if (!fc.Enabled || fc.Color.a<.99f || !scene.IsActiveInHierarchy(entity) ||
+				entity.HasComponent<CSharpScripts>() || entity.HasComponent<Rigidbody3D>()) continue;
+			fc.EnsureInstancesDecoded();
+			if (fc.Instances.empty()) continue;
+			std::vector<Vertex> vertices;
+			std::vector<uint32_t> indices;
+			AssetHandle meshID=fc.MeshHandle;
+			if (!uint64_t(meshID))
+			{
+				if (!Mesh::GeneratePrimitive(static_cast<MeshPrimitive>(fc.PrimitiveType),vertices,indices)) continue;
+				meshID=AssetHandle(0xFFFF000000000000ULL|uint64_t(fc.PrimitiveType));
+			}
+			else
+			{
+				Ref<Mesh> mesh;
+				Ref<Model> model;
+				assets.ResolveSharedMeshResource(meshID,mesh,model,true);
+				auto append=[&](const Ref<Mesh>& part) {
+					if (!part || !part->GetVertices()) return;
+					uint32_t offset=uint32_t(vertices.size());
+					for (auto i:part->GetTriangleIndices()) indices.push_back(offset+i);
+					auto& src=*part->GetVertices();
+					vertices.insert(vertices.end(),src.begin(),src.end());
+				};
+				if (model && model->GetSkeleton().Bones.empty())
+					for (auto& part:model->GetSubmeshes()) append(part.Mesh);
+				else if (!model) append(mesh);
+			}
+			if (indices.empty() || vertices.empty()) {
+				if (outError) *outError="Unresolved foliage mesh";
+				continue;
+			}
+			// Simplify the prototype once, before replicating it across a dense field.
+			if (indices.size()>96) {
+				std::vector<uint32_t> lod(indices.size());
+				size_t n=meshopt_simplify(lod.data(),indices.data(),indices.size(),&vertices[0].Position.x,
+					vertices.size(),sizeof(Vertex),96,.1f);
+				if (n>=3) { lod.resize(n); indices.swap(lod); }
+			}
+			std::vector<uint32_t> remap(vertices.size(),UINT32_MAX);
+			std::vector<Vertex> compact;
+			for (auto& index:indices) {
+				auto& mapped=remap[index];
+				if (mapped==UINT32_MAX) {
+					mapped=uint32_t(compact.size());
+					compact.push_back(vertices[index]);
+				}
+				index=mapped;
+			}
+			vertices.swap(compact);
+			auto parent=scene.GetRuntimeRenderTransform(entity.GetUUID());
+			for (size_t i=0;i<fc.Instances.size();++i)
+			{
+				const auto& inst=fc.Instances[i];
+				float c=std::cos(inst.Yaw)*inst.Scale, s=std::sin(inst.Yaw)*inst.Scale;
+				glm::mat4 local({c,0,-s,0},{0,inst.Scale,0,0},{s,0,c,0},{inst.Position,1});
+				HlodSourceMeshEntry entry;
+				entry.EntityId=UUID(HashMix64(uint64_t(entity.GetUUID())^HashMix64(i+1)));
+				entry.MeshHandle=meshID;
+				entry.MaterialHandle=fc.MaterialHandle;
+				entry.PrimitiveType=fc.PrimitiveType;
+				entry.WorldTransform=parent*local;
+				if (std::abs(glm::determinant(glm::mat3(entry.WorldTransform)))<1e-10f) continue;
+				auto normals=glm::transpose(glm::inverse(glm::mat3(entry.WorldTransform)));
+				entry.BoundsMin=glm::vec3(1e30f);
+				entry.BoundsMax=glm::vec3(-1e30f);
+				entry.WorldVertices=vertices;
+				for(auto& v:entry.WorldVertices) {
+					v.Position=glm::vec3(entry.WorldTransform*glm::vec4(v.Position,1));
+					auto normal=normals*v.Normal;
+					v.Normal=glm::dot(normal,normal)>1e-8f ? glm::normalize(normal) : glm::vec3(0,1,0);
+					entry.BoundsMin=glm::min(entry.BoundsMin,v.Position);
+					entry.BoundsMax=glm::max(entry.BoundsMax,v.Position);
+				}
+				entry.Indices=indices;
+				entry.TriangleCount=uint32_t(indices.size()/3);
+				outEntries.push_back(std::move(entry));
+				++added;
+			}
+		}
 		return added;
 	}
 

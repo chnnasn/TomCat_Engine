@@ -283,6 +283,8 @@ namespace TomCat {
                 ImGui::MenuItem("Runtime Scenes", nullptr, &m_ShowRuntimeScenes);
                 ImGui::MenuItem("Lighting & GI", nullptr, &m_ShowLightingPanel);
                 ImGui::MenuItem("Input Actions", nullptr, &m_ShowInputActionsPanel);
+                ImGui::MenuItem("VFX Graph",nullptr,&m_GameplayTools.ShowGraph);
+                ImGui::MenuItem("PCG Placement",nullptr,&m_GameplayTools.ShowPlacement);
                 ImGui::MenuItem("Input Debugger", nullptr, &m_ShowInputDebugger);
                 ImGui::MenuItem("Physics Capture", nullptr, &m_ShowPhysicsCapture);
                 ImGui::MenuItem("Foliage", nullptr, &m_ShowFoliagePanel);
@@ -722,6 +724,10 @@ namespace TomCat {
             }
             ImGui::End();
         }
+        m_GameplayTools.Sync(m_CurrentProject ? m_CurrentProject->GetAssetPath().parent_path() : std::filesystem::path{});
+        if (m_GameplayTools.Render(m_SceneHierarchyPanel.GetSelectedEntity(),m_Surface.GetActiveTerrainV2(),
+                m_Surface.GetActiveTerrainWorld(),m_ActiveScene && m_SceneState==SceneState::Edit && !m_Is2DMode))
+            CommitImmediateSceneTransaction("Bake PCG foliage");
         if (!m_ShowInputActionsPanel) m_InputActionsPanel.Cancel();
         if (m_ShowInputActionsPanel)
         {

@@ -53,6 +53,65 @@ namespace TomCat {
 		m_StatusMessage = "Loaded WorldManifest.tcworld";
 	}
 
+	bool WorldPartitionPanel::RebuildPlacement(Scene& scene,AssetHandle sceneID,std::string& message)
+	{
+		if (!uint64_t(sceneID) || m_ProjectRoot.empty() || !m_ManifestReadable) {
+			message="HLOD requires a registered scene and readable world manifest.";
+			return false;
+		}
+		const auto path=m_ProjectRoot/"Assets"/"WorldManifest.tcworld";
+		auto current=[&]() {
+			std::error_code ec;
+			bool exists=std::filesystem::exists(path,ec);
+			return !ec && exists==m_HasBaseline &&
+				(!exists || (std::filesystem::last_write_time(path,ec)==m_Baseline && !ec));
+		};
+		if (!current()) { message="WorldManifest changed externally. Reload before rebuilding."; return false; }
+		std::vector<HlodSourceMeshEntry> entries;
+		BatchHlodBuilder::CollectEntriesFromScene(scene,entries,&message);
+		if (!message.empty()) return false;
+		BatchHlodBuildOptions opts;
+		opts.CellSize=m_Manifest.CellSize;
+		const auto outDir=m_ProjectRoot/"Assets"/"HLOD"/("PCG-"+std::to_string(uint64_t(sceneID)));
+		std::unordered_map<uint64_t,HlodClusterResult> previous;
+		for (auto& [id,cl]:m_HlodCache)
+			if (std::filesystem::path(cl.ExportedObjPath).parent_path()==outDir) previous[id]=cl;
+		m_LastHlodReport=BatchHlodBuilder::BuildAndExportProxies(entries,opts,outDir,&previous);
+		if (!m_LastHlodReport.Succeeded) { message=m_LastHlodReport.Error; return false; }
+		auto next=m_Manifest;
+		bool update=false;
+		// Never publish the editor's example grid, nor replace a different scene's proxy.
+		if (m_HasBaseline)
+			for (auto& cell:next.Cells)
+				if (cell.SceneHandle==sceneID) {
+					update=true;
+					cell.BakeDependencyHash=0;
+					cell.HlodProxyHandle=AssetHandle(0);
+				}
+		for (const auto& cl:m_LastHlodReport.Clusters) {
+			auto handle=AssetManager::Get().ImportAsset(cl.ExportedObjPath);
+			if (!uint64_t(handle)) { message="Cannot import "+cl.ExportedObjPath; return false; }
+			m_HlodCache[BatchHlodBuilder::MakeClusterKey(cl.CellX,cl.CellZ,cl.ClusterIndex)]=cl;
+			for (auto& cell:next.Cells)
+				if (update && cell.SceneHandle==sceneID && cell.X==cl.CellX && cell.Z==cl.CellZ) {
+					cell.HlodProxyHandle=handle;
+					cell.BakeDependencyHash=cl.InputHash;
+				}
+		}
+		if (update) {
+			if (!current() || !next.Validate().Valid) { message="World manifest conflict or invalid cell."; return false; }
+			if (!next.SaveToFile(path,&message)) return false;
+			std::error_code ec;
+			m_Baseline=std::filesystem::last_write_time(path,ec);
+			m_HasBaseline=!ec;
+			m_Manifest=std::move(next);
+		}
+		message="PCG HLOD rebuilt "+std::to_string(m_LastHlodReport.ClustersRebuilt)+
+			", reused "+std::to_string(m_LastHlodReport.ClustersReused);
+		m_StatusMessage=message;
+		return true;
+	}
+
 	void WorldPartitionPanel::SyncSnapshotFromManifest(Scene* scene, const glm::vec3* cameraWorldPos)
 	{
 		if (scene && cameraWorldPos && m_AutoFollowCamera)

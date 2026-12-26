@@ -187,7 +187,7 @@ public sealed class BeaconValley : MonoBehaviour
         float? Sample(float px, float pz)
         {
             var hit = Physics3D.Raycast(new(px,200,pz),Vector3.down,220,1);
-            if (hit == null || hit.Value.Normal.Y < .8f ||
+            if (hit == null || hit.Value.Normal.Y < rule.MinNormalY ||
                 !hit.Value.Entity.Name.StartsWith(terrain,StringComparison.Ordinal)) return null;
             if (Physics3D.CheckSphere(hit.Value.Point + Vector3.up*.5f,.45f,2)) return null;
             return hit.Value.Point.Y;

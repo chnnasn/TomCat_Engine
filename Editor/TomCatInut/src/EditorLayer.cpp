@@ -285,6 +285,14 @@ namespace TomCat {
 		m_ContentBrowserPanel.SetAuthoringAssetOpenCallback(
 			[this](AssetHandle handle, AssetType type)
 			{
+				if ((type==AssetType::VisualEffect || type==AssetType::ProceduralGraph) && m_CurrentProject)
+				{
+					m_GameplayTools.Sync(m_CurrentProject->GetAssetPath().parent_path());
+					bool effect=type==AssetType::VisualEffect;
+					m_GameplayTools.Open(handle,effect);
+					FocusEditorPanel(effect?"VFX Graph":"PCG Placement",effect?m_GameplayTools.ShowGraph:m_GameplayTools.ShowPlacement);
+					return;
+				}
 				if (type == AssetType::InputActions && m_CurrentProject)
 				{
 					m_InputActionsPanel.SetProjectRoot(m_CurrentProject->GetAssetPath().parent_path());

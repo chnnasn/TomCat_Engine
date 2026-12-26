@@ -1,4 +1,6 @@
 #include "tcpch.h"
+#include "TomCat/Gameplay/VfxGraph.h"
+#include "TomCat/Gameplay/PlacementBake.h"
 #include "TomCat/Core/InputActionAsset.h"
 #include "ImporterRegistry.h"
 #include "AudioArtifact.h"
@@ -517,6 +519,18 @@ namespace TomCat {
 				{
 					result.Error = "source asset is empty";
 					return result;
+				}
+				if (m_Type == AssetType::ProceduralGraph)
+				{
+					PlacementRule rule;
+					if (!rule.Parse(std::string(request.SourceBytes.begin(),request.SourceBytes.end()), result.Error))
+						return result;
+				}
+				if (m_Type == AssetType::VisualEffect)
+				{
+					VfxGraph graph;
+					if (!graph.Parse(std::string(request.SourceBytes.begin(),request.SourceBytes.end()), result.Error))
+						return result;
 				}
 				if (m_Type == AssetType::InputActions)
 				{

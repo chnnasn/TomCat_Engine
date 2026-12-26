@@ -9,6 +9,7 @@
 #include "panels/TerrainPanel.h"
 #include "panels/TerrainSurfaceTool.h"
 #include "panels/InputActionsPanel.h"
+#include "panels/GameplayToolsPanel.h"
 #include "panels/FoliagePanel.h"
 #include "panels/WorldPartitionPanel.h"
 #include "panels/ShaderGraphPanel.h"
@@ -432,6 +433,7 @@ namespace TomCat {
         int m_CaptureFrame = 0;
         char m_ActionFilter[96]{};
         InputActionsPanel m_InputActionsPanel;
+        GameplayToolsPanel m_GameplayTools;
         bool m_ShowFoliagePanel = false;
         FoliagePanel m_FoliagePanel;
         bool m_ShowWorldPartitionPanel = false;
