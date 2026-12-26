@@ -1,5 +1,6 @@
 #include "tcpch.h"
 #include "ScriptEngine.h"
+#include "TomCat/Scene/SceneInstanceManager.h"
 
 #include "ScriptGlue.h"
 
@@ -652,6 +653,7 @@ namespace TomCat::Scripting {
 			if (entity && entity.HasComponent<CSharpScripts>())
 				entity.RemoveComponent<CSharpScripts>();
 		}
+		scene.GetSceneInstances().RollbackCreatedRoots(scene, entityIDs);
 		for (auto iterator = entityIDs.rbegin(); iterator != entityIDs.rend(); ++iterator)
 		{
 			Entity entity = scene.FindEntityByUUID(*iterator);
@@ -1147,6 +1149,15 @@ namespace TomCat::Scripting {
 	{
 		Scene* scene = ResolveScene(handle);
 		return scene ? scene->FindEntityByUUID(UUID(handle.EntityId)) : Entity{};
+	}
+
+	EntityHandleV1 ScriptEngine::HandleForSceneEntity(const Scene& scene, UUID entity) const
+	{
+		std::lock_guard<std::mutex> lock(m_Mutex);
+		for (const auto& [session, binding] : m_Scenes)
+			if (binding.ScenePointer == &scene)
+				return { session, static_cast<uint64_t>(entity), binding.RuntimeGeneration };
+		return {};
 	}
 
 	uint64_t ScriptEngine::GetRuntimeGeneration(uint64_t sceneSessionId) const

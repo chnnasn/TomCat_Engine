@@ -734,7 +734,9 @@ namespace TomCat {
 			m_PendingRuntimeEntityCreates.clear();
 			return;
 		}
-		if (m_FlushingRuntimeEntityCreates || m_PendingRuntimeEntityCreates.empty())
+		if (m_FlushingRuntimeEntityCreates) return;
+		if (m_SceneInstances) m_SceneInstances->FlushPendingUnloads(*this);
+		if (m_PendingRuntimeEntityCreates.empty())
 			return;
 		// This function is the authoritative safe-point commit. Never expose a
 		// just-created entity to managed OnCreate until its physics proxies exist.
@@ -783,6 +785,7 @@ namespace TomCat {
 				if (entity && entity.HasComponent<CSharpScripts>())
 					entity.RemoveComponent<CSharpScripts>();
 			}
+			GetSceneInstances().RollbackCreatedRoots(*this, batch);
 			for (auto iterator = batch.rbegin(); iterator != batch.rend(); ++iterator)
 			{
 				Entity entity = FindEntityByUUID(*iterator);
@@ -875,13 +878,6 @@ namespace TomCat {
 		m_ContactFilter = new SceneContactFilter2D(this);
 		m_ContactListener = new SceneContactListener();
 		++m_RuntimeSessionGeneration;
-		m_RuntimeRunning = true;
-		RuntimeBatchService::Get().BeginSession(m_RuntimeSessionGeneration);
-		GetSceneInstances().SetUnloadCallback([](SceneInstanceHandle handle, const std::string&)
-		{
-			RuntimeBatchService::Get().MapMarkers().RemoveProducer(handle.Pack());
-		});
-
 		// Auto-instantiate SceneInstanceAnchor entities BEFORE physics & scripts start so
 		// instantiated room colliders and MonoBehaviours initialize automatically.
 		{
@@ -916,6 +912,10 @@ namespace TomCat {
 			}
 		}
 
+		// Only subsequent spawns enter the dynamic attachment queue. The initial
+		// scan includes all anchors, and OnCreate may still spawn more rooms.
+		m_RuntimeRunning = true;
+		RuntimeBatchService::Get().BeginSession(static_cast<uint64_t>(UUID()));
 		if (!RebuildRuntimePhysicsWorld(false))
 		{
 			TC_Core_Error("Failed to initialize the runtime 2D physics world");
@@ -962,7 +962,7 @@ namespace TomCat {
 		m_PendingRuntimeEntityCreates.clear();
 		m_FlushingRuntimeEntityCreates = false;
 		DetachRuntimeScripts();
-		if (m_SceneInstances && m_SceneInstances->GetActiveInstanceCount() > 0)
+		if (m_SceneInstances)
 			m_SceneInstances->ClearAll(this);
 		if (wasRunning)
 			RuntimeBatchService::Get().RetireSession();

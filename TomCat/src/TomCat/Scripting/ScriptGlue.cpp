@@ -185,6 +185,18 @@ namespace TomCat::Scripting {
 			return ScriptEngine::Get().ResolveScene(handle);
 		}
 
+		// An explicit context is never allowed to fall through to a different scene.
+		Scene* ResolveInstanceHost(EntityHandleV1 context)
+		{
+			if (context.SceneSessionId || context.EntityId || context.RuntimeGeneration)
+			{
+				Entity entity = Resolve(context);
+				return entity ? entity.GetScene() : nullptr;
+			}
+			auto* manager = SceneManager::GetRuntime();
+			return manager ? manager->GetActiveScene().get() : nullptr;
+		}
+
 		namespace {
 
 		int32_t LogCallback(int32_t level, const NativeUtf8View* message) noexcept
@@ -1117,13 +1129,6 @@ namespace TomCat::Scripting {
                     return Code(ScriptStatus::Success);
                 }
                 if (capability == SceneInstanceCapabilityName) {
-                    auto resolveHostScene = [](EntityHandleV1 context) -> Scene* {
-                        if (Scene* s = ResolveScene(context))
-                            return s;
-                        if (SceneManager* mgr = SceneManager::GetRuntime())
-                            return mgr->GetActiveScene().get();
-                        return nullptr;
-                    };
                     auto instantiateCb = [](EntityHandleV1 context, uint64_t sceneAssetHandle,
                         NativeUtf8View placementKey, NativeVector3 position, NativeVector3 rotation,
                         NativeVector3 scale, uint64_t* outPackedHandle) noexcept -> int32_t {
@@ -1131,11 +1136,7 @@ namespace TomCat::Scripting {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
                             if (!outPackedHandle || sceneAssetHandle == 0) return Code(ScriptStatus::InvalidArgument);
                             *outPackedHandle = 0;
-                            Scene* scene = ResolveScene(context);
-                            if (!scene) {
-                                if (SceneManager* mgr = SceneManager::GetRuntime())
-                                    scene = mgr->GetActiveScene().get();
-                            }
+                            Scene* scene = ResolveInstanceHost(context);
                             if (!scene) return Code(ScriptStatus::InvalidState);
                             std::string key;
                             if (!ReadUtf8(placementKey, key)) return Code(ScriptStatus::InvalidArgument);
@@ -1159,11 +1160,7 @@ namespace TomCat::Scripting {
                     auto isAliveCb = [](EntityHandleV1 context, uint64_t packedHandle) noexcept -> int32_t {
                         return Guard([&]() {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
-                            Scene* scene = ResolveScene(context);
-                            if (!scene) {
-                                if (SceneManager* mgr = SceneManager::GetRuntime())
-                                    scene = mgr->GetActiveScene().get();
-                            }
+                            Scene* scene = ResolveInstanceHost(context);
                             if (!scene) return 0;
                             return scene->GetSceneInstances().IsAlive(SceneInstanceHandle::Unpack(packedHandle)) ? 1 : 0;
                         });
@@ -1174,33 +1171,25 @@ namespace TomCat::Scripting {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
                             if (!outEntity) return Code(ScriptStatus::InvalidArgument);
                             *outEntity = {};
-                            Scene* scene = ResolveScene(context);
-                            if (!scene) {
-                                if (SceneManager* mgr = SceneManager::GetRuntime())
-                                    scene = mgr->GetActiveScene().get();
-                            }
+                            Scene* scene = ResolveInstanceHost(context);
                             if (!scene) return Code(ScriptStatus::InvalidState);
                             std::string name;
                             if (!ReadUtf8(entityName, name) || name.empty()) return Code(ScriptStatus::InvalidArgument);
                             Entity found = scene->GetSceneInstances().ResolveEntityByName(
                                 *scene, SceneInstanceHandle::Unpack(packedHandle), name);
                             if (!found) return Code(ScriptStatus::NotFound);
-                            outEntity->SceneSessionId = context.SceneSessionId;
-                            outEntity->EntityId = static_cast<uint64_t>(found.GetUUID());
+                            *outEntity = ScriptEngine::Get().HandleForSceneEntity(*scene, found.GetUUID());
+                            if (!outEntity->SceneSessionId) return Code(ScriptStatus::InvalidState);
                             return Code(ScriptStatus::Success);
                         });
                     };
                     auto unloadCb = [](EntityHandleV1 context, uint64_t packedHandle, int32_t saveState) noexcept -> int32_t {
                         return Guard([&]() {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
-                            Scene* scene = ResolveScene(context);
-                            if (!scene) {
-                                if (SceneManager* mgr = SceneManager::GetRuntime())
-                                    scene = mgr->GetActiveScene().get();
-                            }
+                            Scene* scene = ResolveInstanceHost(context);
                             if (!scene) return Code(ScriptStatus::InvalidState);
-                            return scene->GetSceneInstances().UnloadInstance(
-                                *scene, SceneInstanceHandle::Unpack(packedHandle), saveState != 0)
+                            return scene->GetSceneInstances().RequestUnload(
+                                SceneInstanceHandle::Unpack(packedHandle), saveState != 0)
                                 ? Code(ScriptStatus::Success) : Code(ScriptStatus::NotFound);
                         });
                     };
@@ -1208,11 +1197,7 @@ namespace TomCat::Scripting {
                         NativeUtf8View key, NativeUtf8View value) noexcept -> int32_t {
                         return Guard([&]() {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
-                            Scene* scene = ResolveScene(context);
-                            if (!scene) {
-                                if (SceneManager* mgr = SceneManager::GetRuntime())
-                                    scene = mgr->GetActiveScene().get();
-                            }
+                            Scene* scene = ResolveInstanceHost(context);
                             if (!scene) return Code(ScriptStatus::InvalidState);
                             std::string pk, k, v;
                             if (!ReadUtf8(placementKey, pk) || !ReadUtf8(key, k) || !ReadUtf8(value, v) || pk.empty() || k.empty())
@@ -1226,11 +1211,7 @@ namespace TomCat::Scripting {
                         return Guard([&]() {
                             if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
                             if (!requiredOut) return Code(ScriptStatus::InvalidArgument);
-                            Scene* scene = ResolveScene(context);
-                            if (!scene) {
-                                if (SceneManager* mgr = SceneManager::GetRuntime())
-                                    scene = mgr->GetActiveScene().get();
-                            }
+                            Scene* scene = ResolveInstanceHost(context);
                             if (!scene) return Code(ScriptStatus::InvalidState);
                             std::string pk, k;
                             if (!ReadUtf8(placementKey, pk) || !ReadUtf8(key, k) || pk.empty() || k.empty())
@@ -1241,7 +1222,6 @@ namespace TomCat::Scripting {
                             return WriteUtf8(val, buffer, capacity, requiredOut);
                         });
                     };
-                    (void)resolveHostScene;
                     const NativeSceneInstanceApiV1 api{
                         1, sizeof(NativeSceneInstanceApiV1),
                         +instantiateCb, +isAliveCb, +resolveByNameCb, +unloadCb, +setStateCb, +getStateCb

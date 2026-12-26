@@ -157,9 +157,9 @@ internal static unsafe partial class NativeBridge
 				&found);
 			if (status != 0 || found.EntityId == 0)
 				return null;
-			ulong sessionId = found.SceneSessionId != 0 ? found.SceneSessionId : (context?.SceneSessionId ?? 0UL);
-			ulong gen = context?.RuntimeGeneration ?? 0UL;
-			return new Entity(sessionId, found.EntityId, gen);
+			if (found.SceneSessionId == 0 || found.RuntimeGeneration == 0)
+				return null;
+			return new Entity(found.SceneSessionId, found.EntityId, found.RuntimeGeneration);
 		}
 	}
 

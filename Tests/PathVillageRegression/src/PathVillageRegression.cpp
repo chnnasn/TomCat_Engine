@@ -483,6 +483,24 @@ namespace {
 		}
 		Require(instances.GetActiveInstanceCount() == 2, "Only A2 and B should remain active after 100 cycles");
 
+		auto otherWorld = CreateRef<Scene>();
+		auto& other = otherWorld->GetSceneInstances();
+		const auto otherHandle = other.InstantiateFromSceneTemplate(*otherWorld, *roomTemplate, AssetHandle(9001), optA, err);
+		Require(otherHandle.Slot == handleA.Slot && !other.IsAlive(handleA) && !other.UnloadInstance(*otherWorld, handleA),
+			"Old session handle must not unload a reused slot in a new scene");
+		Require(other.IsAlive(otherHandle), "Unrelated new room must survive");
+		auto failedRoots = other.FindRecord(otherHandle)->OwnedEntities;
+		other.RollbackCreatedRoots(*otherWorld, failedRoots);
+		Require(!other.IsAlive(otherHandle) && !otherWorld->FindEntityByUUID(failedRoots.front()),
+			"Failed dynamic startup must retire the handle as well as the ECS root");
+		Require(instances.FindOwner(doorB.GetUUID())->PlacementKey == "village/b", "Room membership must be queryable");
+		Require(instances.UnloadInstance(*world, handleA2, true), "Unload A2");
+		optA.RestoreSavedState = false;
+		Require(instances.InstantiateFromSceneTemplate(*world, *roomTemplate, AssetHandle(9001), optA, err).IsValid()
+			&& !instances.TryGetInstanceStateValue("village/a", "door_open", restoredState),
+			"A fresh instance must honor RestoreSavedState=false");
+		std::cout << "[PASS] Cross-session handle rejection, failed root rollback and fresh room state" << std::endl;
+
 		// Ch.02 RuntimeBatchService: zero-copy ScopedRead, safe-point deferred publish, retirement, bounded queue dedup
 		auto& batch = RuntimeBatchService::Get();
 		batch.BeginSession(42);
@@ -1236,6 +1254,8 @@ namespace {
 		sp.Points.push_back({ 2, { 10.0f, 0.0f, 10.0f }, { -4,0,0 }, { 0,0,0 }, 0 });
 
 		Require(host->OnRuntimeStart(), "Host Scene::OnRuntimeStart failed");
+		Require(host->GetPendingRuntimeEntityCreateCount() == 0,
+			"Startup anchors must never be queued for a second dynamic activation");
 		Require(host->GetSceneInstances().GetActiveInstanceCount() == 2,
 			"OnRuntimeStart must auto-instantiate both SceneInstanceAnchor rooms");
 		const auto hA = host->GetSceneInstances().FindByPlacementKey("village/a");
@@ -1253,6 +1273,18 @@ namespace {
 			Require(mRd.Valid() && mRd.Span().size() == 2, "Runtime step must publish both room FrontDoor markers");
 			Require(sRd.Valid() && sRd.Span().size() >= 8, "Runtime step must publish active SplinePath samples");
 		}
+		SceneInstanceSpawnOptions dynamicOptions;
+		dynamicOptions.PlacementKey = "village/dynamic";
+		std::string dynamicError;
+		auto dyn = host->GetSceneInstances().InstantiateFromSceneTemplate(*host, *roomTpl, roomHandle, dynamicOptions, dynamicError);
+		Require(dyn.IsValid() && host->GetPendingRuntimeEntityCreateCount() != 0, "Dynamic rooms must still queue activation");
+		host->OnRuntimeStep(false);
+		auto dynamicRoot = host->GetSceneInstances().FindRecord(dyn)->RootEntityUUID;
+		Require(host->GetPendingRuntimeEntityCreateCount() == 0 && host->GetSceneInstances().RequestUnload(dyn, true)
+			&& !host->GetSceneInstances().IsAlive(dyn) && host->FindEntityByUUID(dynamicRoot),
+			"Managed unload must expire the handle immediately and defer destruction");
+		host->FlushPendingRuntimeEntityCreates();
+		Require(!host->FindEntityByUUID(dynamicRoot), "A safe point with no pending creates must still flush unloads");
 		Require(host->GetSceneInstances().UnloadInstance(*host, hA, true), "Unload room A during runtime");
 		Require(!host->GetSceneInstances().IsAlive(hA) && host->GetSceneInstances().IsAlive(hB),
 			"Unloading room A must leave room B alive");

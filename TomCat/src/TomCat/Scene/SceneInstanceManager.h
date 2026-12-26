@@ -113,7 +113,12 @@ namespace TomCat {
 		// fires unload listeners (to clear map markers/subscriptions), destroys owned entities,
 		// and preserves persistent state when `saveState` is true.
 		bool UnloadInstance(Scene& hostScene, SceneInstanceHandle handle, bool saveState = true);
+		// Called by managed code inside a callback. Invalidate now, destroy at the next safe point.
+		bool RequestUnload(SceneInstanceHandle handle, bool saveState);
+		void FlushPendingUnloads(Scene& hostScene);
 
+		[[nodiscard]] const SceneInstanceRecord* FindOwner(UUID entity) const;
+		void RollbackCreatedRoots(Scene& scene, std::span<const UUID> entities);
 		void SetUnloadCallback(UnloadCallback callback) { m_OnUnload = std::move(callback); }
 		void ClearAll(Scene* hostScene = nullptr);
 		[[nodiscard]] size_t GetActiveInstanceCount() const;
@@ -127,6 +132,8 @@ namespace TomCat {
 		};
 
 		std::vector<SlotEntry> m_Slots;
+		std::vector<UUID> m_PendingDestruction;
+		bool RetireInstance(SceneInstanceHandle handle, bool saveState, std::vector<UUID>& owned);
 		std::unordered_map<std::string, SceneInstanceStateBlob> m_SavedStates;
 		UnloadCallback m_OnUnload;
 	};

@@ -62,6 +62,7 @@ namespace TomCat {
 				std::span<const NativePhysicsEventV1> events);
 
 			Scene* ResolveScene(const EntityHandleV1& handle) const;
+			EntityHandleV1 HandleForSceneEntity(const Scene& scene, UUID entity) const;
 			Entity ResolveEntity(const EntityHandleV1& handle) const;
 			uint64_t GetRuntimeGeneration(uint64_t sceneSessionId) const;
 			bool IsMainThread() const;

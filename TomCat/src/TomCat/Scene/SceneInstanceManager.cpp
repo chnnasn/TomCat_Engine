@@ -8,6 +8,7 @@
 #include "TomCat/Scene/SceneSerializer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <unordered_set>
 
 namespace TomCat {
@@ -250,7 +251,11 @@ namespace TomCat {
 		}
 
 		SlotEntry& slot = m_Slots[slotIndex - 1];
-		slot.Generation = slot.Generation == 0 ? 1 : (slot.Generation + 1);
+		// Handles can cross managed scene transitions. Do not restart generations
+		// at one in each new manager, even when a caller supplies a null context.
+		static std::atomic<uint32_t> nextGeneration{ 1 };
+		do { slot.Generation = nextGeneration.fetch_add(1, std::memory_order_relaxed); }
+		while (slot.Generation == 0);
 		slot.Occupied = true;
 		slot.Record.Handle = { slotIndex, slot.Generation };
 		slot.Record.TemplateAsset = templateAssetHandle;
@@ -261,8 +266,8 @@ namespace TomCat {
 		slot.Record.LocalNameToLiveUUID = std::move(localNameToLive);
 		slot.Record.Active = true;
 
-		// If instantiated while runtime is already running, queue owned entities so
-		// physics bodies and managed MonoBehaviours activate at the next safe point.
+		if (!options.RestoreSavedState && !options.PlacementKey.empty())
+			m_SavedStates.erase(options.PlacementKey);
 		if (hostScene.IsRuntimeRunning() && !slot.Record.OwnedEntities.empty())
 		{
 			hostScene.QueueRuntimeEntityBatchCreated(slot.Record.OwnedEntities);
@@ -392,14 +397,38 @@ namespace TomCat {
 		return true;
 	}
 
-	bool SceneInstanceManager::UnloadInstance(Scene& hostScene, SceneInstanceHandle handle, bool saveState)
+	const SceneInstanceRecord* SceneInstanceManager::FindOwner(UUID entity) const
+	{
+		for (const auto& slot : m_Slots)
+		{
+			const auto& record = slot.Record;
+			if (slot.Occupied && record.Active &&
+				std::find(record.OwnedEntities.begin(), record.OwnedEntities.end(), entity) != record.OwnedEntities.end())
+				return &record;
+		}
+		return nullptr;
+	}
+
+	void SceneInstanceManager::RollbackCreatedRoots(Scene& scene, std::span<const UUID> entities)
+	{
+		// Resolve before teardown: callbacks can grow/reallocate the slot array.
+		std::vector<SceneInstanceHandle> failed;
+		for (const auto& slot : m_Slots)
+			if (slot.Occupied && slot.Record.Active &&
+				std::find(entities.begin(), entities.end(), slot.Record.RootEntityUUID) != entities.end())
+				failed.push_back(slot.Record.Handle);
+		for (auto handle : failed)
+			UnloadInstance(scene, handle, true);
+	}
+
+	bool SceneInstanceManager::RetireInstance(SceneInstanceHandle handle, bool saveState, std::vector<UUID>& owned)
 	{
 		if (!IsAlive(handle))
 			return false;
 
 		SlotEntry& slot = m_Slots[handle.Slot - 1];
 		const std::string placementKey = slot.Record.PlacementKey;
-		const std::vector<UUID> entitiesToDestroy = slot.Record.OwnedEntities;
+		owned = std::move(slot.Record.OwnedEntities);
 
 		// Mark inactive and bump generation FIRST so any re-entrant callbacks/commands
 		// see this handle as expired immediately.
@@ -417,16 +446,46 @@ namespace TomCat {
 		if (m_OnUnload)
 			m_OnUnload(handle, placementKey);
 
+		return true;
+	}
+
+	static void DestroyOwnedEntities(Scene& hostScene, const std::vector<UUID>& entitiesToDestroy)
+	{
 		for (auto it = entitiesToDestroy.rbegin(); it != entitiesToDestroy.rend(); ++it)
 		{
 			if (Entity e = hostScene.FindEntityByUUID(*it))
 				hostScene.DestroyEntity(e);
 		}
+	}
+
+	bool SceneInstanceManager::UnloadInstance(Scene& hostScene, SceneInstanceHandle handle, bool saveState)
+	{
+		std::vector<UUID> entities;
+		if (!RetireInstance(handle, saveState, entities)) return false;
+		DestroyOwnedEntities(hostScene, entities);
 		return true;
+	}
+
+	bool SceneInstanceManager::RequestUnload(SceneInstanceHandle handle, bool saveState)
+	{
+		std::vector<UUID> entities;
+		if (!RetireInstance(handle, saveState, entities)) return false;
+		m_PendingDestruction.insert(m_PendingDestruction.end(), entities.begin(), entities.end());
+		return true;
+	}
+
+	void SceneInstanceManager::FlushPendingUnloads(Scene& hostScene)
+	{
+		if (m_PendingDestruction.empty()) return;
+		std::vector<UUID> entities;
+		entities.swap(m_PendingDestruction);
+		DestroyOwnedEntities(hostScene, entities);
 	}
 
 	void SceneInstanceManager::ClearAll(Scene* hostScene)
 	{
+		if (hostScene) FlushPendingUnloads(*hostScene);
+		else m_PendingDestruction.clear();
 		for (uint32_t i = 0; i < static_cast<uint32_t>(m_Slots.size()); ++i)
 		{
 			if (m_Slots[i].Occupied && m_Slots[i].Record.Active)
