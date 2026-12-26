@@ -1017,6 +1017,9 @@ namespace TomCat {
 		// Assets marked AlwaysPackage are explicit roots of the closure.
 		for (const AssetMetadata& metadata : registryAssets)
 		{
+			// Generated action wrappers reference handles directly, including script-only maps.
+			if (metadata.Type == AssetType::InputActions && !metadata.IsMissing && !IsAuthoringOnlyCookPath(metadata.FilePath))
+				enqueueAsset(metadata.Handle, 0, "Script input actions");
 			if (!IsAlwaysPackaged(metadata.ImportSettings))
 				continue;
 			if (metadata.IsMissing || metadata.Type == AssetType::None

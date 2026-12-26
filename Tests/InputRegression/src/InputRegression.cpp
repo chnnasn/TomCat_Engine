@@ -1,5 +1,8 @@
 #include "TomCat/Core/Input.h"
 #include "TomCat/Core/InputActionAsset.h"
+#include "TomCat/Core/InputActionRuntime.h"
+#include "TomCat/Gameplay/Navigation.h"
+#include <fstream>
 #include "TomCat/Core/InputEventQueue.h"
 #include "TomCat/Core/KeyCodes.h"
 #include "TomCat/Core/MouseCodes.h"
@@ -1027,6 +1030,7 @@ static void TestAutomationInputIsolation()
 		auto* gmap = swapAsset.FindMapByName("Gameplay");
 		TomCat::UUID jumpId = gmap->Actions[1].Bindings[0].Id;
 		TomCat::UUID interactId = gmap->Actions[2].Bindings[0].Id;
+		gmap->Actions[2].Bindings[0].Interaction = TomCat::InputInteractionKind::Hold;
 		TomCat::InteractiveRebindSession session;
 		session.Begin(jumpId, "Gameplay", gmap->Actions[1].Bindings[0], 10.0, 5.0);
 		TomCat::InputEventQueue q;
@@ -1039,15 +1043,135 @@ static void TestAutomationInputIsolation()
 		Require(session.Tick(s1, {}, swapAsset, 10.2) == TomCat::RebindSessionState::ConflictPending,
 			"Rebind to conflicting key E did not enter ConflictPending");
 		Require(session.ResolveSwap(swapAsset), "Rebind swap failed");
+		Require(swapAsset.FindBindingById(interactId)->Interaction == TomCat::InputInteractionKind::Hold,
+			"Swap replaced the other action's interaction");
 		Require(swapAsset.FindBindingById(jumpId)->Code == static_cast<uint32_t>(TomCat::Key::E)
 			&& swapAsset.FindBindingById(interactId)->Code == static_cast<uint32_t>(TomCat::Key::Space),
 			"Rebind swap did not exchange Space and E");
 	}
 
+void TestAssetPlayer()
+{
+	using namespace TomCat;
+	auto asset = InputActionAsset::CreateDefault();
+	auto gameplay = uint64_t(asset.Maps[0].Id);
+	auto ui = uint64_t(asset.Maps[1].Id);
+	auto& jump = asset.Maps.front().Actions[1];
+	auto key = jump.Bindings[0];
+	auto id = uint64_t(jump.Id);
+	InputBindingDef mouse;
+	mouse.Kind = InputBindingKind::MouseButton;
+	jump.Bindings.push_back(mouse);
+	auto text = asset.SerializeToYaml();
+	std::string error;
+	Require(!asset.DeserializeFromYaml("schema: 99\nmaps: []", &error) && asset.SerializeToYaml() == text,
+		"Invalid schema changed active input");
+	auto invalid = text;
+	invalid.replace(invalid.find("kind: Key"), 9, "kind: Unknown");
+	Require(!asset.DeserializeFromYaml(invalid) && asset.SerializeToYaml() == text, "Unknown binding accepted");
+
+	ActionFrame f;
+	f.Time = 1;
+	f.Snapshot.KeysPressed[key.Code] = true;
+	f.Snapshot.KeysHeld[87] = f.Snapshot.KeysHeld[68] = true;
+	f.Snapshot.MouseButtonsPressed[0] = true;
+	for (int hz : {30, 60, 144})
+	{
+		InputActionRuntime player(asset);
+		auto samples = player.Evaluate(f, gameplay);
+		Require(std::hypot(samples[0].X, samples[0].Y) <= 1.000001, "WASD exceeds unit circle");
+		auto seq = samples[1].Sequence;
+		Require(seq && (samples[1].Flags & 6) == 6, "Same frame tap lost");
+		ActionFrame empty;
+		for (int i=1; i*4<hz; ++i) { empty.Time=1+double(i)/hz; player.Evaluate(empty,gameplay); }
+		for (double at : {1.249, 1.250})
+		{
+			empty.Time = at;
+			Require(player.Evaluate(empty, gameplay)[1].Sequence == seq, "Early expiry");
+		}
+		Require(player.Confirm(id,seq) && !player.Confirm(id,seq), "Repeated confirmation");
+		Require(!player.Evaluate(empty,gameplay)[1].Sequence, "Duplicate physical binding fired twice");
+		empty.Time = 1.251;
+		InputActionRuntime expiry(asset);
+		expiry.Evaluate(f,gameplay);
+		Require(!expiry.Evaluate(empty,gameplay)[1].Sequence, "Late expiry");
+	}
+	InputActionRuntime player(asset);
+	ActionRecording trace;
+	trace.Record(player,f,gameplay);
+	ActionFrame held;
+	held.Time = 1.05;
+	held.Snapshot.KeysHeld[key.Code] = true;
+	trace.Record(player,held,ui);
+	trace.Record(player,held,gameplay);
+	Require(!player.Samples()[1].Sequence, "Input leaked on menu close");
+	Require(trace.Compare(InputActionRuntime(asset)) == trace.Steps.size(), "Replay mismatch");
+	player.Evaluate(held,ui);
+	f.Time = 1.1;
+	player.Evaluate(f,gameplay);
+	Require(player.Samples()[1].Sequence != 0, "Fresh input dropped on context switch");
+	f.Focused = false;
+	player.Evaluate(f,gameplay);
+	f.Focused = true;
+	f.Snapshot.KeysHeld[key.Code] = true;
+	Require(!player.Evaluate(f,gameplay)[1].Sequence, "Input leaked on focus restore");
+	InputActionRuntime second(asset,1);
+	ActionFrame pad;
+	pad.Pad.Connected = true;
+	pad.Snapshot.KeysPressed[key.Code] = true;
+	Require(!second.Evaluate(pad,gameplay)[1].Sequence, "Keyboard reached player two");
+	pad.Pad.Buttons[0] = pad.Snapshot.GamepadButtonsPressed[1][0] = true;
+	Require(second.Evaluate(pad,gameplay)[1].Sequence != 0, "Player two button lost");
+	ActionFrame detached;
+	auto canceled = second.Evaluate(detached,gameplay);
+	Require(canceled.size()==1 && (canceled.front().Flags & ActionSample::Canceled), "Disconnect lost cancellation");
+	second.Evaluate(detached,gameplay);
+	Require(!second.Evaluate(pad,gameplay)[1].Sequence, "Reconnect synthesized a press");
+	ActionFrame up;
+	up.Pad.Connected=true;
+	second.Evaluate(up,gameplay);
+	Require(second.Evaluate(pad,gameplay)[1].Sequence != 0, "Reconnected pad stayed blocked");
+	trace.Steps[1].Expected[0].Flags ^= 1;
+	Require(trace.Compare(InputActionRuntime(asset)) == 1, "Divergence not located");
+	auto path = std::filesystem::temp_directory_path() / ("actions-" + std::to_string(uint64_t(UUID())) + ".yaml");
+	Require(!player.SetKey(key.Id,87,path,error) && !std::filesystem::exists(path), "Remap stole WASD");
+	Require(player.SetKey(key.Id,76,path,error), "Could not save override");
+	Require(!player.SetKey(key.Id,75,path/"bad.yaml",error), "Invalid destination accepted");
+	ActionFrame persisted;
+	persisted.Snapshot.KeysPressed[76]=true;
+	Require(player.Evaluate(persisted,gameplay)[1].Sequence!=0, "Failed save replaced live binding");
+	InputActionRuntime restored(asset);
+	Require(restored.LoadOverrides(path,error), "Could not load override");
+	ActionFrame remap;
+	remap.Snapshot.KeysPressed[76]=true;
+	Require(restored.Evaluate(remap,gameplay)[1].Sequence && !InputActionRuntime(asset).Evaluate(remap,gameplay)[1].Sequence,
+		"Personal binding failed to persist or changed project source");
+	std::filesystem::remove(path);
+}
+
+void TestNavigation()
+{
+	using namespace TomCat;
+	NavigationGeometry geo;
+	geo.AddBox(glm::mat4(1),{0,-.25f,0},{8,.25f,8});
+	geo.AddBox(glm::mat4(1),{0,1,0},{.3f,1,3});
+	NavigationMesh mesh;
+	Require(mesh.Bake(geo), "Recast bake failed");
+	auto path=mesh.Find({-5,0,0},{5,0,0});
+	Require(path.Status==PathStatus::Complete && path.Corners.size()>=4, "Path failed to route around wall");
+	Require(!mesh.Bake({}) && mesh.Revision()==path.Revision, "Failed bake discarded mesh");
+	geo.AddBox(glm::mat4(1),{0,1,0},{.3f,1,8});
+	Require(mesh.Bake(geo), "Rebuild failed");
+	Require(mesh.Find({-5,0,0},{5,0,0},path.Revision).Status==PathStatus::Stale, "Stale route accepted");
+	Require(mesh.Find({-5,0,0},{5,0,0}).Status!=PathStatus::Complete, "Crossed sealed wall");
+}
+
 int main()
 {
 	try
 	{
+        TestNavigation();
+        TestAssetPlayer();
         TestAutomationInputIsolation();
 		TestOrderedQueuePreservesFastTap();
 		TestFocusLossSynthesizesOrderedReleases();

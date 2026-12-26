@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Core/InputActionAsset.h"
 #include "ImporterRegistry.h"
 #include "AudioArtifact.h"
 #include "MaterialArtifact.h"
@@ -517,6 +518,13 @@ namespace TomCat {
 					result.Error = "source asset is empty";
 					return result;
 				}
+				if (m_Type == AssetType::InputActions)
+				{
+					InputActionAsset actions;
+					if (!actions.DeserializeFromYaml(std::string(reinterpret_cast<const char*>(request.SourceBytes.data()),
+						request.SourceBytes.size()), &result.Error))
+						return result;
+				}
 				result.ArtifactBytes.assign(request.SourceBytes.begin(), request.SourceBytes.end());
 				return result;
 			}
@@ -794,7 +802,7 @@ namespace TomCat {
 	void ImporterRegistry::RegisterBuiltInImporters()
 	{
 		struct Descriptor { AssetType Type; const char* ID; const char* Format; };
-		static constexpr std::array<Descriptor, 13> descriptors = {{
+		static constexpr std::array<Descriptor, 20> descriptors = {{
 			{ AssetType::Other, "tomcat.other.passthrough", "source-other/v1" },
 			{ AssetType::Scene, "tomcat.scene.passthrough", "scene-archive/v1" },
 			{ AssetType::Prefab, "tomcat.prefab.passthrough", "prefab-archive/v1" },
@@ -807,6 +815,13 @@ namespace TomCat {
 			{ AssetType::MeshCollider, "tomcat.mesh-collider.passthrough", "mesh-collider/v1" },
 			{ AssetType::PhysicsAsset, "tomcat.physics-asset.passthrough", "physics-asset/v1" },
 			{ AssetType::SoundGraph, "tomcat.sound-graph.passthrough", "sound-graph/v1" },
+			{ AssetType::InputActions, "tomcat.tcinput", "tcinput/v1" },
+			{ AssetType::Navigation, "tomcat.tcnav", "tcnav/v1" },
+			{ AssetType::BehaviorTree, "tomcat.tcbt", "tcbt/v1" },
+			{ AssetType::AudioBank, "tomcat.tcaudiobank", "tcaudiobank/v1" },
+			{ AssetType::VisualEffect, "tomcat.tcvfx", "tcvfx/v1" },
+			{ AssetType::ProceduralGraph, "tomcat.tcpcg", "tcpcg/v1" },
+			{ AssetType::MotionDatabase, "tomcat.tcmotiondb", "tcmotiondb/v1" },
 			{ AssetType::DataAsset, "tomcat.data-asset.passthrough", "data-asset/v1" }
 		}};
 		(void)Register(std::make_shared<SpriteTextureImporter>(), false);

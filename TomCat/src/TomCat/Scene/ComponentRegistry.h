@@ -64,6 +64,7 @@ namespace TomCat {
         inline constexpr uint64_t SplineFollower = 0x9f00000000000044ULL;
         inline constexpr uint64_t MapAnchor = 0x9f00000000000045ULL;
         inline constexpr uint64_t MapMarker = 0x9f00000000000046ULL;
+        inline constexpr uint64_t PlayerInput = 0x9f00000000000048ULL;
         inline constexpr uint64_t UIMapView = 0x9f00000000000047ULL;
         inline constexpr uint64_t Animator = 0x9f0000000000002dULL;
         inline constexpr uint64_t ParticleSystem = 0x9f0000000000002eULL;

@@ -61,7 +61,8 @@ namespace TomCat {
 		AnimatorController = 12,
 		TilePalette = 13,
         Skeleton = 14, SkeletalClip = 15, Timeline = 16, AnimationMontage = 17,
-		MeshCollider = 18, PhysicsAsset = 19, SoundGraph = 20, DataAsset = 21
+		MeshCollider = 18, PhysicsAsset = 19, SoundGraph = 20, DataAsset = 21,
+		InputActions = 22, Navigation = 23, BehaviorTree = 24, AudioBank = 25, VisualEffect = 26, ProceduralGraph = 27, MotionDatabase = 28
 	};
 
 	const char* AssetTypeToString(AssetType type);

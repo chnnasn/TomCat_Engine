@@ -2861,6 +2861,20 @@ namespace TomCat {
 		ClearFixedCaptureState();
 	}
 
+	// One shared UI focus. Both fixed-step capture and Update use the lowest active player slot.
+	static uint32_t UIPlayerSlot(Scene& scene)
+	{
+		uint32_t slot = Input::MaximumGamepads;
+		auto players = scene.GetRegistry().view<PlayerInputComponent>();
+		for (auto raw : players)
+		{
+			const auto& player = players.get<PlayerInputComponent>(raw);
+			if (player.Enabled && player.PlayerSlot < slot && scene.IsActiveInHierarchy(Entity(raw,&scene)))
+				slot = player.PlayerSlot;
+		}
+		return slot == Input::MaximumGamepads ? 0 : slot;
+	}
+
 	void RuntimeUISystem::PrepareFixedInputCapture(Scene& scene,
 		uint32_t viewportWidth, uint32_t viewportHeight, float dpi,
 		glm::vec2 viewportOrigin, glm::vec2 screenToFramebufferScale)
@@ -2925,21 +2939,22 @@ namespace TomCat {
 			|| source.IsKeyHeld(32);
 		input.KeyboardSubmitReleased = source.WasKeyReleased(257)
 			|| source.WasKeyReleased(32);
-		input.GamepadMoveNext = source.WasGamepadButtonPressed(0, 13)
-			|| source.WasGamepadButtonPressed(0, 12);
-		input.GamepadMoveNextHeld = source.IsGamepadButtonHeld(0, 13)
-			|| source.IsGamepadButtonHeld(0, 12);
-		input.GamepadMoveNextReleased = source.WasGamepadButtonReleased(0, 13)
-			|| source.WasGamepadButtonReleased(0, 12);
-		input.GamepadMovePrevious = source.WasGamepadButtonPressed(0, 11)
-			|| source.WasGamepadButtonPressed(0, 14);
-		input.GamepadMovePreviousHeld = source.IsGamepadButtonHeld(0, 11)
-			|| source.IsGamepadButtonHeld(0, 14);
-		input.GamepadMovePreviousReleased = source.WasGamepadButtonReleased(0, 11)
-			|| source.WasGamepadButtonReleased(0, 14);
-		input.GamepadSubmit = source.WasGamepadButtonPressed(0, 0);
-		input.GamepadSubmitHeld = source.IsGamepadButtonHeld(0, 0);
-		input.GamepadSubmitReleased = source.WasGamepadButtonReleased(0, 0);
+		const auto uiSlot = UIPlayerSlot(scene);
+		input.GamepadMoveNext = source.WasGamepadButtonPressed(uiSlot, 13)
+			|| source.WasGamepadButtonPressed(uiSlot, 12);
+		input.GamepadMoveNextHeld = source.IsGamepadButtonHeld(uiSlot, 13)
+			|| source.IsGamepadButtonHeld(uiSlot, 12);
+		input.GamepadMoveNextReleased = source.WasGamepadButtonReleased(uiSlot, 13)
+			|| source.WasGamepadButtonReleased(uiSlot, 12);
+		input.GamepadMovePrevious = source.WasGamepadButtonPressed(uiSlot, 11)
+			|| source.WasGamepadButtonPressed(uiSlot, 14);
+		input.GamepadMovePreviousHeld = source.IsGamepadButtonHeld(uiSlot, 11)
+			|| source.IsGamepadButtonHeld(uiSlot, 14);
+		input.GamepadMovePreviousReleased = source.WasGamepadButtonReleased(uiSlot, 11)
+			|| source.WasGamepadButtonReleased(uiSlot, 14);
+		input.GamepadSubmit = source.WasGamepadButtonPressed(uiSlot, 0);
+		input.GamepadSubmitHeld = source.IsGamepadButtonHeld(uiSlot, 0);
+		input.GamepadSubmitReleased = source.WasGamepadButtonReleased(uiSlot, 0);
 		PrepareFixedInputCaptureWithInput(scene, viewportWidth, viewportHeight, dpi,
 			input);
 	}
@@ -3029,21 +3044,22 @@ namespace TomCat {
 			|| source.IsKeyHeld(32);
 		input.KeyboardSubmitReleased = source.WasKeyReleased(257)
 			|| source.WasKeyReleased(32);
-		input.GamepadMoveNext = source.WasGamepadButtonPressed(0, 13)
-			|| source.WasGamepadButtonPressed(0, 12);
-		input.GamepadMoveNextHeld = source.IsGamepadButtonHeld(0, 13)
-			|| source.IsGamepadButtonHeld(0, 12);
-		input.GamepadMoveNextReleased = source.WasGamepadButtonReleased(0, 13)
-			|| source.WasGamepadButtonReleased(0, 12);
-		input.GamepadMovePrevious = source.WasGamepadButtonPressed(0, 11)
-			|| source.WasGamepadButtonPressed(0, 14);
-		input.GamepadMovePreviousHeld = source.IsGamepadButtonHeld(0, 11)
-			|| source.IsGamepadButtonHeld(0, 14);
-		input.GamepadMovePreviousReleased = source.WasGamepadButtonReleased(0, 11)
-			|| source.WasGamepadButtonReleased(0, 14);
-		input.GamepadSubmit = source.WasGamepadButtonPressed(0, 0);
-		input.GamepadSubmitHeld = source.IsGamepadButtonHeld(0, 0);
-		input.GamepadSubmitReleased = source.WasGamepadButtonReleased(0, 0);
+		const auto uiSlot = UIPlayerSlot(scene);
+		input.GamepadMoveNext = source.WasGamepadButtonPressed(uiSlot, 13)
+			|| source.WasGamepadButtonPressed(uiSlot, 12);
+		input.GamepadMoveNextHeld = source.IsGamepadButtonHeld(uiSlot, 13)
+			|| source.IsGamepadButtonHeld(uiSlot, 12);
+		input.GamepadMoveNextReleased = source.WasGamepadButtonReleased(uiSlot, 13)
+			|| source.WasGamepadButtonReleased(uiSlot, 12);
+		input.GamepadMovePrevious = source.WasGamepadButtonPressed(uiSlot, 11)
+			|| source.WasGamepadButtonPressed(uiSlot, 14);
+		input.GamepadMovePreviousHeld = source.IsGamepadButtonHeld(uiSlot, 11)
+			|| source.IsGamepadButtonHeld(uiSlot, 14);
+		input.GamepadMovePreviousReleased = source.WasGamepadButtonReleased(uiSlot, 11)
+			|| source.WasGamepadButtonReleased(uiSlot, 14);
+		input.GamepadSubmit = source.WasGamepadButtonPressed(uiSlot, 0);
+		input.GamepadSubmitHeld = source.IsGamepadButtonHeld(uiSlot, 0);
+		input.GamepadSubmitReleased = source.WasGamepadButtonReleased(uiSlot, 0);
 		UpdateWithInput(scene, registry, viewportWidth, viewportHeight, dpi, input);
         // Recheck after callbacks: reuse geometry unless layout inputs changed.
         bool anyFocused = false;

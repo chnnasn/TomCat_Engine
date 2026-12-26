@@ -282,7 +282,7 @@ namespace TomCat {
 				|| type == AssetType::MeshCollider
 				|| type == AssetType::PhysicsAsset
 				|| type == AssetType::SoundGraph
-				|| type == AssetType::DataAsset;
+				|| type == AssetType::DataAsset || (type >= AssetType::Navigation && type <= AssetType::MotionDatabase);
 		}
 
 		bool IsLiveDependencyGraphOwner(const AssetRegistry* registry,
@@ -2410,7 +2410,7 @@ namespace TomCat {
 								collectAuthoring, visitorError);
 					}
 				}
-				else if (metadata.Type == AssetType::DataAsset)
+				else if (metadata.Type == AssetType::DataAsset || (metadata.Type >= AssetType::Navigation && metadata.Type <= AssetType::MotionDatabase))
 				{
 					try
 					{

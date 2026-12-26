@@ -35,6 +35,13 @@ namespace TomCat {
 			case AssetType::PhysicsAsset: return "PhysicsAsset";
 			case AssetType::SoundGraph: return "SoundGraph";
 			case AssetType::DataAsset: return "DataAsset";
+			case AssetType::InputActions: return "InputActions";
+			case AssetType::Navigation: return "Navigation";
+			case AssetType::BehaviorTree: return "BehaviorTree";
+			case AssetType::AudioBank: return "AudioBank";
+			case AssetType::VisualEffect: return "VisualEffect";
+			case AssetType::ProceduralGraph: return "ProceduralGraph";
+			case AssetType::MotionDatabase: return "MotionDatabase";
 		}
 		return "None";
 	}
@@ -65,6 +72,13 @@ namespace TomCat {
 		if (value == "PhysicsAsset") return AssetType::PhysicsAsset;
 		if (value == "SoundGraph") return AssetType::SoundGraph;
 		if (value == "DataAsset") return AssetType::DataAsset;
+		if (value == "InputActions") return AssetType::InputActions;
+		if (value == "Navigation") return AssetType::Navigation;
+		if (value == "BehaviorTree") return AssetType::BehaviorTree;
+		if (value == "AudioBank") return AssetType::AudioBank;
+		if (value == "VisualEffect") return AssetType::VisualEffect;
+		if (value == "ProceduralGraph") return AssetType::ProceduralGraph;
+		if (value == "MotionDatabase") return AssetType::MotionDatabase;
 		return AssetType::None;
 	}
 
@@ -103,6 +117,13 @@ namespace TomCat {
 		if (extension == ".tcphysics") return AssetType::PhysicsAsset;
 		if (extension == ".tcsound") return AssetType::SoundGraph;
 		if (extension == ".tcdata") return AssetType::DataAsset;
+		if (extension == ".tcinput") return AssetType::InputActions;
+		if (extension == ".tcnav") return AssetType::Navigation;
+		if (extension == ".tcbt") return AssetType::BehaviorTree;
+		if (extension == ".tcaudiobank") return AssetType::AudioBank;
+		if (extension == ".tcvfx") return AssetType::VisualEffect;
+		if (extension == ".tcpcg") return AssetType::ProceduralGraph;
+		if (extension == ".tcmotiondb") return AssetType::MotionDatabase;
 		return AssetType::Other;
 	}
 

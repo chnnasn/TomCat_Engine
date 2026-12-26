@@ -7,59 +7,30 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <unordered_set>
+#include "TomCat/Utils/FileSystemUtils.h"
 #include <sstream>
 
 namespace TomCat {
 
 	namespace {
 
-		template <typename T>
 		bool AtomicWriteTextFile(const std::filesystem::path& path, const std::string& content, std::string* error)
 		{
+			std::string detail;
 			std::error_code ec;
-			if (path.has_parent_path())
-				std::filesystem::create_directories(path.parent_path(), ec);
-			std::filesystem::path tmp = path;
-			tmp += ".tmp-" + std::to_string(static_cast<uint64_t>(UUID()));
-			{
-				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-				if (!out.is_open())
-				{
-					if (error) *error = "Failed to open temporary file for writing: " + tmp.string();
-					return false;
-				}
-				out.write(content.data(), static_cast<std::streamsize>(content.size()));
-				if (!out.good())
-				{
-					if (error) *error = "Failed to write content to temporary file: " + tmp.string();
-					out.close();
-					std::filesystem::remove(tmp, ec);
-					return false;
-				}
-			}
-			std::filesystem::rename(tmp, path, ec);
-			if (ec)
-			{
-				// Windows rename fails if destination exists; remove and retry cleanly.
-				std::error_code removeEc;
-				std::filesystem::remove(path, removeEc);
-				ec.clear();
-				std::filesystem::rename(tmp, path, ec);
-				if (ec)
-				{
-					std::filesystem::remove(tmp, removeEc);
-					if (error) *error = "Failed to atomically replace file: " + ec.message();
-					return false;
-				}
-			}
-			return true;
+			if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+			bool ok = FileSystem::WriteFileAtomically(path, content, detail);
+			if (!ok && error) *error = detail;
+			return ok;
 		}
 
 		InputActionValueType ValueTypeFromString(const std::string& s)
 		{
 			if (s == "Axis1D") return InputActionValueType::Axis1D;
 			if (s == "Axis2D") return InputActionValueType::Axis2D;
-			return InputActionValueType::Button;
+			if (s == "Button") return InputActionValueType::Button;
+			throw std::invalid_argument("Invalid InputActionValueType: " + s);
 		}
 
 		InputBindingKind BindingKindFromString(const std::string& s)
@@ -76,7 +47,8 @@ namespace TomCat {
 			if (s == "Composite2D") return InputBindingKind::Composite2D;
 			if (s == "TouchTap") return InputBindingKind::TouchTap;
 			if (s == "TouchVirtualStick") return InputBindingKind::TouchVirtualStick;
-			return InputBindingKind::Key;
+			if (s == "Key") return InputBindingKind::Key;
+			throw std::invalid_argument("Invalid InputBindingKind: " + s);
 		}
 
 		InputInteractionKind InteractionFromString(const std::string& s)
@@ -84,20 +56,23 @@ namespace TomCat {
 			if (s == "Tap") return InputInteractionKind::Tap;
 			if (s == "Hold") return InputInteractionKind::Hold;
 			if (s == "DoubleTap") return InputInteractionKind::DoubleTap;
-			return InputInteractionKind::Press;
+			if (s == "Press") return InputInteractionKind::Press;
+			throw std::invalid_argument("Invalid InputInteractionKind: " + s);
 		}
 
 		InputDeviceScheme SchemeFromString(const std::string& s)
 		{
 			if (s == "Gamepad") return InputDeviceScheme::Gamepad;
 			if (s == "Touch") return InputDeviceScheme::Touch;
-			return InputDeviceScheme::KeyboardMouse;
+			if (s == "KeyboardMouse") return InputDeviceScheme::KeyboardMouse;
+			throw std::invalid_argument("Invalid InputDeviceScheme: " + s);
 		}
 
 		InputDeviceArbitration ArbitrationFromString(const std::string& s)
 		{
 			if (s == "MostRecentActive") return InputDeviceArbitration::MostRecentActive;
-			return InputDeviceArbitration::MaxMagnitude;
+			if (s == "MaxMagnitude") return InputDeviceArbitration::MaxMagnitude;
+			throw std::invalid_argument("Invalid InputDeviceArbitration: " + s);
 		}
 
 		void EmitBinding(YAML::Emitter& out, const InputBindingDef& b)
@@ -153,6 +128,7 @@ namespace TomCat {
 			if (node["compositeLeft"]) b.CompositeLeft = node["compositeLeft"].as<uint32_t>();
 			if (node["compositeRight"]) b.CompositeRight = node["compositeRight"].as<uint32_t>();
 			b.Modifiers.clear();
+			if (node["modifiers"] && !node["modifiers"].IsNull() && !node["modifiers"].IsSequence()) return false;
 			if (node["modifiers"] && node["modifiers"].IsSequence())
 			{
 				for (const auto& m : node["modifiers"])
@@ -298,6 +274,15 @@ namespace TomCat {
 	{
 		if (!std::isfinite(Scale) || !std::isfinite(DeadZone) || DeadZone < 0.0f || DeadZone >= 1.0f)
 			return false;
+		for (auto& m : Modifiers)
+			if (m.Gamepad >= Input::MaximumGamepads ||
+				!(m.Kind == InputBindingKind::Key && m.Code < InputEventQueue::KeyCount ||
+				  m.Kind == InputBindingKind::MouseButton && m.Code < InputEventQueue::MouseButtonCount ||
+				  m.Kind == InputBindingKind::GamepadButton && m.Code < InputEventQueue::GamepadButtonCount))
+				return false;
+		for (float t : { TapMaxDuration, HoldMinDuration, DoubleTapMaxGap })
+			if (!std::isfinite(t) || t < 0) return false;
+		if (Kind == InputBindingKind::GamepadStick2D && Code > 1) return false;
 		if (Gamepad >= Input::MaximumGamepads)
 			return false;
 		switch (Kind)
@@ -346,7 +331,7 @@ namespace TomCat {
 
 	bool InputPlayerOverrideSet::SaveToFile(const std::filesystem::path& path, std::string* error) const
 	{
-		return AtomicWriteTextFile<void>(path, SerializeToYaml(), error);
+		return AtomicWriteTextFile(path, SerializeToYaml(), error);
 	}
 
 	bool InputPlayerOverrideSet::LoadFromFile(const std::filesystem::path& path, std::string* error)
@@ -392,8 +377,10 @@ namespace TomCat {
 				if (error) *error = "Invalid override file: missing schema.";
 				return false;
 			}
-			SchemaVersion = root["schema"].as<uint32_t>();
-			Overrides.clear();
+			if (root["schema"].as<uint32_t>() != 2 || !root["overrides"].IsSequence())
+				throw std::invalid_argument("Expected schema 2 overrides.");
+			InputPlayerOverrideSet parsed;
+			std::unordered_set<uint64_t> ids;
 			if (root["overrides"] && root["overrides"].IsSequence())
 			{
 				for (const auto& item : root["overrides"])
@@ -406,9 +393,12 @@ namespace TomCat {
 						if (error) *error = "Invalid replacement binding in overrides.";
 						return false;
 					}
-					Overrides.push_back(std::move(entry));
+					if (!uint64_t(entry.BindingId) || !ids.insert(entry.BindingId).second)
+						throw std::invalid_argument("Missing or duplicate binding ID.");
+					parsed.Overrides.push_back(std::move(entry));
 				}
 			}
+			*this = std::move(parsed);
 			return true;
 		}
 		catch (const std::exception& ex)
@@ -587,10 +577,17 @@ namespace TomCat {
 				continue;
 			if (InputBindingDef* target = result.FindBindingById(entry.BindingId))
 			{
-				const UUID preservedId = target->Id;
-				*target = entry.Replacement;
-				target->Id = preservedId;
-				target->DeviceScheme = entry.DeviceScheme;
+				// Player remaps own controls only. Project timing and processor changes still apply.
+				const auto& b = entry.Replacement;
+				if (target->DeviceScheme != entry.DeviceScheme || b.DeviceScheme != entry.DeviceScheme) continue;
+				target->Kind = b.Kind;
+				target->Code = b.Code;
+				target->Gamepad = b.Gamepad;
+				target->Modifiers = b.Modifiers;
+				target->CompositeUp = b.CompositeUp;
+				target->CompositeDown = b.CompositeDown;
+				target->CompositeLeft = b.CompositeLeft;
+				target->CompositeRight = b.CompositeRight;
 			}
 		}
 		return result;
@@ -622,7 +619,11 @@ namespace TomCat {
 				{
 					if (b.Id == excludeBindingId)
 						continue;
-					if (b.ControlsEqual(candidate))
+					const bool movementKey = b.Kind == InputBindingKind::Composite2D &&
+						candidate.Kind == InputBindingKind::Key && candidate.Modifiers.empty() &&
+						(b.CompositeUp == candidate.Code || b.CompositeDown == candidate.Code ||
+						 b.CompositeLeft == candidate.Code || b.CompositeRight == candidate.Code);
+					if (movementKey || b.ControlsEqual(candidate))
 					{
 						conflicts.push_back({ m.Id, m.Name, a.Id, a.Name, b.Id });
 					}
@@ -687,7 +688,9 @@ namespace TomCat {
 						continue;
 					}
 					InputBindingDef replacement = action->Bindings[static_cast<size_t>(idx)];
-					if (!ParseBinding(bNode, replacement))
+					if (!ParseBinding(bNode, replacement) ||
+						replacement.DeviceScheme != action->Bindings[size_t(idx)].DeviceScheme ||
+						replacement.Kind != action->Bindings[size_t(idx)].Kind)
 					{
 						result.Conflicts.push_back({ mapName, actionName, idx,
 							"Invalid legacy binding payload." });
@@ -761,9 +764,16 @@ namespace TomCat {
 				if (error) *error = "Invalid InputActionAsset YAML: missing maps sequence.";
 				return false;
 			}
-			SchemaVersion = root["schema"] ? root["schema"].as<uint32_t>() : CurrentSchemaVersion;
-			Name = root["name"] ? root["name"].as<std::string>() : "InputActions";
-			Maps.clear();
+			InputActionAsset parsed;
+			if (root["schema"].as<uint32_t>() != CurrentSchemaVersion)
+				throw std::invalid_argument("Unsupported input schema.");
+			std::unordered_set<uint64_t> ids;
+			std::unordered_set<std::string> maps;
+			auto checkID = [&](const YAML::Node& n) {
+				const auto id = n["id"].as<uint64_t>();
+				if (!id || !ids.insert(id).second) throw std::invalid_argument("Missing or duplicate input ID.");
+			};
+			parsed.Name = root["name"] ? root["name"].as<std::string>() : "InputActions";
 			for (const auto& mNode : root["maps"])
 			{
 				InputActionMapDef m;
@@ -772,7 +782,10 @@ namespace TomCat {
 				if (mNode["context"]) m.Context = mNode["context"].as<std::string>();
 				if (mNode["priority"]) m.Priority = mNode["priority"].as<int>();
 				if (mNode["consumesInput"]) m.ConsumesInput = mNode["consumesInput"].as<bool>();
-				if (mNode["actions"] && mNode["actions"].IsSequence())
+				checkID(mNode);
+				if (!mNode["actions"].IsSequence() || m.Name.empty() || !maps.insert(m.Name).second)
+					throw std::invalid_argument("Invalid or duplicate map: " + m.Name);
+				std::unordered_set<std::string> actions;
 				{
 					for (const auto& aNode : mNode["actions"])
 					{
@@ -782,12 +795,18 @@ namespace TomCat {
 						if (aNode["type"]) a.Type = ValueTypeFromString(aNode["type"].as<std::string>());
 						if (aNode["pressPoint"]) a.PressPoint = aNode["pressPoint"].as<float>();
 						if (aNode["arbitration"]) a.Arbitration = ArbitrationFromString(aNode["arbitration"].as<std::string>());
-						if (aNode["bindings"] && aNode["bindings"].IsSequence())
+						checkID(aNode);
+						if (!aNode["bindings"].IsSequence() || a.Name.empty() || !actions.insert(a.Name).second ||
+							!(a.PressPoint > 0 && a.PressPoint <= 1))
+							throw std::invalid_argument("Invalid or duplicate action: " + a.Name);
 						{
 							for (const auto& bNode : aNode["bindings"])
 							{
 								InputBindingDef b;
-								if (!ParseBinding(bNode, b))
+								checkID(bNode);
+								if (!bNode["kind"] || !ParseBinding(bNode, b) ||
+									((b.Kind == InputBindingKind::Key || b.Kind == InputBindingKind::MouseButton ||
+									  b.Kind == InputBindingKind::GamepadButton || b.Kind == InputBindingKind::GamepadAxis) && !bNode["code"]))
 								{
 									if (error) *error = "Invalid binding in action '" + a.Name + "'.";
 									return false;
@@ -798,8 +817,9 @@ namespace TomCat {
 						m.Actions.push_back(std::move(a));
 					}
 				}
-				Maps.push_back(std::move(m));
+				parsed.Maps.push_back(std::move(m));
 			}
+			*this = std::move(parsed);
 			return true;
 		}
 		catch (const std::exception& ex)
@@ -811,7 +831,9 @@ namespace TomCat {
 
 	bool InputActionAsset::SaveToFile(const std::filesystem::path& path, std::string* error) const
 	{
-		return AtomicWriteTextFile<void>(path, SerializeToYaml(), error);
+		InputActionAsset validated;
+		auto text = SerializeToYaml();
+		return validated.DeserializeFromYaml(text, error) && AtomicWriteTextFile(path, text, error);
 	}
 
 	bool InputActionAsset::LoadFromFile(const std::filesystem::path& path, std::string* error)
@@ -1049,7 +1071,8 @@ namespace TomCat {
 				next.DeviceScheme = InputDeviceScheme::KeyboardMouse;
 				next.Code = ev.Code;
 				// Record currently held modifiers as chord modifiers.
-				for (uint32_t modKey : { static_cast<uint32_t>(Key::LeftShift), static_cast<uint32_t>(Key::LeftControl), static_cast<uint32_t>(Key::LeftAlt) })
+				for (uint32_t modKey : { static_cast<uint32_t>(Key::LeftShift), static_cast<uint32_t>(Key::LeftControl), static_cast<uint32_t>(Key::LeftAlt),
+					static_cast<uint32_t>(Key::RightShift), static_cast<uint32_t>(Key::RightControl), static_cast<uint32_t>(Key::RightAlt) })
 				{
 					if (snapshot.IsHeld(InputEventQueue::Device::Keyboard, modKey))
 						next.Modifiers.push_back({ InputBindingKind::Key, modKey, 0 });
@@ -1092,15 +1115,16 @@ namespace TomCat {
 		InputBindingDef* target = asset.FindBindingById(m_TargetBindingId);
 		if (!target)
 			return false;
-		for (const auto& conflict : m_Conflicts)
-		{
-			if (InputBindingDef* other = asset.FindBindingById(conflict.BindingId))
-			{
-				const UUID otherId = other->Id;
-				*other = m_OriginalBinding;
-				other->Id = otherId;
-			}
-		}
+		if (m_Conflicts.size() != 1) return false;
+		auto* other = asset.FindBindingById(m_Conflicts.front().BindingId);
+		if (!other || other->Kind == InputBindingKind::Composite2D ||
+			other->DeviceScheme != m_OriginalBinding.DeviceScheme)
+			return false;
+		// Exchange only the control, keeping the destination interaction and processors.
+		other->Kind = m_OriginalBinding.Kind;
+		other->Code = m_OriginalBinding.Code;
+		other->Gamepad = m_OriginalBinding.Gamepad;
+		other->Modifiers = m_OriginalBinding.Modifiers;
 		const UUID targetId = target->Id;
 		*target = m_CapturedBinding;
 		target->Id = targetId;

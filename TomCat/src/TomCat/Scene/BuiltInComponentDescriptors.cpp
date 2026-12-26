@@ -4373,6 +4373,32 @@ namespace TomCat {
 			return d;
 		}
 
+		ComponentDescriptor MakePlayerInputDescriptor()
+		{
+			using C = PlayerInputComponent;
+			auto d = BaseDescriptor<C>(ComponentIds::PlayerInput, "TomCat.PlayerInput", "Player Input");
+			d.UseGenericInspector = true;
+			d.Properties = {
+				BoolProperty<C>(5100, "Enabled", &C::Enabled),
+				AssetProperty<C>(5101, "Actions", AssetType::InputActions, &C::Actions),
+				Property(5102, "DefaultMap", PropertyKind::UInt64,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().DefaultMap; },
+					[](Entity e, const PropertyValue& value, std::string&) {
+						e.GetComponent<C>().DefaultMap = std::get<uint64_t>(value);
+						return true;
+					}, false, uint64_t(0)),
+				Property(5103, "PlayerSlot", PropertyKind::UInt32,
+					[](Entity e) -> PropertyValue { return e.ReadComponent<C>().PlayerSlot; },
+					[](Entity e, const PropertyValue& value, std::string& error) {
+						auto slot = std::get<uint32_t>(value);
+						if (slot >= 16) { error = "Player Slot must be between 0 and 15"; return false; }
+						e.GetComponent<C>().PlayerSlot = slot;
+						return true;
+					}, false, uint32_t(0))
+			};
+			return d;
+		}
+
 		ComponentDescriptor MakeSplineFollowerDescriptor()
 		{
 			using C = SplineFollowerComponent;
@@ -4524,6 +4550,7 @@ namespace TomCat {
 		result.emplace_back(MakeSoftBodyDescriptor());
 		result.emplace_back(MakeSceneInstanceAnchorDescriptor());
 		result.emplace_back(MakeSplinePathDescriptor());
+		result.emplace_back(MakePlayerInputDescriptor());
 		result.emplace_back(MakeSplineFollowerDescriptor());
 		result.emplace_back(MakeMapAnchorDescriptor());
 		result.emplace_back(MakeMapMarkerDescriptor());

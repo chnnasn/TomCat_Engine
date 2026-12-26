@@ -1878,6 +1878,14 @@ namespace TomCat {
 		std::vector<UUID> GeneratedEntities;
 	};
 
+	struct PlayerInputComponent
+	{
+		bool Enabled = true;
+		AssetHandle Actions{ 0 };
+		uint64_t DefaultMap = 0;
+		uint32_t PlayerSlot = 0;
+	};
+
 	// Collision-aware character/actor follower on a SplinePathComponent (v1.3 I3).
 	struct SplineFollowerComponent
 	{
