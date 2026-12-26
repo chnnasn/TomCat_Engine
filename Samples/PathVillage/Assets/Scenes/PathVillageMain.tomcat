@@ -10,12 +10,12 @@ Entities:
       Layer: 0
       HierarchyIcon: Entity
     Transform:
-      Translation: [0, 14, -14]
-      Rotation: [-0.579999983, 0, 0]
+      Translation: [0, 24, -12]
+      Rotation: [0.785398185, 0, 0]
       Scale: [1, 1, 1]
     LocalTransform:
-      Translation: [0, 14, -14]
-      Rotation: [-0.579999983, 0, 0]
+      Translation: [0, 24, -12]
+      Rotation: [0.785398185, 0, 0]
       Scale: [1, 1, 1]
     Camera:
       Camera:
@@ -23,7 +23,7 @@ Entities:
         PerspectiveFOV: 0.785398185
         PerspectiveNear: 0.00999999978
         PerspectiveFar: 1000
-        OrthographicSize: 10
+        OrthographicSize: 27
         OrthographicNear: 0
         OrthographicFar: 1000
       Primary: true
@@ -69,19 +69,19 @@ Entities:
         Properties:
           - PropertyId: 1
             StableName: Translation
-            Value: [0, 14, -14]
+            Value: [0, 24, -12]
           - PropertyId: 2
             StableName: Rotation
-            Value: [-0.579999983, 0, 0]
+            Value: [0.785398185, 0, 0]
           - PropertyId: 3
             StableName: Scale
             Value: [1, 1, 1]
           - PropertyId: 4
             StableName: LocalTranslation
-            Value: [0, 14, -14]
+            Value: [0, 24, -12]
           - PropertyId: 5
             StableName: LocalRotation
-            Value: [-0.579999983, 0, 0]
+            Value: [0.785398185, 0, 0]
           - PropertyId: 6
             StableName: LocalScale
             Value: [1, 1, 1]
@@ -103,7 +103,7 @@ Entities:
             Value: 1
           - PropertyId: 304
             StableName: OrthographicSize
-            Value: 5
+            Value: 13.5
           - PropertyId: 305
             StableName: OrthographicNearClip
             Value: 0
@@ -142,11 +142,11 @@ Entities:
       HierarchyIcon: Entity
     Transform:
       Translation: [0, 20, 0]
-      Rotation: [-0.779999971, 0.449999988, 0]
+      Rotation: [0.779999971, 0.449999988, 0]
       Scale: [1, 1, 1]
     LocalTransform:
       Translation: [0, 20, 0]
-      Rotation: [-0.779999971, 0.449999988, 0]
+      Rotation: [0.779999971, 0.449999988, 0]
       Scale: [1, 1, 1]
     Components:
       - TypeId: 11457157452030541825
@@ -188,7 +188,7 @@ Entities:
             Value: [0, 20, 0]
           - PropertyId: 2
             StableName: Rotation
-            Value: [-0.779999971, 0.449999988, 0]
+            Value: [0.779999971, 0.449999988, 0]
           - PropertyId: 3
             StableName: Scale
             Value: [1, 1, 1]
@@ -197,7 +197,7 @@ Entities:
             Value: [0, 20, 0]
           - PropertyId: 5
             StableName: LocalRotation
-            Value: [-0.779999971, 0.449999988, 0]
+            Value: [0.779999971, 0.449999988, 0]
           - PropertyId: 6
             StableName: LocalScale
             Value: [1, 1, 1]
@@ -314,7 +314,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.119999997, 0.319999993, 0.239999995, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -344,7 +344,7 @@ Entities:
             Value: 0
           - PropertyId: 1611
             StableName: CastShadows
-            Value: true
+            Value: false
           - PropertyId: 1612
             StableName: ReceiveShadows
             Value: true
@@ -418,6 +418,13 @@ Entities:
       Translation: [0, 0, 0]
       Rotation: [0, 0, 0]
       Scale: [1, 1, 1]
+    LineRenderer:
+      Enabled: true
+      Color: [1, 0.75, 0.25, 1]
+      Start: [0, 0, 0]
+      End: [0, 0, 0]
+      Width: 4
+      WorldSpace: true
     Components:
       - TypeId: 11457157452030541825
         StableName: TomCat.ID
@@ -471,6 +478,28 @@ Entities:
           - PropertyId: 6
             StableName: LocalScale
             Value: [1, 1, 1]
+      - TypeId: 11457157452030541832
+        StableName: TomCat.LineRenderer
+        SchemaVersion: 2
+        Properties:
+          - PropertyId: 800
+            StableName: Enabled
+            Value: true
+          - PropertyId: 801
+            StableName: Color
+            Value: [1, 0.75, 0.25, 1]
+          - PropertyId: 802
+            StableName: Start
+            Value: [0, 0, 0]
+          - PropertyId: 803
+            StableName: End
+            Value: [0, 0, 0]
+          - PropertyId: 804
+            StableName: Width
+            Value: 4
+          - PropertyId: 805
+            StableName: WorldSpace
+            Value: true
       - TypeId: 11457157452030541891
         StableName: TomCat.SplinePath
         SchemaVersion: 1
@@ -663,7 +692,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.129999995, 0.0900000036, 0.0700000003, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -798,7 +827,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [1, 0.649999976, 0.100000001, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -822,10 +851,10 @@ Entities:
             Value: 1
           - PropertyId: 1609
             StableName: Emission
-            Value: [0, 0, 0, 1]
+            Value: [1, 0.5, 0.100000001, 1]
           - PropertyId: 1610
             StableName: EmissionIntensity
-            Value: 0
+            Value: 2
           - PropertyId: 1611
             StableName: CastShadows
             Value: true
@@ -1003,7 +1032,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.129999995, 0.0900000036, 0.0700000003, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -1138,7 +1167,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [1, 0.649999976, 0.100000001, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -1162,10 +1191,10 @@ Entities:
             Value: 1
           - PropertyId: 1609
             StableName: Emission
-            Value: [0, 0, 0, 1]
+            Value: [1, 0.5, 0.100000001, 1]
           - PropertyId: 1610
             StableName: EmissionIntensity
-            Value: 0
+            Value: 2
           - PropertyId: 1611
             StableName: CastShadows
             Value: true
@@ -1343,7 +1372,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.129999995, 0.0900000036, 0.0700000003, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -1478,7 +1507,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [1, 0.649999976, 0.100000001, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -1502,10 +1531,10 @@ Entities:
             Value: 1
           - PropertyId: 1609
             StableName: Emission
-            Value: [0, 0, 0, 1]
+            Value: [1, 0.5, 0.100000001, 1]
           - PropertyId: 1610
             StableName: EmissionIntensity
-            Value: 0
+            Value: 2
           - PropertyId: 1611
             StableName: CastShadows
             Value: true
@@ -1683,7 +1712,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.129999995, 0.0900000036, 0.0700000003, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -1818,7 +1847,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [1, 0.649999976, 0.100000001, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -1842,10 +1871,10 @@ Entities:
             Value: 1
           - PropertyId: 1609
             StableName: Emission
-            Value: [0, 0, 0, 1]
+            Value: [1, 0.5, 0.100000001, 1]
           - PropertyId: 1610
             StableName: EmissionIntensity
-            Value: 0
+            Value: 2
           - PropertyId: 1611
             StableName: CastShadows
             Value: true
@@ -2023,7 +2052,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.129999995, 0.0900000036, 0.0700000003, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -2158,7 +2187,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [1, 0.649999976, 0.100000001, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -2182,10 +2211,10 @@ Entities:
             Value: 1
           - PropertyId: 1609
             StableName: Emission
-            Value: [0, 0, 0, 1]
+            Value: [1, 0.5, 0.100000001, 1]
           - PropertyId: 1610
             StableName: EmissionIntensity
-            Value: 0
+            Value: 2
           - PropertyId: 1611
             StableName: CastShadows
             Value: true
@@ -2311,7 +2340,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.949999988, 0.180000007, 0.0599999987, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -2836,7 +2865,7 @@ Entities:
             Value: 0
           - PropertyId: 11457474111379341320
             StableName: ScaleWithDPI
-            Value: true
+            Value: false
           - PropertyId: 11457474111379341321
             StableName: RenderMode
             Value: 0

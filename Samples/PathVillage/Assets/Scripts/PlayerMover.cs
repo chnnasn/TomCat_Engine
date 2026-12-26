@@ -11,18 +11,67 @@ public sealed class PlayerMover : MonoBehaviour
 {
     public float MoveSpeed = 5.5f;
     public float InteractRadius = 3.0f;
-    public bool FollowSplineMode = false;
+    public bool FollowSplineMode { get; private set; }
+    public Vector3? MapWaypoint { get; private set; }
+    public ulong SelectedMapTarget { get; private set; }
 
     public string ActiveHint { get; private set; } = string.Empty;
 
+    // The sample publishes a single village road. Upload its world-space line only
+    // when the curve changes, and never connect separate paths in a batch.
+    private LineRenderer? roadLine;
+    private ulong roadPublication;
+    private RuntimeBatch.BatchReadAction<SplineSamplePoint>? readRoad;
+
+    public void Start()
+    {
+        var road = World.Find("VillageRoad");
+        if (road is not null && road.HasComponent<LineRenderer>())
+        {
+            roadLine = road.GetComponent<LineRenderer>();
+            readRoad = UpdateRoad;
+        }
+    }
+
+    private void UpdateRoad(ReadOnlySpan<SplineSamplePoint> samples, uint version, ulong publication)
+    {
+        if (publication == roadPublication || roadLine is null || !roadLine.Entity.IsValid) return;
+        roadPublication = publication;
+        if (samples.Length < 2) { roadLine.ClearPositions(); return; }
+        for (int i = 1; i < samples.Length; ++i)
+            if (samples[i].Distance <= samples[i - 1].Distance) { roadLine.ClearPositions(); return; }
+        var points = new Vector3[samples.Length];
+        for (int i = 0; i < samples.Length; ++i)
+            points[i] = new Vector3(samples[i].PosX, samples[i].PosY + 0.04f, samples[i].PosZ);
+        roadLine.SetPositions(points, worldSpace: true);
+    }
+
     public void Update()
     {
-        if (Input.WasKeyPressed(KeyCode.F))
+        if (readRoad is not null) RuntimeBatch.ReadSplineSamples(readRoad);
+        while (RuntimeBatch.TryTakeCommand(Entity, out var command))
+        {
+            if (command.CommandType is 100 or 101)
+            {
+                SelectedMapTarget = command.TargetInstanceId;
+                MapWaypoint = new Vector3(command.Param0, 0, command.Param1);
+                if (FollowSplineMode && RuntimeBatch.SetSplineFollowing(Entity, false)) FollowSplineMode = false;
+            }
+        }
+        if (Input.WasKeyPressed(KeyCode.F) && RuntimeBatch.SetSplineFollowing(Entity, !FollowSplineMode))
+        {
             FollowSplineMode = !FollowSplineMode;
+            MapWaypoint = null;
+        }
 
         DoorController? nearest = FindNearestDoor();
         ActiveHint = nearest is not null ? nearest.PromptText : string.Empty;
 
+        if (nearest is not null)
+        {
+            if (Input.WasKeyPressed(KeyCode.L)) nearest.SetLocked(!nearest.Locked);
+            if (Input.WasKeyPressed(KeyCode.K)) nearest.ResetState();
+        }
         if (Input.WasKeyPressed(KeyCode.E) && nearest is not null)
         {
             nearest.TryInteract(Entity);
@@ -38,13 +87,25 @@ public sealed class PlayerMover : MonoBehaviour
         if (Input.IsKeyHeld(KeyCode.D) || Input.IsKeyHeld(KeyCode.Right)) x += 1.0f;
         if (Input.IsKeyHeld(KeyCode.A) || Input.IsKeyHeld(KeyCode.Left)) x -= 1.0f;
 
+        // A click steers directly toward the selected point. Manual input cancels it.
+        float maxDistance = float.MaxValue;
+        if (x != 0 || z != 0) MapWaypoint = null;
+        else if (MapWaypoint is Vector3 target)
+        {
+            var pos = Entity.GetComponent<Transform>().Position;
+            x = target.X - pos.X;
+            z = target.Z - pos.Z;
+            maxDistance = MathF.Sqrt(x * x + z * z);
+            if (maxDistance < 0.08f) { MapWaypoint = null; return; }
+        }
         float lenSq = x * x + z * z;
         if (lenSq <= 1e-5f)
             return;
 
         float invLen = 1.0f / (float)Math.Sqrt(lenSq);
         float dt = Time.DeltaTime;
-        Vector3 move = new Vector3(x * invLen * MoveSpeed * dt, 0.0f, z * invLen * MoveSpeed * dt);
+        float distance = MathF.Min(maxDistance, MoveSpeed * dt);
+        Vector3 move = new Vector3(x * invLen * distance, 0.0f, z * invLen * distance);
 
         if (Entity.HasComponent<CharacterController3D>())
         {

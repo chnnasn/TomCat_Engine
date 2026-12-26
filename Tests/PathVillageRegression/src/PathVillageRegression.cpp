@@ -1665,7 +1665,11 @@ namespace {
 				scene->SetParent(p, doorRoot);
 				scene->SetLocalTransform(p, localPos, glm::vec3(0.0f), scale);
 				if (prim > 0)
-					p.AddComponent<MeshComponent>().PrimitiveType = prim;
+				{
+					auto& mesh = p.AddComponent<MeshComponent>();
+					mesh.PrimitiveType = prim;
+					mesh.Color = name == "DoorLeaf" ? glm::vec4(0.11f, 0.58f, 0.65f, 1.0f) : glm::vec4(0.22f, 0.1f, 0.04f, 1.0f);
+				}
 				if (collider)
 				{
 					auto& bc = p.AddComponent<BoxCollider3D>();
@@ -1708,10 +1712,14 @@ namespace {
 			lampStage->SetParent(pole, lampRoot);
 			lampStage->SetLocalTransform(pole, { 0.0f, 1.3f, 0.0f }, glm::vec3(0.0f), { 0.16f, 2.6f, 0.16f });
 			pole.AddComponent<MeshComponent>().PrimitiveType = 5; // Cylinder
+			pole.GetComponent<MeshComponent>().Color = glm::vec4(0.13f, 0.09f, 0.07f, 1.0f);
 			Entity lantern = lampStage->CreateEntity("Lantern");
 			lampStage->SetParent(lantern, lampRoot);
 			lampStage->SetLocalTransform(lantern, { 0.0f, 2.75f, 0.0f }, glm::vec3(0.0f), { 0.42f, 0.42f, 0.42f });
 			lantern.AddComponent<MeshComponent>().PrimitiveType = 1; // Cube
+			lantern.GetComponent<MeshComponent>().Color = glm::vec4(1.0f, 0.65f, 0.1f, 1.0f);
+			lantern.GetComponent<MeshComponent>().Emission = {1, 0.5f, 0.1f, 1};
+			lantern.GetComponent<MeshComponent>().EmissionIntensity = 2.0f;
 			Require(PrefabArchiveCodec::SaveSubtree(lampStage, lampRoot,
 				sampleRoot / "Assets" / "Prefabs" / "LampPost.tcprefab", &lampPrefabHandle),
 				"Failed saving LampPost.tcprefab");
@@ -1727,9 +1735,11 @@ namespace {
 				Entity e = roomScene->CreateEntity(name);
 				roomScene->SetWorldTransform(e, pos, glm::vec3(0.0f), scale);
 				e.AddComponent<MeshComponent>().PrimitiveType = 1;
+				e.GetComponent<MeshComponent>().CastShadows = name != "RoomFloor";
+				e.GetComponent<MeshComponent>().Color = name == "RoomFloor" ? glm::vec4(0.62f, 0.45f, 0.28f, 1.0f) : glm::vec4(0.88f, 0.78f, 0.54f, 1.0f);
 				e.AddComponent<BoxCollider3D>().Size = { 1.0f, 1.0f, 1.0f };
 			};
-			makeWall("RoomFloor",     {  0.0f, -0.125f, 0.0f }, { 6.0f, 0.25f, 6.0f });
+			makeWall("RoomFloor",     {  0.0f, -0.1f, 0.0f }, { 6.0f, 0.25f, 6.0f });
 			makeWall("RoomWallBack",  {  0.0f,  1.50f,  2.9f }, { 6.0f, 3.00f, 0.25f });
 			makeWall("RoomWallLeft",  { -2.9f,  1.50f,  0.0f }, { 0.25f, 3.00f, 6.0f });
 			makeWall("RoomWallRight", {  2.9f,  1.50f,  0.0f }, { 0.25f, 3.00f, 6.0f });
@@ -1755,12 +1765,13 @@ namespace {
 			mainScene->SetSceneName("PathVillageMain");
 
 			Entity cam = mainScene->CreateEntity("MainCamera");
-			mainScene->SetWorldTransform(cam, { 0.0f, 14.0f, -14.0f }, { -0.58f, 0.0f, 0.0f }, glm::vec3(1.0f));
+			mainScene->SetWorldTransform(cam, { 0.0f, 24.0f, -12.0f }, { 0.785398185f, 0.0f, 0.0f }, glm::vec3(1.0f));
 			auto& camera = cam.AddComponent<C_Camera>();
 			camera.Primary = true;
+			Require(camera._Camera.SetOrthographic(13.5f, 0.0f, 1000.0f), "Village camera projection");
 
 			Entity sun = mainScene->CreateEntity("SunLight");
-			mainScene->SetWorldTransform(sun, { 0.0f, 20.0f, 0.0f }, { -0.78f, 0.45f, 0.0f }, glm::vec3(1.0f));
+			mainScene->SetWorldTransform(sun, { 0.0f, 20.0f, 0.0f }, { 0.78f, 0.45f, 0.0f }, glm::vec3(1.0f));
 			auto& light = sun.AddComponent<Light3D>();
 			light.Type = 0; // Directional
 			light.Intensity = 2.0f;
@@ -1768,10 +1779,17 @@ namespace {
 			Entity ground = mainScene->CreateEntity("VillageGround");
 			mainScene->SetWorldTransform(ground, { 0.0f, -0.25f, 10.0f }, glm::vec3(0.0f), { 80.0f, 0.5f, 80.0f });
 			ground.AddComponent<MeshComponent>().PrimitiveType = 1;
+			ground.GetComponent<MeshComponent>().CastShadows = false;
+			ground.GetComponent<MeshComponent>().Color = glm::vec4(0.12f, 0.32f, 0.24f, 1.0f);
 			ground.AddComponent<BoxCollider3D>().Size = { 1.0f, 1.0f, 1.0f };
 
 			// Spline Road connecting spawn -> Room_A -> Checkpoint -> Room_B
 			Entity road = mainScene->CreateEntity("VillageRoad");
+			auto& line = road.AddComponent<LineRenderer>();
+			line.WorldSpace = true;
+			line._Color = {1, 0.75f, 0.25f, 1};
+			line.Width = 4;
+			line.Start = line.End = glm::vec3(0);
 			auto& sp = road.AddComponent<SplinePathComponent>();
 			sp.Interpolation = 1;
 			sp.Closed = false;
@@ -1800,6 +1818,7 @@ namespace {
 			player.GetComponent<EntityMetadata>().GameplayTag = "Player";
 			mainScene->SetWorldTransform(player, { 0.0f, 1.0f, 0.0f }, glm::vec3(0.0f), { 0.7f, 1.8f, 0.7f });
 			player.AddComponent<MeshComponent>().PrimitiveType = 4; // Capsule
+			player.GetComponent<MeshComponent>().Color = glm::vec4(0.95f, 0.18f, 0.06f, 1.0f);
 			player.AddComponent<CharacterController3D>();
 			auto& pm = player.AddComponent<CSharpScripts>();
 			CSharpScriptEntry pmEntry;
@@ -1845,6 +1864,7 @@ namespace {
 			auto& canvasComp = hudCanvas.AddComponent<Canvas>();
 			canvasComp.ScaleMode = CanvasScaleMode::ScaleWithScreenSize;
 			canvasComp.ReferenceResolution = { 1280.0f, 720.0f };
+			canvasComp.ScaleWithDPI = false;
 			hudCanvas.AddComponent<UIEventSystem>();
 
 			Entity minimapMask = mainScene->CreateEntity("MinimapMask");

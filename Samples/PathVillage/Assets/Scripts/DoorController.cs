@@ -48,6 +48,7 @@ public sealed class DoorController : MonoBehaviour
 
     private Vector3 m_ClosedLocalPos = Vector3.Zero;
     private bool m_HasClosedPose;
+    private string m_StateKey = "door_open";
 
     public static IReadOnlyList<DoorController> ActiveDoors => s_ActiveDoors;
 
@@ -82,8 +83,13 @@ public sealed class DoorController : MonoBehaviour
             m_HasClosedPose = true;
         }
 
+        if (SceneInstances.TryGetOwner(Entity, out string owner, out ulong localId))
+        {
+            PlacementKey = owner;
+            m_StateKey = $"door/{localId}/open";
+        }
         if (!string.IsNullOrEmpty(PlacementKey)
-            && SceneInstances.TryGetStateValue(Entity, PlacementKey, "door_open", out string saved)
+            && SceneInstances.TryGetStateValue(Entity, PlacementKey, m_StateKey, out string saved)
             && saved == "1")
         {
             RestoreOpenedStateImmediate();
@@ -102,11 +108,6 @@ public sealed class DoorController : MonoBehaviour
 
     public void Update()
     {
-        if (Input.WasKeyPressed(KeyCode.L))
-            SetLocked(!Locked);
-        if (Input.WasKeyPressed(KeyCode.K))
-            ResetState();
-
         float dt = Time.DeltaTime;
         if (dt <= 0.0f)
             return;
@@ -233,6 +234,6 @@ public sealed class DoorController : MonoBehaviour
     private void PersistState(string openFlag)
     {
         if (!string.IsNullOrEmpty(PlacementKey))
-            SceneInstances.SetStateValue(Entity, PlacementKey, "door_open", openFlag);
+            SceneInstances.SetStateValue(Entity, PlacementKey, m_StateKey, openFlag);
     }
 }

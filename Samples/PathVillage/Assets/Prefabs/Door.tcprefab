@@ -188,7 +188,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.219999999, 0.100000001, 0.0399999991, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -353,7 +353,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.219999999, 0.100000001, 0.0399999991, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -518,7 +518,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.219999999, 0.100000001, 0.0399999991, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -683,7 +683,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.109999999, 0.579999983, 0.649999976, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0

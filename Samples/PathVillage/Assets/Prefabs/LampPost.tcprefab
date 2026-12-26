@@ -149,7 +149,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [0.129999995, 0.0900000036, 0.0700000003, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -283,7 +283,7 @@ Entities:
             Value: true
           - PropertyId: 1601
             StableName: Color
-            Value: [1, 1, 1, 1]
+            Value: [1, 0.649999976, 0.100000001, 1]
           - PropertyId: 1602
             StableName: Mesh
             Value: 0
@@ -307,10 +307,10 @@ Entities:
             Value: 1
           - PropertyId: 1609
             StableName: Emission
-            Value: [0, 0, 0, 1]
+            Value: [1, 0.5, 0.100000001, 1]
           - PropertyId: 1610
             StableName: EmissionIntensity
-            Value: 0
+            Value: 2
           - PropertyId: 1611
             StableName: CastShadows
             Value: true
