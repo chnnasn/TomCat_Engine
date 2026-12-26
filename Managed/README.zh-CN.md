@@ -1,8 +1,8 @@
 # TomCat 托管脚本 V1
 
-[English](README.md) | 简体中文 · 核对日期：2026-12-07 · [文档索引](../docs/README.md)
+[English](README.md) | 简体中文 · 核对日期：2026-12-26 · [文档索引](../docs/README.md)
 
-V1 表示脚本功能范围，不代表所有协议版本相同：当前 Native ABI 为 v1、Managed ABI 为 v6，
+V1 表示脚本功能范围，不代表所有协议版本相同：当前 Native ABI 为 v1、Managed ABI 为 v7，
 ScriptManifest 为 v1。桌面托管使用 .NET 10；Windows 打包 Editor 自带固定私有 SDK，生成的工程文件只用于 IDE/依赖交换，脚本源码集合和输出布局仍由引擎控制。
 实验性 Web 目标使用 .NET `browser-wasm`，支持浏览器内 C# 编译与执行；独立构建及模块生命周期见[Web 指南](../Web/README.zh-CN.md)。
 
@@ -53,6 +53,30 @@ Profiler 的 **C# Debugger** 视图给出进程信息与流程，编辑器没有
 `Animator` 提供统一状态机/参数/播放控制，骨骼专属接口（`CrossFade`、`SetLayerClip`、`SetBoneRotationOverride`、`AimBoneAt`、`OnFrame`）在 `Sprite` 绑定上显式抛出 `NotSupportedException`。
 `ParticleSystem` 提供显式播放语义（`Play`、`Resume`、`Pause`、`StopEmitting`、`StopAndClear`、`Restart`、`Emit`）与正交维度/空间/渲染配置。
 旧脚本中的 `SpriteAnimator`、`Animator3D`、`ParticleSystem2D`、`ParticleSystem3D` 与 `AnimationStateMachine` 在迁移后的实体上继续通过兼容门面保持源码兼容。
+
+## 动作输入和玩法资产
+
+在 [Ember Pass](../Samples/EmberPass/README.zh-CN.md) 中，`PlayerControls.tcinput` 生成 `TomCat.Generated.PlayerControls`。把 Player Input 挂到脚本所属实体，设置动作资产、默认动作表和玩家槽。启用时创建 `controls = new PlayerControls(Entity)`，禁用时释放。以下片段放在角色的 `Update()` 内，`TryStartAttack()` 由游戏实现。
+
+```csharp
+controls.Update();
+var move = controls.Gameplay.Move.ReadValue();
+var attack = controls.Gameplay.Attack;
+if (attack.TryPeekBuffered(0.250, out var sample) && TryStartAttack())
+    attack.Confirm(sample.Sequence);
+```
+
+只有成功起手或排入连招后才确认序号。只关心当前帧按下沿时用 `WasPressedThisFrame()`。菜单打开时保存 `controls.PushContext(controls.UI.MapId)` 返回的令牌，关闭时释放，恢复上一层动作表。旧版 `Input.GetKey()` 仍然可用。
+
+**本地多人**　把不同槽位的 `PlayerActions` 传给 [PlayerInputManager](TomCat.Managed/PlayerInputManager.cs)。构造时会解除参与槽位的默认手柄绑定。每帧先调用 `Poll()`，再更新已加入的玩家。默认加入键为 7。断线保留座位，`Leave(slot)` 释放座位。`PairedGamepad` 未配对时为 -1。同型号设备有歧义时使用 `PairGamepad(device)` 显式指定。
+
+| 任务 | 接口与生命周期 |
+| --- | --- |
+| 跨区寻路 | [RegionNetwork 和 RegionAgent](TomCat.Managed/RegionNavigation.cs) 共享通道拓扑。每名角色分别维护路线，只有 `Steer` 返回 `Moving` 时驱动角色。`IRegionStreaming` 可接入 WorldPartition 或重复房间实例 |
+| 命中特效 | [ParticleEffect](TomCat.Managed/GameplaySimulation.cs) 加载 `.tcvfx`。`TrySpawnGpu` 返回 false 时可调用 `Burst`，按固定步 `Advance`，由游戏显示 `Alive` 范围内的粒子 |
+| 地形与动画 | `PlacementRule.Generate` 接收采样函数，返回空值会排除候选点。`MotionDatabase.Match` 返回选中的动作特征，样例将速度写入 Animator |
+
+桌面脚本通过 `QueryCapability` 获取 `TomCat.PlayerActionsV1`、`TomCat.GameplayAssetsV1` 和 `TomCat.VfxV1` 等接口。详见[实施与验证记录](../docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md)。
 
 ## 项目输入与生成清单
 
@@ -126,13 +150,13 @@ public static int GetManagedApi(NativeApiV1* nativeApi, ManagedApiV1* managedApi
 
 所有函数指针使用 Cdecl，并返回 `int32` 状态码。两张表都以 `uint32 Version; uint32 Size;`
 开头。原生输入表必须传入版本 1、不小于 V1 的表大小和全部 V1 回调；
-托管输出表需预先填入版本 6 和不小于 `sizeof(ManagedApiV1)` 的大小。
+托管输出表需预先填入版本 7 和不小于 `sizeof(ManagedApiV1)` 的大小。
 启动时先完整校验，再发布绑定；缺少回调返回 unavailable（-8），不会覆盖先前有效绑定。
 
-### ManagedApiV1 布局（Managed ABI v6）
+### ManagedApiV1 布局（Managed ABI v7）
 
 类型沿用历史名称。v2 在稳定的 v1 前缀后追加 `ResolveDeferredCommandBatch`，
-v3 再追加供持久 UI/事件回调使用的 `InvokeMethod`。当前握手要求版本 6，结构体仍沿用
+v3 再追加供持久 UI/事件回调使用的 `InvokeMethod`。当前握手要求版本 7，结构体仍沿用
 `ManagedApiV1` 名称。`Version` 和 `Size` 后严格依次为：
 
 ```text
@@ -156,6 +180,7 @@ int InstantiateAttachments(uint64 sceneRuntimeId, NativeScriptAttachmentV1* item
                            uint32 count, NativeByteView* fieldsJson)
 int ResolveDeferredCommandBatch(uint64 sceneRuntimeId, int32 committed)
 int InvokeMethod(uint64 sceneRuntimeId, uint64 attachmentId, NativeByteView* methodName)
+int RootMotion(uint64 sceneRuntimeId, uint64 entityId, uint64 step, float* data, int* handled)
 ```
 
 `ResolveDeferredCommandBatch` 在原生命令批次完成暂存校验和实际重放后确认结果。
@@ -176,6 +201,8 @@ token 对托管代码不透明，只解析为生命周期短且线程安全的�
 | -6 | 缓冲区太小 |
 | -7 | 线程错误 |
 | -8 | 功能不可用 |
+
+`RootMotion` 接收八个浮点数，依次为位移 XYZ、旋转四元数 XYZW 和步长时间。宿主通过 `handled` 返回脚本是否处理了该步。编写原生集成时对照[回调表](TomCat.ScriptHost/ManagedApiV1.cs)和[入口实现](TomCat.ScriptHost/EntryPoint.cs)，同时更新原生与托管程序集。
 
 ### NativeApiV1 顺序与扩展能力
 
@@ -303,7 +330,7 @@ ALC 中的副本，以保持 `MonoBehaviour` 的类型身份。
 浏览器中的项目加载上下文不可回收。Stop 仍销毁场景实例、清理回调并取消已跟踪工作；
 安装新一代编译产物需要重建浏览器模块，见[Web 指南](../Web/README.zh-CN.md)。
 
-## Unity 风格脚本（Managed API 6）
+## Unity 风格脚本（Managed API 7）
 
 ```csharp
 using TomCat;

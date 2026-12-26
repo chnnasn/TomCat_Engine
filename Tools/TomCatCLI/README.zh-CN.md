@@ -1,6 +1,6 @@
 # TomCatCLI 无界面构建工具
 
-[English](README.md) | 简体中文 · 核对日期：2026-12-07 · [文档索引](../../docs/README.md)
+[English](README.md) | 简体中文 · 核对日期：2026-12-26 · [文档索引](../../docs/README.md)
 
 `TomCatCLI` 是 CI 资源 Cook 和 Windows/Linux 原生 Player 构建的无窗口入口。
 各平台构建本机平台的 Player，尚不提供跨平台交叉导出。
@@ -93,6 +93,12 @@ TCPAK 只读写 **v9**，逐条目 SHA-256 摘要为必需字段。
 | 16 | `migrate-vfx`：staging、校验、应用或 `--recover` 恢复失败 |
 
 进一步阅读：[项目配置](../../PROJECT_SYSTEM.md)、[托管脚本](../../Managed/README.zh-CN.md)。
+
+## 玩法资产打包
+
+导入器支持 `.tcinput`、`.tcnav`、`.tcbt`、`.tcaudiobank`、`.tcvfx`、`.tcpcg` 和 `.tcmotiondb`。仅在 C# 中用句柄访问的资产，应在对应 `.tcmeta` 的 `ImportSettings` 下设置 `AlwaysPackage: "true"`。可参照 [Gait.tcmotiondb.tcmeta](../../Samples/NightStation/Assets/Gait.tcmotiondb.tcmeta)。`.tcphyscap` 是调试录制文件，不参与资产导入。
+
+修改引擎运行时后，重新构建 Player 和 Launcher 并生成 Player 模板。修改玩法资产后，保存工程并重新 Cook。可按[玩法回归](../../README.zh-CN.md#玩法回归)验证四个独立包。单独检查 PathVillage 时，在打包后的 Player 目录运行 `.\TomCatPlayer.exe --headless --frames 3000 --fixed-delta 0.016666667 --test-arg room-qa`，确认日志包含 `streamed rooms=True crossings=2`。
 
 ## 渲染后端选择
 

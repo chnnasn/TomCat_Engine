@@ -1,45 +1,29 @@
 # TomCat Engine
 
-A **C++20 game engine for 2D and 3D development**, with a visual editor, a project hub,
-and a standalone game runtime.
+TomCat is an open-source C++20 engine for 2D and 3D games. Create a project in the Hub, edit scenes and gameplay assets in the Editor, write game logic in C#, and export a standalone Player with its own .NET runtime.
 
-TomCat brings 2D/3D scene composition, asset management, C# gameplay scripting, Box2D 2D physics,
-Jolt 3D physics, and GPU skeletal animation into one development environment. Its engine library
-provides the OpenGL/Vulkan RHI renderer, ECS scene model, and runtime systems; the Editor exposes
-those systems through visual authoring tools, while the Player runs packaged games independently.
+**English** · [简体中文](README.zh-CN.md) | [Build](#building) · [Showcase](#showcase) · [Scripting API](Managed/README.md) · [CLI packaging](Tools/TomCatCLI/README.md) · [Documentation](docs/README.en.md)
 
-**C++20 · OpenGL / Vulkan · ImGui · Box2D · Jolt Physics · .NET 10 · Windows / Linux x64 · MIT**
+**C++20 · .NET 10 · OpenGL / Vulkan · ImGui · Box2D · Jolt Physics · MIT**
 
-**Languages**: English | [简体中文](README.zh-CN.md)
+## Start here
 
-Start a game with the [TomCat game project template](Templates/GameProject/README.en.md) ([简体中文](Templates/GameProject/README.md)). It includes a playable starter scene, shared project settings, and Git rules.
-
-## Linux support
-
-Initial Linux x86_64 support is part of `main` as of [9a9a303a](https://github.com/chnnasn/TomCat_Engine/commit/9a9a303a56893d50eb02a6280603324a6741f9cc) (2026-10-22): CMake builds for Editor, Hub, Player and CLI, C#/.NET 10 hosting, OpenAL Soft audio and native game export. The initial target is Ubuntu 24.04 with X11/XWayland and OpenGL 4.5+. See the [Linux build guide, CI evidence and desktop validation limits](docs/LINUX.zh-CN.md).
+| Goal | First step |
+| --- | --- |
+| Make a game | Copy the [starter project](Templates/GameProject/README.en.md), open `Project.tcproj` through the Hub, and press Play |
+| Run the Editor from source | Build `TomCatInut` using the [Windows instructions](#building) or the [Linux guide](docs/LINUX.zh-CN.md) |
+| Change character controls and combat | Explore bindings, combo timing and hit effects in [Ember Pass](Samples/EmberPass/README.zh-CN.md) |
+| Verify a packaged game | Run the [gameplay checks](#gameplay-checks) and compare with the [implementation and test record](docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md) |
 
 ## Current Branch Purpose
 
-**main — Feature integration baseline**
+`main` integrates the desktop engine, Editor, Hub, Player and experimental [Web target](Web/README.md). The [product version](TomCat/src/TomCat/Core/Version.h) is **0.8.0**. This page describes the source tree. For packaged tools, check the [release tag](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.8.0) and use its matching Player template.
 
-`main` integrates Windows desktop development, initial Linux support and the experimental Web target. The current published tag is `v0.8.0`; `v0.6.0` remains the fixed snapshot from 2026-10-03.
+[Project status](docs/PROJECT_STATUS.zh-CN.md) documents platform coverage and acceptance criteria. [Project history](docs/PROJECT_HISTORY.zh-CN.md) tracks branch integration and releases.
 
-Branch roles reviewed on **2026-11-13**. Build/toolchain, managed Web, Vulkan, Linux support and static 3D have been integrated into `main`. The table lists retained development branches. See [project status](docs/PROJECT_STATUS.zh-CN.md) for their integration boundaries.
+## Linux support
 
-| Branch | Purpose |
-| --- | --- |
-| [main](https://github.com/chnnasn/TomCat_Engine/tree/main) | Desktop mainline and integration baseline |
-| [dev_linux](https://github.com/chnnasn/TomCat_Engine/tree/dev_linux) | Initial Linux port integrated into `main`; retained at its original development history |
-| [dev_butter](https://github.com/chnnasn/TomCat_Engine/tree/dev_butter) | Butter 2D physics integration |
-| [dev_ekit](https://github.com/chnnasn/TomCat_Engine/tree/dev_ekit) | ekit ECS migration and scene iteration |
-| [dev_opengl3D](https://github.com/chnnasn/TomCat_Engine/tree/dev_opengl3D) | Static 3D source branch, integrated into main with RHI compatibility |
-
-**Branch maintenance.** Review specialist branches against `main` regularly and integrate independently verifiable changes. Create a recoverable archive reference before removing an inactive development branch. Next branch review: **2026-12-21**.
-
-Records reconciled with source, Git history and remote CI on **2026-12-10** (last published release tag: **v0.8.0** on 2026-12-10).
-See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md) for delivery and validation boundaries, [project evolution](docs/PROJECT_HISTORY.zh-CN.md) for feature updates and Git history, and the [documentation index](docs/README.en.md) ([中文索引](docs/README.md)) for all guides.
-
----
+Initial Linux x86_64 support targets Ubuntu 24.04 with X11 or XWayland. It covers CMake builds of Editor, Hub, Player and CLI, .NET 10 hosting, OpenAL Soft and native ELF export. See the [Linux build guide and desktop validation limits](docs/LINUX.zh-CN.md).
 
 ## Project Overview
 
@@ -51,6 +35,34 @@ See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md) for delivery and valid
 | **Managed** | C# gameplay API, script compilation, and runtime hosting |
 | **Player** | Independent game executable with packaged assets and a private .NET runtime |
 | **Web (experimental)** | Emscripten/WebGL2 Player and shared native ImGui editor panels, with a browser host responsible for persistence |
+
+## Gameplay systems and samples
+
+| Sample | Try in the project | Packaged check |
+| --- | --- | --- |
+| [Ember Pass](Samples/EmberPass/README.zh-CN.md) | Edit [PlayerControls.tcinput](Samples/EmberPass/PlayerControls.tcinput) and [Hit.tcvfx](Samples/EmberPass/Hit.tcvfx). Follow a hit through combat, audio and two particle branches | 250 ms input buffer, persistent rebinding, menu isolation, lock-on and combat replay |
+| [PathVillage](Samples/PathVillage/README.zh-CN.md) | Edit portals in [Village.tcnav](Samples/PathVillage/Assets/Data/Village.tcnav) and steer a character using Recast and Detour | Load rooms on demand, open doors, check the landing surface and unload the previous room |
+| [Beacon Valley](Samples/BeaconValley/README.zh-CN.md) | Generate terrain and rules with `--single-terrain --pcg`, preview foliage and apply it to the scene | Compare placement counts and signatures over two 49-tile tours |
+| [Night Station](Samples/NightStation/README.zh-CN.md) | Press M to see how [Gait.tcmotiondb](Samples/NightStation/Assets/Gait.tcmotiondb) drives the locomotion blend tree | Check the idle, walk and run selection sequence |
+
+### Assets and runtime
+
+- **Input** — Open `.tcinput` to edit defaults. Player Input links an asset and player slot to generated C# actions. Player overrides persist separately. `PlayerInputManager` handles exclusive gamepad pairing, joining and reconnection. Existing scripts can still call `Input.GetKey()`.
+- **Navigation and AI** — `.tcnav` describes portals and local path settings. `RegionAgent` supplies steering targets to the character controller. Guards use perception memory, per-agent blackboards and `.tcbt` behavior trees.
+- **Events and effects** — A hit can trigger a `.tcaudiobank` event and a `.tcvfx` effect. VFX Graph supports branching, parameter editing, single-step preview and undo. Desktop compute shaders compact live instances and generate indirect draws. Ember Pass includes a CPU fallback.
+- **World and animation** — `.tcpcg` rules place foliage from a seed and terrain samples. Applying a tile protects hand-edited groups. Saving the scene then rebuilds HLOD proxies incrementally. `.tcmotiondb` matches speed and trajectory features to clips.
+- **Diagnostics** — Input Debugger shows paired devices, actions and replay results. Physics Capture records simulation steps for inspection in `.tcphyscap` files.
+
+The [input plan](docs/INPUT_SYSTEM_PLAN.zh-CN.md) and [gameplay plan](docs/GAMEPLAY_SYSTEMS_PLAN.zh-CN.md) describe design goals. See the [implementation record](docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md) for available APIs, limitations and verification steps.
+
+### More samples
+
+| Topic | Starting points |
+| --- | --- |
+| 2D games and physics | [CoinRunner](Samples/CoinRunner/README.md) · [PhysicsPlayground](Samples/PhysicsPlayground/README.en.md) |
+| 3D basics and materials | [Primitives](Samples/Primitives3D/README.en.md) · [PBR lighting](Samples/PBRLighting/README.en.md) · [Model import and rendering](Samples/ModelImportAndRendering/README.md) |
+| Animation, cameras and sound | [Production3D](Samples/Production3D/README.md) · [Six Second Sprint](Samples/Cinematics/README.zh-CN.md) |
+| Terrain and streaming | [LargeWorld 7×7 partitions and voxel brushes](Samples/LargeWorld/README.zh-CN.md) |
 
 ## Showcase
 
@@ -150,14 +162,14 @@ Watch the block land, then operate Pause, Step and Stop.
 - **Asset identity workflow**: stable `AssetHandle` references, `.tcmeta` schema-v2 sidecars, ImporterRegistry, SHA-256 artifact keys, derived-data cache, dependency tracking, and background ImportCoordinator with debounced content monitoring, reverse-dependent reimport, and main-thread publication
 - **C# scripting**: .NET 10 project compilation, serialized Inspector fields (`[SceneReference]`, `AnimationCurve`, `LayerMask`, `ScriptableObject`, `SerializableEvent`), collectible Play domains, fast Play re-entry, `MonoBehaviour` lifecycle, `GetComponent<T>()` for C# script classes, full `Quaternion` & `Math3D`, `Physics3D`, `Animator3D`, `MaterialInstance3D`, `Tween`/`Sequence`, `StateMachine`, `EntityPool`, `SpriteBar`, scoped tasks/coroutines, portable PDBs, last-good assemblies, and bundled pure-managed NuGet/project/local DLL dependencies. See [Managed scripting](Managed/README.md) and the [dependency guide](docs/CSHARP_DEPENDENCIES.md).
 - **Prefabs**: LocalID subtrees and reference remapping, linked editor updates, overrides, Apply/Revert, nested Prefabs and variants; runtime C# `Instantiate` retains snapshot semantics. See the [Prefab workflow](docs/PREFAB_WORKFLOW.zh-CN.md).
-- **Input**: action maps, keyboard/mouse/gamepad bindings, contexts, and runtime rebinding
+- **Input and gameplay** — [Action assets, device pairing, navigation, behavior trees, effects and procedural placement](#gameplay-systems-and-samples)
 - **Runtime text and UI**: TTF/OTF/TTC fonts, deterministic on-demand glyph atlases, strict UTF-8 with explicit primary/CJK/emoji fallback chains, `<color>` rich-text markup, world text, and Canvas/RectTransform/Image/Text/Button/Slider/ScrollView/InputField/EventSystem/LayoutGroup/Theme/Localization components with DPI-aware layout and OS IME commits
 - **Audio**: WAV, OGG/Vorbis and MP3 import, in-memory clips, automatic streaming for large clips with resident fallback, `AudioSource.PlayOneShot` voice pooling, 2D/3D spatial audio, Null/XAudio2/OpenAL Soft backends, device-loss fallback, and Master/Music/SFX buses
 - **Editor**: dockable Scene/Game/Hierarchy/Inspector/Project/Console/Profiler panels, saved layouts, positional `.tcproj` launch argument, resource Inspector with import Apply/Revert, real image thumbnails, searchable diagnostics, Undo/Redo, autosave/recovery, project locking, and user settings
 - **Standalone Player & CLI**: path-free `.tcpak` **v9** packages with per-entry SHA-256, independent non-Editor executable, startup video & `--render-diag`/`--screenshot`/`--test-arg`, versioned PlayerSettings/BootManifest, hashed win-x64 and linux-x64 Player Templates, bundled private .NET runtime, plus `TomCatCLI` `cook`, `build`, `pak --inspect`, `fix-scene`, and `--asset-report`
 - **Hub**: project creation and discovery, identity-based Editor installation scanning and version selection, exact executable-path launching, and per-user recent-project state
 - **Performance tools**: visual CPU timeline, asynchronous GPU frame timing, draw statistics, process memory and tracked resource estimates; see [profiling and C# debugger setup](docs/DEBUGGING_AND_PROFILING.md)
-- **Regression coverage**: one Release entry point for managed ABI/lifecycle, **17 native regression executables** (including OpenGL/Vulkan RHI, Renderer3D, `Editor3DRegression`, `Physics3DRegression`), application builds, Player templates, C# Player startup, CoinRunner, module publishing and 72-tool Editor automation; separate Vulkan validation/multi-viewport and Web browser suites
+- **Regression coverage**: one Release entry point for managed ABI/lifecycle, **17 native regression executables** (including OpenGL RHI, Renderer3D, `Editor3DRegression`, `Physics3DRegression`), application builds, Player templates, C# Player startup, CoinRunner, module publishing and 72-tool Editor automation; separate Vulkan validation/multi-viewport and Web browser suites
 
 ## Current Scope
 
@@ -186,7 +198,7 @@ The following instructions cover Windows. For Linux, install the dependencies in
 
 ### Steps
 
-1. Clone the repo with submodules: `git clone --recurse-submodules ...`
+1. Run `git clone --recurse-submodules https://github.com/chnnasn/TomCat_Engine.git` and change into `TomCat_Engine`.
 2. Configure the unified CMake workspace (Visual Studio 2022 x64):
    - `cmake --preset windows-x64` (or run `Scripts\Win_GenProjects.bat`)
 3. Build from the generated `build\windows\TomCat.sln` in Visual Studio 2022 (Release x64), or from the command line:
@@ -202,6 +214,7 @@ Source-build executable locations (Release x64):
 | Editor | `build/windows/bin/Release/TomCatInut/TomCatInut.exe` |
 | Hub | `build/windows/bin/Release/Manager/Manager.exe` |
 | Headless CLI | `build/windows/bin/Release/TomCatCLI/TomCatCLI.exe` |
+| Player | `build/windows/bin/Release/TomCatPlayer/TomCatPlayer.exe` |
 
 The packaged Editor is named `TomCat.exe`; rebuilding the source executable does
 not update an already packaged or separately installed copy. Point Hub Settings
@@ -247,6 +260,22 @@ same package with automatic selection and forced-unavailable Vulkan fallback,
 including the selected-backend logs and script completion code 73. Its default
 mode is headless.
 
+## Gameplay checks
+
+Run from the repository root on Windows x64 after configuring CMake. Install the .NET 10 SDK, Python 3 and PyYAML. The script copies or generates projects in a fresh directory, cooks and runs four games sequentially, and writes `result.json`.
+
+```powershell
+dotnet build Managed/TomCat.Managed.slnx -c Release
+cmake --build --preset windows-release --target TomCatCLI TomCatPlayer TomCatLauncher InputRegression Renderer3DRegression
+$run = Get-Date -Format 'yyyyMMdd-HHmmss'
+./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Destination "build/Template-$run"
+python -B Scripts/VerifyGameplaySamples.py "build/Gameplay-$run" "build/Template-$run"
+```
+
+**Graphics and hardware checks** — The sample suite sets `TOMCAT_E2E_PLAYER_HEADLESS=1` for each Player process to skip window creation. Using `--headless` alone keeps a hidden graphics window for rendering and screenshots. Run `Renderer3DRegression.exe --vfx` separately to verify pixel readback, particle lifetime, indirect draws and picking. Use `--vfx-bench` for GPU timings. Connect two gamepads for `InputRegression.exe --gamepads`. Exit code 77 means too few mapped devices. Each executable is under `build/windows/bin/Release/<target>/`.
+
+**Windows Release results** — Eight native tests, the managed suite and all four packaged samples passed. For 100,000 additive particles at 1080p on an RTX 5060 Laptop GPU, the highest P95 across three isolated runs was **0.099 ms** on OpenGL and **2.631 ms** on Vulkan. The timestamps cover particle compute and drawing only. Physical two-pad hot-plugging and the Editor's manifest update after scene save still need manual verification. [Method and results](docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md#粒子-gpu-计时).
+
 ## Directory Layout
 
 ```
@@ -267,7 +296,7 @@ vendor/            Third-party SDK submodules (e.g. VulkanSDK-Windows)
 
 ## Editor and Hub Packaging
 
-The [v0.7.0 release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.0) includes Editor and Hub binaries. An earlier packaged Editor self-check failed while building PhysicsPlayground (TCSP0015); the later release workflow no longer blocks uploading on that self-check. A successful upload does not establish that the underlying issue was fixed. See [status and acceptance](docs/PROJECT_STATUS.zh-CN.md#验收记录).
+**Build tools and templates from the same checkout.** The [v0.8.0 tag](https://github.com/chnnasn/TomCat_Engine/blob/v0.8.0/TomCat/src/TomCat/Core/Version.h) uses Managed API v6. The [current source](TomCat/src/TomCat/Core/Version.h) uses v7. Both report product version `0.8.0`. To use the new APIs, rebuild the Editor, CLI, managed assemblies, Player and Launcher together, regenerate the template and cook the game again. See the [historical acceptance records](docs/PROJECT_STATUS.zh-CN.md#验收记录) for earlier package self-checks.
 
 - Local: `Scripts\Package-Editor.ps1` / `Scripts\Package-Hub.ps1`
 - CI: push and pull requests run the unified Release regressions; the packaging workflow can publish Editor / Hub / both
@@ -321,7 +350,8 @@ The [v0.7.0 release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.
 
 ### Engine Systems and Tooling
 
-- [x] Input Actions, keyboard/mouse/gamepad bindings, contexts, and rebinding
+- [x] Input Actions editor, generated C# wrappers, per-slot overrides, gamepad pairing, contexts and replay
+- [x] Region portals and local paths, behavior trees, perception, audio events and physics capture
 - [x] WAV playback and bounded PCM WAV streaming, 2D spatial audio, device-loss fallback, AudioSource/AudioListener, Null/XAudio2/OpenAL Soft backends, and Master/Music/SFX buses
 - [x] OGG/Vorbis and MP3 import through bundled decoders, converted to PCM WAV artifacts; custom acyclic gain bus routing (without DSP effects)
 
@@ -343,15 +373,29 @@ Authoring audio playback uses validated imported DDC artifacts; cooked Players r
 
 ### 3D Scope
 
+- [x] Branching VFX Graph compilation, live particle compaction, indirect draws and CPU fallback
+- [x] PCG foliage placement, incremental HLOD export and sample gait matching
 - [x] Model import (OBJ/FBX/glTF/GLB with tangent frames, embedded textures, LOD chains, and shared model vertex buffers), six built-in primitives, lights, PBR `.tcmat` & `MaterialInstance3D`, Toon/Unlit shading, outline/fog, custom 3D `.glsl` shaders, cascaded shadows and HDR environment/IBL rendering through OpenGL/Vulkan
 - [x] GPU skeletal animation (`SkinnedMesh`, `Animator3D`, `AnimationStateMachine`, overlay layers, procedural bone overrides, `BoneAttachment`, and dynamic `RGBA32F` bone palette texture up to 65,535 bones)
 - [x] Jolt Physics 3D (`Rigidbody3D`, Box/Sphere/Capsule/Mesh colliders, `CharacterController3D`, triggers, layer collision matrix, and `Physics3D` queries)
 - [x] 3D VFX (`ParticleSystem3D`, `TrailRenderer3D`, `LineRenderer`) and Scene/Game authoring, picking, component scripting, Prefabs and Player integration
-- [ ] Advanced visual node-graph shader authoring and baked lightmaps
+- [x] [Shader Graph](Editor/TomCatInut/src/panels/ShaderGraphPanel.cpp) compilation, live application to a selected mesh and material asset export
+- [x] [Lightmap and light probe baking](TomCat/src/TomCat/Lighting/LightmapBaker.h) with incremental updates
+- [x] [Animation montages](docs/ANIMATION_MONTAGE.zh-CN.md) with slots, hit notifications and combo windows
+- [ ] Verify join, disconnect and reconnect with two physical gamepads and inspect HLOD manifest updates after saving a scene in the Editor
 
 ## Format policy
 
-Formats: current versions only; old/future versions are rejected. No project/scene/component migrations or CLI `--migrate`; only `TomCatCLI migrate-vfx` remains, to upgrade legacy animation/particle components to the unified `Animator` / `ParticleSystem`. Native module SDK and corruption recovery remain supported. [Version.h](TomCat/src/TomCat/Core/Version.h) defines product 0.8.0, Project v4, Scene v11, Prefab v1, TCPAK **v9**, Player Template v2, Save v1, Native API v1, Managed API v6 and Module ABI v2; see [the project system](PROJECT_SYSTEM.md).
+[Version.h](TomCat/src/TomCat/Core/Version.h) defines product and runtime compatibility. Project, Scene and TCPAK readers accept only their current versions. Gameplay assets have separate schemas. For example, `.tcvfx` reads v1, v2 and v3, with branching graphs stored as v3.
+
+| Category | Current version |
+| --- | --- |
+| Product | 0.8.0 |
+| Project / Scene / Prefab | v4 / v11 / v1 |
+| TCPAK / Player Template / Save | v9 / v2 / v1 |
+| Native API / Managed API / Module ABI | v1 / v7 / v2 |
+
+`TomCatCLI migrate-vfx` converts legacy animation and particle components to the unified `Animator` / `ParticleSystem`. There is no general `--migrate` command for projects or scenes. See [project formats](PROJECT_SYSTEM.md) and the [managed ABI](Managed/README.md).
 
 ## AI automation
 

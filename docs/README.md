@@ -1,6 +1,6 @@
 # TomCat 中文文档索引
 
-[English](README.en.md) | 简体中文 · 核对日期：2026-12-07
+[English](README.en.md) | 简体中文 · 核对日期：2026-12-26
 
 本文覆盖仓库自有文档及依赖集成说明；`vendor/`、`TomCat/vendor/` 内的上游原始资料及许可证按原项目维护。
 
@@ -62,6 +62,17 @@
 
 远端 CI、Vulkan 实机、桌面交互与 soak 的结果分别记录在[验收汇总](PROJECT_STATUS.zh-CN.md#验收记录)，不以任一通过项覆盖全部平台或性能要求。
 
+## 玩法系统与验证
+
+从[玩法回归](../README.zh-CN.md#玩法回归)构建独立包。[联合验证脚本](../Scripts/VerifyGameplaySamples.py)在临时工程中运行四个样例，输出 `result.json`。按功能查阅[实施与验证记录](INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md)，其中列出已实现的接口、实测数据和待验收项。
+
+- [Ember Pass](../Samples/EmberPass/README.zh-CN.md) 演示动作输入、连招、敌人感知和 GPU 命中特效。
+- [PathVillage](../Samples/PathVillage/README.zh-CN.md) 检查区域通道、房间加载和角色落点。
+- [Beacon Valley](../Samples/BeaconValley/README.zh-CN.md) 区分只读地形巡检与编辑器植被写回。
+- [Night Station](../Samples/NightStation/README.zh-CN.md) 演示步态检索与 Animator 联动。
+
+Windows 的 `Run-Regressions.ps1` 调用 17 个原生回归程序。当前 Windows 构建通过 CTest 注册了 18 项测试，包含额外的 `PathVillageRegression`。本轮玩法验证选跑了其中 8 项。
+
 ## 当前主线
 
 产品版本为 **0.8.0**。Windows 默认优先 Vulkan 1.2，不支持时自动回退 OpenGL 4.6；没有 OpenGL 4.6 的驱动回退到 OpenGL 4.5。`TC_RENDERER=auto` 与未设置相同；`vulkan` / `opengl` 则强制指定后端。新的桌面烘焙包包含两个后端的预编译 Shader，Player 可独立选择；旧单后端包需匹配原后端或重新烘焙。浏览器仍使用 WebGL2，主线已包含 .NET browser-wasm C# 宿主、Project 编辑与场景持久化。
@@ -77,8 +88,8 @@ Linux 初步支持于 `9a9a303a` 合入主线：Ubuntu 24.04 x86_64、X11/XWayla
 ## 版本依据
 
 产品和格式版本以 [Version.h](../TomCat/src/TomCat/Core/Version.h) 为准。
-当前产品版本为 `0.8.0`，项目写入 v4、场景写入 v11、Prefab 写入 v1、TCPAK 写入 **v9**；
-只接受各自当前格式，不读取旧版或未来版本；Native API 为 v1、Managed API 为 v6、Module ABI 为 v2、脚本清单为 v1。
+当前产品版本为 `0.8.0`，项目写入 v4、场景写入 v11、Prefab 写入 v1、TCPAK 写入 **v9**。项目、场景与 TCPAK 只接受当前格式，玩法资产各自定义兼容版本。
+Native API 为 v1、Managed API 为 v7、Module ABI 为 v2、脚本清单为 v1。
 TCPAK v6 引入 BootManifest，v7 在索引中增加逐条目 SHA-256 摘要，v8 增加原生模块发布载荷，**v9** 增加 2D/3D 物理项目配置（重力、固定步长与碰撞矩阵）及扩展 3D/音频运行参数。
 
 ## 验证入口

@@ -1,6 +1,6 @@
 # TomCat Documentation Index
 
-English | [简体中文](README.md) · Reviewed: 2026-12-07
+English | [简体中文](README.md) · Reviewed: 2026-12-26
 
 This index covers repository-owned documentation and integration guides. Third-party docs and licenses under `vendor/` and `TomCat/vendor/` follow their upstream projects.
 
@@ -33,9 +33,22 @@ This index covers repository-owned documentation and integration guides. Third-p
 | Profiling & C# external IDE debugging | [Debugging & Profiling](DEBUGGING_AND_PROFILING.md) | — |
 | Texture sampling, TCTX v1/v2 & Cook | [Texture sampling](texture-sampling.md) | — |
 
+## Gameplay systems and verification
+
+Follow the [gameplay checks](../README.md#gameplay-checks) to build a standalone Player. The [verification script](../Scripts/VerifyGameplaySamples.py) cooks four sample projects in a separate directory and writes `result.json`.
+
+- [Ember Pass](../Samples/EmberPass/README.zh-CN.md) covers action input, combos, enemy perception and GPU hit effects.
+- [PathVillage](../Samples/PathVillage/README.zh-CN.md) checks portal traversal, room loading and safe landing.
+- [Beacon Valley](../Samples/BeaconValley/README.zh-CN.md) explains read-only terrain sampling and editing foliage in a scene.
+- [Night Station](../Samples/NightStation/README.zh-CN.md) connects gait selection to the Animator.
+
+The [input plan](INPUT_SYSTEM_PLAN.zh-CN.md) and [gameplay plan](GAMEPLAY_SYSTEMS_PLAN.zh-CN.md) describe proposals. The [implementation record](INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md) lists measured results and outstanding checks. These references and sample guides are in Chinese.
+
+On Windows, `Run-Regressions.ps1` invokes 17 native test programs. CTest registers 18 tests in the current Windows build, including `PathVillageRegression`. The gameplay verification run selected eight of those tests.
+
 ## Format Versions
 
-Defined in [Version.h](../TomCat/src/TomCat/Core/Version.h): Product `0.8.0`, Project `v4`, Scene `v11`, Prefab `v1`, TCPAK **`v9`**, Player Template `v2`, Save `v1`, Native API `v1`, Managed API `v6`, Module ABI `v2`.
+Defined in [Version.h](../TomCat/src/TomCat/Core/Version.h): Product `0.8.0`, Project `v4`, Scene `v11`, Prefab `v1`, TCPAK **`v9`**, Player Template `v2`, Save `v1`, Native API `v1`, Managed API `v7`, Module ABI `v2`.
 
 ## Latest Desktop Showcase (2026-12-07)
 

@@ -1,6 +1,6 @@
 # TomCatCLI
 
-English | [简体中文](README.zh-CN.md) · Reviewed 2026-12-07 · [All documentation](../../docs/README.en.md)
+English | [简体中文](README.zh-CN.md) · Reviewed 2026-12-26 · [All documentation](../../docs/README.en.md)
 
 `TomCatCLI` is the window-free entry point for CI cooks and native Windows/Linux Player builds. Each host exports its own platform's Player; cross-platform export is not provided. The commands below build the Windows CLI.
 
@@ -114,6 +114,12 @@ TCPAK output and input use **v9** with mandatory per-entry SHA-256 digests.
 
 See [project configuration](../../PROJECT_SYSTEM.md) and
 [managed scripting](../../Managed/README.md) for the underlying contracts.
+
+## Cooking gameplay assets
+
+The importer recognizes `.tcinput`, `.tcnav`, `.tcbt`, `.tcaudiobank`, `.tcvfx`, `.tcpcg` and `.tcmotiondb`. For assets referenced only by a handle in C#, set `AlwaysPackage: "true"` under `ImportSettings` in the asset’s `.tcmeta` file. See [Gait.tcmotiondb.tcmeta](../../Samples/NightStation/Assets/Gait.tcmotiondb.tcmeta). A `.tcphyscap` file is a diagnostic recording and stays outside the asset import pipeline.
+
+After an engine runtime change, rebuild the Player and Launcher and regenerate the Player template. After editing assets, save the project and cook again. Run the [packaged sample checks](../../README.md#gameplay-checks) to exercise loading in a standalone Player. For a focused check, run `.\TomCatPlayer.exe --headless --frames 3000 --fixed-delta 0.016666667 --test-arg room-qa` from the cooked PathVillage Player directory. Look for `streamed rooms=True crossings=2` in the log.
 
 ## Renderer selection
 

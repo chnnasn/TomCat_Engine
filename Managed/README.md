@@ -1,9 +1,9 @@
 # TomCat managed scripting V1
 
-English | [简体中文](README.zh-CN.md) · Reviewed 2026-12-07 · [All documentation](../docs/README.en.md)
+English | [简体中文](README.zh-CN.md) · Reviewed 2026-12-26 · [All documentation](../docs/README.en.md)
 
 V1 names the scripting feature scope, not every wire-format version: Native ABI
-is v1, Managed ABI is v6, and ScriptManifest is v1. Desktop hosting uses .NET 10.
+is v1, Managed ABI is v7, and ScriptManifest is v1. Desktop hosting uses .NET 10.
 Packaged Windows Editors own a pinned private SDK for script compilation; generated
 project files are an IDE/dependency interchange surface rather than authority
 over the engine's source set and output layout. The experimental Web target uses
@@ -68,6 +68,30 @@ Unified animation and particles use [UnifiedAnimationAndParticles.cs](TomCat.Man
 `ParticleSystem` exposes explicit playback controls (`Play`, `Resume`, `Pause`, `StopEmitting`, `StopAndClear`, `Restart`, `Emit`)
 and orthogonal dimension/space/render properties. Existing scripts using `SpriteAnimator`, `Animator3D`, `ParticleSystem2D`,
 `ParticleSystem3D`, and `AnimationStateMachine` remain source-compatible on migrated entities through compatibility facades.
+
+## Action input and gameplay assets
+
+In [Ember Pass](../Samples/EmberPass/README.zh-CN.md), `PlayerControls.tcinput` generates `TomCat.Generated.PlayerControls`. Add Player Input to the script owner and assign its asset, default map and player slot. Construct `controls = new PlayerControls(Entity)` on enable and dispose it on disable. This snippet belongs in the character's `Update()`. The game supplies `TryStartAttack()`.
+
+```csharp
+controls.Update();
+var move = controls.Gameplay.Move.ReadValue();
+var attack = controls.Gameplay.Attack;
+if (attack.TryPeekBuffered(0.250, out var sample) && TryStartAttack())
+    attack.Confirm(sample.Sequence);
+```
+
+Confirm the sequence only after starting or queuing the attack. For a single-frame edge use `WasPressedThisFrame()`. Keep the token from `controls.PushContext(controls.UI.MapId)` while a menu is open and dispose it to restore the previous map. `Input.GetKey()` remains available.
+
+**Local multiplayer** — Pass `PlayerActions` with distinct slots to [PlayerInputManager](TomCat.Managed/PlayerInputManager.cs). Construction releases the default gamepad bindings on participating slots. Call `Poll()` before updating joined players. Button 7 joins by default. Disconnection reserves a seat until `Leave(slot)`. An unpaired `PairedGamepad` returns -1. Use `PairGamepad(device)` when several devices share a model identifier.
+
+| Task | API and ownership |
+| --- | --- |
+| Navigate between regions | [RegionNetwork and RegionAgent](TomCat.Managed/RegionNavigation.cs) share portal topology. Each agent keeps its own route. Move the character only when `Steer` returns `Moving`. Supply a WorldPartition or a room provider through `IRegionStreaming` |
+| Spawn a hit effect | Load `.tcvfx` with [ParticleEffect](TomCat.Managed/GameplaySimulation.cs). If `TrySpawnGpu` fails, call `Burst`, then `Advance` on fixed steps and render the `Alive` particles in game code |
+| Sample terrain or select motion | Return null from the `PlacementRule.Generate` sampling callback to reject a candidate. `MotionDatabase.Match` returns the selected motion feature. Night Station feeds its speed to the Animator |
+
+Desktop scripts use `QueryCapability` for extensions including `TomCat.PlayerActionsV1`, `TomCat.GameplayAssetsV1` and `TomCat.VfxV1`. See the [implementation and test record](../docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md).
 
 ## Project input and generated manifest
 
@@ -146,15 +170,15 @@ public static int GetManagedApi(NativeApiV1* nativeApi, ManagedApiV1* managedApi
 
 All function pointers use Cdecl and return an `int32` status. Both tables begin with `uint32
 Version; uint32 Size;`. Initialize the native input table with Version 1, at least its V1
-table size, and every V1 callback; initialize the managed output table with Version 6 and
+table size, and every V1 callback; initialize the managed output table with Version 7 and
 at least `sizeof(ManagedApiV1)`. Bootstrap validates the complete table before publishing it; a missing callback returns
 unavailable (-8) without replacing an earlier valid binding.
 
-### ManagedApiV1 layout (Managed ABI version 6)
+### ManagedApiV1 layout (Managed ABI version 7)
 
 The historical struct name is retained. Version 2 appended `ResolveDeferredCommandBatch`
 to the stable version-1 prefix; version 3 appended `InvokeMethod` for persistent UI/event
-callbacks. The current handshake requires version 6 even though the historical struct
+callbacks. The current handshake requires version 7 even though the historical struct
 name remains `ManagedApiV1`. After `Version` and `Size`, the function pointers are laid out
 in this exact order:
 
@@ -179,6 +203,7 @@ int InstantiateAttachments(uint64 sceneRuntimeId, NativeScriptAttachmentV1* item
                            uint32 count, NativeByteView* fieldsJson)
 int ResolveDeferredCommandBatch(uint64 sceneRuntimeId, int32 committed)
 int InvokeMethod(uint64 sceneRuntimeId, uint64 attachmentId, NativeByteView* methodName)
+int RootMotion(uint64 sceneRuntimeId, uint64 entityId, uint64 step, float* data, int* handled)
 ```
 
 `ResolveDeferredCommandBatch` acknowledges the atomic native command batch after staged
@@ -190,6 +215,8 @@ managed code and resolves only to a short-lived, thread-safe native receive cont
 Play = 1. Status values are success = 0, invalid argument = -1, invalid state = -2, not found = -3,
 version mismatch = -4, contained managed exception = -5, buffer too small = -6, wrong thread = -7,
 and unavailable = -8.
+
+`RootMotion` receives eight floats in order, translation XYZ, rotation quaternion XYZW and the step duration. The host writes whether a script handled the step to `handled`. Match the [callback table](TomCat.ScriptHost/ManagedApiV1.cs) and [entry point](TomCat.ScriptHost/EntryPoint.cs) when rebuilding native and managed integrations together.
 
 ### NativeApiV1 order
 
@@ -334,7 +361,7 @@ Browser project contexts are not collectible. Stop still destroys scene instance
 clears callbacks and cancels tracked work; installing a new compiled generation
 requires recreating the browser module. See the [Web guide](../Web/README.md).
 
-## Unity-style scripting (Managed API 6)
+## Unity-style scripting (Managed API 7)
 
 Derive from `MonoBehaviour` and declare `void Awake()`, `void Start()`,
 `void Update()`, `void FixedUpdate()` and `void LateUpdate()` without `override`.

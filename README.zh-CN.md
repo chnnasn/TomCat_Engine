@@ -1,43 +1,29 @@
 # TomCat Engine
 
-一款面向 **2D 与 3D 游戏开发的 C++20 开源引擎**，包含可视化编辑器、项目中心与独立游戏运行时。
+TomCat 是一款用 C++20 开发的开源 2D / 3D 游戏引擎。用 Hub 创建工程，在 Editor 里编辑场景、动画与玩法资产，用 C# 编写游戏逻辑，再将游戏导出为带私有 .NET 运行时的独立 Player。
 
-TomCat 将 2D/3D 场景搭建、资源管理、C# 游戏逻辑、Box2D 2D 物理、Jolt 3D 物理与 GPU 骨骼动画集成在同一个开发环境中。
-引擎库提供 OpenGL/Vulkan 共用 RHI 渲染、ECS 场景模型与运行时系统，Editor 提供对应的可视化编辑工具，
-Player 则负责脱离编辑器运行打包后的游戏。
+[English](README.md) · **简体中文**　|　[构建](#构建) · [功能展示](#功能展示) · [脚本 API](Managed/README.zh-CN.md) · [命令行打包](Tools/TomCatCLI/README.zh-CN.md) · [文档索引](docs/README.md)
 
-**C++20 · OpenGL / Vulkan · ImGui · Box2D · Jolt Physics · .NET 10 · Windows / Linux x64 · MIT**
+**C++20 · .NET 10 · OpenGL / Vulkan · ImGui · Box2D · Jolt Physics · MIT**
 
-**语言**：[English](README.md) | 简体中文
+## 从这里开始
 
-制作新游戏可复制 [TomCat 游戏项目模板](Templates/GameProject/README.md)（[English](Templates/GameProject/README.en.md)），其中包含起始场景、共享设置和 Git 规则。
-
-## Linux 支持
-
-Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.com/chnnasn/TomCat_Engine/commit/9a9a303a56893d50eb02a6280603324a6741f9cc) 合入 `main`，包含 Editor、Hub、Player、CLI 的 CMake 构建、C#/.NET 10、OpenAL Soft 音频与原生游戏导出。当前目标为 Ubuntu 24.04、X11/XWayland 和 OpenGL 4.5+。构建方法、CI 证据和桌面验收边界见 [Linux 使用说明](docs/LINUX.zh-CN.md)。
+| 目标 | 入口 |
+| --- | --- |
+| 制作第一个游戏 | 复制[起始工程](Templates/GameProject/README.md)，在 Hub 打开 `Project.tcproj`，进入 Play 模式 |
+| 从源码运行编辑器 | 按 [Windows 构建步骤](#构建)编译 `TomCatInut`，或阅读 [Linux 指南](docs/LINUX.zh-CN.md) |
+| 修改角色输入和战斗 | 从 [Ember Pass](Samples/EmberPass/README.zh-CN.md) 的动作绑定、连招窗口和命中特效开始 |
+| 验证独立包 | 运行[玩法回归](#玩法回归)，对照[实施与验收记录](docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md)检查结果 |
 
 ## 当前分支的作用
 
-**main — 功能集成主线**
+`main` 汇集桌面引擎、编辑器、Hub、Player 和实验性 [Web 目标](Web/README.zh-CN.md)。[版本定义](TomCat/src/TomCat/Core/Version.h)中的产品版本为 **0.8.0**。本页说明当前源码，使用已发布二进制时请核对[对应标签](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.8.0)及配套 Player 模板。
 
-`main` 集成 Windows 桌面开发、Linux 初步支持和实验性 Web 目标。当前发布标签是 `v0.8.0`，`v0.6.0` 仍是 2026-10-03 的固定快照。
+[项目状态](docs/PROJECT_STATUS.zh-CN.md)记录平台支持和验收范围，[项目演进](docs/PROJECT_HISTORY.zh-CN.md)保留分支合并与发布历史。
 
-分支定位核对于 **2026-11-13**。构建工具链、托管 Web、Vulkan、Linux 支持和静态 3D 已集成到 `main`。下表列出保留的开发分支，专项能力的集成状态见[项目状态](docs/PROJECT_STATUS.zh-CN.md)。
+## Linux 支持
 
-| 分支 | 作用 |
-| --- | --- |
-| [main](https://github.com/chnnasn/TomCat_Engine/tree/main) | 桌面主线与功能集成基线 |
-| [dev_linux](https://github.com/chnnasn/TomCat_Engine/tree/dev_linux) | 初步 Linux 移植已合入 `main`；分支保留原开发历史 |
-| [dev_butter](https://github.com/chnnasn/TomCat_Engine/tree/dev_butter) | Butter 2D 物理后端集成 |
-| [dev_ekit](https://github.com/chnnasn/TomCat_Engine/tree/dev_ekit) | ekit ECS 迁移与场景遍历优化 |
-| [dev_opengl3D](https://github.com/chnnasn/TomCat_Engine/tree/dev_opengl3D) | 静态 3D 来源分支，已适配 RHI 并集成主线 |
-
-**分支维护。** 专项分支定期核对与 `main` 的差异，将可独立验证的功能合入主线。停止维护的分支先建立可恢复的归档引用，再移除开发分支。下次分支核对：**2026-12-21**。
-
-记录于 **2026-12-10** 对照最新源码与实机验证整理（最近正式发布标签为 2026-12-10 的 **v0.8.0**）。
-[项目状态与验收](docs/PROJECT_STATUS.zh-CN.md)汇总当前交付和待验证项；[项目演进](docs/PROJECT_HISTORY.zh-CN.md)说明功能更新、Git 主线与发布标签的关系。全部指南见[文档索引](docs/README.md)（[English Index](docs/README.en.md)）。
-
----
+Linux x86_64 初步支持以 Ubuntu 24.04、X11 / XWayland 为目标，可构建 Editor、Hub、Player 和 CLI，使用 .NET 10、OpenAL Soft 和原生 ELF 导出。详见 [Linux 构建与实机验收边界](docs/LINUX.zh-CN.md)。
 
 ## 项目组成
 
@@ -49,6 +35,34 @@ Linux x86_64 初步支持已于 **2026-10-22** 通过 [9a9a303a](https://github.
 | **Managed 脚本层** | 提供 C# 游戏开发 API、脚本编译与运行时托管 |
 | **Player 游戏运行时** | 加载打包资源，使用随包附带的 .NET Runtime 独立运行游戏 |
 | **Web 实验目标** | 基于 Emscripten/WebGL2 的 Player 与复用原生 ImGui 面板的编辑器，由浏览器宿主负责持久化 |
+
+## 玩法系统与样例
+
+| 样例 | 在工程中尝试 | 独立包验收 |
+| --- | --- | --- |
+| [Ember Pass](Samples/EmberPass/README.zh-CN.md) | 修改 [PlayerControls.tcinput](Samples/EmberPass/PlayerControls.tcinput) 和 [Hit.tcvfx](Samples/EmberPass/Hit.tcvfx)，观察守卫感知、音频事件与双分支火花 | 250 ms 输入缓冲、改键重启、菜单隔离、锁定和战斗回放 |
+| [PathVillage](Samples/PathVillage/README.zh-CN.md) | 在 [Village.tcnav](Samples/PathVillage/Assets/Data/Village.tcnav) 中配置区域通道，结合 Recast / Detour 控制角色 | 按需加载房间、开门、检查落点、穿越并卸载旧房间 |
+| [Beacon Valley](Samples/BeaconValley/README.zh-CN.md) | 用 `--single-terrain --pcg` 生成地形与规则，预览植被并写回场景 | 两轮 49 格巡检对比候选点数量与签名 |
+| [Night Station](Samples/NightStation/README.zh-CN.md) | 按 M 切换步态检索，检查 [Gait.tcmotiondb](Samples/NightStation/Assets/Gait.tcmotiondb) 如何驱动混合树 | 检查站立、行走、跑步的片段选择顺序 |
+
+### 资产与运行时
+
+- **输入**　双击 `.tcinput` 编辑默认绑定。Player Input 关联资产和玩家槽，生成的 C# 包装类按动作读取输入。玩家改键单独保存。`PlayerInputManager` 管理手柄独占、热加入和重连。旧版 `Input.GetKey()` 仍然可用。
+- **导航与 AI**　`.tcnav` 定义区域图与局部寻路参数。`RegionAgent` 提供移动目标，角色控制器执行移动。守卫用感知记忆、独立黑板和 `.tcbt` 行为树选择任务。
+- **事件与特效**　命中事件可触发 `.tcaudiobank` 和 `.tcvfx`。VFX Graph 支持分支、参数编辑、单步预览与撤销。桌面计算着色器筛选存活粒子并写入间接绘制命令。Ember Pass 也提供 CPU 回退。
+- **世界与动画**　`.tcpcg` 按种子和地形生成植被，保护手工修改的实例组。写回后保存场景会增量重建 HLOD。`.tcmotiondb` 通过速度和轨迹特征选择动作。
+- **诊断**　Input Debugger 查看配对、动作和输入回放。Physics Capture 记录物理步，使用 `.tcphyscap` 检查历史状态。
+
+[输入方案](docs/INPUT_SYSTEM_PLAN.zh-CN.md)和[玩法方案](docs/GAMEPLAY_SYSTEMS_PLAN.zh-CN.md)描述设计目标。可用接口、限制和验证步骤见[实施记录](docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md)。
+
+### 其他示例
+
+| 方向 | 从哪里开始 |
+| --- | --- |
+| 2D 游戏与物理 | [CoinRunner](Samples/CoinRunner/README.zh-CN.md) · [PhysicsPlayground](Samples/PhysicsPlayground/README.md) |
+| 3D 入门与材质 | [基础图元](Samples/Primitives3D/README.md) · [PBR 光照](Samples/PBRLighting/README.md) · [模型导入与渲染](Samples/ModelImportAndRendering/README.zh-CN.md) |
+| 动画、相机与音效 | [Production3D](Samples/Production3D/README.zh-CN.md) · [Six Second Sprint](Samples/Cinematics/README.zh-CN.md) |
+| 地形编辑与流式加载 | [LargeWorld 的 7×7 分区和体素笔刷](Samples/LargeWorld/README.zh-CN.md) |
 
 ## 功能展示
 
@@ -148,14 +162,14 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
 - **资产身份工作流**：稳定 `AssetHandle` 引用、`.tcmeta` schema-v2 Sidecar、ImporterRegistry、SHA-256 ArtifactKey、派生数据缓存、依赖跟踪，以及支持去抖内容监控、反向依赖重导和主线程发布的后台 ImportCoordinator
 - **C# 脚本**：.NET 10 项目编译、Inspector 序列化字段（`[SceneReference]`、`AnimationCurve`、`LayerMask`、`ScriptableObject`、`SerializableEvent`）、可回收 Play Domain、快速重进 Play、`MonoBehaviour` 生命周期、支持 C# 脚本类的 `GetComponent<T>()`、完整 `Quaternion` 与 `Math3D`、`Physics3D`、`Animator3D`、`MaterialInstance3D`、`Tween`/`Sequence`、`StateMachine`、`EntityPool`、`SpriteBar`、作用域任务/协程、portable PDB、last-good 程序集与纯托管 NuGet/项目/本地 DLL 依赖；详见[托管脚本](Managed/README.zh-CN.md)和 [C# 依赖指南](docs/CSHARP_DEPENDENCIES.md)
 - **Prefab**：LocalID 实体子树和引用重映射、编辑器关联更新、Override、Apply/Revert、嵌套和变体；运行时 C# `Instantiate` 保持快照语义，详见 [Prefab 工作流](docs/PREFAB_WORKFLOW.zh-CN.md)
-- **输入**：Action Map、键盘/鼠标/手柄绑定、输入上下文与运行时重绑定
+- **输入与玩法**　[动作资产、设备配对、分区导航、行为树、特效和程序化生成](#玩法系统与样例)
 - **运行时文字与 UI**：TTF/OTF/TTC 字体、确定性按需字形图集、严格 UTF-8 与主字体/CJK/Emoji 回退链、`<color>` 富文本标记、世界空间文字，以及 Canvas/RectTransform/Image/Text/Button/Slider/ScrollView/InputField/EventSystem/LayoutGroup/Theme/Localization 组件（含 DPI 布局与 OS IME 提交）
 - **音频**：WAV、OGG/Vorbis 和 MP3 导入、内存 Clip、大音频自动流式播放（带常驻回退）、`AudioSource.PlayOneShot` 声道池、2D/3D 空间音频、Null/XAudio2/OpenAL Soft 后端、设备丢失降级以及 Master/Music/SFX Bus
 - **编辑器**：可停靠 Scene/Game/Hierarchy/Inspector/Project/Console/Profiler 面板、布局持久化、命令行直接打开 `.tcproj`、带导入 Apply/Revert 的资源 Inspector、真实图片缩略图、可搜索诊断、Undo/Redo、自动保存/恢复、项目锁与用户设置
 - **独立 Player 与 CLI**：按 Handle 寻址且无作者路径的 `.tcpak` **v9**（逐条目 SHA-256）、独立运行程序、启动视频与 `--render-diag`/`--screenshot`/`--test-arg`、版本化 PlayerSettings/BootManifest、win-x64 / linux-x64 Player Template、私有 .NET Runtime，以及 `TomCatCLI` 的 `cook`、`build`、`pak --inspect`、`fix-scene` 与 `--asset-report`
 - **Hub 项目管理器**：项目创建与发现、基于产品身份扫描 Editor 安装、版本选择、按准确可执行文件路径启动和用户级最近项目状态
 - **性能分析**：可视化 CPU 时间线、异步 GPU 帧计时、绘制统计、进程内存和资源分配估算；详见 [Profiler 与 C# 断点流程](docs/DEBUGGING_AND_PROFILING.md)
-- **回归测试**：统一 Release 入口覆盖托管 ABI/生命周期、**17 个原生回归程序**（含 OpenGL/Vulkan RHI、Renderer3D、`Editor3DRegression`、`Physics3DRegression`）、应用构建、Player 模板、C# Player 启动、CoinRunner、模块发布与 72 项 Editor 自动化；Vulkan 验证层/多窗口和 Web 浏览器测试有独立入口
+- **回归测试**：统一 Release 入口覆盖托管 ABI/生命周期、**17 个原生回归程序**（含 OpenGL RHI、Renderer3D、`Editor3DRegression`、`Physics3DRegression`）、应用构建、Player 模板、C# Player 启动、CoinRunner、模块发布与 72 项 Editor 自动化；Vulkan 验证层/多窗口和 Web 浏览器测试有独立入口
 
 ## 当前范围
 
@@ -185,7 +199,7 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
 
 ### 步骤
 
-1. 克隆仓库（含子模块：`git clone --recurse-submodules ...`）
+1. 运行 `git clone --recurse-submodules https://github.com/chnnasn/TomCat_Engine.git`，然后进入 `TomCat_Engine` 目录。
 2. 使用 CMake 生成统一工程（Visual Studio 2022 x64）：
    - `cmake --preset windows-x64`（或运行 `Scripts\Win_GenProjects.bat`）
 3. 在 Visual Studio 2022 中打开 `build\windows\TomCat.sln` 编译（Release x64），或使用命令行构建：
@@ -201,6 +215,7 @@ Release x64 源码构建的实际入口：
 | Editor | `build/windows/bin/Release/TomCatInut/TomCatInut.exe` |
 | Hub | `build/windows/bin/Release/Manager/Manager.exe` |
 | 无界面 CLI | `build/windows/bin/Release/TomCatCLI/TomCatCLI.exe` |
+| Player | `build/windows/bin/Release/TomCatPlayer/TomCatPlayer.exe` |
 
 打包后的 Editor 名为 `TomCat.exe`；重新编译源码不会自动替换已经打包或另行安装的程序。
 创建或启动项目前，在 Hub 设置中将 Editor 搜索目录指向需要使用的安装位置。
@@ -234,6 +249,22 @@ powershell -ExecutionPolicy Bypass -File Scripts/Run-RHIRegression.ps1 -Backend 
 完整 Release 套件已包含 OpenGL RHI 与 Editor 自动化。[文档索引](docs/README.md#验证入口)列出 Vulkan Editor/Player、Web 构建/浏览器与可选长时间测试入口。构建与测试应串行运行，避免 Managed 重建替换脚本编译测试正在使用的程序集。
 Player 冒烟的 `-Graphics` 模式会打开真实图形窗口，对同一包验证默认选择和 Vulkan 不可用时的 OpenGL 回退，并检查后端日志及脚本完成退出码 73；不加该参数时默认无窗口。
 
+## 玩法回归
+
+在 Windows x64 上从仓库根目录运行。先完成 CMake 配置，安装 .NET 10 SDK、Python 3 和 PyYAML。脚本在新目录内生成工程副本，依次 Cook 和启动四个独立包，结果写入 `result.json`。
+
+```powershell
+dotnet build Managed/TomCat.Managed.slnx -c Release
+cmake --build --preset windows-release --target TomCatCLI TomCatPlayer TomCatLauncher InputRegression Renderer3DRegression
+$run = Get-Date -Format 'yyyyMMdd-HHmmss'
+./Scripts/Build-PlayerTemplate.ps1 -Configuration Release -Destination "build/Template-$run"
+python -B Scripts/VerifyGameplaySamples.py "build/Gameplay-$run" "build/Template-$run"
+```
+
+**图形与设备检查**　联合回归脚本为 Player 子进程设置 `TOMCAT_E2E_PLAYER_HEADLESS=1`，跳过图形窗口创建。单独传入 `--headless` 会保留隐藏窗口和图形上下文，可用于截图。单独运行 `Renderer3DRegression.exe --vfx` 验证读回、粒子存活范围、间接绘制和拾取，使用 `--vfx-bench` 测 GPU 时间。连接两只手柄后运行 `InputRegression.exe --gamepads`，返回码 77 表示可用设备不足。程序位于 `build/windows/bin/Release/<目标名>/`。
+
+**本轮 Windows Release 验收**　8 项原生测试、托管回归和四个打包样例通过。RTX 5060 Laptop GPU 在 1080p 下绘制 10 万个加法混合粒子，三轮独立测试的最高 P95 为 OpenGL **0.099 ms**、Vulkan **2.631 ms**。计时只覆盖粒子计算和绘制。双手柄实机拔插及编辑器保存后清单回填仍待人工验证。[查看测量方法与全部结果](docs/INPUT_GAMEPLAY_IMPLEMENTATION.zh-CN.md#粒子-gpu-计时)。
+
 ## 目录结构
 
 ```
@@ -254,7 +285,7 @@ vendor/            第三方 SDK 子模块（如 VulkanSDK-Windows）
 
 ## Editor 与 Hub 打包
 
-[v0.7.0 Release](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.7.0) 已提供 Editor 和 Hub 二进制。此前打包版 Editor 构建 PhysicsPlayground 的自检失败（TCSP0015）；后续发布流程不再因该自检阻止上传。上传成功不代表底层问题已修复，详见[状态与验收](docs/PROJECT_STATUS.zh-CN.md#验收记录)。
+**请使用同一份源码构建工具和模板。** [v0.8.0 标签](https://github.com/chnnasn/TomCat_Engine/blob/v0.8.0/TomCat/src/TomCat/Core/Version.h) 的 Managed API 为 v6，[当前源码](TomCat/src/TomCat/Core/Version.h) 为 v7，产品版本号均为 `0.8.0`。使用新接口时请一并构建 Editor、CLI、托管程序集、Player 和 Launcher，重新生成模板并打包游戏。旧版打包自检的结果见[历史验收记录](docs/PROJECT_STATUS.zh-CN.md#验收记录)。
 
 - 本地打包：Scripts\Package-Editor.ps1 / Scripts\Package-Hub.ps1
 - Push 与 Pull Request 会自动运行统一 Release 回归；打包 Workflow 仍可选择发布 Editor / Hub / 两者
@@ -306,7 +337,8 @@ vendor/            第三方 SDK 子模块（如 VulkanSDK-Windows）
 
 ### 引擎系统与工具链
 
-- [x] Input Actions、键盘/鼠标/手柄绑定、输入上下文和重绑定
+- [x] Input Actions 编辑器、C# 动作生成、按槽改键、手柄配对、输入上下文与回放
+- [x] 区域通道与局部寻路、行为树与感知、音频事件和物理录制
 - [x] WAV 播放与有界 PCM 流式播放
 - [x] Windows XAudio2、Linux OpenAL Soft 和设备不可用时的 Null 降级
 - [x] 使用内置解码器导入 OGG/Vorbis 与 MP3，转为 PCM WAV 产物；支持自定义无环增益音频总线图（不含 DSP 效果）
@@ -329,15 +361,29 @@ Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的
 
 ### 3D 范围
 
+- [x] VFX Graph 多分支编译、存活粒子压紧、间接绘制及 CPU 回退
+- [x] PCG 地形植被写回、HLOD 增量导出和样例步态检索
 - [x] 模型导入（OBJ/FBX/glTF/GLB，含切线帧、内嵌贴图、LOD 链与子网格共享顶点缓冲）、六种内置图元、灯光、PBR `.tcmat` 与 `MaterialInstance3D`、Toon/Unlit 着色、描边/雾效、自定义 3D `.glsl` 着色器、级联阴影和 HDR 环境/IBL 渲染，使用 OpenGL/Vulkan 共用 RHI
 - [x] GPU 骨骼动画（`SkinnedMesh`、`Animator3D`、`AnimationStateMachine`、分层叠加动画、程序化骨骼覆盖、`BoneAttachment` 挂点及最高 65,535 骨骼的动态 `RGBA32F` 骨骼纹理）
 - [x] Jolt 3D 物理（`Rigidbody3D`、Box/Sphere/Capsule/Mesh 碰撞体、`CharacterController3D`、Trigger、层碰撞矩阵与 `Physics3D` 查询）
 - [x] 3D 特效（`ParticleSystem3D`、`TrailRenderer3D`、`LineRenderer`）以及 Scene/Game 编辑、拾取、组件脚本、Prefab 和 Player 集成
-- [ ] 可视化节点材质图编辑与烘焙光照贴图
+- [x] [Shader Graph](Editor/TomCatInut/src/panels/ShaderGraphPanel.cpp) 编译材质节点图，支持在选中网格上试用和导出材质资产
+- [x] [Lightmap Baker](TomCat/src/TomCat/Lighting/LightmapBaker.h) 烘焙光照贴图和光照探针，支持增量更新
+- [x] [动画蒙太奇](docs/ANIMATION_MONTAGE.zh-CN.md) 通过 Slot 叠加动作，使用通知和窗口驱动命中与连招
+- [ ] 双手柄实机加入、断线与重连验收，编辑器保存场景后的 HLOD 清单回填验收
 
 ## 格式策略
 
-格式策略：只支持当前格式，拒绝旧版和未来版本；已移除项目、场景、组件迁移及 CLI `--migrate`，仅保留 `TomCatCLI migrate-vfx` 用于把旧动画/粒子组件升级为统一的 `Animator` / `ParticleSystem`。原生模块 SDK 与损坏恢复继续保留。[Version.h](TomCat/src/TomCat/Core/Version.h) 定义产品 0.8.0、Project v4、Scene v11、Prefab v1、TCPAK **v9**、Player Template v2、Save v1、Native API v1、Managed API v6 与 Module ABI v2，详见[项目系统](PROJECT_SYSTEM.md)。
+[Version.h](TomCat/src/TomCat/Core/Version.h) 定义产品版本和运行时兼容边界。项目、场景和 TCPAK 只接受各自当前版本。玩法资产独立版本化，例如 `.tcvfx` 支持读取 v1、v2 和 v3，分支图使用 v3。
+
+| 类别 | 当前版本 |
+| --- | --- |
+| 产品 | 0.8.0 |
+| Project / Scene / Prefab | v4 / v11 / v1 |
+| TCPAK / Player Template / Save | v9 / v2 / v1 |
+| Native API / Managed API / Module ABI | v1 / v7 / v2 |
+
+`TomCatCLI migrate-vfx` 用于将旧动画和粒子组件转为统一的 `Animator` / `ParticleSystem`。项目和场景没有通用的 `--migrate` 命令。详见[项目系统](PROJECT_SYSTEM.md)和[托管 ABI](Managed/README.zh-CN.md)。
 
 ## AI 自动化
 
