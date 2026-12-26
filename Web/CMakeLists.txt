@@ -90,7 +90,7 @@ target_link_options(tomcat_player PRIVATE ${TC_WEB_LINK_OPTIONS}
   "--preload-file=${TC_ROOT}/Editor/TomCatInut/Packages/Resources/Sprites@/Packages/Resources/Sprites"
   "-sEXPORTED_FUNCTIONS=['_malloc','_free','_tc_web_managed_install','_tc_web_player_boot','_tc_web_player_frame','_tc_web_player_resize','_tc_web_player_shutdown','_tc_web_player_error','_tc_web_player_cook','_tc_web_player_cook_sample','_tc_web_player_set_cook_payload','_tc_web_player_clear_cook_payload','_tc_web_player_stats']")
 
-add_executable(tomcat_editor
+set(TC_WEB_EDITOR_SOURCES
   "${TC_EDITOR_LIB}/platform/Web/WebEditor.cpp"
   "${TC_EDITOR_LIB}/platform/Web/WebEditorUI.cpp"
   "${TC_EDITOR_LIB}/platform/Web/WebSceneToolbars.cpp"
@@ -115,7 +115,12 @@ add_executable(tomcat_editor
   "${TC_VENDOR}/ImGuizmo/ImGuizmo.cpp"
   "${TC_EDITOR_LIB}/TomCat/Editor/WebEditorSession.cpp"
   "${TC_EDITOR_LIB}/TomCat/Editor/SceneHistory.cpp"
+  "${TC_EDITOR_LIB}/TomCat/Editor/ImportPresetRules.cpp"
+  "${TC_EDITOR_LIB}/TomCat/Editor/ScriptableObjectDraft.cpp"
   "${TC_EDITOR_LIB}/TomCat/Editor/EditorCamera.cpp")
+
+add_executable(tomcat_editor
+  ${TC_WEB_EDITOR_SOURCES})
 target_link_libraries(tomcat_editor PRIVATE tc_player_core)
 target_include_directories(tomcat_editor PRIVATE "${TC_VENDOR}" "${TC_ROOT}/Editor/TomCatInut/src"
   "${TC_ROOT}/TomCatBuild/src" "${TC_EDITOR_LIB}")
@@ -135,31 +140,7 @@ target_link_options(tomcat_editor PRIVATE ${TC_WEB_LINK_OPTIONS}
 add_library(tomcat_managed_web_entrypoints STATIC
   "${TC_SRC}/platform/Web/WebPlayer.cpp"
   "${TC_SRC}/platform/Web/WebPersistence.cpp"
-  "${TC_EDITOR_LIB}/platform/Web/WebEditor.cpp"
-  "${TC_EDITOR_LIB}/platform/Web/WebEditorUI.cpp"
-  "${TC_EDITOR_LIB}/platform/Web/WebSceneToolbars.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/EditorViewportHandles.cpp"
-  "${TC_EDITOR_LIB}/platform/Web/WebProjectSettingsPanel.cpp"
-  "${TC_SRC}/TomCat/ImGui/ImGuiLayer.cpp"
-  "${TC_SRC}/TomCat/ImGui/ImGuiFonts.cpp"
-  "${TC_SRC}/TomCat/ImGui/ImGuiCallback.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/panels/SceneHierarchyPanel.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/panels/HierarchyPanelShared.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/panels/SceneHierarchyTreePanel.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/panels/SceneInspectorPanel.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/panels/SceneAuthoringEditorsPanel.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/panels/ContentBrowserPanel.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/panels/ConsolePanel.cpp"
-  "${TC_ROOT}/Editor/TomCatInut/src/panels/ProfilerPanel.cpp"
-  "${TC_ROOT}/TomCatBuild/src/Scripting/ScriptMetadataCache.cpp"
-  "${TC_VENDOR}/ImGui/imgui.cpp" "${TC_VENDOR}/ImGui/imgui_draw.cpp"
-  "${TC_VENDOR}/ImGui/imgui_tables.cpp" "${TC_VENDOR}/ImGui/imgui_widgets.cpp"
-  "${TC_VENDOR}/ImGui/backends/imgui_impl_glfw.cpp"
-  "${TC_VENDOR}/ImGui/backends/imgui_impl_opengl3.cpp"
-  "${TC_VENDOR}/ImGuizmo/ImGuizmo.cpp"
-  "${TC_EDITOR_LIB}/TomCat/Editor/WebEditorSession.cpp"
-  "${TC_EDITOR_LIB}/TomCat/Editor/SceneHistory.cpp"
-  "${TC_EDITOR_LIB}/TomCat/Editor/EditorCamera.cpp")
+  ${TC_WEB_EDITOR_SOURCES})
 target_link_libraries(tomcat_managed_web_entrypoints PUBLIC tc_player_core)
 target_include_directories(tomcat_managed_web_entrypoints PRIVATE
   "${TC_VENDOR}" "${TC_ROOT}/Editor/TomCatInut/src" "${TC_ROOT}/TomCatBuild/src" "${TC_EDITOR_LIB}"
