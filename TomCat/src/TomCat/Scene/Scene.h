@@ -307,6 +307,7 @@ namespace TomCat {
 		void TickRuntimeInstancesAndBatches(float fixedDt);
 		bool SetSplineFollowing(UUID entity, bool enabled);
 		bool TakeRuntimeCommand(RuntimeBatchCommand& command);
+		bool ResolveMapMarker(uint64_t publication, uint32_t slot, UUID& entity, float& worldY) const;
 		// Marks runtime subsystems (such as 2D physics definition scanning) dirty
 		// after an Inspector edit directly mutates components on a running scene.
 		void NotifyRuntimeComponentEdited();

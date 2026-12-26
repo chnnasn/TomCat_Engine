@@ -1513,6 +1513,30 @@ namespace {
 		Require(cmds.size() == 1 && cmds[0].CommandType == 101u && cmds[0].TargetInstanceId == static_cast<uint64_t>(roomTarget.GetUUID()),
 			"UIMapView click must enqueue validated RuntimeBatchCommand");
 
+		Entity anchor = scene->CreateEntity("MapAnchorXY");
+		auto& calibration = anchor.AddComponent<MapAnchorComponent>();
+		calibration.ProjectionPlane = 1;
+		calibration.CalibrationMode = 1;
+		mv.AnchorEntity = anchor.GetUUID();
+		scene->SetWorldTransform(roomTarget, {10,5,-40}, glm::vec3(0), glm::vec3(1));
+		Require(scene->OnRuntimeStart(), "Start real UI map runtime");
+		scene->TickRuntimeInstancesAndBatches(1.0f/60);
+		click(centerPt);
+		Require(mv.LastClickedTargetId == static_cast<uint64_t>(roomTarget.GetUUID()),
+			"XY batch click must preserve the entire UUID and use world Y, not Z");
+		scene->TickRuntimeInstancesAndBatches(1.0f/60);
+		RuntimeBatchCommand delivered{};
+		Require(scene->TakeRuntimeCommand(delivered) && delivered.CommandType == 101 &&
+			delivered.TargetInstanceId == static_cast<uint64_t>(roomTarget.GetUUID()) &&
+			!scene->TakeRuntimeCommand(delivered), "Gameplay inbox must deliver exactly once after validation");
+		click(centerPt);
+		scene->TickRuntimeInstancesAndBatches(1.0f/60);
+		scene->DestroyEntity(roomTarget);
+		Require(!scene->TakeRuntimeCommand(delivered), "Unloaded marker must not receive a delayed command");
+		scene->OnRuntimeStop();
+		RuntimeBatchService::Get().BeginSession(405);
+		std::cout << "[PASS] XY live map lookup, gameplay dispatch and stale click rejection" << std::endl;
+
 		// 2. CPU performance benchmark: 100 / 1,000 / 10,000 markers projection + RuntimeBatch publish
 		UIMapViewConfig benchCfg;
 		benchCfg.WorldCenter = { 0.0f, 0.0f };

@@ -74,6 +74,8 @@ namespace TomCat {
 		std::unordered_map<uint64_t, Path> Paths;
 		uint64_t Tick = 0;
 		std::deque<RuntimeBatchCommand> Inbox;
+		std::vector<std::pair<UUID, float>> Targets;
+		uint64_t MarkerPublication = 0;
 	};
 
 	using namespace SceneDetail;
@@ -1258,6 +1260,16 @@ void Scene::SynchronizeRuntimeTransforms()
 		return m_RuntimeRunning && m_PhysicsWorld;
 	}
 
+	bool Scene::ResolveMapMarker(uint64_t publication, uint32_t slot, UUID& entity, float& worldY) const
+	{
+		if (!m_RuntimePaths || publication != m_RuntimePaths->MarkerPublication ||
+			slot >= m_RuntimePaths->Targets.size()) return false;
+		const auto& target = m_RuntimePaths->Targets[slot];
+		entity = target.first;
+		worldY = target.second;
+		return true;
+	}
+
 	bool Scene::SetSplineFollowing(UUID id, bool enabled)
 	{
 		Entity entity = FindEntityByUUID(id);
@@ -1425,6 +1437,8 @@ void Scene::SynchronizeRuntimeTransforms()
 		//    Pack RGBA + entity flags deterministically for zero-copy UIMapView & C# consumers.
 		std::vector<MapMarkerSample> markerSamples;
 		auto markerView = m_Registry.view<ID, Transform, MapMarkerComponent>();
+		state.Targets.clear();
+		markerSamples.reserve(markerView.size_hint());
 		for (auto raw : markerView)
 		{
 			Entity ent(raw, this);
@@ -1446,11 +1460,12 @@ void Scene::SynchronizeRuntimeTransforms()
 				| (clampByte(mm.Color.g) << 16)
 				| (clampByte(mm.Color.b) << 8)
 				| clampByte(mm.Color.a);
-			sample.LookupSlot = static_cast<uint32_t>(static_cast<uint64_t>(markerView.get<ID>(raw).id) & 0xFFFFFFFFULL);
+			sample.LookupSlot = static_cast<uint32_t>(state.Targets.size());
+			state.Targets.emplace_back(markerView.get<ID>(raw).id, tc._Translation.y);
 			sample.Flags = mm.ClampToEdge ? 1u : 0u;
 			markerSamples.push_back(sample);
 		}
-		RuntimeBatchService::Get().MapMarkers().SetProducerBatch(1ULL, std::move(markerSamples));
+		state.MarkerPublication = RuntimeBatchService::Get().MapMarkers().Publish(std::move(markerSamples));
 	}
 
 	void Scene::OnUpdateRuntime(Timestep ts, bool render)

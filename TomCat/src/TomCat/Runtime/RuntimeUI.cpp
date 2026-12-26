@@ -482,14 +482,9 @@ namespace TomCat {
 			return ClipPolygonToClipRegions(std::move(polygon), clipRegions);
 		}
 
-		void DrawClippedUIQuad(const UIRect& rectangle,
-			const glm::mat4& elementTransform,
-			const std::vector<RuntimeUIClipRegion>& clipRegions,
-			const Ref<Texture2D>& texture, const glm::vec2& uvMin,
-			const glm::vec2& uvMax, const glm::vec4& color, int entityID)
+		void DrawUIPolygon(const std::vector<UIClipVertex>& polygon, const Ref<Texture2D>& texture,
+			const glm::vec4& color, int entityID)
 		{
-			const std::vector<UIClipVertex> polygon = BuildClippedUIPolygon(
-				rectangle, elementTransform, clipRegions, uvMin, uvMax);
 			for (size_t index = 1; index + 1 < polygon.size(); ++index)
 			{
 				const std::array<glm::vec3, 4> positions = {{
@@ -505,6 +500,17 @@ namespace TomCat {
 				Renderer2D::DrawTexturedQuadVertices(positions, texture,
 					textureCoordinates, color, entityID);
 			}
+		}
+
+		void DrawClippedUIQuad(const UIRect& rectangle,
+			const glm::mat4& elementTransform,
+			const std::vector<RuntimeUIClipRegion>& clipRegions,
+			const Ref<Texture2D>& texture, const glm::vec2& uvMin,
+			const glm::vec2& uvMax, const glm::vec4& color, int entityID)
+		{
+			const std::vector<UIClipVertex> polygon = BuildClippedUIPolygon(
+				rectangle, elementTransform, clipRegions, uvMin, uvMax);
+			DrawUIPolygon(polygon, texture, color, entityID);
 		}
 
 		void DrawClippedRadial360UIQuad(const UIRect& rectangle,
@@ -636,8 +642,24 @@ namespace TomCat {
 			if (static_cast<uint64_t>(mapView.AnchorEntity) != 0)
 			{
 				Entity anchorEnt = scene.FindEntityByUUID(mapView.AnchorEntity);
-				if (anchorEnt && anchorEnt.HasComponent<MapAnchorComponent>())
-					plane = anchorEnt.ReadComponent<MapAnchorComponent>().ProjectionPlane;
+				if (anchorEnt && anchorEnt.HasComponent<MapAnchorComponent>() && scene.IsActiveInHierarchy(anchorEnt))
+				{
+					const auto& anchor = anchorEnt.ReadComponent<MapAnchorComponent>();
+					if (anchor.Enabled)
+					{
+						plane = anchor.ProjectionPlane;
+						outView.Plane = plane == 1 ? MapProjectionPlane::XY : MapProjectionPlane::XZ;
+						const MapAnchorPair a{ anchor.WorldPointA, anchor.MapUVA };
+						const MapAnchorPair b{ anchor.WorldPointB, anchor.MapUVB };
+						std::string error;
+						if (anchor.CalibrationMode == 1)
+							outView.Calibration.ConfigureThreePoint(a, b, { anchor.WorldPointC, anchor.MapUVC }, error);
+						else
+							outView.Calibration.ConfigureTwoPoint(a, b, error);
+						if (outView.Calibration.IsValid())
+							outView.WorldCenter = outView.Calibration.UVToWorld({ 0.5f, 0.5f });
+					}
+				}
 			}
 
 			auto toPlane = [plane](const glm::vec3& pos) -> glm::vec2
@@ -653,7 +675,7 @@ namespace TomCat {
 				{
 					const auto& tc = follow.ReadComponent<Transform>();
 					outView.WorldCenter = toPlane(tc._Translation);
-					outView.RotationRadians = mapView.RotateWithTarget ? tc._Rotation.y : 0.0f;
+					outView.RotationRadians = mapView.RotateWithTarget ? (plane == 1 ? tc._Rotation.z : tc._Rotation.y) : 0.0f;
 					foundCenter = true;
 				}
 			}
@@ -670,9 +692,20 @@ namespace TomCat {
 					for (const MapMarkerSample& s : lease.Span())
 					{
 						UIMapTrackedMarker m{};
-						m.TargetId = s.LookupSlot;
-						m.WorldPos = { s.LocalX, s.LocalY };
-						m.Rotation = s.Rotation;
+						UUID id{ 0 };
+						float worldY = 0.0f;
+						if (!scene.ResolveMapMarker(lease.Lease().PublishGeneration, s.LookupSlot, id, worldY))
+						{
+							readFromBatch = false;
+							outMarkers.clear();
+							break;
+						}
+						Entity live = scene.FindEntityByUUID(id);
+						if (!live || !live.HasComponent<MapMarkerComponent>()) continue;
+						m.TargetId = static_cast<uint64_t>(id);
+						m.WorldPos = { s.LocalX, plane == 1 ? worldY : s.LocalY };
+						m.Rotation = plane == 1 && live.ReadComponent<MapMarkerComponent>().FollowEntityHeading
+							? live.ReadComponent<Transform>()._Rotation.z : s.Rotation;
 						m.IconRadius = std::max(2.0f, s.Size * 0.5f);
 						m.IconId = s.IconId;
 						m.ColorRGBA = s.ColorRGBA;
@@ -702,7 +735,7 @@ namespace TomCat {
 					UIMapTrackedMarker m{};
 					m.TargetId = static_cast<uint64_t>(reg.get<ID>(raw).id);
 					m.WorldPos = toPlane(tc._Translation);
-					m.Rotation = mm.FollowEntityHeading ? tc._Rotation.y : 0.0f;
+					m.Rotation = mm.FollowEntityHeading ? (plane == 1 ? tc._Rotation.z : tc._Rotation.y) : 0.0f;
 					m.IconRadius = std::max(2.0f, mm.IconSize * 0.5f);
 					m.IconId = mm.IconId;
 					const auto clampByte = [](float c) -> uint32_t
@@ -779,8 +812,26 @@ namespace TomCat {
 				mapTex = AssetManager::Get().LoadTexture(mapView.MapTexture);
 			glm::vec4 bg = mapView.BackgroundColor;
 			bg.a *= groupAlpha;
-			DrawClippedUIQuad(rect, elementTransform, clipRegions, mapTex,
-				{ 0.0f, 0.0f }, { 1.0f, 1.0f }, mapTex ? glm::vec4(1.0f, 1.0f, 1.0f, groupAlpha) : bg, entityID);
+			if (mapTex && view.Calibration.IsValid())
+			{
+				// Inverse-project the four UV corners into the same metric view as
+				// markers and hit testing. Clip before sampling to avoid texture wrap.
+				DrawClippedUIQuad(rect, elementTransform, clipRegions, {}, {0,0}, {1,1}, bg, entityID);
+				std::vector<UIClipVertex> polygon;
+				for (glm::vec2 uv : std::array<glm::vec2, 4>{{ {0,0}, {1,0}, {1,1}, {0,1} }})
+				{
+					auto position = UIMapSystem::WorldToWidgetLocal(view, view.Calibration.UVToWorld(uv));
+					polygon.push_back({ position + glm::vec2(rect.X, rect.Y), uv });
+				}
+				polygon = ClipPolygonToRectangle(std::move(polygon), rect);
+				for (auto& vertex : polygon)
+					if (!TransformUIPosition(elementTransform, vertex.Position, vertex.Position)) return;
+				DrawUIPolygon(ClipPolygonToClipRegions(std::move(polygon), clipRegions),
+					mapTex, {1, 1, 1, groupAlpha}, entityID);
+			}
+			else
+				DrawClippedUIQuad(rect, elementTransform, clipRegions, mapTex,
+					{ 0.0f, 0.0f }, { 1.0f, 1.0f }, mapTex ? glm::vec4(1.0f, 1.0f, 1.0f, groupAlpha) : bg, entityID);
 
 			if (!mapTex)
 			{
@@ -797,35 +848,12 @@ namespace TomCat {
 			if (mapView.ShowSplineRoute)
 			{
 				std::vector<glm::vec2> splinePts;
-				bool gotBatch = false;
-				if (scene.IsRuntimeRunning())
+				auto drawRoute = [&](std::span<const SplineSamplePoint> samples)
 				{
-					RuntimeBatchChannel<SplineSamplePoint>::ScopedRead lease(RuntimeBatchService::Get().SplineSamples());
-					if (lease.Valid() && lease.Span().size() >= 2)
-					{
-						gotBatch = true;
-						splinePts.reserve(lease.Span().size());
-						for (const SplineSamplePoint& s : lease.Span())
-							splinePts.push_back({ s.PosX, s.PosZ });
-					}
-				}
-				if (!gotBatch)
-				{
-					auto& reg = scene.GetRegistry();
-					for (auto raw : reg.view<Transform, SplinePathComponent>())
-					{
-						Entity spEnt(raw, &scene);
-						const auto& sp = reg.get<SplinePathComponent>(raw);
-						if (!sp.Enabled || !sp.ShowInMinimap || !scene.IsActiveInHierarchy(spEnt) || sp.Points.size() < 2)
-							continue;
-						SplinePath evaluated = SplinePath::FromComponent(sp, reg.get<Transform>(raw));
-						for (const auto& s : evaluated.GetSamples())
-							splinePts.push_back({ s.PosX, s.PosZ });
-						break;
-					}
-				}
-				if (splinePts.size() >= 2)
-				{
+					splinePts.clear();
+					splinePts.reserve(samples.size());
+					for (const auto& s : samples)
+						splinePts.push_back({s.PosX, view.Plane == MapProjectionPlane::XY ? s.PosY : s.PosZ});
 					const auto segments = UIMapSystem::ClipWorldPolylineToView(view, splinePts);
 					glm::vec4 routeCol = mapView.RouteColor;
 					routeCol.a *= groupAlpha;
@@ -837,6 +865,27 @@ namespace TomCat {
 							3.0f, elementTransform, clipRegions, routeCol, entityID);
 						++routeSegCount;
 					}
+				};
+				RuntimeBatchChannel<SplineSamplePoint>::ScopedRead lease(RuntimeBatchService::Get().SplineSamples());
+				const auto& ranges = lease.Lease().Ranges;
+				auto& reg = scene.GetRegistry();
+				for (auto raw : reg.view<ID, Transform, SplinePathComponent>())
+				{
+					Entity route(raw, &scene);
+					const auto& sp = reg.get<SplinePathComponent>(raw);
+					if (!sp.Enabled || !sp.ShowInMinimap || !scene.IsActiveInHierarchy(route) || sp.Points.size() < 2) continue;
+					if (scene.IsRuntimeRunning() && sp.PublishToRuntimeBatch && ranges)
+					{
+						const uint64_t id = static_cast<uint64_t>(route.GetUUID());
+						auto it = std::lower_bound(ranges->begin(), ranges->end(), id,
+							[](const auto& r, uint64_t key) { return r.ProducerId < key; });
+						if (it != ranges->end() && it->ProducerId == id)
+						{
+							drawRoute(lease.Span().subspan(it->Offset, it->Count));
+							continue;
+						}
+					}
+					drawRoute(SplinePath::FromComponent(sp, reg.get<Transform>(raw)).GetSamples());
 				}
 			}
 			mapView.LastRenderedRouteSegments = routeSegCount;
@@ -3239,7 +3288,8 @@ namespace TomCat {
 								cmd.SequenceId = mapView.ClickSerial;
 								cmd.Param0 = clickedWorld.x;
 								cmd.Param1 = clickedWorld.y;
-								(void)RuntimeBatchService::Get().Commands().Enqueue(cmd);
+								if (!RuntimeBatchService::Get().Commands().Enqueue(cmd))
+									TC_Core_Warn("Map click command queue full");
 							}
 						}
 					}

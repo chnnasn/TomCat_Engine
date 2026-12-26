@@ -63,6 +63,8 @@ namespace TomCat {
 		UIMaskShape MaskShape = UIMaskShape::Circle;
 		float CornerRadius = 0.0f;
 		float EdgeMargin = 8.0f;
+		MapProjectionPlane Plane = MapProjectionPlane::XZ;
+		MapCalibration Calibration;
 	};
 
 	struct UIMapTrackedMarker
