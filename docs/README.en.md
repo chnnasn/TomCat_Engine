@@ -48,7 +48,7 @@ On Windows, `Run-Regressions.ps1` invokes 17 native test programs. CTest registe
 
 ## Format Versions
 
-Defined in [Version.h](../TomCat/src/TomCat/Core/Version.h): Product `0.8.0`, Project `v4`, Scene `v11`, Prefab `v1`, TCPAK **`v9`**, Player Template `v2`, Save `v1`, Native API `v1`, Managed API `v7`, Module ABI `v2`.
+Defined in [Version.h](../TomCat/src/TomCat/Core/Version.h): Product `1.0.0`, Project `v4`, Scene `v11`, Prefab `v1`, TCPAK **`v9`**, Player Template `v2`, Save `v1`, Native API `v1`, Managed API `v7`, Module ABI `v2`.
 
 ## Latest Desktop Showcase (2026-12-07)
 

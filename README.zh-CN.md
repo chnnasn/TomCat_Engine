@@ -17,7 +17,7 @@ TomCat 是一款用 C++20 开发的开源 2D / 3D 游戏引擎。用 Hub 创建�
 
 ## 当前分支的作用
 
-`main` 汇集桌面引擎、编辑器、Hub、Player 和实验性 [Web 目标](Web/README.zh-CN.md)。[版本定义](TomCat/src/TomCat/Core/Version.h)中的产品版本为 **0.8.0**。本页说明当前源码，使用已发布二进制时请核对[对应标签](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.8.0)及配套 Player 模板。
+`main` 汇集桌面引擎、编辑器、Hub、Player 和实验性 [Web 目标](Web/README.zh-CN.md)。[版本定义](TomCat/src/TomCat/Core/Version.h)中的产品版本为 **1.0.0**。本页说明当前源码，使用已发布二进制时请核对[对应标签](https://github.com/chnnasn/TomCat_Engine/releases/tag/v1.0.0)及配套 Player 模板。
 
 [项目状态](docs/PROJECT_STATUS.zh-CN.md)记录平台支持和验收范围，[项目演进](docs/PROJECT_HISTORY.zh-CN.md)保留分支合并与发布历史。
 
@@ -285,7 +285,7 @@ vendor/            第三方 SDK 子模块（如 VulkanSDK-Windows）
 
 ## Editor 与 Hub 打包
 
-**请使用同一份源码构建工具和模板。** [v0.8.0 标签](https://github.com/chnnasn/TomCat_Engine/blob/v0.8.0/TomCat/src/TomCat/Core/Version.h) 的 Managed API 为 v6，[当前源码](TomCat/src/TomCat/Core/Version.h) 为 v7，产品版本号均为 `0.8.0`。使用新接口时请一并构建 Editor、CLI、托管程序集、Player 和 Launcher，重新生成模板并打包游戏。旧版打包自检的结果见[历史验收记录](docs/PROJECT_STATUS.zh-CN.md#验收记录)。
+**请使用同一份源码构建工具和模板。** [v0.8.0 标签](https://github.com/chnnasn/TomCat_Engine/blob/v0.8.0/TomCat/src/TomCat/Core/Version.h) 的 Managed API 为 v6，[当前源码](TomCat/src/TomCat/Core/Version.h) 为 v7。使用新接口时请一并构建 Editor、CLI、托管程序集、Player 和 Launcher，重新生成模板并打包游戏。旧版打包自检的结果见[历史验收记录](docs/PROJECT_STATUS.zh-CN.md#验收记录)。
 
 - 本地打包：Scripts\Package-Editor.ps1 / Scripts\Package-Hub.ps1
 - Push 与 Pull Request 会自动运行统一 Release 回归；打包 Workflow 仍可选择发布 Editor / Hub / 两者
@@ -378,7 +378,7 @@ Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的
 
 | 类别 | 当前版本 |
 | --- | --- |
-| 产品 | 0.8.0 |
+| 产品 | 1.0.0 |
 | Project / Scene / Prefab | v4 / v11 / v1 |
 | TCPAK / Player Template / Save | v9 / v2 / v1 |
 | Native API / Managed API / Module ABI | v1 / v7 / v2 |

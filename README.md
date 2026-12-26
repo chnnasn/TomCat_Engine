@@ -17,7 +17,7 @@ TomCat is an open-source C++20 engine for 2D and 3D games. Create a project in t
 
 ## Current Branch Purpose
 
-`main` integrates the desktop engine, Editor, Hub, Player and experimental [Web target](Web/README.md). The [product version](TomCat/src/TomCat/Core/Version.h) is **0.8.0**. This page describes the source tree. For packaged tools, check the [release tag](https://github.com/chnnasn/TomCat_Engine/releases/tag/v0.8.0) and use its matching Player template.
+`main` integrates the desktop engine, Editor, Hub, Player and experimental [Web target](Web/README.md). The [product version](TomCat/src/TomCat/Core/Version.h) is **1.0.0**. This page describes the source tree. For packaged tools, check the [release tag](https://github.com/chnnasn/TomCat_Engine/releases/tag/v1.0.0) and use its matching Player template.
 
 [Project status](docs/PROJECT_STATUS.zh-CN.md) documents platform coverage and acceptance criteria. [Project history](docs/PROJECT_HISTORY.zh-CN.md) tracks branch integration and releases.
 
@@ -296,7 +296,7 @@ vendor/            Third-party SDK submodules (e.g. VulkanSDK-Windows)
 
 ## Editor and Hub Packaging
 
-**Build tools and templates from the same checkout.** The [v0.8.0 tag](https://github.com/chnnasn/TomCat_Engine/blob/v0.8.0/TomCat/src/TomCat/Core/Version.h) uses Managed API v6. The [current source](TomCat/src/TomCat/Core/Version.h) uses v7. Both report product version `0.8.0`. To use the new APIs, rebuild the Editor, CLI, managed assemblies, Player and Launcher together, regenerate the template and cook the game again. See the [historical acceptance records](docs/PROJECT_STATUS.zh-CN.md#验收记录) for earlier package self-checks.
+**Build tools and templates from the same checkout.** The [v0.8.0 tag](https://github.com/chnnasn/TomCat_Engine/blob/v0.8.0/TomCat/src/TomCat/Core/Version.h) uses Managed API v6. The [current source](TomCat/src/TomCat/Core/Version.h) uses v7. To use the new APIs, rebuild the Editor, CLI, managed assemblies, Player and Launcher together, regenerate the template and cook the game again. See the [historical acceptance records](docs/PROJECT_STATUS.zh-CN.md#验收记录) for earlier package self-checks.
 
 - Local: `Scripts\Package-Editor.ps1` / `Scripts\Package-Hub.ps1`
 - CI: push and pull requests run the unified Release regressions; the packaging workflow can publish Editor / Hub / both
@@ -390,7 +390,7 @@ Authoring audio playback uses validated imported DDC artifacts; cooked Players r
 
 | Category | Current version |
 | --- | --- |
-| Product | 0.8.0 |
+| Product | 1.0.0 |
 | Project / Scene / Prefab | v4 / v11 / v1 |
 | TCPAK / Player Template / Save | v9 / v2 / v1 |
 | Native API / Managed API / Module ABI | v1 / v7 / v2 |

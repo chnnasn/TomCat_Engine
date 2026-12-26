@@ -2,7 +2,7 @@ Project:
   Name: PathVillage
   Version: 1.0.0
   Description: "v1.2 vertical slice: Prefab F6 test, repeatable SceneInstance rooms, Spline path, no-camera UI minimap, and optional SO config"
-  EditorVersion: 0.8.0
+  EditorVersion: 1.0.0
   Template: 3D
   AssetDirectory: Assets
 SchemaVersion: 4
