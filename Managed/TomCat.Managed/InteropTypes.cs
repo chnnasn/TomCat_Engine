@@ -516,6 +516,16 @@ public unsafe struct NativeRuntimeBatchApiV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativePathGameplayApiV1
+{
+	public uint Version;
+	public uint Size;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, byte*, uint, uint*, ulong*, int> GetOwner;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, int, int> SetFollowing;
+	public delegate* unmanaged[Cdecl]<NativeEntityHandleV1, NativeRuntimeBatchCommandV1*, int> TakeCommand;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeSceneInstanceApiV1
 {
 	public uint Version;

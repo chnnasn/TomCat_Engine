@@ -1128,6 +1128,51 @@ namespace TomCat::Scripting {
                     std::memcpy(output, &api, sizeof(api));
                     return Code(ScriptStatus::Success);
                 }
+                if (capability == "TomCat.PathGameplayApiV1") {
+                    NativePathGameplayApiV1 api{};
+                    api.GetOwner = [](EntityHandleV1 context, uint8_t* buffer, uint32_t capacity,
+                        uint32_t* requiredOut, uint64_t* localId) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!localId || !requiredOut) return Code(ScriptStatus::InvalidArgument);
+                            Entity entity = Resolve(context);
+                            if (!entity) return Code(ScriptStatus::NotFound);
+                            auto* record = entity.GetScene()->GetSceneInstances().FindOwner(entity.GetUUID());
+                            if (!record || record->PlacementKey.empty()) return Code(ScriptStatus::NotFound);
+                            for (const auto& [local, live] : record->LocalIdToLiveUUID) {
+                                if (live != entity.GetUUID()) continue;
+                                *localId = local;
+                                return WriteUtf8(record->PlacementKey, buffer, capacity, requiredOut);
+                            }
+                            return Code(ScriptStatus::NotFound);
+                        });
+                    };
+                    api.SetFollowing = [](EntityHandleV1 context, int32_t enabled) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            Entity entity = Resolve(context);
+                            return entity && entity.GetScene()->SetSplineFollowing(entity.GetUUID(), enabled != 0)
+                                ? Code(ScriptStatus::Success) : Code(ScriptStatus::NotFound);
+                        });
+                    };
+                    api.TakeCommand = [](EntityHandleV1 context, NativeRuntimeBatchCommandV1* out) noexcept -> int32_t {
+                        return Guard([&]() {
+                            if (!RequireMainThread()) return Code(ScriptStatus::WrongThread);
+                            if (!out) return Code(ScriptStatus::InvalidArgument);
+                            Entity entity = Resolve(context);
+                            RuntimeBatchCommand cmd{};
+                            if (!entity || !entity.GetScene()->TakeRuntimeCommand(cmd)) return Code(ScriptStatus::NotFound);
+                            *out = { cmd.CommandType, cmd.TargetGeneration, cmd.SequenceId, cmd.Flags,
+                                cmd.TargetInstanceId, cmd.Param0, cmd.Param1 };
+                            return Code(ScriptStatus::Success);
+                        });
+                    };
+                    *required = sizeof(api);
+                    if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+                    if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+                    std::memcpy(output, &api, sizeof(api));
+                    return Code(ScriptStatus::Success);
+                }
                 if (capability == SceneInstanceCapabilityName) {
                     auto instantiateCb = [](EntityHandleV1 context, uint64_t sceneAssetHandle,
                         NativeUtf8View placementKey, NativeVector3 position, NativeVector3 rotation,

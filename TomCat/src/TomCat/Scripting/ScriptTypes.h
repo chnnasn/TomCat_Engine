@@ -895,6 +895,15 @@ namespace TomCat::Scripting {
 			uint8_t* buffer, uint32_t capacity, uint32_t* required) = nullptr;
 	};
 
+	struct NativePathGameplayApiV1
+	{
+		uint32_t Version = 1;
+		uint32_t Size = sizeof(NativePathGameplayApiV1);
+		int32_t(TC_SCRIPT_CALL* GetOwner)(EntityHandleV1, uint8_t*, uint32_t, uint32_t*, uint64_t*) = nullptr;
+		int32_t(TC_SCRIPT_CALL* SetFollowing)(EntityHandleV1, int32_t) = nullptr;
+		int32_t(TC_SCRIPT_CALL* TakeCommand)(EntityHandleV1, NativeRuntimeBatchCommandV1*) = nullptr;
+	};
+
 	enum class NativePropertyKindV1 : uint32_t
 	{
 		Bool = 1,

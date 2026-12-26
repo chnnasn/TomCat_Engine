@@ -18,6 +18,8 @@ internal static unsafe partial class NativeBridge
 	private static bool s_runtimeBatchBound;
 	private static NativeSceneInstanceApiV1 s_sceneInstanceApi;
 	private static bool s_sceneInstanceBound;
+	private static NativePathGameplayApiV1 s_pathGameplay;
+	private static bool s_pathBound;
 
 	private static bool TryQueryCapability<T>(NativeApiV1* api, string capability,
 		out T result) where T : unmanaged
@@ -95,6 +97,13 @@ internal static unsafe partial class NativeBridge
 			s_runtimeBatchApi = batchApi;
 			Volatile.Write(ref s_runtimeBatchBound, true);
 		}
+		if (!s_pathBound && TryQueryCapability(api, "TomCat.PathGameplayApiV1", out NativePathGameplayApiV1 paths)
+			&& paths.Version >= 1 && paths.Size >= (uint)sizeof(NativePathGameplayApiV1)
+			&& paths.GetOwner != null && paths.SetFollowing != null && paths.TakeCommand != null)
+		{
+			s_pathGameplay = paths;
+			Volatile.Write(ref s_pathBound, true);
+		}
 		if (!s_sceneInstanceBound && TryQueryCapability(api, "TomCat.SceneInstanceApiV1", out NativeSceneInstanceApiV1 instApi)
 			&& instApi.Version >= 1 && instApi.Size >= (uint)sizeof(NativeSceneInstanceApiV1)
 			&& instApi.InstantiateFromSceneAsset != null && instApi.IsAlive != null
@@ -110,6 +119,43 @@ internal static unsafe partial class NativeBridge
 		context is null
 			? default
 			: new NativeEntityHandleV1(context.SceneSessionId, context.Id, context.RuntimeGeneration);
+
+	internal static bool TryGetOwner(Entity entity, out string placementKey, out ulong templateId)
+	{
+		placementKey = string.Empty;
+		templateId = 0;
+		if (!Volatile.Read(ref s_pathBound)) return false;
+		EnsureMainThread();
+		uint required = 0;
+		ulong local = 0;
+		var handle = ToContextHandle(entity);
+		s_pathGameplay.GetOwner(handle, null, 0, &required, &local);
+		if (required == 0 || required > int.MaxValue) return false;
+		byte[] buffer = new byte[required];
+		fixed (byte* ptr = buffer)
+		{
+			if (s_pathGameplay.GetOwner(handle, ptr, required, &required, &local) != 0) return false;
+			placementKey = Encoding.UTF8.GetString(buffer, 0, (int)required);
+			templateId = local;
+			return true;
+		}
+	}
+
+	internal static bool SetSplineFollowing(Entity entity, bool enabled)
+	{
+		if (!Volatile.Read(ref s_pathBound)) return false;
+		EnsureMainThread();
+		return s_pathGameplay.SetFollowing(ToContextHandle(entity), enabled ? 1 : 0) == 0;
+	}
+
+	internal static bool TakeRuntimeCommand(Entity entity, out NativeRuntimeBatchCommandV1 command)
+	{
+		command = default;
+		if (!Volatile.Read(ref s_pathBound)) return false;
+		EnsureMainThread();
+		fixed (NativeRuntimeBatchCommandV1* ptr = &command)
+			return s_pathGameplay.TakeCommand(ToContextHandle(entity), ptr) == 0;
+	}
 
 	internal static ulong SceneInstanceInstantiate(Entity? context, ulong sceneAssetHandle,
 		string placementKey, Vector3 position, Vector3 rotation, Vector3 scale)

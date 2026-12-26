@@ -369,6 +369,13 @@ TC_ABI_FIELD(NativeMouseInjectionApiV1, InjectButtonTap, 16, int32_t(*)(uint32_t
 TC_ABI_FIELD(NativeMouseInjectionApiV1, InjectPosition, 24, int32_t(*)(NativeVector2))
 TC_ABI_FIELD(NativeMouseInjectionApiV1, ReleaseInjected, 32, int32_t(*)())
 
+TC_ABI_STRUCT(NativePathGameplayApiV1, 32)
+TC_ABI_FIELD(NativePathGameplayApiV1, Version, 0, uint32_t)
+TC_ABI_FIELD(NativePathGameplayApiV1, Size, 4, uint32_t)
+TC_ABI_FIELD(NativePathGameplayApiV1, GetOwner, 8, int32_t(*)(EntityHandleV1, uint8_t*, uint32_t, uint32_t*, uint64_t*))
+TC_ABI_FIELD(NativePathGameplayApiV1, SetFollowing, 16, int32_t(*)(EntityHandleV1, int32_t))
+TC_ABI_FIELD(NativePathGameplayApiV1, TakeCommand, 24, int32_t(*)(EntityHandleV1, NativeRuntimeBatchCommandV1*))
+
 TC_ABI_STRUCT(NativePhysics3DApiV1, 216)
 TC_ABI_FIELD(NativePhysics3DApiV1, Version, 0, uint32_t)
 TC_ABI_FIELD(NativePhysics3DApiV1, Size, 4, uint32_t)

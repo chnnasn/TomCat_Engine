@@ -26,6 +26,10 @@ public readonly struct SceneInstanceHandle : IEquatable<SceneInstanceHandle>
 /// </summary>
 public static class SceneInstances
 {
+	/// <summary>Returns the stable placement and template-local identity of an instantiated entity.</summary>
+	public static bool TryGetOwner(Entity entity, out string placementKey, out ulong templateId) =>
+		NativeBridge.TryGetOwner(entity, out placementKey, out templateId);
+
 	public static SceneInstanceHandle InstantiateFromSceneAsset(
 		Entity? context,
 		ulong sceneAssetHandle,

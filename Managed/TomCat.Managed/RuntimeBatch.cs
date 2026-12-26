@@ -81,6 +81,14 @@ public static unsafe class RuntimeBatch
         }
     }
 
+    /// <summary>Consume once from the scene gameplay inbox after fixed-step validation.</summary>
+    public static bool TryTakeCommand(Entity context, out NativeRuntimeBatchCommandV1 command) =>
+        NativeBridge.TakeRuntimeCommand(context, out command);
+
+    /// <summary>When enabling, project the character onto its assigned path at its current position.</summary>
+    public static bool SetSplineFollowing(Entity entity, bool enabled) =>
+        NativeBridge.SetSplineFollowing(entity, enabled);
+
     /// <summary>Enqueues a fixed-size command to the authoritative native command queue. Returns false if full.</summary>
     public static bool EnqueueCommand(uint commandType, ulong targetInstanceId, uint targetGeneration,
         uint sequenceId, float param0 = 0.0f, float param1 = 0.0f, uint flags = 0)
