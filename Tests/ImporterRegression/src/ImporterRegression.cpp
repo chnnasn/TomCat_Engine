@@ -3989,6 +3989,12 @@ namespace {
 		TomCat::AssetDatabase database;
 		Require(database.Initialize(registry, project.Library),
 			"authoring dependency database did not initialize");
+		const auto clipSnapshot = database.GetDependencySnapshot(clipHandle);
+		Require(clipSnapshot.Dependencies.size() == 1
+			&& clipSnapshot.Dependencies.front() == builtIns.front().Handle
+			&& clipSnapshot.ArtifactDependencies.empty()
+			&& database.LoadArtifact(clipHandle).Succeeded(),
+			"built-in Sprite must remain a logical dependency without a project artifact");
 		const auto valid = database.GetDependencySnapshot(controllerHandle);
 		Require(valid.Dependencies.size() == 1
 			&& valid.Dependencies[0] == clipHandle,

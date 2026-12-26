@@ -332,6 +332,10 @@ namespace TomCat {
 			resolved.reserve(dependencies.size());
 			for (AssetHandle dependency : dependencies)
 			{
+				// Package resources remain logical references for Cook. They have
+				// no project-side importer or derived artifact to load recursively.
+				if (IsBuiltInAssetHandle(dependency))
+					continue;
 				bool dependencyResolved = false;
 				const AssetHandle artifact = ResolveDependencyArtifactHandle(registry,
 					dependency, &dependencyResolved);
@@ -2541,8 +2545,9 @@ namespace TomCat {
 			{
 				// A missing logical child has no current owner mapping. Keep every
 				// persisted alias while also publishing owners resolved in this refresh.
-				resolved.insert(resolved.end(), existing->second.begin(),
-					existing->second.end());
+				for (auto alias : existing->second)
+					if (!IsBuiltInAssetHandle(alias))
+						resolved.push_back(alias);
 				std::sort(resolved.begin(), resolved.end(), [](AssetHandle left,
 					AssetHandle right)
 				{

@@ -1429,12 +1429,12 @@ namespace TomCat {
 			case AuthoringAssetKind::MeshCollider:
 				baseName = "New Mesh Collider";
 				extension = ".tccollider";
-				contents = "TomCatMeshCollider:\n  Version: 1\n  SourceMesh: 0\n  Shapes:\n    - ShapeId: 1\n      Name: Box_1\n      Kind: Box\n      Center: [0, 0, 0]\n      Rotation: [0, 0, 0, 1]\n      HalfExtents: [0.5, 0.5, 0.5]\n      Radius: 0.5\n      CylinderHalfHeight: 0.5\n      AllParts: true\n";
+				contents = AuthoringTemplates::MeshCollider.Text;
 				break;
 			case AuthoringAssetKind::PhysicsAsset:
 				baseName = "New Physics Asset";
 				extension = ".tcphysics";
-				contents = "TomCatPhysicsAsset:\n  Version: 1\n  SourceMesh: 0\n  SkeletonSignature: 0\n  TotalMass: 75\n  RecoverBlendDuration: 0.35\n  StartPhysical: false\n  Bones:\n    - BonePath: Hips\n      ParentPath: \"\"\n      MassWeight: 1\n      CapsuleRadius: 0.16\n      CapsuleHalfHeight: 0.2\n      FitLocked: false\n      LimitsEnabled: true\n      SwingConeDeg: 45\n      TwistMinDeg: -30\n      TwistMaxDeg: 30\n";
+				contents = AuthoringTemplates::PhysicsAsset.Text;
 				break;
 			case AuthoringAssetKind::VisualEffect:
 				baseName = "New VFX";
@@ -1444,7 +1444,7 @@ namespace TomCat {
 			case AuthoringAssetKind::ProceduralGraph:
 				baseName = "Placement";
 				extension = ".tcpcg";
-				contents = R"({"Version":1,"Seed":1,"Side":8,"CellSize":32,"Prototypes":1,"MinNormalY":0.8})";
+				contents = AuthoringTemplates::ProceduralGraph.Text;
 				break;
 			case AuthoringAssetKind::InputActions:
 				baseName = "PlayerControls";

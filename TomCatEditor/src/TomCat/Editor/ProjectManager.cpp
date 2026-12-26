@@ -13,6 +13,7 @@
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/SceneSerializer.h"
+#include "TomCat/Scene/Serialization/SceneArchiveCodec.h"
 
 #include <glm/glm.hpp>
 #include <filesystem>
@@ -964,8 +965,16 @@ namespace TomCat {
 				environment.AddComponent<Environment3D>().ShowSky = true;
 			}
 
-			SceneSerializer serializer(scene);
-			return serializer.Serialize(destination) && HasNonEmptySampleFile(destination);
+			// The active Editor may still own a different project. Encode the
+			// starter without importing it through the active AssetManager.
+			std::string document, error;
+			if (!SceneArchiveCodec::Encode(scene, document, error)
+				|| !FileSystem::WriteFileAtomically(destination, document, error))
+			{
+				TC_Core_Error("Cannot create starter scene '{0}': {1}", PathToUTF8(destination), error);
+				return false;
+			}
+			return HasNonEmptySampleFile(destination);
 		}
 	}
 
@@ -975,11 +984,21 @@ namespace TomCat {
 			return false;
 
 		const std::filesystem::path destination = project->GetAssetPath() / "sample.tomcat";
+		std::error_code error;
+		std::filesystem::create_directories(destination.parent_path(), error);
+		if (error)
+		{
+			TC_Core_Error("Could not create the project's asset directory '{0}': {1}",
+				PathToUTF8(destination.parent_path()), error.message());
+			return false;
+		}
+
+		AssetRegistry registry;
+		if (!registry.Initialize(project->GetAssetPath(), project->GetLibraryPath())
+			|| !registry.IsManagedPath(destination, true))
+			return false;
 		auto registerSample = [&]()
 		{
-			AssetRegistry registry;
-			if (!registry.Initialize(project->GetAssetPath(), project->GetLibraryPath()))
-				return false;
 			const AssetHandle handle = registry.ImportAsset(destination);
 			registry.Shutdown();
 			if (static_cast<uint64_t>(handle) == 0)
@@ -996,15 +1015,6 @@ namespace TomCat {
 				return false;
 			}
 			return registerSample();
-		}
-
-		std::error_code error;
-		std::filesystem::create_directories(destination.parent_path(), error);
-		if (error)
-		{
-			TC_Core_Error("Could not create the project's asset directory '{0}': {1}",
-				PathToUTF8(destination.parent_path()), error.message());
-			return false;
 		}
 
 		return WriteSampleScene(destination, templateName) && registerSample();
