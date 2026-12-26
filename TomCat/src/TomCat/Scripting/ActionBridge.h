@@ -13,6 +13,12 @@ namespace TomCat::Scripting {
 		ActionSample* Samples;
 		uint32_t Slot, Operation, Capacity, Count;
 	};
+	struct VfxApi
+	{
+		uint32_t Version = 1, Size = sizeof(VfxApi);
+		int32_t(*Spawn)(EntityHandleV1, uint64_t, NativeVector3, uint64_t) = nullptr;
+	};
+	VfxApi BuildVfxApi();
 	struct GameplayAssetsApi
 	{
 		uint32_t Version = 1, Size = sizeof(GameplayAssetsApi);

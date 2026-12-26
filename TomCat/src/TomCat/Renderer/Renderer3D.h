@@ -15,6 +15,7 @@
 
 namespace TomCat {
 
+	struct VfxBurst;
 	class Model;
     struct PBRMaterial3D;
     struct GpuSceneCache;
@@ -23,6 +24,8 @@ namespace TomCat {
 	class Renderer3D
 	{
 	public:
+		static bool GpuParticlesAvailable();
+		static void SubmitBurst(const VfxBurst& burst);
 		struct Light
 		{
 			glm::vec3 Position{0}, Direction{0, -1, 0}, Color{1};

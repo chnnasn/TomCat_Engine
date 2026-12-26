@@ -255,10 +255,11 @@ public sealed class EmberPass : MonoBehaviour
                 ++eventSequence,"Hit",impact,8);
             if (events.Publish(hit))
             {
-                hitEffect.Burst(hit);
+                bool gpu=!Application.HasTestArgument("cpu-effects") && hitEffect.TrySpawnGpu(Entity,hit);
+                if (!gpu) { hitEffect.Burst(hit); visibleSparks=true; }
+                if (eventSequence==1) Log.Info($"[Ember] GPU particles={gpu}");
                 ulong voice=combatAudio?.Play(hit) ?? 0;
                 if (eventSequence==1) Log.Info($"[Ember] audio bank={combatAudio!=null} voice={voice}");
-                visibleSparks=true;
                 foreach (var witness in guards)
                     if (witness.Brain!=null && !witness.Elite && witness.State!=Mind.Dead)
                         witness.Senses.Observe(body.Entity.Id,body.Entity.RuntimeGeneration,witness.Body.Position,

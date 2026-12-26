@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Gameplay/VfxGraph.h"
 #include "ActionBridge.h"
 #include "TomCat/Gameplay/Navigation.h"
 #include "ScriptGlueInternal.h"
@@ -220,6 +221,20 @@ namespace {
 		return 0;
 	}
 }
+VfxApi BuildVfxApi()
+{
+	VfxApi api;
+	api.Spawn=+[](EntityHandleV1 owner,uint64_t asset,NativeVector3 position,uint64_t seed) noexcept {
+		return detail::Guard([&] {
+			if (!detail::RequireMainThread()) return detail::Code(ScriptStatus::WrongThread);
+			auto entity=detail::Resolve(owner);
+			if (!entity || !Vfx::Spawn(*entity.GetScene(),asset,detail::ToGlm(position),seed))
+				return detail::Code(ScriptStatus::InvalidState);
+			return 0;
+		});
+	};
+	return api;
+}
 GameplayAssetsApi BuildGameplayAssetsApi()
 {
 	GameplayAssetsApi api;
@@ -231,6 +246,21 @@ GameplayAssetsApi BuildGameplayAssetsApi()
 			auto result = AssetManager::Get().LoadImportedArtifact(AssetHandle(id));
 			if (!result.Succeeded() || uint32_t(result.Artifact.Type) != type || result.Artifact.Bytes.size() > 16*1024*1024)
 				return detail::Code(ScriptStatus::NotFound);
+			if (type==uint32_t(AssetType::VisualEffect)) {
+				VfxGraph graph;
+				std::vector<VfxGraph> programs;
+				std::string error;
+				if (!graph.Parse(std::string(result.Artifact.Bytes.begin(),result.Artifact.Bytes.end()),error) ||
+					!graph.Compile(programs,error)) return detail::Code(ScriptStatus::InvalidArgument);
+				// Use the exact same compiler as GPU spawning for the managed reference path.
+				std::string data="{\"Version\":3,\"Programs\":[";
+				for (auto& p:programs) {
+					if (&p!=&programs.front()) data+=",";
+					data+=p.Serialize();
+				}
+				data+="]}";
+				result.Artifact.Bytes.assign(data.begin(),data.end());
+			}
 			*count = uint32_t(result.Artifact.Bytes.size());
 			if (!bytes) return 0;
 			if (size < *count) return detail::Code(ScriptStatus::BufferTooSmall);

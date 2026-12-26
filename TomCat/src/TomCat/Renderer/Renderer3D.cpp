@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Gameplay/VfxGraph.h"
 #include "TomCat/Renderer/GpuExecutionError.h"
 #include "TomCat/Renderer/ScreenLightingBudget.h"
 #include "TomCat/Renderer/RenderGraph.h"
@@ -14,6 +15,7 @@
 #include "TomCat/Renderer/PostProcessPipeline.h"
 #include "TomCat/Renderer/Frustum.h"
 #include "TomCat/Renderer/GpuScene.h"
+#include "TomCat/Renderer/ParticleStream.h"
 #include "TomCat/Renderer/LightGrid.h"
 #include "TomCat/Debug/FrameProfiler.h"
 #include "TomCat/RHI/RenderDevice.h"
@@ -238,6 +240,11 @@ namespace TomCat
             } IBL;
             Ref<Framebuffer> ShadowTarget, SpotTarget, PointTarget, ProbeAtlasTarget;
             Ref<VertexArray> SkyArray, WaterQuad;
+            Ref<Shader> VfxShader;
+            std::shared_ptr<ParticleStream> ParticleCompute;
+            std::vector<ParticleJob> PreviousJobs;
+            uint32_t SubmittedParticles=0;
+            std::vector<VfxBurst> Bursts;
             Ref<Texture2D> WhiteTexture;
         } s;
         const std::string Blocks = R"GLSL(
@@ -1341,6 +1348,8 @@ void main() {
             s.ReflectionProbes.clear();
             s.Decals.clear();
             s.WaterSurfaces.clear();
+            s.Bursts.clear();
+            s.SubmittedParticles=0;
             s.VolumetricFog = {};
         }
         struct ShadowViews {
@@ -2332,6 +2341,75 @@ layout(std140,binding=6) uniform WaterSurface3D {
  ivec4 u_WaterEntity;
 };
 )GLSL";
+#ifndef TC_PLATFORM_WEB
+        // Each vertex reconstructs a particle from the instance ID and fixed-step age.
+        // No readback or per-particle CPU upload, and rendering another camera cannot advance time.
+        try {
+            try { s.ParticleCompute=ParticleStream::Create(); }
+            catch(const std::exception& e) { TC_Core_Warn("Particle compute fallback: {0}",e.what()); }
+            std::string variant=s.ParticleCompute ? "#define PARTICLE_COMPUTE 1\n" : "";
+            s.VfxShader=Shader::Create(s.ParticleCompute ? "TomCat.Renderer3D.VfxIndirect" : "TomCat.Renderer3D.Vfx",header+variant+R"GLSL(
+#ifdef PARTICLE_COMPUTE
+layout(location=0) in vec2 corner;
+layout(location=1) in vec4 positionLife;
+layout(location=2) in vec4 velocity;
+#else
+layout(location=0) in vec3 a_Pos;
+layout(location=1) in vec2 a_UV;
+#endif
+layout(std140,binding=0) uniform Camera { mat4 vp; mat4 inverseVP; vec4 camera; };
+layout(std140,binding=6) uniform Burst {
+ vec4 originAge; vec4 speedLiftGravityDrag; vec4 sizeLife; vec4 shape; vec4 startColor; vec4 endColor;
+ vec4 right; vec4 up;
+};
+layout(location=0) out vec2 uv;
+layout(location=1) out vec4 tint;
+void main(){
+#ifdef PARTICLE_COMPUTE
+ vec2 local=corner;
+ vec3 p=positionLife.xyz;
+ vec3 tangent=velocity.xyz;
+ float f=positionLife.w;
+ uv=corner*2.;
+#else
+ uint i=uint(gl_InstanceIndex);
+ float a=6.283185307*(shape.x+float(i)/shape.y);
+ float t=originAge.w-sizeLife.w*float(i);
+ if(t<0. || t>=sizeLife.z){ gl_Position=vec4(2.,2.,2.,1.); tint=vec4(0.); uv=vec2(0.); return; }
+ float f=clamp(t/sizeLife.z,0.,1.);
+ float y=shape.z>0.5 ? (float((i*40503u)&65535u)/32768.-1.) : 0.;
+ float r=sqrt(max(0.,1.-y*y))*speedLiftGravityDrag.x;
+ vec3 v=vec3(sin(a)*r,speedLiftGravityDrag.y+(shape.z>0.5?y*speedLiftGravityDrag.x:float(i%3u)),cos(a)*r);
+ float drag=speedLiftGravityDrag.w;
+ float decay=drag>.001 ? exp(-drag*t):1.;
+ vec3 p=originAge.xyz+v*(drag>.001?(1.-decay)/drag:t)+vec3(0.,.5*speedLiftGravityDrag.z*t*t,0.);
+ vec2 local=a_Pos.xz;
+ vec3 tangent=v*decay+vec3(0.,speedLiftGravityDrag.z*t,0.);
+ uv=a_UV*2.-1.;
+#endif
+ if(shape.w>0.5){
+    vec2 d=vec2(dot(tangent,right.xyz),dot(tangent,up.xyz));
+    float speed=length(d);
+    if(speed>.0001){
+       d/=speed;
+       local=vec2(d.y,-d.x)*local.x+d*local.y*(1.+min(6.,speed*.3));
+    }
+ }
+ p+=(right.xyz*local.x+up.xyz*local.y)*mix(sizeLife.x,sizeLife.y,f);
+ gl_Position=vp*vec4(p,1.);
+ tint=mix(startColor,endColor,f);
+}
+)GLSL",header+R"GLSL(
+layout(location=0) in vec2 uv;
+layout(location=1) in vec4 tint;
+layout(location=0) out vec4 result;
+void main(){
+ float coverage=1.-smoothstep(.18,1.,dot(uv,uv));
+ result=vec4(tint.rgb,tint.a*coverage);
+}
+)GLSL");
+        } catch (const std::exception& e) { TC_Core_Warn("GPU particles unavailable: {0}",e.what()); }
+#endif
         s.Water = Shader::Create("TomCat.Renderer3D.Water",
             header + Blocks + waterBlock + R"GLSL(
 layout(location=0) in vec3 a_Pos;
@@ -2473,6 +2551,15 @@ void main(){
             if (!s.GridClusterCounts.empty()) std::vector<uint32_t>().swap(s.GridClusterCounts);
             if (!s.GridClusterOffsets.empty()) std::vector<uint32_t>().swap(s.GridClusterOffsets);
         }
+    }
+    bool Renderer3D::GpuParticlesAvailable() { return s.VfxShader && s.WaterQuad && s.WaterUBO; }
+    void Renderer3D::SubmitBurst(const VfxBurst& burst)
+    {
+        if (!GpuParticlesAvailable() || s.Bursts.size()>=ParticleStream::Emitters || !burst.Graph.Count ||
+            burst.Graph.Count>ParticleStream::Capacity-s.SubmittedParticles || !std::isfinite(burst.Age)) return;
+        s.SubmittedParticles+=burst.Graph.Count;
+        s.Bursts.push_back(burst);
+        s.HasTransparent=true;
     }
     void Renderer3D::Shutdown()
     {
@@ -2645,7 +2732,7 @@ void main(){
         const auto flushStarted = Clock::now();
         s.Stats.CpuSubmitMs += std::chrono::duration<float, std::milli>(flushStarted - s.SubmitStarted).count();
         s.SubmitStarted = flushStarted;
-        const bool hasGeometry = !s.Queue.empty() || s.PersistentGpuSubmitted || !s.WaterSurfaces.empty();
+        const bool hasGeometry = !s.Bursts.empty() || !s.Queue.empty() || s.PersistentGpuSubmitted || !s.WaterSurfaces.empty();
         const bool wantsRealtimeGI = s.Environment.RealtimeGIEnabled && s.Environment.RealtimeGIIntensity > 0.0f;
         if (!hasGeometry || (s.Environment.Quality<2 && !wantsRealtimeGI)) {
             for (auto& effect : s.Effects) {
@@ -3358,10 +3445,65 @@ void main(){
             }
         };
         auto transparentPass = [&] {
-                RenderCommand::ScopedGpuPass gpuPass("GPU Transparent");
-                RenderCommand::SetDepthWrite(false);RenderCommand::SetBlending(true);
-                state->SelectOutputs(true,false);
-                DrawPass(s.Camera.VP,false,true);
+                {
+                    RenderCommand::ScopedGpuPass gpuPass("GPU Transparent");
+                    RenderCommand::SetDepthWrite(false);RenderCommand::SetBlending(true);
+                    state->SelectOutputs(true,false);
+                    DrawPass(s.Camera.VP,false,true);
+                }
+                if (!s.Bursts.empty())
+                {
+                    RenderCommand::ScopedGpuPass particlePass("GPU Particles");
+                    if (s.ParticleCompute) {
+                        std::vector<ParticleJob> jobs;
+                        jobs.reserve(s.Bursts.size());
+                        uint32_t offset=0;
+                        for(const auto& b:s.Bursts) {
+                            const auto& g=b.Graph;
+                            jobs.push_back({{b.Origin,b.Age},{g.Speed,g.Lift,g.Gravity,g.Drag},
+                                {float(b.Seed&65535)/65536.f,0,float(g.Sphere),0},{g.Lifetime,g.Interval,0,0},
+                                {offset,g.Count,uint32_t(s.Bursts.size()),s.SubmittedParticles}});
+                            offset+=g.Count;
+                        }
+                        // Camera-independent compacted streams survive subsequent views of the same simulation step.
+                        if (jobs!=s.PreviousJobs) {
+                            s.ParticleCompute->Simulate(jobs);
+                            s.PreviousJobs=std::move(jobs);
+                        }
+                    }
+                    s.VfxShader->Bind();
+                    RenderCommand::SetCullFaces(false);
+                    RenderCommand::SetDepthWrite(false);
+                    RenderCommand::SetBlending(true);
+                    const auto inv=s.Camera.InverseVP;
+                    auto point=[&](float x,float y) { auto p=inv*glm::vec4(x,y,0,1); return glm::vec3(p)/p.w; };
+                    auto right=glm::normalize(point(1,0)-point(0,0)), up=glm::normalize(point(0,1)-point(0,0));
+                    std::array<uint32_t,ParticleStream::Emitters> order{};
+                    for(uint32_t i=0;i<s.Bursts.size();++i) order[i]=i;
+                    std::stable_sort(order.begin(),order.begin()+s.Bursts.size(),[&](auto a,auto b){
+                        return (s.Camera.VP*glm::vec4(s.Bursts[a].Origin,1)).w>(s.Camera.VP*glm::vec4(s.Bursts[b].Origin,1)).w;
+                    });
+                    for (size_t i=0;i<s.Bursts.size();++i)
+                    {
+                        const auto& burst=s.Bursts[order[i]];
+                        const auto& g=burst.Graph;
+                        const glm::vec4 data[8]={
+                            {burst.Origin,burst.Age},{g.Speed,g.Lift,g.Gravity,g.Drag},{g.Size,g.EndSize,g.Lifetime,g.Interval},
+                            {float(burst.Seed&65535)/65536.f,float(g.Count),float(g.Sphere),float(g.Stretched)},
+                            g.Color,g.EndColor,{right,0},{up,0}};
+                        static_assert(sizeof(data)==sizeof(GpuWaterData));
+                        s.WaterUBO->SetData(data,sizeof(data));
+                        RenderCommand::GetRendererAPI().SetAdditive(g.Additive);
+                        if (s.ParticleCompute) {
+                            s.ParticleCompute->Draw(order[i]);
+                            ++s.Stats.IndirectDrawCalls;
+                        } else RenderCommand::DrawIndexedInstanced(s.WaterQuad,6,g.Count);
+                        ++s.Stats.DrawCalls;
+                        ++s.Stats.InstancedBatches;
+                    }
+                    RenderCommand::GetRendererAPI().SetAdditive(false);
+                }
+                RenderCommand::ScopedGpuPass pickingPass("GPU Transparent Picking");
                 state->SelectOutputs(false,true);
                 RenderCommand::SetBlending(false);
                 DrawPass(s.Camera.VP,false,true,true);
@@ -3511,6 +3653,8 @@ void main(){
         s.SubmitStarted = Clock::now();
         s.Queue.clear();
         s.WaterSurfaces.clear();
+            s.Bursts.clear();
+            s.SubmittedParticles=0;
     }
     void Renderer3D::DrawMesh(const Ref<Mesh> &mesh, const glm::mat4 &transform, const Ref<Texture2D> &texture,
                               const glm::vec4 &color, bool useTexture, int entityID)

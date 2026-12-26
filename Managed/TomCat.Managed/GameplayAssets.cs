@@ -8,6 +8,19 @@ namespace TomCat;
 internal static unsafe partial class NativeBridge
 {
     [StructLayout(LayoutKind.Sequential)]
+    internal struct VfxApi
+    {
+        public uint Version, Size;
+        public delegate* unmanaged[Cdecl]<NativeEntityHandleV1,ulong,NativeVector3,ulong,int> Spawn;
+    }
+    private static VfxApi s_vfx;
+    internal static bool SpawnParticles(Entity owner,ulong graph,Vector3 position,ulong seed)
+    {
+        EnsureMainThread();
+        return s_vfx.Spawn!=null && s_vfx.Spawn(ToNative(owner),graph,ToNative(position),seed)==0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct GameplayAssetsApi
     {
         public uint Version, Size;

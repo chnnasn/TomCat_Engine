@@ -3,43 +3,89 @@ namespace TomCat;
 /// <summary>CPU reference for seeded burst, velocity, gravity and lifetime nodes.</summary>
 public sealed class ParticleEffect
 {
-    public sealed record Definition(int Version,int Count,float Lifetime,float Speed,float Lift,float Gravity);
-    private readonly Definition config;
-    private readonly Vector3[] velocities;
+    public sealed record Node(uint Id,string Op,uint Next);
+    public sealed record Definition(int Version,int Count,float Lifetime,float Speed,float Lift,float Gravity,
+        float Drag=0,Node[]? Nodes=null,float Interval=0);
+    private sealed record Compiled(int Version,Definition[] Programs);
+    private ulong handle;
+    public bool TrySpawnGpu(Entity owner,GameplayEvent e) => handle!=0 &&
+        NativeBridge.SpawnParticles(owner,handle,e.Position,e.Seed);
+    private readonly Definition[] programs;
     private Vector3 origin;
     private ulong? step;
+    private ulong seed;
     private float age;
-    public int Alive => age < config.Lifetime ? velocities.Length : 0;
-    public static ParticleEffect Load(ulong asset) => new(NativeBridge.ReadGameplay<Definition>(asset,26));
-    public ParticleEffect(Definition config)
+    private (int first,int alive) Range(Definition program)
     {
-        if (config.Version!=1 || config.Count is <=0 or >100000 || !(config.Lifetime>0) ||
-            !float.IsFinite(config.Lifetime+config.Speed+config.Lift+config.Gravity))
-            throw new InvalidDataException("Invalid particle burst");
-        this.config=config;
-        velocities=new Vector3[config.Count];
-        age=config.Lifetime;
+        if (program.Interval==0) return (0,age<program.Lifetime ? program.Count : 0);
+        int emitted=(int)Math.Clamp(MathF.Floor(age/program.Interval)+1,0,program.Count);
+        int first=(int)Math.Clamp(MathF.Floor((age-program.Lifetime)/program.Interval)+1,0,emitted);
+        return (first,emitted-first);
+    }
+    public int Alive
+    {
+        get
+        {
+            if (step==null) return 0;
+            int total=0;
+            foreach (var program in programs) total+=Range(program).alive;
+            return total;
+        }
+    }
+    public static ParticleEffect Load(ulong asset)
+    {
+        var data=NativeBridge.ReadGameplay<Compiled>(asset,26);
+        if (data.Version!=3 || data.Programs==null) throw new InvalidDataException("Missing compiled VFX graph");
+        return new ParticleEffect(data.Programs) { handle=asset };
+    }
+    public ParticleEffect(Definition config) : this(new Definition[] {config}) {}
+    private ParticleEffect(Definition[] definitions)
+    {
+        if (definitions.Length is <1 or >32) throw new InvalidDataException("Invalid stream count");
+        int total=0;
+        foreach (var config in definitions)
+        {
+            if (config is null || config.Version is not (1 or 2) || !(config.Drag>=0 && config.Drag<=100) ||
+                config.Count is <=0 or >100000 || !(config.Lifetime>0 && config.Lifetime<=120) ||
+                !(config.Interval>=0 && config.Interval*(config.Count-1)+config.Lifetime<=600) ||
+                !float.IsFinite(config.Lifetime+config.Speed+config.Lift+config.Gravity) || (total+=config.Count)>100000)
+                throw new InvalidDataException("Invalid particle burst");
+        }
+        programs=definitions;
     }
     public void Burst(GameplayEvent e)
     {
         origin=e.Position;
-        float rotation=(e.Seed&65535)*MathF.Tau/65536;
-        for (int i=0;i<velocities.Length;i++)
-        {
-            float angle=rotation+i*MathF.Tau/velocities.Length;
-            velocities[i]=new(MathF.Sin(angle)*config.Speed,config.Lift+i%3,MathF.Cos(angle)*config.Speed);
-        }
+        seed=e.Seed;
         age=0;
         step=e.Step;
     }
     public void Advance(ulong simulationStep,float dt)
     {
-        if (step is ulong previous && simulationStep<=previous) return;
+        if (step is not ulong previous || simulationStep<=previous) return;
         if (!float.IsFinite(dt) || dt<0) throw new ArgumentOutOfRangeException(nameof(dt));
         step=simulationStep;
         age+=dt;
     }
-    public Vector3 Position(int i) => origin+velocities[i]*age+Vector3.up*(.5f*config.Gravity*age*age);
+    public Vector3 Position(int index)
+    {
+        if (index<0 || step==null) throw new ArgumentOutOfRangeException(nameof(index));
+        foreach (var config in programs)
+        {
+            var (first,alive)=Range(config);
+            if (index>=alive) { index-=alive; continue; }
+            int i=first+index;
+            float t=age-i*config.Interval;
+            float angle=((seed&65535)/65536f+(float)i/config.Count)*MathF.Tau;
+            bool sphere=config.Nodes is {Length:>=2} && config.Nodes[1].Op=="Sphere";
+            float y=sphere ? (unchecked(i*40503)&65535)/32768f-1 : 0;
+            float radius=MathF.Sqrt(1-y*y)*config.Speed;
+            var velocity=new Vector3(MathF.Sin(angle)*radius,config.Lift+(sphere?y*config.Speed:i%3),MathF.Cos(angle)*radius);
+            float travel=config.Drag>.001f ? (1-MathF.Exp(-config.Drag*t))/config.Drag : t;
+            return origin+velocity*travel+Vector3.up*(.5f*config.Gravity*t*t);
+        }
+        throw new ArgumentOutOfRangeException(nameof(index));
+    }
 }
 
 public readonly record struct Placement(ulong Id, Vector3 Position, float Yaw, int Prototype);

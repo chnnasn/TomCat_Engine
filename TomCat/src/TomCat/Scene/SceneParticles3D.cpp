@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Gameplay/VfxGraph.h"
 #include "Scene.h"
 #include "Entity.h"
 #include "ParticleCore.h"
@@ -57,6 +58,7 @@ namespace TomCat {
     }
     void Scene::UpdateParticles3D(float delta,bool editor) {
         if(!std::isfinite(delta) || delta<0) return;
+        if (!editor) Vfx::Advance(*this,delta);
         for(auto raw:m_Registry.view<ParticleSystem3D>()) {
             auto& e=m_Registry.get<ParticleSystem3D>(raw);
             Entity entity(raw,this);
@@ -114,6 +116,7 @@ namespace TomCat {
         }
     }
     void Scene::SubmitParticles3D(bool editor) {
+        if (!editor) Vfx::Submit(*this);
         const auto view=m_Registry.view<ID,Transform,ParticleSystem3D>();
         const auto unifiedView = m_Registry.view<ID, Transform, ParticleSystemComponent>();
         const auto trailView = m_Registry.view<ID, Transform, TrailRenderer3D>();

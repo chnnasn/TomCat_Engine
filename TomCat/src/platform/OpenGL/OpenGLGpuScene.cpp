@@ -4,6 +4,7 @@
 #include "TomCat/Renderer/LightGrid.h"
 #include "TomCat/Lighting/GpuLightmapper.h"
 #include "OpenGLApi.h"
+#include "TomCat/Renderer/ParticleStream.h"
 #include "OpenGLBuffer.h"
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -160,6 +161,67 @@ class GLGrid final : public LightGridCompute {
         glTextureSubImage2D(texture.GetRendererID(), 0, 0, 0, texture.GetWidth(), rows, GL_RGBA, GL_FLOAT, nullptr);
         for (int i = 0; i < 4; ++i) glPixelStorei(fields[i], saved[i]);
         return true;
+    }
+};
+class GLParticles final : public ParticleStream {
+    Buffer vertices, indices, live, indirect, params;
+    Program compute{Kernel};
+    GLuint array{};
+public:
+    GLParticles() {
+        auto allocate=[](GLuint buffer, size_t bytes, const void* data=nullptr) {
+            glNamedBufferData(buffer,bytes,data,GL_DYNAMIC_COPY);
+        };
+        // Buffer names from glGenBuffers need a first bind before DSA use.
+        BufferBinding guard(GL_COPY_WRITE_BUFFER,GL_COPY_WRITE_BUFFER_BINDING);
+        for(auto name:{vertices.Id,indices.Id,live.Id,indirect.Id,params.Id})
+            glBindBuffer(GL_COPY_WRITE_BUFFER,name);
+        allocate(vertices.Id,sizeof(Quad),Quad);
+        allocate(indices.Id,sizeof(Indices),Indices);
+        allocate(live.Id,Capacity*32);
+        allocate(indirect.Id,Emitters*sizeof(ParticleCommand));
+        allocate(params.Id,Emitters*sizeof(ParticleJob));
+        glCreateVertexArrays(1,&array);
+        glVertexArrayElementBuffer(array,indices.Id);
+        glVertexArrayVertexBuffer(array,0,vertices.Id,0,8);
+        glVertexArrayVertexBuffer(array,1,live.Id,0,32);
+        glVertexArrayBindingDivisor(array,1,1);
+        for(unsigned i=0;i<3;++i) {
+            glEnableVertexArrayAttrib(array,i);
+            glVertexArrayAttribFormat(array,i,i?4:2,GL_FLOAT,GL_FALSE,i==2?16:0);
+            glVertexArrayAttribBinding(array,i,i?1:0);
+        }
+    }
+    ~GLParticles() override { glDeleteVertexArrays(1,&array); }
+    void Simulate(std::span<const ParticleJob> jobs) override {
+        GLint program;
+        glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+        BufferBinding guard(GL_SHADER_STORAGE_BUFFER,GL_SHADER_STORAGE_BUFFER_BINDING);
+        auto storage=[](GLuint slot) { return IndexedBinding(GL_SHADER_STORAGE_BUFFER,slot,
+            GL_SHADER_STORAGE_BUFFER_BINDING,GL_SHADER_STORAGE_BUFFER_START,GL_SHADER_STORAGE_BUFFER_SIZE); };
+        auto a=storage(0), b=storage(1), c=storage(2);
+        ParticleCommand draws[Emitters];
+        for(size_t i=0;i<jobs.size();++i) draws[i].Base=jobs[i].Range.x;
+        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT|GL_SHADER_STORAGE_BARRIER_BIT);
+        glNamedBufferSubData(indirect.Id,0,jobs.size()*sizeof(ParticleCommand),draws);
+        glNamedBufferSubData(params.Id,0,jobs.size_bytes(),jobs.data());
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,live.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,indirect.Id);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,2,params.Id);
+        glUseProgram(compute.Id);
+        glDispatchCompute((jobs[0].Range.w+127)/128,1,1);
+        glMemoryBarrier(GL_COMMAND_BARRIER_BIT|GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+        glUseProgram(program);
+    }
+    void Draw(uint32_t emitter) override {
+        GLint old;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&old);
+        BufferBinding guard(GL_DRAW_INDIRECT_BUFFER,GL_DRAW_INDIRECT_BUFFER_BINDING);
+        glBindVertexArray(array);
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER,indirect.Id);
+        glDrawElementsIndirect(GL_TRIANGLES,GL_UNSIGNED_INT,reinterpret_cast<void*>(sizeof(ParticleCommand)*emitter));
+        glBindVertexArray(old);
+        FrameProfiler::Get().RecordDraw(0);
     }
 };
 class GLStream final : public GpuDrawStream {
@@ -323,6 +385,9 @@ class GLStream final : public GpuDrawStream {
     }
 };
 } // namespace
+std::shared_ptr<ParticleStream> CreateGLParticles() {
+    return GLAD_GL_VERSION_4_5 ? std::make_shared<GLParticles>() : nullptr;
+}
 Ref<LightGridCompute> CreateOpenGLLightGrid() {
     return GLAD_GL_VERSION_4_5 ? std::make_shared<GLGrid>() : nullptr;
 }

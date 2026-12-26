@@ -4,6 +4,7 @@
 #include "TomCat/Renderer/LightGrid.h"
 #include "TomCat/Lighting/GpuLightmapper.h"
 #include "VulkanShader.h"
+#include "TomCat/Renderer/ParticleStream.h"
 #include <shaderc/shaderc.hpp>
 #include <cstring>
 
@@ -47,7 +48,7 @@ struct Kernels {
         VulkanCheck(status, "Create scene compute pipeline");
         return handle;
     }
-    void Init(bool grid = false) {
+    void Init(bool grid = false, const char* particleKernel=nullptr) {
         VkDescriptorSetLayoutBinding bindings[5]{};
         for (uint32_t i = 0; i < 5; ++i)
             bindings[i] = {i, (!grid && i == 3) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
@@ -61,6 +62,10 @@ struct Kernels {
         layout.setLayoutCount = 1;
         layout.pSetLayouts = &Descriptors;
         VulkanCheck(vkCreatePipelineLayout(Device, &layout, nullptr, &Layout), "Create scene compute layout");
+        if (particleKernel) {
+            Cull=Compile(particleKernel);
+            return;
+        }
         if (grid) {
             Cull = Compile(LightGridCountKernel);
             ScanBlock = Compile(LightGridScanBlockKernel);
@@ -171,6 +176,74 @@ class VKGrid final : public LightGridCompute {
         Device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
         return true;
+    }
+};
+class VKParticles final : public ParticleStream {
+    std::shared_ptr<VulkanDevice> device;
+    std::shared_ptr<Kernels> compute;
+    Allocation vertices, indices, live, indirect, params;
+    Ref<VertexArray> format;
+public:
+    explicit VKParticles(std::shared_ptr<VulkanDevice> d) : device(d), compute(std::make_shared<Kernels>(d->Device)) {
+        compute->Init(true,Kernel);
+        vertices=d->Buffer(sizeof(Quad),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,Quad);
+        indices=d->Buffer(sizeof(Indices),VK_BUFFER_USAGE_INDEX_BUFFER_BIT,Indices);
+        live=d->Buffer(Capacity*32,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        const auto storage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        indirect=d->Buffer(Emitters*sizeof(ParticleCommand),storage|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+        params=d->Buffer(Emitters*sizeof(ParticleJob),storage);
+        format=CreateRef<VulkanVertexArray>();
+        auto quad=CreateRef<VulkanVertexBuffer>(1);
+        quad->SetLayout({{ShaderDataType::Float2,"corner"}});
+        format->AddVertexBuffer(quad);
+        auto instances=CreateRef<VulkanVertexBuffer>(1);
+        instances->SetLayout({{ShaderDataType::Float4,"positionLife",false,true},
+                              {ShaderDataType::Float4,"tangent",false,true}});
+        format->AddVertexBuffer(instances);
+    }
+    void Simulate(std::span<const ParticleJob> jobs) override {
+        ParticleCommand draws[Emitters];
+        for(size_t i=0;i<jobs.size();++i) draws[i].Base=jobs[i].Range.x;
+        device->ScopedBarrier(VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT|VK_PIPELINE_STAGE_VERTEX_INPUT_BIT|
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+        auto cb=device->Commands();
+        vkCmdUpdateBuffer(cb,params->Buffer,0,jobs.size_bytes(),jobs.data());
+        vkCmdUpdateBuffer(cb,indirect->Buffer,0,jobs.size()*sizeof(ParticleCommand),draws);
+        device->ScopedBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+        auto set=device->AllocateDescriptor(compute->Descriptors);
+        VkDescriptorBufferInfo info[3]{};
+        VkWriteDescriptorSet writes[3]{};
+        Allocation buffers[]={live,indirect,params};
+        for(uint32_t i=0;i<3;++i) {
+            device->Keep(buffers[i]);
+            info[i]={buffers[i]->Buffer,0,buffers[i]->Size};
+            writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].dstSet=set;
+            writes[i].dstBinding=i;
+            writes[i].descriptorCount=1;
+            writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo=&info[i];
+        }
+        vkUpdateDescriptorSets(device->Device,3,writes,0,nullptr);
+        device->Keep(compute);
+        vkCmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_COMPUTE,compute->Layout,0,1,&set,0,nullptr);
+        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_COMPUTE,compute->Cull);
+        vkCmdDispatch(cb,(jobs[0].Range.w+127)/128,1,1);
+        device->ScopedBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT|VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+    }
+    void Draw(uint32_t emitter) override {
+        VulkanIndirectBatch batch{vertices->Buffer,live->Buffer,indices->Buffer,indirect->Buffer,emitter,1};
+        device->Shader->Draw(format,1,true,false,1,0,&batch);
+        device->Keep(vertices);
+        device->Keep(indices);
+        device->Keep(live);
+        device->Keep(indirect);
     }
 };
 class VKStream final : public GpuDrawStream {
@@ -330,6 +403,11 @@ class VKStream final : public GpuDrawStream {
     }
 };
 } // namespace
+std::shared_ptr<ParticleStream> CreateVKParticles() {
+    auto d=VulkanDevice::Current();
+    return d->ComputeQueue && d->Features.drawIndirectFirstInstance && d->Properties.limits.maxStorageBufferRange>=ParticleStream::Capacity*32
+        ? std::make_shared<VKParticles>(d) : nullptr;
+}
 Ref<LightGridCompute> CreateVulkanLightGrid() {
     auto device = VulkanDevice::Current();
     return device->ComputeQueue ? std::make_shared<VKGrid>(device) : nullptr;

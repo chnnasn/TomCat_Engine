@@ -89,6 +89,8 @@ internal static unsafe partial class NativeBridge
             && physics3D.Raycast != null && physics3D.MoveCharacter != null;
         bool hasMontage = TryQueryCapability(api, "TomCat.MontageApiV1", out MontageApi montage)
             && montage.Version == 1 && montage.Size >= sizeof(MontageApi) && montage.Command != null;
+        bool hasVfx = TryQueryCapability(api, "TomCat.VfxV1", out VfxApi vfx)
+            && vfx.Version == 1 && vfx.Size >= sizeof(VfxApi);
         bool hasGameplay = TryQueryCapability(api, "TomCat.GameplayAssetsV1", out GameplayAssetsApi gameplay)
             && gameplay.Version == 1 && gameplay.Size >= sizeof(GameplayAssetsApi);
         bool hasNavigation = TryQueryCapability(api, "TomCat.NavigationV1", out NavigationApi navigation)
@@ -173,6 +175,7 @@ internal static unsafe partial class NativeBridge
                 Volatile.Write(ref s_physics3DBound, true);
             }
             s_montage = hasMontage ? montage : default;
+            s_vfx = hasVfx ? vfx : default;
             s_gameplay = hasGameplay ? gameplay : default;
             s_navigation = hasNavigation ? navigation : default;
             s_actions = hasActions ? actions : default;

@@ -1,3 +1,4 @@
+#include "TomCat/Gameplay/VfxGraph.h"
 #include "TomCat/Core/Log.h"
 #include <platform/Window/HighPerformanceGpu.h>
 #include "TomCat/Core/Application.h"
@@ -568,6 +569,106 @@ static void TestIndirectScene(const Ref<Framebuffer> &buffer, const Ref<Mesh> &g
         if (frame < 2)
             Check(buffer->ReadPixel(1, 64, 64) == 100, "Indirect occluder picking failed");
     }
+}
+
+static void TestVfxBursts(const Ref<Framebuffer>& buffer)
+{
+    SceneCamera camera;
+    camera.SetViewportSize(128,128);
+    camera.SetPerspective(glm::radians(60.f),.1f,100.f);
+    Renderer3D::Environment environment;
+    environment.ShowSky=false;
+    Renderer3D::Init();
+    Check(Renderer3D::GpuParticlesAvailable(),"GPU particle shader unavailable");
+    VfxGraph graph;
+    graph.Speed=graph.Lift=graph.Gravity=0;
+    graph.Count=1;
+    graph.Size=graph.EndSize=1;
+    graph.Color=graph.EndColor={1,0,0,1};
+    auto render=[&](bool emit,float age=0,bool multiple=false)
+    {
+        buffer->Bind();
+        RenderCommand::SetClearColor({0,0,0,1});
+        RenderCommand::Clear();
+        buffer->ClearAttachment(1,-1);
+        Renderer3D::ResetStats();
+        Renderer3D::BeginScene(camera,glm::mat4(1));
+        Renderer3D::SetLighting({},environment);
+        if (multiple) Renderer3D::SubmitBurst({graph,{20,0,3},10,0});
+        if (emit) Renderer3D::SubmitBurst({graph,{0,0,3},17,age});
+        Renderer3D::EndScene();
+        auto stats=Renderer3D::GetStatsBlocking();
+        Check(stats.IndirectDrawCalls==(emit ? (multiple ? 2 : 1) : 0),"Particle indirect path bypassed");
+        Check(stats.InstancedBatches==(emit ? (multiple ? 2 : 1) : 0),"Unexpected particle batch count");
+        std::vector<uint8_t> pixels;
+        Check(buffer->ReadColorAttachment(0,pixels) && pixels.size()==128*128*4,"Particle readback failed");
+        Check(buffer->ReadPixel(1,64,64)==-1,"Particles overwrote picking");
+        return pixels[4*(128*64+64)];
+    };
+    Check(render(true)>128,"GPU burst produced no color");
+    Check(render(false)<16,"Expired particles leaked into another camera");
+    graph.Count=100000;
+    graph.Size=.04f;
+    graph.Sphere=graph.Stretched=true;
+    graph.Additive=false;
+    Check(render(true)>100,"100k particle batch lost");
+    graph.Count=3;
+    graph.Size=1;
+    graph.Interval=.1f;
+    graph.Lifetime=.05f;
+    graph.Additive=true;
+    Check(render(true)>128,"Staggered particle spawn lost");
+    Check(render(true,.07f)<16,"Expired particles survived compaction");
+    Check(render(true,.1f,true)>128,"Second indirect base instance or rate emission lost");
+    std::cout<<"GPU particles: color, picking, camera isolation and 100k instances passed"<<std::endl;
+}
+
+static void BenchmarkVfx(const Ref<Framebuffer>& buffer) {
+    SceneCamera camera;
+    camera.SetViewportSize(1920,1080);
+    camera.SetPerspective(glm::radians(60.f),.1f,100.f);
+    Renderer3D::Environment environment;
+    environment.ShowSky=false;
+    VfxGraph g;
+    g.Lifetime=2;
+    g.Sphere=true;
+    g.Count=100000;
+    g.Size=g.EndSize=.02f;
+    g.Color=g.EndColor={1,.5f,.2f,.6f};
+    auto& profiler=FrameProfiler::Get();
+    auto& device=RHI::RenderDevice::Get();
+    profiler.Clear();
+    profiler.SetRecording(true);
+    buffer->Bind();
+    for(int round=0;round<3;++round) {
+        std::vector<double> times;
+        for(int i=0;i<1500;++i) {
+            const auto id=profiler.BeginFrame(1./60.);
+            device.BeginProfileFrame(id);
+            RenderCommand::Clear();
+            Renderer3D::ResetStats();
+            Renderer3D::BeginScene(camera,glm::mat4(1));
+            Renderer3D::SetLighting({},environment);
+            Renderer3D::SubmitBurst({g,{0,0,12},42,.15f+float(i%300)/600.f});
+            Renderer3D::EndScene();
+            device.EndProfileFrame();
+            profiler.EndFrame(id);
+            device.WaitIdle();
+            device.BeginProfileFrame(0);
+            Check(Renderer3D::GetStatsBlocking().IndirectDrawCalls==1,"Indirect benchmark fallback");
+            if(i<300) continue;
+            FrameProfile frame;
+            if(profiler.ReadFrame(id,frame))
+                for(const auto& pass:frame.GpuPasses)
+                    if(pass.Name=="GPU Particles") times.push_back(pass.DurationMilliseconds);
+        }
+        Check(times.size()==1200,"Missing GPU particle timestamps");
+        std::sort(times.begin(),times.end());
+        std::cout<<"VFX GPU 1080p 100k round="<<round+1<<" samples="<<times.size()<<" P50="<<times[599]
+            <<" P95="<<times[1139]<<" P99="<<times[1187]<<" ms"<<std::endl;
+    }
+    profiler.SetRecording(false);
+    buffer->Unbind();
 }
 
 static void TestImportedLods(const Ref<Framebuffer> &buffer) {
@@ -3355,6 +3456,7 @@ static void TestRendering(const std::filesystem::path& demoPath = {}, bool primi
         TestLightingPixels(buffer);
         TestCascadeStability();
         TestOffscreenShadow(buffer);
+        TestVfxBursts(buffer);
         TestImportedLods(buffer);
         TestLargeScene(buffer);
         TestLargeSceneGpuEntry(buffer);
@@ -4057,6 +4159,22 @@ int main(int argc, char** argv)
             props.Visible=false;
             Application app(props,false);
             TestStationMotion();
+            return 0;
+        }
+        if (argc==2 && (std::string_view(argv[1])=="--vfx" || std::string_view(argv[1])=="--vfx-bench")) {
+            WindowProps props("VFX regression",128,128);
+            props.Visible=false;
+            Application app(props,false);
+            FramebufferSpecification spec;
+            spec.Width=spec.Height=128;
+            spec.Attachments={FramebufferTextureFormat::RGBA8,FramebufferTextureFormat::RED_INTEGER,FramebufferTextureFormat::Depth};
+            auto buffer=Framebuffer::Create(spec);
+            TestVfxBursts(buffer);
+            buffer->Unbind();
+            if(std::string_view(argv[1])=="--vfx-bench") {
+                spec.Width=1920; spec.Height=1080;
+                BenchmarkVfx(Framebuffer::Create(spec));
+            }
             return 0;
         }
         if (argc==2 && std::string_view(argv[1])=="--lighting") {

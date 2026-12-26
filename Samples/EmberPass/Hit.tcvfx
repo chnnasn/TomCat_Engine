@@ -1,1 +1,14 @@
-{"Version":1,"Count":8,"Lifetime":0.26,"Speed":5,"Lift":4,"Gravity":-42}
+{
+  "Version": 3, "Entry": 1, "Nodes": [
+    {"Id": 1, "Op": "Event", "Links": [2]},
+    {"Id": 2, "Op": "Sphere", "Links": [3, 5]},
+    {"Id": 3, "Op": "GravityDrag", "Links": [4]},
+    {"Id": 4, "Op": "Stretched", "Links": []},
+    {"Id": 5, "Op": "Speed", "Value": 0.35, "Links": [6]},
+    {"Id": 6, "Op": "Kill", "Value": 0.16, "Links": [7]},
+    {"Id": 7, "Op": "Billboard", "Links": []}
+  ],
+  "Count": 128, "Lifetime": 0.36, "Speed": 5, "Lift": 3, "Gravity": -22, "Drag": 2,
+  "Size": 0.075, "EndSize": 0.012, "Additive": true,
+  "Color": [0.2, 2.5, 3, 1], "EndColor": [0, 0.3, 1, 0]
+}

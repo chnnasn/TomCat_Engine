@@ -653,3 +653,8 @@ TC_ABI_STRUCT(PlayerActionsApi, 16)
 TC_ABI_FIELD(PlayerActionsApi, Version, 0, uint32_t)
 TC_ABI_FIELD(PlayerActionsApi, Size, 4, uint32_t)
 TC_ABI_FIELD(PlayerActionsApi, Call, 8, int32_t(*)(PlayerActionRequest*))
+
+TC_ABI_STRUCT(VfxApi, 16)
+TC_ABI_FIELD(VfxApi, Version, 0, uint32_t)
+TC_ABI_FIELD(VfxApi, Size, 4, uint32_t)
+TC_ABI_FIELD(VfxApi, Spawn, 8, int32_t(*)(EntityHandleV1, uint64_t, NativeVector3, uint64_t))

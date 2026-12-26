@@ -1,12 +1,23 @@
 #include "tcpch.h"
 #include "TomCat/Renderer/GpuScene.h"
+#include "ParticleStream.h"
 #include "TomCat/Renderer/RendererAPI.h"
 
 namespace TomCat {
 #ifndef TC_PLATFORM_WEB
+std::shared_ptr<ParticleStream> CreateGLParticles();
+std::shared_ptr<ParticleStream> CreateVKParticles();
 Ref<GpuDrawStream> CreateOpenGLDrawStream();
 Ref<GpuDrawStream> CreateVulkanDrawStream();
 #endif
+std::shared_ptr<ParticleStream> ParticleStream::Create() {
+#ifndef TC_PLATFORM_WEB
+
+    if (RendererAPI::GetAPI()==RendererAPI::API::OpenGL) return CreateGLParticles();
+    if (RendererAPI::GetAPI()==RendererAPI::API::Vulkan) return CreateVKParticles();
+#endif
+    return {};
+}
 Ref<GpuDrawStream> GpuDrawStream::Create() {
 #ifndef TC_PLATFORM_WEB
     if (RendererAPI::GetAPI() == RendererAPI::API::OpenGL)

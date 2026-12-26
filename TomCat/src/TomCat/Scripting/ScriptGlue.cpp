@@ -268,6 +268,15 @@ namespace TomCat::Scripting {
 				std::string capability;
 				if (!required || !ReadUtf8(name, capability))
 					return Code(ScriptStatus::InvalidArgument);
+				if (capability == "TomCat.VfxV1")
+				{
+					const VfxApi api = BuildVfxApi();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
 				if (capability == "TomCat.GameplayAssetsV1")
 				{
 					const GameplayAssetsApi api = BuildGameplayAssetsApi();
