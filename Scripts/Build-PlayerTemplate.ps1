@@ -146,7 +146,10 @@ try {
     }
     Copy-TemplateFile -Source $shaderDll -RelativePath "shaderc_shared.dll" -Root $stagingFull
     foreach ($name in $script:PlayerCRuntimeFiles) {
-        Copy-TemplateFile -Source (Join-Path $vcRuntimeRoot $name) -RelativePath $name -Root $stagingFull
+        # Stage the signed bytes in a new file. Files copied from the VS redist
+        # directory can carry metadata that prevents a subsequent CopyFileW.
+        $source = Join-Path $vcRuntimeRoot $name
+        [IO.File]::WriteAllBytes((Join-Path $stagingFull $name), [IO.File]::ReadAllBytes($source))
     }
 
     foreach ($name in @(
