@@ -33,9 +33,13 @@ target_include_directories(tc_jolt PUBLIC "${TC_VENDOR}/JoltPhysics")
 
 set(TC_SOURCES)
 set(TC_EDITOR_LIB "${TC_ROOT}/TomCatEditor/src")
-foreach(component Core Asset Audio Lighting Math Module Physics3D Project Renderer RHI Runtime Save Scene Scripting Utils)
+foreach(component Core Asset Audio Gameplay Lighting Math Module Physics3D Project Renderer RHI Runtime Save Scene Scripting Utils)
   file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${TC_SRC}/TomCat/${component}/*.cpp")
   list(APPEND TC_SOURCES ${sources})
+endforeach()
+foreach(lib Recast Detour)
+  file(GLOB nav_sources CONFIGURE_DEPENDS "${TC_VENDOR}/recastnavigation/${lib}/Source/*.cpp")
+  list(APPEND TC_SOURCES ${nav_sources})
 endforeach()
 file(GLOB gl_sources "${TC_SRC}/platform/OpenGL/*.cpp")
 list(REMOVE_ITEM gl_sources
@@ -57,6 +61,7 @@ add_library(tc_player_core STATIC ${TC_SOURCES} ${gl_sources} ${TC_ASTC} ${TC_ET
   "${TC_ROOT}/Player/TomCatPlayer/src/PlayerRuntimeLayer.cpp"
   "${TC_ROOT}/Player/TomCatPlayer/src/PlayerCommandLine.cpp")
 target_include_directories(tc_player_core PUBLIC
+  "${TC_VENDOR}/recastnavigation/Recast/Include" "${TC_VENDOR}/recastnavigation/Detour/Include"
   "${TC_VENDOR}/etc2comp/EtcLib/Etc" "${TC_VENDOR}/etc2comp/EtcLib/EtcCodec"
   "${TC_SRC}" "${TC_ROOT}/Player/TomCatPlayer/src"
   "${TC_VENDOR}/spdlog/include" "${TC_VENDOR}/glm" "${TC_VENDOR}/entt/include"

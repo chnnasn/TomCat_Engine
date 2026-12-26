@@ -175,7 +175,15 @@ set(TC_VENDOR_EMBEDDED
 set_source_files_properties(${TC_ASTC} PROPERTIES COMPILE_DEFINITIONS
     "ASTCENC_NEON=0;ASTCENC_SVE=0;ASTCENC_SSE=20;ASTCENC_AVX=0;ASTCENC_POPCNT=0;ASTCENC_F16C=0")
 
+# Recast Navigation 1.6.0 (b4554541b658630816dba41466eb1cefb624519e)
+foreach(lib Recast Detour)
+    file(GLOB tc_nav_sources CONFIGURE_DEPENDS "${TC_VENDOR}/recastnavigation/${lib}/Source/*.cpp")
+    add_library(tc_${lib} STATIC ${tc_nav_sources})
+    target_include_directories(tc_${lib} PUBLIC "${TC_VENDOR}/recastnavigation/${lib}/Include")
+endforeach()
+
 add_library(TomCat STATIC ${TC_SOURCES} ${TC_VENDOR_EMBEDDED})
+target_link_libraries(TomCat PRIVATE tc_Recast tc_Detour)
 target_include_directories(TomCat PUBLIC
     "${TC_SRC}" "${TC_VENDOR}" "${TC_VENDOR}/spdlog/include" "${TC_VENDOR}/glm"
     "${TC_VENDOR}/entt/include" "${TC_VENDOR}/meshoptimizer" "${TC_VENDOR}/stb_image"
