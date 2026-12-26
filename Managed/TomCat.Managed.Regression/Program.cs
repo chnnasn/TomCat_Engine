@@ -156,6 +156,7 @@ internal static unsafe partial class Program
 			VerifyConstructorGuard();
 			VerifySaveDocumentCodec();
 			VerifyVectorMath();
+            VerifyGameplay();
             var partition = new TomCat.WorldPartition("GridTest",
                 [new TomCat.WorldTile(new TomCat.WorldCell(0, 0), new TomCat.SceneAsset(10))]);
             Check(partition.CellAt(new TomCat.Vector3(-0.1f, 0, 256)) == new TomCat.WorldCell(-1, 1),
