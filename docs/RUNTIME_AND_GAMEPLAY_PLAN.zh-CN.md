@@ -2,9 +2,9 @@
 
 **设计提案 · v1.1 · 源码基线 `3e47e603` · 尚未实施或验收**
 
-**历史版本。下一阶段请按 [v1.3 集成方案](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.md)（[阅读版](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.html)）执行。** 独立制作与测试统一归入 Prefab，不增加 Actor 资产类型。本文保留当时的评审范围。
+**历史版本。下一阶段请按 [v1.3 集成方案](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.md)执行。** 独立制作与测试统一归入 Prefab，不增加 Actor 资产类型。本文保留当时的评审范围。
 
-**首版排期另见 [v1.2 PathVillage 交付提案](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.md)（[阅读版](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.html)）。** 本文保留完整规划，v1.2 将可玩样例与九项工具分开验收。
+**首版排期另见 [v1.2 PathVillage 交付提案](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.md)。** 本文保留完整规划，v1.2 将可玩样例与九项工具分开验收。
 
 目标是让开发者能选中一组对象制作并测试 Actor，沿一条曲线重复放置房间，用同一条路径驱动玩家和导航线，最后在 UI 上显示可裁剪、可交互的小地图。运行时数据由原生内存持有，整条流程可以在项目中没有任何 ScriptableObject（SO）的条件下工作。
 
@@ -246,6 +246,8 @@ s目标 = s当前 + 速度 × 固定步长
 ```
 
 相机和无碰撞展示物可直接采样姿态。角色用现有 CharacterController3D.Move 接受期望位移，再由实际位置投影求有效进度。被墙挡住时不提前触发前方事件。跳跃和重力交给运动控制器，曲线控制平面进度；根运动和路径推进每轴只选一个驱动源。支持自动前进、输入控制、车道切换、反向、循环、往返、进入滑索后绑定和退出时恢复自由控制。
+
+<a id="chapter-07"></a>
 
 ## 07　地图锚点、坐标映射与 UI 裁剪
 

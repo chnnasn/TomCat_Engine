@@ -13,10 +13,10 @@
 | 功能演进、提交映射与历史归档 | [Git 主线记录](PROJECT_HISTORY.zh-CN.md) | — |
 | 新建游戏、目录结构与 Git 规则 | [TomCat 游戏项目模板](../Templates/GameProject/README.md) | [GameProject Template](../Templates/GameProject/README.en.md) |
 | 项目配置、资产、场景、格式与发布 | [项目系统](../PROJECT_SYSTEM.md) | — |
-| **PathVillage 下一阶段实施入口** · Prefab 独测、双房间、路径、UI 地图与实包验收 | **[v1.3 集成方案](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.md)** · [阅读版](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.html) | — |
-| 历史设计 · 首版范围与九项工具分级 | [v1.2 交付提案](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.md) · [阅读版](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.html) | — |
-| 历史设计 · 运行时数据、游戏模块与编辑器工具 | [v1.1 完整规划](RUNTIME_AND_GAMEPLAY_PLAN.zh-CN.md) · [阅读版](RUNTIME_AND_GAMEPLAY_PLAN.zh-CN.html) | — |
-| 模型、碰撞、骨骼物理、纹理与声音制作工具 | [专业资产制作工具方案（提案）](ASSET_AUTHORING_PLAN.zh-CN.md) · [交互示意](asset-authoring-preview.zh-CN.html) | — |
+| **PathVillage 下一阶段实施入口** · Prefab 独测、双房间、路径、UI 地图与实包验收 | **[v1.3 集成方案](PATH_VILLAGE_INTEGRATION_PLAN.zh-CN.md)** | — |
+| 历史设计 · 首版范围与九项工具分级 | [v1.2 交付提案](PATH_VILLAGE_DELIVERY_PLAN.zh-CN.md) | — |
+| 历史设计 · 运行时数据、游戏模块与编辑器工具 | [v1.1 完整规划](RUNTIME_AND_GAMEPLAY_PLAN.zh-CN.md) | — |
+| 模型、碰撞、骨骼物理、纹理与声音制作工具 | [专业资产制作工具方案（提案）](ASSET_AUTHORING_PLAN.zh-CN.md) | — |
 | 引擎使用全流程：资产/场景/C#/Tilemap/后处理/打包/排障/Godot 移植 | [引擎使用指南](ENGINE_USAGE_GUIDE.zh-CN.md) | — |
 | C# 脚本、原生 ABI 与生命周期 | [托管脚本](../Managed/README.zh-CN.md) | [Managed scripting](../Managed/README.md) |
 | NuGet 还原、项目引用与托管依赖加载 | [C# 项目依赖](CSHARP_DEPENDENCIES.md) | — |
@@ -40,7 +40,7 @@
 | 大世界、资源流式加载、稳定性、Terrain、烘焙 GI 与编辑器插件 | [实施方案与优先级（提案）](LARGE_WORLD_PLAN.zh-CN.md) | — |
 | 动作输入、渲染管线、开放世界工具、物理、动画与 UI | [分阶段实施方案与验收标准（提案）](ENGINE_FEATURE_ROADMAP.zh-CN.md) | — |
 | 地形 PBR、分区与 HLOD、序列化审查、全管线渲染、角色工具、第三人称示例与长测 | [开放世界制作与交付方案（提案）](OPEN_WORLD_DELIVERY_PLAN.zh-CN.md) | — |
-| 单 Terrain 扩块、灰度图与纹理导入、角色资产、渲染同步和长测 | [后续交付方案（提案）](TERRAIN_AUTHORING_PLAN.zh-CN.md) · [交互示意](terrain-authoring-preview.zh-CN.html) | — |
+| 单 Terrain 扩块、灰度图与纹理导入、角色资产、渲染同步和长测 | [后续交付方案（提案）](TERRAIN_AUTHORING_PLAN.zh-CN.md) | — |
 | 山口信标四格与 7×7 示例、独立 Player、角色工具与分区巡游压力测试 | [生成、操作及首轮实测](../Samples/BeaconValley/README.zh-CN.md) | — |
 | Terrain 与 Terrain Collider、7×7 分区示例、资源诊断与插件面板 | [Set Height 笔刷、生成工程与回放测试](../Samples/LargeWorld/README.zh-CN.md) | — |
 | 纹理预加载、失败诊断与 GPU 就绪屏障 | [纹理就绪状态](TEXTURE_READINESS.zh-CN.md) | — |

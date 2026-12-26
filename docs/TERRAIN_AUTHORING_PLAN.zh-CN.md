@@ -2,9 +2,9 @@
 
 设计提案 · 对照源码 `d45b71a1` · 依据五张参考图和[编辑器组件设计规范](EDITOR_COMPONENT_DESIGN.zh-CN.md)
 
-[打开交互示意](terrain-authoring-preview.zh-CN.html)（下载后用浏览器打开） · [现有示例与实测](../Samples/BeaconValley/README.zh-CN.md) · [原交付计划](OPEN_WORLD_DELIVERY_PLAN.zh-CN.md)
+[现有示例与实测](../Samples/BeaconValley/README.zh-CN.md) · [原交付计划](OPEN_WORLD_DELIVERY_PLAN.zh-CN.md)
 
-**交付目标是让创作者只管理一个 Terrain。** 新建得到一块地，点边上的“＋”就能往外扩。每一笔可以跨块，整张灰度图可以一次铺满 7×7。层级面板始终只有一个地形实体，添加地形不产生场景文件、额外地形实体、代理实体或脚本。下文的界面、格式和验收值均为拟议设计。示意页只演示操作关系，未改动引擎。
+**交付目标是让创作者只管理一个 Terrain。** 新建得到一块地，点边上的“＋”就能往外扩。每一笔可以跨块，整张灰度图可以一次铺满 7×7。层级面板始终只有一个地形实体，添加地形不产生场景文件、额外地形实体、代理实体或脚本。下文的界面、格式和验收值均为拟议设计。
 
 ## 1. 先把地形与物件分开
 
