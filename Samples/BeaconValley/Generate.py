@@ -11,9 +11,11 @@ BIN = HERE.parents[1] / "build/windows/bin/Release"
 BASE = 840000000000000000
 
 
-def generate(folder, tool, world=False, single_terrain=False, full_hd=False):
+def generate(folder, tool, world=False, single_terrain=False, full_hd=False, pcg=False):
     if world and single_terrain:
         raise ValueError("Choose either --world or --single-terrain, not both")
+    if pcg and not (world or single_terrain):
+        raise ValueError("--pcg needs --single-terrain or --world")
     folder.mkdir(parents=True, exist_ok=False)
     assets = folder / "Assets"
     settings = folder / "ProjectSettings"
@@ -47,6 +49,10 @@ def generate(folder, tool, world=False, single_terrain=False, full_hd=False):
 
     eight_layer = world or single_terrain
     meta("BeaconValley.cs", BASE + 2, "CSharpScript")
+    if pcg:
+        rule = dict(Version=1, Seed=98761, Side=8, CellSize=32, Prototypes=3)
+        (assets/"Meadow.tcpcg").write_text(json.dumps(rule, indent=2), encoding="utf-8")
+        meta("Meadow.tcpcg", BASE + 71, "ProceduralGraph", dict(AlwaysPackage="true"))
     meta("Terrain/Pass.obj", BASE + 10, "Mesh")
     meta("Terrain/Pass.png", BASE + 11, "Texture2D")
     for i, name in enumerate(["Colors", "Detail", "Weights0"] + (["Weights1"] if eight_layer else [])):
@@ -93,6 +99,7 @@ if __name__ == "__main__":
     parser.add_argument("--tool", type=Path, default=BIN / "Physics3DRegression/Physics3DRegression.exe")
     parser.add_argument("--world", action="store_true", help="Generate all 49 cells and their HLOD proxies")
     parser.add_argument("--single-terrain", action="store_true", help="Generate a single 49-tile Terrain in Root.tomcat")
+    parser.add_argument("--pcg", action="store_true", help="Include the deterministic tour placement rule")
     parser.add_argument("--1080p", dest="full_hd", action="store_true")
     args = parser.parse_args()
-    generate(args.output, args.tool, args.world, args.single_terrain, args.full_hd)
+    generate(args.output, args.tool, args.world, args.single_terrain, args.full_hd, args.pcg)

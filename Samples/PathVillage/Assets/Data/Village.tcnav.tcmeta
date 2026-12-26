@@ -1,0 +1,6 @@
+SchemaVersion: 2
+Asset:
+  Handle: 821000000000000098
+  Type: Navigation
+  ImportSettings: {AlwaysPackage: "true"}
+  SubAssets: []

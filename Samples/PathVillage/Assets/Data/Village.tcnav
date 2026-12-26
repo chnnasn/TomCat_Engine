@@ -1,0 +1,8 @@
+{
+  "Version": 1,
+  "Arrival": 0.1,
+  "Repath": 0.35,
+  "ProgressWindow": 0.75,
+  "MinimumProgress": 0.1,
+  "RetryLimit": 3
+}

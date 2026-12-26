@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using TomCat;
 
 public sealed class BeaconValley : MonoBehaviour
@@ -33,6 +34,9 @@ public sealed class BeaconValley : MonoBehaviour
     private float elapsed, wait, retry, gait, collisionDelay;
     private bool fullWorld, singleTerrain, touring;
     private int arrivals, soakSeconds;
+    private PlacementRule? rule;
+    private readonly HashSet<ulong> placements = new();
+    private ulong signature;
     private readonly System.Diagnostics.Stopwatch clock = new();
     private string status = "";
 
@@ -54,6 +58,9 @@ public sealed class BeaconValley : MonoBehaviour
         touring = fullWorld && Application.HasTestArgument("tour");
         int.TryParse(Application.GetTestArgument("soak"), out soakSeconds);
         arrivals = 0;
+        placements.Clear();
+        signature = 0;
+        rule = touring && Application.HasTestArgument("pcg") ? PlacementRule.Load(840000000000000071UL) : null;
         clock.Restart();
         step = 0;
         if (singleTerrain)
@@ -174,6 +181,29 @@ public sealed class BeaconValley : MonoBehaviour
         feet = next;
     }
 
+    private void SampleTile(int x, int z, string terrain)
+    {
+        if (rule == null || arrivals >= 49) return;
+        float? Sample(float px, float pz)
+        {
+            var hit = Physics3D.Raycast(new(px,200,pz),Vector3.down,220,1);
+            if (hit == null || hit.Value.Normal.Y < .8f ||
+                !hit.Value.Entity.Name.StartsWith(terrain,StringComparison.Ordinal)) return null;
+            if (Physics3D.CheckSphere(hit.Value.Point + Vector3.up*.5f,.45f,2)) return null;
+            return hit.Value.Point.Y;
+        }
+        int before = placements.Count;
+        foreach (var candidate in rule.Generate(x,z,Sample))
+        {
+            var p = candidate.Position;
+            if (MathF.Floor(p.X/256)!=x || MathF.Floor(p.Z/256)!=z || !placements.Add(candidate.Id))
+                throw new InvalidOperationException("Duplicate or out-of-tile PCG placement");
+            signature ^= candidate.Id ^ ((ulong)BitConverter.SingleToUInt32Bits(p.Y)<<32) ^ (uint)candidate.Prototype;
+        }
+        if (before == placements.Count) throw new InvalidOperationException("Empty PCG tile");
+        if (arrivals == 48) Log.Info($"[Beacon] PCG tiles=49 accepted={placements.Count} signature={signature:X16}");
+    }
+
     private void Tour(float dt)
     {
         // Snake through rows, including negative coordinates and a long wrap-around jump.
@@ -204,6 +234,7 @@ public sealed class BeaconValley : MonoBehaviour
         wait += dt;
         if (wait < .25f) return;
         wait = 0;
+        SampleTile(x,z,expectedName);
         ++arrivals;
         Log.Info($"[Beacon] arrival {x}/{z} resident={resident} frame={Time.FrameCount}");
         if (arrivals == 49 && soakSeconds <= 0) Application.Quit();

@@ -1,0 +1,32 @@
+{
+  "Version": 1,
+  "Poses": [
+    {
+      "Clip": 820000000000000004,
+      "Frame": 0,
+      "Speed": 0,
+      "Turn": 0,
+      "TrajectoryX": 0,
+      "TrajectoryZ": 0.0,
+      "Foot": 0
+    },
+    {
+      "Clip": 820000000000000005,
+      "Frame": 0,
+      "Speed": 2,
+      "Turn": 0,
+      "TrajectoryX": 0,
+      "TrajectoryZ": 1.0,
+      "Foot": 0
+    },
+    {
+      "Clip": 820000000000000006,
+      "Frame": 0,
+      "Speed": 6,
+      "Turn": 0,
+      "TrajectoryX": 0,
+      "TrajectoryZ": 3.0,
+      "Foot": 0
+    }
+  ]
+}

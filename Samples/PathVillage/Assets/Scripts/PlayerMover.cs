@@ -9,6 +9,10 @@ namespace PathVillage;
 /// </summary>
 public sealed class PlayerMover : MonoBehaviour
 {
+    private NavigationAgent agent = new(new RouteSettings());
+    private bool navTest;
+    private SceneInstanceHandle targetInstance;
+    public bool UseNavigation = true;
     public float MoveSpeed = 5.5f;
     public float InteractRadius = 3.0f;
     public bool FollowSplineMode { get; private set; }
@@ -25,6 +29,18 @@ public sealed class PlayerMover : MonoBehaviour
 
     public void Start()
     {
+        navTest=Application.HasTestArgument("nav-qa");
+        try { agent = new NavigationAgent(RouteSettings.Load(821000000000000098UL)); }
+        catch (Exception ex)
+        {
+            if (navTest) throw;
+            Log.Info($"[Village] Using default navigation settings. {ex.Message}");
+        }
+        if (navTest)
+        {
+            MapWaypoint=new Vector3(4,0,5);
+            agent.SetDestination(MapWaypoint.Value);
+        }
         var road = World.Find("VillageRoad");
         if (road is not null && road.HasComponent<LineRenderer>())
         {
@@ -54,7 +70,9 @@ public sealed class PlayerMover : MonoBehaviour
             if (command.CommandType is 100 or 101)
             {
                 SelectedMapTarget = command.TargetInstanceId;
+                targetInstance = new SceneInstanceHandle(((ulong)command.TargetGeneration<<32) | (uint)command.TargetInstanceId);
                 MapWaypoint = new Vector3(command.Param0, 0, command.Param1);
+                agent.SetDestination(MapWaypoint.Value);
                 if (FollowSplineMode && RuntimeBatch.SetSplineFollowing(Entity, false)) FollowSplineMode = false;
             }
         }
@@ -87,16 +105,38 @@ public sealed class PlayerMover : MonoBehaviour
         if (Input.IsKeyHeld(KeyCode.D) || Input.IsKeyHeld(KeyCode.Right)) x += 1.0f;
         if (Input.IsKeyHeld(KeyCode.A) || Input.IsKeyHeld(KeyCode.Left)) x -= 1.0f;
 
-        // A click steers directly toward the selected point. Manual input cancels it.
+        // Pick exactly one movement source. Manual input cancels the current route.
         float maxDistance = float.MaxValue;
-        if (x != 0 || z != 0) MapWaypoint = null;
+        if (x != 0 || z != 0) { agent.Cancel(); MapWaypoint = null; }
         else if (MapWaypoint is Vector3 target)
         {
+            if (targetInstance.IsValid && !SceneInstances.IsAlive(Entity,targetInstance))
+            {
+                MapWaypoint=null;
+                SelectedMapTarget=0;
+                return;
+            }
             var pos = Entity.GetComponent<Transform>().Position;
+            if (UseNavigation)
+            {
+                var state=agent.Steer(Entity,pos,Time.unscaledTimeAsDouble,out target);
+                if (state==RouteState.Waiting) { ActiveHint="Planning route"; return; }
+                if (state==RouteState.Blocked) { ActiveHint="Path blocked"; if (navTest) Application.Quit(2); return; }
+                if (state==RouteState.Arrived)
+                {
+                    if (navTest)
+                    {
+                        Log.Info($"[Village] reached {pos.X:F2}/{pos.Z:F2}");
+                        Application.Quit(MathF.Abs(pos.X-4)<.11f && MathF.Abs(pos.Z-5)<.11f ? 0 : 2);
+                    }
+                    MapWaypoint=null;
+                    return;
+                }
+            }
             x = target.X - pos.X;
             z = target.Z - pos.Z;
             maxDistance = MathF.Sqrt(x * x + z * z);
-            if (maxDistance < 0.08f) { MapWaypoint = null; return; }
+            if (!UseNavigation && maxDistance < 0.08f) { MapWaypoint = null; return; }
         }
         float lenSq = x * x + z * z;
         if (lenSq <= 1e-5f)
