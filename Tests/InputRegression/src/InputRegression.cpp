@@ -1,7 +1,16 @@
 #include "TomCat/Core/Input.h"
+#include "TomCat/Core/Log.h"
 #include "TomCat/Core/InputActionAsset.h"
 #include "TomCat/Core/InputActionRuntime.h"
 #include "TomCat/Gameplay/Navigation.h"
+#include "TomCat/Core/GamepadPairing.h"
+#include "TomCat/Gameplay/VfxGraph.h"
+#include "TomCat/Gameplay/PlacementBake.h"
+#include "TomCat/Scene/SceneSerializer.h"
+#include "TomCat/Scene/OpenWorldToolchain.h"
+#include <GLFW/glfw3.h>
+#include "TomCat/Scene/TerrainSurfaceV2.h"
+#include "TomCat/Scene/Entity.h"
 #include <fstream>
 #include "TomCat/Core/InputEventQueue.h"
 #include "TomCat/Core/KeyCodes.h"
@@ -1122,6 +1131,10 @@ void TestAssetPlayer()
 	Require(!second.Evaluate(pad,gameplay)[1].Sequence, "Keyboard reached player two");
 	pad.Pad.Buttons[0] = pad.Snapshot.GamepadButtonsPressed[1][0] = true;
 	Require(second.Evaluate(pad,gameplay)[1].Sequence != 0, "Player two button lost");
+	InputActionRuntime joined(asset,1);
+	joined.DeviceChanged();
+	Require(!joined.Evaluate(pad,gameplay)[1].Sequence,"Join press fired gameplay");
+	Require(!joined.Evaluate(pad,gameplay)[1].Sequence,"Held join fired gameplay");
 	ActionFrame detached;
 	auto canceled = second.Evaluate(detached,gameplay);
 	Require(canceled.size()==1 && (canceled.front().Flags & ActionSample::Canceled), "Disconnect lost cancellation");
@@ -1130,6 +1143,8 @@ void TestAssetPlayer()
 	ActionFrame up;
 	up.Pad.Connected=true;
 	second.Evaluate(up,gameplay);
+	joined.Evaluate(up,gameplay);
+	Require(joined.Evaluate(pad,gameplay)[1].Sequence!=0,"Joined player input stayed blocked");
 	Require(second.Evaluate(pad,gameplay)[1].Sequence != 0, "Reconnected pad stayed blocked");
 	trace.Steps[1].Expected[0].Flags ^= 1;
 	Require(trace.Compare(InputActionRuntime(asset)) == 1, "Divergence not located");
@@ -1149,6 +1164,85 @@ void TestAssetPlayer()
 	std::filesystem::remove(path);
 }
 
+void TestGameplayTools()
+{
+    using namespace TomCat;
+    GamepadPairing devices;
+    GamepadPairing::Devices pads{};
+    std::array<bool,GamepadPairing::None> active{true,true};
+    pads[2]="alpha"; pads[5]="beta";
+    Require(devices.Assign(0,5,pads) && !devices.Assign(1,5,pads) && devices.Assign(1,2,pads),"Exclusive pairing");
+    pads[5].clear(); devices.Refresh(pads,active);
+    Require(devices.Device(0)==GamepadPairing::None && devices.Device(1)==2,"Pad removal affected other player");
+    pads[3]="beta"; devices.Refresh(pads,active);
+    Require(devices.Device(0)==3,"Port migration failed");
+    devices.Release(0); devices.Refresh(pads,active);
+    Require(devices.Device(0)==GamepadPairing::None && devices.Assign(1,3,pads),"Leave did not free pad");
+    pads[3].clear(); pads[4]=pads[6]="beta"; devices.Refresh(pads,active);
+    Require(devices.Device(1)==GamepadPairing::None,"Ambiguous pad auto-claimed");
+
+    VfxGraph graph, roundtrip;
+    graph.Sphere=true; graph.Stretched=true; graph.Count=100000; graph.Drag=2;
+    auto json=graph.Serialize();
+    std::string error;
+    Require(roundtrip.Parse(json,error) && roundtrip.Serialize()==json,"VFX graph round trip");
+    Require(roundtrip.Offset(5,.2f,8)==graph.Offset(5,.2f,8),"Particle seed mismatch");
+    json.replace(json.find("\"Next\": 2"),9,"\"Next\": 1");
+    Require(!roundtrip.Parse(json,error) && roundtrip.Count==100000,"Cyclic graph accepted");
+    VfxGraph dag;
+    dag.Expand();
+    dag.Nodes[0].Op="Rate";
+    dag.Nodes[0].Value=30;
+    dag.Nodes[1].Links.push_back(5);
+    dag.Nodes.push_back({5,"Speed",.5f,{6}});
+    dag.Nodes.push_back({6,"Stretched",1,{}});
+    std::vector<VfxGraph> streams;
+    Require(roundtrip.Parse(dag.Serialize(),error) && roundtrip.Compile(streams,error) &&
+        streams.size()==2 && streams[1].Stretched && streams[1].Speed==2 && streams[1].Gravity==0 &&
+        streams[0].Gravity==-10 && streams[0].Interval>0,"VFX branch compiler");
+    dag.Nodes[4].Links={5};
+    Require(!dag.Compile(streams,error) && streams.empty(),"Cyclic branch accepted");
+    dag.Nodes[4].Links={6};
+    dag.Count=60000;
+    Require(!dag.Compile(streams,error),"Aggregate budget bypassed");
+    PlacementRule rule;
+    Require(rule.Parse(R"({"Version":1,"Side":8,"Seed":19,"CellSize":32,"Prototypes":3})",error),"PCG parse failed");
+    TerrainSurfaceV2 surface;
+    surface.InitializeSingleTile(-1,0);
+    surface.FlattenAll(8);
+    auto scene=CreateRef<Scene>();
+    auto preview=[&] { return PlacementBake::Preview(*scene,42,77,surface,glm::mat4(1),rule,{-1,0}); };
+    auto plan=preview();
+    Require(plan.Count==64 && plan.Added==3 && plan.Apply(*scene),"PCG write failed");
+    Require(preview().Unchanged==3 && !plan.Apply(*scene),"PCG duplicate write");
+    std::string document;
+    Require(SceneSerializer(scene).SerializeDocument(document,error),"PCG scene serialization");
+    scene=CreateRef<Scene>();
+    Require(SceneSerializer(scene).DeserializeDocument({document.begin(),document.end()},"pcg.tomcat",false),"PCG scene reload");
+    Require(preview().Unchanged==3,"PCG lost ownership after reload");
+    std::vector<HlodSourceMeshEntry> entries;
+    Require(BatchHlodBuilder::CollectEntriesFromScene(*scene,entries)==64,"Foliage omitted from HLOD");
+    auto folder=std::filesystem::temp_directory_path()/("TC-PCG-"+std::to_string(uint64_t(UUID())));
+    auto report=BatchHlodBuilder::BuildAndExportProxies(entries,{},folder);
+    Require(report.Succeeded && report.ClustersRebuilt==1 && report.Clusters[0].CellX==-1 &&
+        std::filesystem::file_size(report.Clusters[0].ExportedObjPath)>0,"Foliage HLOD export failed");
+    std::unordered_map<uint64_t,HlodClusterResult> cache;
+    cache[BatchHlodBuilder::MakeClusterKey(-1,0,0)]=report.Clusters[0];
+    Require(BatchHlodBuilder::BuildAndExportProxies(entries,{},folder,&cache).ClustersReused==1,"PCG HLOD reuse failed");
+    auto field=scene->FindEntityByUUID(UUID(plan.Changes.front().Entity));
+    auto& fc=field.GetComponent<FoliageComponent>();
+    fc.EnsureInstancesDecoded();
+    fc.Instances[0].Position.x+=1;
+    rule.Seed++;
+    auto regen=preview();
+    Require(regen.Protected==1 && regen.Updated==2 && regen.Apply(*scene),"PCG clobbered a hand edit");
+    entries.clear();
+    BatchHlodBuilder::CollectEntriesFromScene(*scene,entries);
+    Require(BatchHlodBuilder::BuildAndExportProxies(entries,{},folder,&cache).ClustersRebuilt==1,"Stale PCG HLOD");
+    std::filesystem::remove(report.Clusters[0].ExportedObjPath);
+    std::filesystem::remove(folder);
+}
+
 void TestNavigation()
 {
 	using namespace TomCat;
@@ -1160,16 +1254,44 @@ void TestNavigation()
 	auto path=mesh.Find({-5,0,0},{5,0,0});
 	Require(path.Status==PathStatus::Complete && path.Corners.size()>=4, "Path failed to route around wall");
 	Require(!mesh.Bake({}) && mesh.Revision()==path.Revision, "Failed bake discarded mesh");
+	auto streamed=geo;
+	streamed.AddBox(glm::mat4(1),{8192,-.25f,0},{128,.25f,128});
+	NavigationMesh local;
+	Require(local.Bake(streamed,{},glm::vec4(-32,-32,32,32)) &&
+		local.Find({-5,0,0},{5,0,0}).Status==PathStatus::Complete,
+		"A distant loaded region broke the local path");
 	geo.AddBox(glm::mat4(1),{0,1,0},{.3f,1,8});
 	Require(mesh.Bake(geo), "Rebuild failed");
 	Require(mesh.Find({-5,0,0},{5,0,0},path.Revision).Status==PathStatus::Stale, "Stale route accepted");
 	Require(mesh.Find({-5,0,0},{5,0,0}).Status!=PathStatus::Complete, "Crossed sealed wall");
 }
 
-int main()
+int main(int argc,char** argv)
 {
+    if (argc==2 && std::string_view(argv[1])=="--gamepads")
+    {
+        if (!glfwInit()) return 1;
+        TomCat::GamepadPairing pairing;
+        TomCat::GamepadPairing::Devices models{};
+        std::vector<uint32_t> ports;
+        glfwPollEvents();
+        for (int i=GLFW_JOYSTICK_1;i<=GLFW_JOYSTICK_LAST;++i) {
+            GLFWgamepadstate state{};
+            if (!glfwGetGamepadState(i,&state)) continue;
+            ports.push_back(i);
+            models[i]=glfwGetJoystickGUID(i);
+            std::cout<<"Gamepad "<<i<<" "<<glfwGetGamepadName(i)<<std::endl;
+        }
+        glfwTerminate();
+        std::cout<<"Detected "<<ports.size()<<" mapped gamepads"<<std::endl;
+        if (ports.size()<2) return 77;
+        return pairing.Assign(0,ports[1],models) && !pairing.Assign(1,ports[1],models) &&
+            pairing.Assign(1,ports[0],models) ? 0 : 1;
+    }
 	try
 	{
+        TomCat::Log::Init();
+        TestGameplayTools();
         TestNavigation();
         TestAssetPlayer();
         TestAutomationInputIsolation();
