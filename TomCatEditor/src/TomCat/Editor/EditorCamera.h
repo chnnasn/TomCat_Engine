@@ -49,6 +49,12 @@ namespace TomCat {
 
 		inline float GetDistance() const { return m_Distance; }
 		void SetDistance(float distance);
+		void SetFocalPoint(const glm::vec3& focalPoint);
+		void SetOrientation(float pitch, float yaw);
+		void LookAt(const glm::vec3& position, const glm::vec3& target);
+		float GetNearClip() const { return m_NearClip; }
+		float GetFarClip() const { return m_FarClip; }
+		float GetFOV() const { return m_FOV; }
 		// Overlays use an infinite far plane so authored camera bounds are never
 		// clipped by the Scene camera's finite working range.
 		glm::mat4 GetInfiniteFarViewProjection() const;

@@ -7,6 +7,7 @@ import subprocess
 import urllib.request
 import urllib.error
 import uuid
+import wave
 
 
 class Client:
@@ -95,6 +96,42 @@ def main():
     def set_value(eid, component, name, value):
         c.call('component_set', entity_id=eid, component_id=schema[component]['id'], property_id=prop(component,name), value=value)
 
+    caps = c.call('automation_get_capabilities')
+    assert caps['managed_api'] == 7 and caps['tcpak'] == 9
+    assert c.call('graphics_get_capabilities')['max_samples'] >= 1
+    formats = c.call('asset_get_schema')['formats']
+    assert {'.tcinput', '.tcdata', '.tcvfx', '.tcshadergraph', '.tcbt'} <= {item['extension'] for item in formats}
+    for item in formats:
+        if not item['has_template']:
+            continue
+        ext = item['extension']
+        text = c.call('asset_get_schema', extension=ext)['formats'][0]['template']
+        print('Checking', ext, flush=True)
+        assert c.call('asset_check_text', extension=ext, text=text)['valid']
+    with wave.open(str(Path(c.project).parent/'Assets'/'Probe.wav'), 'wb') as audio:
+        audio.setparams((1, 2, 44100, 0, 'NONE', 'not compressed'))
+        audio.writeframes(bytes(8820))
+    clip = c.call('asset_import', path='Probe.wav')['handle']
+    sound = c.call('asset_get_schema', extension='.tcsound', audio_handle=clip)['formats'][0]['template']
+    assert c.call('asset_check_text', extension='.tcsound', text=sound)['valid']
+    c.fails('asset_check_text', 'INVALID_ASSET', extension='.tcvfx', text='{}')
+    c.fails('asset_write_text', 'INVALID_ASSET', path='Invalid.tcvfx', text='{}')
+    assert not (Path(c.project).parent/'Assets'/'Invalid.tcvfx').exists()
+    test_id = create('Path')
+    spline = schema['TomCat.SplinePath']['id']
+    c.call('component_configure', entity_id=test_id, component_id=spline,
+           add_if_missing=True, values={'Interpolation': 0, 'Spacing': 2})
+    c.fails('component_configure', 'UNKNOWN_PROPERTY', entity_id=test_id, component_id=spline,
+            values={'Spacing': 5, 'Typo': 0})
+    comp = next(x for x in c.call('entity_get', entity_id=test_id)['components'] if x['id'] == spline)
+    assert next(p['value'] for p in comp['properties'] if p['name'] == 'Spacing') == 2
+    c.call('spline_set_points', entity_id=test_id, points=[[0,0,0],[6,0,0]])
+    assert abs(c.call('spline_sample', entity_id=test_id, distance=3)['position'][0] - 3) < 1e-4
+    c.call('history_undo')
+    c.call('history_redo')
+    assert c.call('spline_sample', entity_id=test_id, distance=0)['length'] == 6
+    c.fails('terrain_sample', 'MISSING_COMPONENT', entity_id=test_id, x=0, z=0)
+    c.call('entity_delete', entity_id=test_id)
     camera = create('Camera', ['TomCat.Camera'])
     actor = create('Automated Actor', ['TomCat.SpriteRenderer'])
     canvas = create('Canvas', ['TomCat.Canvas', 'TomCat.UIEventSystem'])
@@ -195,11 +232,13 @@ public sealed class AutomationProbe : MonoBehaviour
     c.call('scene_save_as', path='Additive.tomcat')
     additive = c.call('asset_import', path='Additive.tomcat')['handle']
     c.call('scene_open', path='Main.tomcat')
-    c.call('build_set_scenes', entry_scene=scene, scenes=[{'handle':scene,'enabled':True},{'handle':additive,'enabled':True}])
+    c.call('build_set_scenes', scenes=[{'handle':scene,'enabled':True},{'handle':additive,'enabled':True}])
     before = c.call('scene_get_archive')['document']
     c.fails('scene_set_archive', 'EDIT_REJECTED', document='invalid: true')
     assert c.call('scene_get_archive')['document'] == before
     c.call('runtime_start', width=640, height=360)
+    assert isinstance(c.call('runtime_get_actions')['players'], list)
+    assert 'instances' in c.call('runtime_get_world')
     c.call('runtime_step', events=[{'type':'key','code':68,'action':'press'}], frames=3)
     c.call('runtime_assert', entity_id=actor, component_id=schema['TomCat.Transform']['id'],
            property_id=prop('TomCat.Transform','Translation'), value=[3,0,0], tolerance=.0001)

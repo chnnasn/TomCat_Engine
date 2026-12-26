@@ -248,6 +248,41 @@ namespace TomCat {
 		UpdateView();
 	}
 
+	void EditorCamera::SetFocalPoint(const glm::vec3& focalPoint)
+	{
+		if (!std::isfinite(focalPoint.x) || !std::isfinite(focalPoint.y) || !std::isfinite(focalPoint.z))
+			return;
+		m_FocalPoint = focalPoint;
+		UpdateView();
+	}
+
+	void EditorCamera::SetOrientation(float pitch, float yaw)
+	{
+		if (!std::isfinite(pitch) || !std::isfinite(yaw))
+			return;
+		m_Pitch = std::clamp(pitch, -1.569f, 1.569f);
+		m_Yaw = yaw;
+		UpdateView();
+	}
+
+	void EditorCamera::LookAt(const glm::vec3& position, const glm::vec3& target)
+	{
+		if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)
+			|| !std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
+			return;
+		const glm::vec3 delta = target - position;
+		const float dist = glm::length(delta);
+		if (dist <= 1e-5f)
+			return;
+		const glm::vec3 dir = delta / dist;
+		// Forward is rotate(quat(pitch, yaw, 0), (0,0,1)) = (sin(yaw)*cos(pitch), -sin(pitch), cos(yaw)*cos(pitch)).
+		m_FocalPoint = target;
+		m_Distance = std::max(dist, std::max(m_NearClip * 1.1f, 0.01f));
+		m_Pitch = std::clamp(std::asin(std::clamp(-dir.y, -1.0f, 1.0f)), -1.569f, 1.569f);
+		m_Yaw = std::atan2(dir.x, dir.z);
+		UpdateView();
+	}
+
 	glm::mat4 EditorCamera::GetInfiniteFarViewProjection() const
 	{
 		if (m_IsOrthographic)
