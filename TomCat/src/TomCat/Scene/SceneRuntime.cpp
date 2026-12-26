@@ -54,6 +54,28 @@
 #include "box2d/b2_world_callbacks.h"
 
 namespace TomCat {
+	struct RuntimePathState
+	{
+		struct Path
+		{
+			SplinePathComponent Source;
+			SplinePath Curve;
+			bool Published = false;
+			uint64_t Seen = 0;
+
+			bool Matches(const SplinePathComponent& sp, const Transform& tr) const
+			{
+				return Seen && Curve.RootTranslation == tr._Translation && Curve.RootRotation == tr._Rotation
+					&& Curve.RootScale == tr._Scale && Source.Interpolation == sp.Interpolation
+					&& Source.Closed == sp.Closed && Source.SubdivisionsPerSegment == sp.SubdivisionsPerSegment
+					&& Source.Points == sp.Points && Source.Events == sp.Events;
+			}
+		};
+		std::unordered_map<uint64_t, Path> Paths;
+		uint64_t Tick = 0;
+		std::deque<RuntimeBatchCommand> Inbox;
+	};
+
 	using namespace SceneDetail;
 
 	namespace {
@@ -915,6 +937,7 @@ namespace TomCat {
 		// Only subsequent spawns enter the dynamic attachment queue. The initial
 		// scan includes all anchors, and OnCreate may still spawn more rooms.
 		m_RuntimeRunning = true;
+		m_RuntimePaths = CreateRef<RuntimePathState>();
 		RuntimeBatchService::Get().BeginSession(static_cast<uint64_t>(UUID()));
 		if (!RebuildRuntimePhysicsWorld(false))
 		{
@@ -962,6 +985,7 @@ namespace TomCat {
 		m_PendingRuntimeEntityCreates.clear();
 		m_FlushingRuntimeEntityCreates = false;
 		DetachRuntimeScripts();
+		m_RuntimePaths.reset();
 		if (m_SceneInstances)
 			m_SceneInstances->ClearAll(this);
 		if (wasRunning)
@@ -1234,35 +1258,87 @@ void Scene::SynchronizeRuntimeTransforms()
 		return m_RuntimeRunning && m_PhysicsWorld;
 	}
 
+	bool Scene::SetSplineFollowing(UUID id, bool enabled)
+	{
+		Entity entity = FindEntityByUUID(id);
+		if (!m_RuntimeRunning || !entity || !entity.HasComponent<SplineFollowerComponent>()) return false;
+		auto& follower = entity.GetComponent<SplineFollowerComponent>();
+		if (enabled)
+		{
+			Entity route = FindEntityByUUID(follower.SplineEntity);
+			if (!follower.Enabled || !route || !IsActiveInHierarchy(route) || !route.HasComponent<SplinePathComponent>())
+				return false;
+			const auto& sp = route.ReadComponent<SplinePathComponent>();
+			if (!sp.Enabled || sp.Points.size() < 2) return false;
+			auto path = SplinePath::FromComponent(sp, route.ReadComponent<Transform>());
+			if (path.IsDegenerate()) return false;
+			follower.CurrentDistance = path.ClosestDistance(entity.ReadComponent<Transform>()._Translation);
+		}
+		follower.AutoMove = enabled;
+		return true;
+	}
+
+	bool Scene::TakeRuntimeCommand(RuntimeBatchCommand& command)
+	{
+		// A target can disappear between the fixed step and the next managed Update.
+		while (m_RuntimePaths && !m_RuntimePaths->Inbox.empty())
+		{
+			auto& inbox = m_RuntimePaths->Inbox;
+			const auto cmd = inbox.front();
+			inbox.pop_front();
+			if (cmd.TargetGeneration && !GetSceneInstances().IsAlive(
+				{ static_cast<uint32_t>(cmd.TargetInstanceId), cmd.TargetGeneration })) continue;
+			if (cmd.CommandType == 101 && !FindEntityByUUID(UUID(cmd.TargetInstanceId))) continue;
+			command = cmd;
+			return true;
+		}
+		return false;
+	}
+
 	void Scene::TickRuntimeInstancesAndBatches(float fixedDt)
 	{
-		if (!m_RuntimeRunning)
-			return;
+		if (!m_RuntimeRunning || !m_RuntimePaths) return;
+		auto& state = *m_RuntimePaths;
+		auto& queue = RuntimeBatchService::Get().Commands();
 		auto& instances = GetSceneInstances();
-		// 1. Drain validated runtime commands (rejecting stale/unloaded instance handles first).
-		(void)RuntimeBatchService::Get().Commands().DrainValidated(
-			[&instances](uint64_t targetInstanceId, uint32_t targetGeneration) -> bool
-			{
-				if (targetGeneration == 0)
-					return true;
-				const SceneInstanceHandle h{ static_cast<uint32_t>(targetInstanceId & 0xFFFFFFFFULL), targetGeneration };
-				return instances.IsAlive(h);
+		// Do not drain valid orders into a full inbox. Back pressure reaches Enqueue.
+		if (state.Inbox.empty())
+		{
+			auto ready = queue.DrainValidated([&instances](uint64_t target, uint32_t generation) {
+				return !generation || instances.IsAlive({ static_cast<uint32_t>(target), generation });
 			});
+			state.Inbox.insert(state.Inbox.end(), ready.begin(), ready.end());
+		}
 
-		// 2. Evaluate active SplinePathComponent curves & publish contiguous SplineSamples batches.
-		std::unordered_map<uint64_t, SplinePath> activeSplines;
+		++state.Tick;
+		auto& activeSplines = state.Paths;
+		std::map<uint64_t, std::vector<SplineSamplePoint>> changes;
 		for (auto raw : m_Registry.view<ID, Transform, SplinePathComponent>())
 		{
 			Entity ent(raw, this);
 			const auto& sp = m_Registry.get<SplinePathComponent>(raw);
-			if (!sp.Enabled || !IsActiveInHierarchy(ent) || sp.Points.size() < 2)
-				continue;
-			SplinePath evaluated = SplinePath::FromComponent(sp, m_Registry.get<Transform>(raw));
-			const uint64_t eid = static_cast<uint64_t>(m_Registry.get<ID>(raw).id);
-			if (sp.PublishToRuntimeBatch && !evaluated.IsDegenerate())
-				evaluated.PublishToRuntimeBatch(eid);
-			activeSplines.emplace(eid, std::move(evaluated));
+			if (!sp.Enabled || !IsActiveInHierarchy(ent) || sp.Points.size() < 2) continue;
+			const auto& tr = m_Registry.get<Transform>(raw);
+			const uint64_t id = static_cast<uint64_t>(m_Registry.get<ID>(raw).id);
+			auto& entry = activeSplines[id];
+			const bool dirty = !entry.Matches(sp, tr);
+			if (dirty)
+			{
+				entry.Source = sp;
+				entry.Curve = SplinePath::FromComponent(sp, tr);
+			}
+			entry.Seen = state.Tick;
+			const bool publish = sp.PublishToRuntimeBatch && !entry.Curve.IsDegenerate();
+			if (publish && (dirty || !entry.Published)) changes[id] = entry.Curve.GetSamples();
+			if (!publish && entry.Published) changes[id] = {};
+			entry.Published = publish;
 		}
+		std::erase_if(activeSplines, [&](const auto& pair) {
+			if (pair.second.Seen == state.Tick) return false;
+			if (pair.second.Published) changes[pair.first] = {};
+			return true;
+		});
+		RuntimeBatchService::Get().SplineSamples().UpdateProducers(std::move(changes));
 
 		// 3. Step active SplineFollowerComponent entities using CharacterController3D when present,
 		//    projecting post-collision position back to arc-length before crossing event intervals.
@@ -1273,14 +1349,24 @@ void Scene::SynchronizeRuntimeTransforms()
 			if (!follower.Enabled || !follower.AutoMove || !IsActiveInHierarchy(ent))
 				continue;
 			auto it = activeSplines.find(static_cast<uint64_t>(follower.SplineEntity));
-			if (it == activeSplines.end() || it->second.IsDegenerate())
+			if (it == activeSplines.end() || it->second.Curve.IsDegenerate())
 				continue;
-			const SplinePath& path = it->second;
+			const SplinePath& path = it->second.Curve;
 			const UUID eid = m_Registry.get<ID>(raw).id;
 			const glm::vec3 curPos = m_Registry.get<Transform>(raw)._Translation;
-			const float prevDist = follower.CurrentDistance;
-			const SplineFollowStepResult step = path.ComputeFollowStep(
-				curPos, prevDist, follower.Speed, fixedDt, follower.LateralOffset, follower.HeightOffset);
+			const float length = path.GetLength();
+			const float prevDist = std::clamp(follower.CurrentDistance, 0.0f, length);
+			const float travel = follower.Speed * fixedDt;
+			const bool loop = follower.Loop || path.Closed;
+			if (!std::isfinite(travel) || !std::isfinite(prevDist)) continue;
+			float desired = prevDist + travel;
+			if (loop)
+			{
+				desired = std::fmod(desired, length);
+				if (desired < 0) desired += length;
+			}
+			const auto step = path.ComputeFollowStep(curPos, desired, 0, fixedDt,
+				follower.LateralOffset, follower.HeightOffset);
 
 			glm::vec3 actualPos = step.TargetPosition;
 			if (ent.HasComponent<CharacterController3D>() && m_Physics3DWorld)
@@ -1301,14 +1387,32 @@ void Scene::SynchronizeRuntimeTransforms()
 				actualPos = step.TargetPosition;
 			}
 
-			float newDist = path.ProjectActualProgress(actualPos, prevDist, std::max(1.5f, std::abs(follower.Speed) * fixedDt * 4.0f));
-			if (follower.Loop && path.GetLength() > 1e-4f && newDist >= path.GetLength() - 1e-3f && follower.Speed > 0.0f)
-				newDist = 0.0f;
+			// Project a blocked move locally. At a seam use the intended side only
+			// if the controller actually reached it; a blocked move cannot award a lap.
+			float newDist = step.TargetDistance;
+			float progress = loop ? travel : newDist - prevDist;
+			if (glm::distance(actualPos, step.TargetPosition) > 1e-4f)
+			{
+				const float window = std::max(1.5f, std::abs(travel) * 4.0f);
+				float projected = path.ProjectActualProgress(actualPos, prevDist, window);
+				float delta = projected - prevDist;
+				if (loop && (prevDist + travel >= length || prevDist + travel < 0))
+				{
+					float across = path.ProjectActualProgress(actualPos, desired, window);
+					if (glm::distance(actualPos, path.SampleDistance(across).Position) <
+						glm::distance(actualPos, path.SampleDistance(projected).Position))
+						delta = across - prevDist + (travel > 0 ? length : -length);
+				}
+				progress = std::clamp(delta, std::min(0.0f, travel), std::max(0.0f, travel));
+				newDist = prevDist + progress;
+				if (loop && (newDist >= length || newDist < 0)) newDist = std::fmod(newDist + length, length);
+			}
 			follower.CurrentDistance = newDist;
-
+			if (path.Events.empty()) continue;
 			std::unordered_set<std::string> triggeredSet(follower.TriggeredKeys.begin(), follower.TriggeredKeys.end());
 			const std::string key = follower.PlacementKey.empty() ? std::to_string(static_cast<uint64_t>(eid)) : follower.PlacementKey;
-			const auto events = path.CollectCrossedEvents(prevDist, newDist, key, triggeredSet);
+			const auto events = loop ? path.CollectLoopEvents(prevDist, progress, key, triggeredSet)
+				: path.CollectCrossedEvents(prevDist, newDist, key, triggeredSet);
 			if (!events.empty())
 			{
 				follower.TriggeredKeys.assign(triggeredSet.begin(), triggeredSet.end());

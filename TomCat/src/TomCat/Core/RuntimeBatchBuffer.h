@@ -62,6 +62,13 @@ namespace TomCat {
 		SplineSamples = 2
 	};
 
+	struct RuntimeProducerRange
+	{
+		uint64_t ProducerId;
+		size_t Offset;
+		size_t Count;
+	};
+
 	struct RuntimeBatchReadLease
 	{
 		const uint8_t* Data = nullptr;
@@ -72,6 +79,8 @@ namespace TomCat {
 		uint64_t SessionId = 0;
 		uint64_t PublishGeneration = 0;
 		uint64_t LeaseToken = 0;
+		// Native-only metadata pinned alongside this exact publication.
+		std::shared_ptr<const std::vector<RuntimeProducerRange>> Ranges;
 	};
 
 	// Safe contiguous read-only batch channel using immutable published snapshots:
@@ -99,6 +108,7 @@ namespace TomCat {
 			++m_PublishGeneration;
 			m_DataVersion = 0;
 			m_ProducerSlots.clear();
+			m_Ranges.reset();
 			// Immediately swap to a fresh empty snapshot so new readers never observe
 			// stale data from the previous session, while lingering old leases stay safe.
 			m_CurrentSnapshot = std::make_shared<const std::vector<T>>();
@@ -111,20 +121,36 @@ namespace TomCat {
 			std::lock_guard<std::mutex> lock(m_Mutex);
 			m_Retiring = true;
 			m_ProducerSlots.clear();
+			m_Ranges.reset();
 			m_CurrentSnapshot = std::make_shared<const std::vector<T>>();
 			++m_PublishGeneration;
 		}
 
 		// Publishes a single contiguous batch, replacing any per-producer slots.
-		void Publish(std::vector<T> batch)
+		uint64_t Publish(std::vector<T> batch)
 		{
 			std::lock_guard<std::mutex> lock(m_Mutex);
 			if (m_Retiring)
-				return;
+				return 0;
 			m_ProducerSlots.clear();
+			m_Ranges.reset();
 			m_CurrentSnapshot = std::make_shared<const std::vector<T>>(std::move(batch));
 			++m_DataVersion;
-			++m_PublishGeneration;
+			return ++m_PublishGeneration;
+		}
+
+		// Empty slices remove their producer. One lock and one merge for the whole tick.
+		void UpdateProducers(std::map<uint64_t, std::vector<T>> updates)
+		{
+			if (updates.empty()) return;
+			std::lock_guard<std::mutex> lock(m_Mutex);
+			if (m_Retiring) return;
+			for (auto& [id, batch] : updates)
+			{
+				if (batch.empty()) m_ProducerSlots.erase(id);
+				else m_ProducerSlots[id] = std::move(batch);
+			}
+			RebuildMergedSnapshotLocked();
 		}
 
 		// Updates one producer's slice and deterministically merges all producer slices
@@ -167,6 +193,7 @@ namespace TomCat {
 			outLease.SessionId = m_SessionId;
 			outLease.PublishGeneration = m_PublishGeneration;
 			outLease.LeaseToken = token;
+			outLease.Ranges = m_Ranges;
 			return true;
 		}
 
@@ -268,8 +295,14 @@ namespace TomCat {
 				total += vec.size();
 			auto merged = std::make_shared<std::vector<T>>();
 			merged->reserve(total);
+			auto ranges = std::make_shared<std::vector<RuntimeProducerRange>>();
+			ranges->reserve(m_ProducerSlots.size());
 			for (const auto& [id, vec] : m_ProducerSlots)
+			{
+				ranges->push_back({ id, merged->size(), vec.size() });
 				merged->insert(merged->end(), vec.begin(), vec.end());
+			}
+			m_Ranges = std::move(ranges);
 			m_CurrentSnapshot = std::move(merged);
 			++m_DataVersion;
 			++m_PublishGeneration;
@@ -278,6 +311,7 @@ namespace TomCat {
 		mutable std::mutex m_Mutex;
 		std::shared_ptr<const std::vector<T>> m_CurrentSnapshot;
 		std::map<uint64_t, std::vector<T>> m_ProducerSlots;
+		std::shared_ptr<const std::vector<RuntimeProducerRange>> m_Ranges;
 		std::unordered_map<uint64_t, ActiveLeaseRecord> m_ActiveLeases;
 		uint64_t m_SessionId = 1;
 		uint64_t m_PublishGeneration = 1;

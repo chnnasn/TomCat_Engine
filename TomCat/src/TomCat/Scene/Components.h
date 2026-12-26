@@ -1842,6 +1842,7 @@ namespace TomCat {
 	{
 		struct ControlPoint
 		{
+			bool operator==(const ControlPoint&) const = default;
 			uint64_t PointId = 0;
 			glm::vec3 LocalPosition{ 0.0f };
 			glm::vec3 InTangent{ 0.0f };
@@ -1851,6 +1852,7 @@ namespace TomCat {
 
 		struct EventMarker
 		{
+			bool operator==(const EventMarker&) const = default;
 			uint64_t EventId = 0;
 			std::string Name;
 			float Distance = 0.0f;

@@ -1273,6 +1273,36 @@ namespace {
 			Require(mRd.Valid() && mRd.Span().size() == 2, "Runtime step must publish both room FrontDoor markers");
 			Require(sRd.Valid() && sRd.Span().size() >= 8, "Runtime step must publish active SplinePath samples");
 		}
+		auto version = svc.SplineSamples().GetDataVersion();
+		host->OnRuntimeStep(false);
+		Require(svc.SplineSamples().GetDataVersion() == version, "Static spline must reuse its published snapshot");
+		Entity parallel = host->CreateEntity("Parallel");
+		auto& second = parallel.AddComponent<SplinePathComponent>();
+		second.Interpolation = 0;
+		second.Points = { {1, {0,0,0}}, {2, {10,0,0}} };
+		road.GetComponent<SplinePathComponent>().Points[1].LocalPosition.x += 1;
+		auto actor = host->CreateEntity("Runner");
+		host->SetWorldTransform(actor, {6,0,0}, glm::vec3(0), glm::vec3(1));
+		auto& follower = actor.AddComponent<SplineFollowerComponent>();
+		follower.SplineEntity = parallel.GetUUID();
+		follower.AutoMove = false;
+		Require(host->SetSplineFollowing(actor.GetUUID(), true) && std::abs(follower.CurrentDistance - 6) < 0.001f,
+			"Follow toggle must resume at the closest point");
+		host->OnRuntimeStep(false);
+		Require(follower.CurrentDistance > 6 && actor.ReadComponent<Transform>()._Translation.x > 6
+			&& host->SetSplineFollowing(actor.GetUUID(), false) && !follower.AutoMove, "Toggle must control real movement");
+		RuntimeBatchChannel<SplineSamplePoint>::ScopedRead oldRoutes(svc.SplineSamples());
+		Require(oldRoutes.Lease().Ranges && oldRoutes.Lease().Ranges->size() == 2 &&
+			svc.SplineSamples().GetDataVersion() == version + 1, "Two modified paths must publish once with two ranges");
+		Require(oldRoutes.Lease().Ranges->at(1).Offset == oldRoutes.Lease().Ranges->at(0).Count,
+			"The next route must begin at a distinct sample boundary");
+		second.Enabled = false;
+		host->OnRuntimeStep(false);
+		Require(svc.SplineSamples().GetActiveCount() < oldRoutes.Span().size() && oldRoutes.Lease().Ranges->size() == 2,
+			"Disabling a route must retire only that range without invalidating prior leases");
+		host->DestroyEntity(road);
+		host->OnRuntimeStep(false);
+		Require(svc.SplineSamples().GetActiveCount() == 0, "Deleted spline must disappear on next fixed step");
 		SceneInstanceSpawnOptions dynamicOptions;
 		dynamicOptions.PlacementKey = "village/dynamic";
 		std::string dynamicError;
@@ -1285,6 +1315,7 @@ namespace {
 			"Managed unload must expire the handle immediately and defer destruction");
 		host->FlushPendingRuntimeEntityCreates();
 		Require(!host->FindEntityByUUID(dynamicRoot), "A safe point with no pending creates must still flush unloads");
+		std::cout << "[PASS] Startup and dynamic activation, follower toggle, cache invalidation and route boundaries" << std::endl;
 		Require(host->GetSceneInstances().UnloadInstance(*host, hA, true), "Unload room A during runtime");
 		Require(!host->GetSceneInstances().IsAlive(hA) && host->GetSceneInstances().IsAlive(hB),
 			"Unloading room A must leave room B alive");
@@ -1396,6 +1427,26 @@ namespace {
 
 		assets.Shutdown();
 		std::cout << "[PASS] I3 SplinePathComponent YAML roundtrip, real .tcprefab instancing & failure rollback" << std::endl;
+	}
+
+	void TestLoopCrossings()
+	{
+		SplinePath path;
+		path.Interpolation = SplineInterpolation::Linear;
+		path.AddPoint({0,0,0});
+		path.AddPoint({10,0,0});
+		path.RebuildArcLengthTable();
+		path.Events = { {1,"end",9.5f,SplineEventDirection::Forward,false},
+			{2,"start",0.5f,SplineEventDirection::Forward,false},
+			{3,"back",9.5f,SplineEventDirection::Backward,false},
+			{4,"once",0,SplineEventDirection::Forward,true} };
+		std::unordered_set<std::string> seen;
+		const auto laps = path.CollectLoopEvents(9, 12, "loop", seen);
+		Require(laps.size() == 5 && laps.front().Name == "end" && laps[1].Name == "once"
+			&& laps[2].Name == "start" && laps.back().Name == "start", "Forward seam order and one-shot dedup");
+		const auto reverse = path.CollectLoopEvents(1, -2, "loop", seen);
+		Require(reverse.size() == 1 && reverse[0].Name == "back", "Backward seam must preserve travel direction");
+		std::cout << "[PASS] Forward, reverse and multiple-lap event delivery" << std::endl;
 	}
 
 	void TestI4UIMapViewClickAndPerfBenchmark()
@@ -1891,6 +1942,7 @@ int main(int argc, char** argv)
 		TestV2RepeatedSceneInstancesAndCh02RuntimeBatch();
 		TestI2RuntimeBatchHardeningAndSceneLifecycle(scratchDir);
 		TestV3SplinePathAndEvents();
+		TestLoopCrossings();
 		TestI3SplineComponentAndRealPrefabInstancing(scratchDir);
 		TestV4UIMapAndSingleLayerNonRectMask();
 		TestI4UIMapViewClickAndPerfBenchmark();

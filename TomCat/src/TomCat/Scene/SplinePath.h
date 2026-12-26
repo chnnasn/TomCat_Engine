@@ -124,6 +124,11 @@ namespace TomCat {
 			const std::string& placementKey,
 			std::unordered_set<std::string>& triggeredKeys) const;
 
+		// signedTravel is the actual, unwrapped progress (including any complete laps).
+		[[nodiscard]] std::vector<SplineEventMarker> CollectLoopEvents(
+			float start, float signedTravel, const std::string& placementKey,
+			std::unordered_set<std::string>& triggeredKeys) const;
+
 		// Computes desired character displacement for CharacterController3D.Move.
 		[[nodiscard]] SplineFollowStepResult ComputeFollowStep(
 			const glm::vec3& currentWorldPos,

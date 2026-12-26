@@ -343,6 +343,7 @@ namespace TomCat {
 		const bool forward = currentDistance > previousDistance;
 		for (const auto& ev : Events)
 		{
+			if (ev.Distance < 0 || ev.Distance > m_TotalLength) continue;
 			if (forward)
 			{
 				if (ev.Direction == SplineEventDirection::Backward)
@@ -372,6 +373,39 @@ namespace TomCat {
 			return forward ? (a.Distance < b.Distance) : (a.Distance > b.Distance);
 		});
 		return fired;
+	}
+
+	std::vector<SplineEventMarker> SplinePath::CollectLoopEvents(float start, float travel,
+		const std::string& placementKey, std::unordered_set<std::string>& triggeredKeys) const
+	{
+		std::vector<SplineEventMarker> result;
+		if (IsDegenerate() || Events.empty() || !std::isfinite(travel) || !std::isfinite(start) || travel == 0)
+			return result;
+		const bool forward = travel > 0;
+		double remaining = std::abs(static_cast<double>(travel));
+		float cursor = std::clamp(start, 0.0f, m_TotalLength);
+		// Include a marker exactly at the seam once when entering the next segment.
+		auto append = [&](float a, float b) {
+			auto part = CollectCrossedEvents(a, b, placementKey, triggeredKeys);
+			result.insert(result.end(), part.begin(), part.end());
+		};
+		// Bound work even for corrupt assets with extreme speed or a nearly zero length.
+		constexpr unsigned maxLapsPerStep = 1024;
+		for (unsigned laps = 0; remaining > 0 && laps <= maxLapsPerStep; ++laps)
+		{
+			const float boundary = forward ? m_TotalLength : 0.0f;
+			const double available = std::abs(boundary - cursor);
+			if (remaining < available)
+			{
+				append(cursor, cursor + static_cast<float>(forward ? remaining : -remaining));
+				break;
+			}
+			append(cursor, boundary);
+			remaining -= available;
+			cursor = forward ? 0.0f : m_TotalLength;
+			append(forward ? -1.0f : m_TotalLength + 1.0f, cursor);
+		}
+		return result;
 	}
 
 	SplineFollowStepResult SplinePath::ComputeFollowStep(
