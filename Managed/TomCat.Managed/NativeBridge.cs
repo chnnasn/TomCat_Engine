@@ -89,6 +89,12 @@ internal static unsafe partial class NativeBridge
             && physics3D.Raycast != null && physics3D.MoveCharacter != null;
         bool hasMontage = TryQueryCapability(api, "TomCat.MontageApiV1", out MontageApi montage)
             && montage.Version == 1 && montage.Size >= sizeof(MontageApi) && montage.Command != null;
+        bool hasGameplay = TryQueryCapability(api, "TomCat.GameplayAssetsV1", out GameplayAssetsApi gameplay)
+            && gameplay.Version == 1 && gameplay.Size >= sizeof(GameplayAssetsApi);
+        bool hasNavigation = TryQueryCapability(api, "TomCat.NavigationV1", out NavigationApi navigation)
+            && navigation.Version == 1 && navigation.Size >= sizeof(NavigationApi);
+        bool hasActions = TryQueryCapability(api, "TomCat.PlayerActionsV1", out PlayerActionsApi actions)
+            && actions.Version == 1 && actions.Size >= sizeof(PlayerActionsApi) && actions.Call != null;
         bool hasCinematics = TryQueryCapability(api, "TomCat.CinematicsApiV1", out CinematicsApi cinema)
             && cinema.Version == 1 && cinema.Size >= sizeof(CinematicsApi) && cinema.Command != null;
         bool hasUnifiedAnimParticle = TryQueryCapability(api, "TomCat.UnifiedAnimationParticleApiV1",
@@ -167,6 +173,9 @@ internal static unsafe partial class NativeBridge
                 Volatile.Write(ref s_physics3DBound, true);
             }
             s_montage = hasMontage ? montage : default;
+            s_gameplay = hasGameplay ? gameplay : default;
+            s_navigation = hasNavigation ? navigation : default;
+            s_actions = hasActions ? actions : default;
             if (hasCinematics) s_cinema = cinema;
             if (hasUnifiedAnimParticle && !s_unifiedAnimParticleBound)
             {

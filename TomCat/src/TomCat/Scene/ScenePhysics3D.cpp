@@ -1,4 +1,5 @@
 #include "tcpch.h"
+#include "TomCat/Gameplay/PhysicsRecorder.h"
 #include "TomCat/Scene/Scene.h"
 #include "TomCat/Scene/Entity.h"
 #include "TomCat/Asset/AssetManager.h"
@@ -456,6 +457,7 @@ namespace TomCat {
 		{
 			m_Physics3DWorld->Step(*this, step3D);
 			StepRuntimeAdvancedPhysics3D(step3D);
+			PhysicsRecorder::Get().Capture(*this, *m_Physics3DWorld);
 		}
 		else
 		{
@@ -468,6 +470,7 @@ namespace TomCat {
 				m_Physics3DAccumulator = std::max(0.0, m_Physics3DAccumulator - stepDouble);
 				m_Physics3DWorld->Step(*this, step3D);
 				StepRuntimeAdvancedPhysics3D(step3D);
+				PhysicsRecorder::Get().Capture(*this, *m_Physics3DWorld);
 				++substeps;
 			}
 			if (substeps == MaximumRuntimeSubsteps && m_Physics3DAccumulator + tol >= stepDouble)

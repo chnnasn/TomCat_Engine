@@ -9,6 +9,8 @@
 // reverse, fails this translation unit.
 
 #include "TomCat/Scripting/ScriptTypes.h"
+#include "TomCat/Scripting/ActionBridge.h"
+#include "TomCat/Core/InputActionRuntime.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +18,8 @@
 #include <utility>
 
 #if INTPTR_MAX == INT64_MAX
+
+namespace TomCat::Scripting { using ::TomCat::ActionSample; }
 
 namespace TomCat::Scripting::AbiLayout {
 

@@ -1,4 +1,6 @@
 #include "tcpch.h"
+#include "TomCat/Gameplay/PhysicsRecorder.h"
+#include "TomCat/Scripting/ActionBridge.h"
 #include "Scene.h"
 #include "SceneInternal.h"
 
@@ -979,6 +981,7 @@ namespace TomCat {
 	{
 		TC_PROFILE_SCOPE("Scene Runtime Stop");
 		const bool wasRunning = m_RuntimeRunning;
+		PhysicsRecorder::Get().Detach(*this);
 		// Disable collection before any script/body teardown. Stop never emits
 		// synthetic Exit events for a world that is being discarded.
 		m_RuntimeRunning = false;
@@ -1046,6 +1049,7 @@ namespace TomCat {
 		const uint64_t session = m_ScriptSceneSessionID;
 		m_ScriptSceneSessionID = 0;
 		Scripting::ScriptEngine::Get().StopScene(session);
+		Scripting::ReleasePlayerActions(session);
 	}
 	bool Scene::StartRuntimeScripts()
 	{

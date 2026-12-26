@@ -30,6 +30,8 @@ internal static partial class Program
 	private static readonly Dictionary<string, string> s_nativeTypeNames = new()
 	{
 		["NativeEntityHandleV1"] = "EntityHandleV1",
+		["ActionRequest"] = "PlayerActionRequest",
+		["PlayerActionSample"] = "ActionSample",
 		["BusApi"] = "NativeAudioBusApiV1",
 		["MixerApi"] = "NativeAudioMixerApiV1",
 	};
@@ -114,7 +116,7 @@ internal static partial class Program
 				bool interopNamespace = type.Namespace == "TomCat.Interop";
 				bool hasFunctionPointer = type.GetFields(BindingFlags.Instance | all)
 					.Any(field => field.FieldType.IsFunctionPointer);
-				if (interopNamespace || hasFunctionPointer)
+				if (interopNamespace || hasFunctionPointer || type == typeof(PlayerActionSample) || type.FullName == "TomCat.NativeBridge+ActionRequest")
 					result.Add(type);
 			}
 		}

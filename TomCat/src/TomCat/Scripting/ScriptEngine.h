@@ -182,6 +182,7 @@ namespace TomCat {
 			// display-frame Input snapshot has been frozen.
 			void CaptureInputState();
 			// Editors restrict gameplay to their focused Game view; Players default to enabled.
+			bool InputEnabled() const { return m_InputEnabled; }
 			void SetInputEnabled(bool enabled) { m_InputEnabled = enabled; }
 			bool IsKeyHeld(uint32_t key) const;
 			bool WasKeyPressed(uint32_t key) const;

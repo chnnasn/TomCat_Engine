@@ -3,6 +3,7 @@
 #include "TomCat/Scene/MontagePlayer.h"
 #include "TomCat/Renderer/Model.h"
 #include "ScriptGlue.h"
+#include "ActionBridge.h"
 #include "ScriptGlueInternal.h"
 
 #include "ScriptEngine.h"
@@ -267,6 +268,33 @@ namespace TomCat::Scripting {
 				std::string capability;
 				if (!required || !ReadUtf8(name, capability))
 					return Code(ScriptStatus::InvalidArgument);
+				if (capability == "TomCat.GameplayAssetsV1")
+				{
+					const GameplayAssetsApi api = BuildGameplayAssetsApi();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
+				if (capability == "TomCat.NavigationV1")
+				{
+					const NavigationApi api = BuildNavigationApi();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
+				if (capability == "TomCat.PlayerActionsV1")
+				{
+					const PlayerActionsApi api = BuildPlayerActionsApi();
+					*required = sizeof(api);
+					if (minimumVersion > api.Version) return Code(ScriptStatus::VersionMismatch);
+					if (!output || capacity < sizeof(api)) return Code(ScriptStatus::BufferTooSmall);
+					std::memcpy(output, &api, sizeof(api));
+					return Code(ScriptStatus::Success);
+				}
 				if (capability == TextureAssetsCapabilityName)
 				{
 					const NativeTextureAssetsApiV1 api = BuildTextureAssetsApiV1();
