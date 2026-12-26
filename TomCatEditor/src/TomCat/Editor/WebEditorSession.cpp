@@ -407,7 +407,67 @@ std::string WebEditorSession::Invoke(const std::string& request) {
     auto type = String(root["type"]); auto payload = root["payload"]; Require(payload.IsMap(), "Expected payload object");
     std::string result;
     if (type == "system.capabilities") {
-      result = Object({{"engineBuildId", Quote("tomcat-web-editor-v1")}, {"protocolVersion", "1"}, {"capabilities", Array({Quote("scene.transact"), Quote("history.undo"), Quote("history.redo"), Quote("component.schema"), Quote("asset.list"), Quote("scene.archive"), Quote("script.compile"), Quote("script.lifecycle"), Quote("preview.control"), Quote("preview.snapshot")})}});
+      result = Object({{"engineBuildId", Quote("tomcat-web-editor-v1")}, {"protocolVersion", "1"}, {"workflowVersion", "2"}, {"capabilities", Array({Quote("scene.transact"), Quote("history.undo"), Quote("history.redo"), Quote("component.schema"), Quote("component.configure"), Quote("asset.list"), Quote("scene.archive"), Quote("scene.validate"), Quote("script.compile"), Quote("script.lifecycle"), Quote("preview.control"), Quote("preview.snapshot"), Quote("automation.discovery")})}});
+    } else if (type == "automation.discover") {
+      std::vector<std::string> comps;
+      for (const auto& d : ComponentRegistry::Get().GetDescriptors()) {
+        if (!d.InspectorVisible || uint64_t(d.ProviderId) != 0) continue;
+        comps.push_back(Object({{"id", Id(d.TypeId)}, {"name", Quote(d.StableName)}, {"label", Quote(d.DisplayName)}, {"addable", Bool(d.AddableInInspector)}, {"removable", Bool(d.Removable)}}));
+      }
+      result = Object({{"protocol", Quote("tomcat.web.v1")}, {"workflowVersion", "2"}, {"components", Array(comps)}, {"commands", Array({Quote("scene.transact"), Quote("scene.validate"), Quote("component.configure"), Quote("history.undo"), Quote("history.redo"), Quote("preview.control"), Quote("preview.snapshot")})}});
+    } else if (type == "scene.validate") {
+      Require(bool(m_Scene), "Open a project first", "NO_PROJECT");
+      std::vector<std::string> issues;
+      size_t entityCount = 0;
+      for (auto e : Entities(m_Scene)) {
+        ++entityCount;
+        if (e.HasComponent<Transform>()) {
+          const auto& t = e.ReadComponent<Transform>();
+          auto ok3 = [](const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+          if (!ok3(t._Translation) || !ok3(t._Rotation) || !ok3(t._Scale))
+            issues.push_back(Object({{"severity", Quote("error")}, {"code", Quote("NON_FINITE_TRANSFORM")}, {"entityId", Id(e.GetUUID())}, {"message", Quote("Entity has non-finite transform")}}));
+        }
+      }
+      result = Object({{"valid", Bool(issues.empty())}, {"entityCount", std::to_string(entityCount)}, {"issues", Array(issues)}});
+    } else if (type == "component.configure") {
+      Require(bool(m_Scene), "Open a project first", "NO_PROJECT");
+      Require(!m_History.HasActiveTransaction(), "Finish the active ImGui edit first", "EDIT_IN_PROGRESS");
+      Require(m_PreviewMode == PreviewMode::Edit, "Stop Play before editing the scene", "PREVIEW_ACTIVE");
+      const double base = Number(payload["baseRevision"]);
+      Require(uint64_t(base) == m_Revision, "Scene changed; reload the latest snapshot", "REVISION_CONFLICT");
+      const uint64_t entityId = ReadId(payload["entityId"]);
+      const std::string compName = String(payload["component"]);
+      const bool addIfMissing = payload["addIfMissing"] && payload["addIfMissing"].as<bool>();
+      const auto values = payload["values"];
+      Require(values.IsMap() && values.size() > 0 && values.size() <= 64, "Expected 1-64 property values");
+      const ComponentDescriptor* desc = nullptr;
+      for (const auto& d : ComponentRegistry::Get().GetDescriptors()) {
+        if (uint64_t(d.ProviderId) == 0 && (d.StableName == compName || d.StableName == "TomCat." + compName)) { desc = &d; break; }
+      }
+      Require(desc != nullptr && desc->Has, "Unknown engine component", "UNKNOWN_COMPONENT");
+      auto candidate = Decode(Encode(m_Scene));
+      auto entity = candidate->FindEntityByUUID(UUID(entityId));
+      Require(bool(entity), "Entity not found", "TARGET_NOT_FOUND");
+      std::string err;
+      {
+        ComponentMutationPhaseScope phase(ComponentMutationPhase::Validation);
+        if (!desc->Has(entity)) {
+          Require(addIfMissing && desc->AddableInInspector, "Component missing on entity");
+          Require(ComponentRegistry::Get().Add(entity, desc->TypeId, err), err);
+        }
+        for (const auto& kv : values) {
+          const std::string propName = kv.first.as<std::string>();
+          auto prop = std::find_if(desc->Properties.begin(), desc->Properties.end(),
+            [&](const auto& p) { return p.StableName == propName; });
+          Require(prop != desc->Properties.end() && bool(prop->Set), "Unknown or read-only property: " + propName);
+          Require(prop->Set(entity, ReadValue(kv.second, prop->Kind), err), err);
+        }
+      }
+      Require(candidate->SyncTransformHierarchy(), "Invalid transform hierarchy");
+      auto archive = Encode(candidate);
+      Require(m_History.BeginTransaction("Configure " + desc->StableName), "History transaction already active");
+      if (m_History.CommitTransaction(archive, m_Selected)) { m_Scene = candidate; ++m_Revision; }
+      result = Snapshot();
     } else if (type == "preview.control") {
       ControlPreview(String(payload["command"])); result = Status();
     } else if (type == "scene.persist") {
