@@ -46,9 +46,9 @@ class Client:
         assert not result['ok'] and result['error']['code'] == code, (tool, result)
 
 
-def main():
+def main(client=None):
     assert 'TomCat-Automation-' in os.environ['TOMCAT_AUTOMATION_WORKSPACE']
-    c = Client()
+    c = client or Client()
     deadline = time.monotonic() + 60
     while True:
         try:
@@ -131,6 +131,7 @@ def main():
     c.call('history_redo')
     assert c.call('spline_sample', entity_id=test_id, distance=0)['length'] == 6
     c.fails('terrain_sample', 'MISSING_COMPONENT', entity_id=test_id, x=0, z=0)
+    c.call('component_remove', entity_id=test_id, component_id=spline)
     c.call('entity_delete', entity_id=test_id)
     camera = create('Camera', ['TomCat.Camera'])
     actor = create('Automated Actor', ['TomCat.SpriteRenderer'])
@@ -156,6 +157,7 @@ def main():
     texture_path = Path(c.project).parent/'Assets'/'Art'/'White.ppm'
     texture_path.write_bytes(b'P6\n2 2\n255\n'+b'\xff'*12)
     texture = c.call('asset_import', path='Art/White.ppm')['handle']
+    c.call('asset_set_import_settings', handle=texture, settings={'GenerateMips':'false'})
     c.call('asset_validate', handle=texture)
     tilemap = create('Tiles', ['TomCat.Tilemap2D'])
     cells = [{'x':0,'y':0,'sprite':texture}, {'x':1,'y':0,'sprite':texture,'rotation':1}]
@@ -189,6 +191,7 @@ public sealed class AutomationProbe : MonoBehaviour
 }
 '''
     script = c.call('asset_write_text', path='AutomationProbe.cs', text=code)['handle']
+    assert c.call('asset_read_text', path='AutomationProbe.cs')['text'] == code
     c.fails('asset_write_text', 'ASSET_CHANGED', path='AutomationProbe.cs', text='bad')
     c.fails('asset_write_text', 'INVALID_PATH', path='../outside.cs', text='bad')
     compile_current()
@@ -233,7 +236,9 @@ public sealed class AutomationProbe : MonoBehaviour
     additive = c.call('asset_import', path='Additive.tomcat')['handle']
     c.call('scene_open', path='Main.tomcat')
     c.call('build_set_scenes', scenes=[{'handle':scene,'enabled':True},{'handle':additive,'enabled':True}])
+    assert len(c.call('build_get_settings')['scenes']) == 2
     before = c.call('scene_get_archive')['document']
+    c.call('scene_set_archive', document=before)
     c.fails('scene_set_archive', 'EDIT_REJECTED', document='invalid: true')
     assert c.call('scene_get_archive')['document'] == before
     c.call('runtime_start', width=640, height=360)
@@ -274,6 +279,10 @@ public sealed class AutomationProbe : MonoBehaviour
     c.call('save_delete',slot='test')
     assert c.call('save_list')['slots']==[]
     c.call('profiler_set_recording', enabled=True)
+    c.call('runtime_scene_activation', allow=False)
+    c.call('runtime_scene_load', handle=additive, additive=True)
+    c.call('runtime_scene_cancel')
+    c.call('runtime_scene_activation', allow=True)
     c.call('runtime_scene_load', handle=additive, additive=True)
     deadline=time.monotonic()+20
     while additive not in c.call('runtime_scene_status')['loaded']:

@@ -512,7 +512,7 @@ void AutomationRegistry::RegisterAll() {
         R"({"path":)" + PATH + R"(,"map":)" + TEXT + R"(,"action":)" + TEXT + R"(,"value_type":{"enum":["button","axis1d","axis2d"]},"press_point":)" + NUM + R"(,"context":)" + TEXT + R"(,"priority":)" + INT + "}", {"path", "map", "action"});
     reg("input_binding_upsert", "input", "Add or remap a key/mouse/gamepad/composite2d binding on an action in a .tcinput asset.", false, false, false, false,
         R"({"path":)" + PATH + R"(,"map":)" + TEXT + R"(,"action":)" + TEXT + R"(,"kind":{"enum":["key","mouse_button","gamepad_button","gamepad_axis","gamepad_stick2d","composite2d"]},"code":)" + INT + R"(,"up":)" + INT + R"(,"down":)" + INT + R"(,"left":)" + INT + R"(,"right":)" + INT + R"(,"scale":)" + NUM + R"(,"dead_zone":)" + NUM + R"(,"interaction":{"enum":["press","tap","hold","double_tap"]},"replace_existing":)" + BOOL + "}", {"path", "map", "action", "kind"});
-    reg("input_player_assign", "input", "Inspect or configure player input slot metadata and device scheme overrides in a .tcinput asset.", false, false, false, false,
+    reg("input_player_assign", "input", "Assign an imported input asset to a PlayerInput slot, selecting a map with bindings for the requested scheme.", false, true, false, false,
         R"({"path":)" + PATH + R"(,"player_slot":{"type":"integer","minimum":0,"maximum":7},"scheme":{"enum":["keyboard_mouse","gamepad","touch"]}})", {"path", "player_slot"});
 
     // ==================== P2: 3D PHYSICS MODULE ====================

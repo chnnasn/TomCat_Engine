@@ -4,6 +4,7 @@
 #include "TomCat/Asset/SkeletonArtifact.h"
 #include "TomCat/Asset/TimelineAsset.h"
 #include "TomCat/Gameplay/Navigation.h"
+#include "TomCat/Core/InputActionAsset.h"
 #include "TomCat/Gameplay/PlacementBake.h"
 #include "TomCat/Runtime/RuntimeUI.h"
 #include "TomCat/Scene/AvatarBinding.h"
@@ -65,6 +66,45 @@ std::string AutomationBridge::ExecuteDomainSceneEdit(
 {
     handled = true;
     std::string error;
+
+    if (tool == "input_player_assign") {
+        const auto path = AssetPath(project, Text(args, "path"));
+        const auto* meta = AssetManager::Get().GetRegistry().GetMetadata(path);
+        Require(meta && !meta->IsMissing && meta->Type == AssetType::InputActions,
+            "INVALID_ASSET", "Import a .tcinput asset before assigning it.");
+        InputActionAsset asset;
+        Require(asset.LoadFromFile(path, &error), "READ_FAILED", error);
+        const auto slot = args["player_slot"].as<uint32_t>();
+        Require(slot < 8, "INVALID_ARGUMENT", "Player slot must be 0..7.");
+        const auto scheme = OptionalText(args, "scheme", "keyboard_mouse");
+        Require(scheme == "keyboard_mouse" || scheme == "gamepad" || scheme == "touch",
+            "INVALID_ARGUMENT", "Unknown input device scheme.");
+        const auto device = scheme == "gamepad" ? InputDeviceScheme::Gamepad :
+            scheme == "touch" ? InputDeviceScheme::Touch : InputDeviceScheme::KeyboardMouse;
+        const auto map = std::find_if(asset.Maps.begin(), asset.Maps.end(), [&](const auto& m) {
+            for (const auto& action : m.Actions)
+                for (const auto& binding : action.Bindings)
+                    if (binding.DeviceScheme == device) return true;
+            return false;
+        });
+        Require(map != asset.Maps.end(), "INVALID_ARGUMENT", "No action map contains a binding for this scheme.");
+        Entity owner;
+        auto players = scene->GetRegistry().view<PlayerInputComponent>();
+        for (auto raw : players) {
+            if (players.get<PlayerInputComponent>(raw).PlayerSlot != slot) continue;
+            Require(!owner, "INVALID_ARGUMENT", "Multiple PlayerInput components use this slot.");
+            owner = Entity(raw, scene.get());
+        }
+        if (!owner) owner = scene->CreateEntity("Player " + std::to_string(slot));
+        auto& player = owner.HasComponent<PlayerInputComponent>() ? owner.GetComponent<PlayerInputComponent>()
+            : owner.AddComponent<PlayerInputComponent>();
+        player.Actions = meta->Handle;
+        player.PlayerSlot = slot;
+        player.DefaultMap = uint64_t(map->Id);
+        return Object({{"entity_id", Quote(std::to_string(uint64_t(owner.GetUUID())))},
+            {"path", Quote(PathToUTF8(path))}, {"player_slot", Number(slot)}, {"scheme", Quote(scheme)},
+            {"map_count", Number(asset.Maps.size())}, {"default_map", Quote(std::to_string(player.DefaultMap))}});
+    }
 
     if (tool == "terrain_create") {
         Require(bool(project), "PROJECT_REQUIRED", "Open a project first.");
@@ -1036,6 +1076,15 @@ std::string AutomationBridge::ExecuteDomainModuleToolA(
             montage.Sections.push_back({1, "Default", 0, 0});
         }
         montage.Entry = montage.Sections.front().Id;
+        const auto& registry = AssetManager::Get().GetRegistry();
+        for (const auto& segment : montage.Segments) {
+            const auto* meta = registry.GetMetadata(segment.Clip);
+            const auto* sub = registry.GetSubAsset(segment.Clip);
+            const auto* owner = sub ? registry.GetSubAssetOwner(segment.Clip) : nullptr;
+            Require((meta && !meta->IsMissing && meta->Type == AssetType::SkeletalClip)
+                || (sub && sub->Type == AssetType::SkeletalClip && owner && !owner->IsMissing),
+                "INVALID_ASSET", "Expected a SkeletalClip handle from asset_import.sub_assets.");
+        }
         std::string encoded;
         Require(montage.Validate(error) && montage.Encode(encoded, error), "INVALID_ASSET", error);
         Require(FileSystem::WriteFileAtomically(path, encoded, error), "WRITE_FAILED", error);
@@ -1240,18 +1289,6 @@ std::string AutomationBridge::ExecuteDomainModuleToolA(
                 {"cell_height", Number(editor.m_AutomationNavProfile.CellHeight)}
             })}
         });
-    }
-
-    if (tool == "navigation_configure_agent") {
-        const auto path = AssetPath(editor.m_CurrentProject, Text(args, "path"));
-        YAML::Emitter out;
-        out << YAML::Flow << YAML::BeginMap;
-        out << YAML::Key << "Version" << YAML::Value << 1;
-        out << YAML::Key << "Portals" << YAML::Value << (args["portals"] ? args["portals"] : YAML::Node(YAML::NodeType::Sequence));
-        out << YAML::EndMap;
-        Require(FileSystem::WriteFileAtomically(path, out.c_str(), error), "WRITE_FAILED", error);
-        const auto handle = AssetManager::Get().ImportAsset(path);
-        return Object({{"path", Quote(PathToUTF8(path))}, {"handle", Quote(std::to_string(uint64_t(handle)))}});
     }
 
     handled = false;

@@ -138,6 +138,17 @@ std::string AutomationBridge::ExecuteDomainModuleToolB(
     handled = true;
     std::string error;
 
+    if (tool == "navigation_configure_agent") {
+        const auto path = AssetPath(editor.m_CurrentProject, Text(args, "path"));
+        Require(path.extension() == ".tcnav" && (!args["portals"] || args["portals"].IsSequence()),
+            "INVALID_ARGUMENT", "Expected a .tcnav path and a portals array.");
+        const auto json = Object({{"Version", "1"}, {"Portals", args["portals"] ? YamlToJson(args["portals"]) : "[]"}});
+        Require(FileSystem::WriteFileAtomically(path, json, error), "WRITE_FAILED", error);
+        const auto handle = AssetManager::Get().ImportAsset(path);
+        Require(uint64_t(handle) != 0, "IMPORT_FAILED", "Could not import the navigation asset.");
+        return Object({{"path", Quote(PathToUTF8(path))}, {"handle", Quote(std::to_string(uint64_t(handle)))}});
+    }
+
     // ==================== AI ====================
     if (tool == "ai_bt_create" || tool == "ai_bt_edit_node" || tool == "ai_bt_inspect" || tool == "ai_blackboard_configure") {
         const auto path = AssetPath(editor.m_CurrentProject, Text(args, "path"));
@@ -232,7 +243,7 @@ std::string AutomationBridge::ExecuteDomainModuleToolB(
     }
 
     // ==================== INPUT ====================
-    if (tool == "input_asset_get" || tool == "input_action_upsert" || tool == "input_binding_upsert" || tool == "input_player_assign") {
+    if (tool == "input_asset_get" || tool == "input_action_upsert" || tool == "input_binding_upsert") {
         const auto path = AssetPath(editor.m_CurrentProject, Text(args, "path"));
         InputActionAsset asset;
         if (std::filesystem::exists(path)) {
@@ -299,13 +310,6 @@ std::string AutomationBridge::ExecuteDomainModuleToolB(
             it->Bindings.push_back(b);
             Require(asset.SaveToFile(path, &error), "SAVE_FAILED", error);
             (void)AssetManager::Get().ImportAsset(path);
-        } else if (tool == "input_player_assign") {
-            return Object({
-                {"path", Quote(PathToUTF8(path))},
-                {"player_slot", Number(args["player_slot"].as<int>())},
-                {"scheme", Quote(OptionalText(args, "scheme", "keyboard_mouse"))},
-                {"map_count", Number(asset.Maps.size())}
-            });
         }
 
         std::vector<std::string> mapsJson;
@@ -629,6 +633,31 @@ std::string AutomationBridge::ExecuteDomainModuleToolB(
         } else {
             Require(SoundGraphAsset::Decode(ReadAutomationText(path), graph, error), "INVALID_ASSET", error);
             if (args["event_name"]) graph.EventName = Text(args, "event_name");
+            if (args["add_node"]) {
+                const auto n = args["add_node"];
+                SoundGraphNode node;
+                node.Id = n["id"] ? Id(n, "id") : graph.AllocateNextNodeId();
+                Require(SoundGraphNodeKindFromString(Text(n, "kind"), node.Kind),
+                    "INVALID_ARGUMENT", "Unknown sound graph node kind.");
+                node.Name = OptionalText(n, "name", SoundGraphNodeKindToString(node.Kind));
+                if (n["clip_handle"]) node.ClipHandle = AssetHandle(Id(n, "clip_handle"));
+                if (n["gain"]) node.Gain = n["gain"].as<float>();
+                if (n["pitch"]) node.Pitch = n["pitch"].as<float>();
+                if (n["parameter_name"]) node.ParameterName = Text(n, "parameter_name");
+                graph.Nodes.push_back(std::move(node));
+            }
+            if (args["add_edge"]) {
+                const auto e = args["add_edge"];
+                SoundGraphEdge edge;
+                edge.Id = graph.AllocateNextEdgeId();
+                edge.FromNode = Id(e, "from_node");
+                edge.FromPort = Text(e, "from_port");
+                edge.ToNode = Id(e, "to_node");
+                edge.ToPort = Text(e, "to_port");
+                Require(SoundGraphWireKindFromString(Text(e, "kind"), edge.Kind),
+                    "INVALID_ARGUMENT", "Unknown sound graph wire kind.");
+                graph.Edges.push_back(std::move(edge));
+            }
             if (args["max_polyphony"]) graph.MaxPolyphony = args["max_polyphony"].as<uint32_t>();
         }
         std::string encoded;
@@ -646,14 +675,17 @@ std::string AutomationBridge::ExecuteDomainModuleToolB(
 
     if (tool == "audio_preview_play") {
         auto& audio = AudioEngine::Get();
-        Require(audio.IsInitialized(), "NOT_READY", "AudioEngine is not initialized.");
+        Require(audio.IsInitialized() || audio.Initialize(), "NOT_READY", "Could not initialize audio preview.");
         AudioVoiceSettings settings;
         settings.Volume = args["volume"] ? args["volume"].as<float>() : 1.0f;
         settings.Pitch = args["pitch"] ? args["pitch"].as<float>() : 1.0f;
         settings.Loop = args["loop"] ? args["loop"].as<bool>() : false;
         const auto voice = audio.CreateVoice(AssetHandle(Id(args, "clip_handle")), AudioMixerGroup::SFX, settings, error);
         Require(voice != 0, "AUDIO_FAILED", error);
-        Require(audio.Play(voice), "AUDIO_FAILED", "Could not start preview voice.");
+        if (!audio.Play(voice)) {
+            audio.DestroyVoice(voice);
+            throw Failure("AUDIO_FAILED", "Could not start preview voice.");
+        }
         editor.m_AutomationAudioVoices.push_back(voice);
         return Object({{"voice_id", Quote(std::to_string(uint64_t(voice)))}});
     }
@@ -662,6 +694,8 @@ std::string AutomationBridge::ExecuteDomainModuleToolB(
         auto& audio = AudioEngine::Get();
         if (args["voice_id"] && !args["voice_id"].IsNull()) {
             const AudioVoiceHandle v = static_cast<AudioVoiceHandle>(Id(args, "voice_id"));
+            Require(std::find(editor.m_AutomationAudioVoices.begin(), editor.m_AutomationAudioVoices.end(), v)
+                != editor.m_AutomationAudioVoices.end(), "TARGET_NOT_FOUND", "Unknown automation preview voice.");
             audio.Stop(v);
             audio.DestroyVoice(v);
             std::erase(editor.m_AutomationAudioVoices, v);
@@ -706,19 +740,51 @@ std::string AutomationBridge::ExecuteDomainModuleToolB(
 
     if (tool == "rendering_bake_lightmap") {
         Require(bool(editor.m_ActiveScene), "NO_SCENE", "Open a scene first.");
-        if (args["resolution"]) editor.m_LightmapBakeSettings.AtlasResolution = args["resolution"].as<uint32_t>();
-        if (args["bounces"]) editor.m_LightmapBakeSettings.Bounces = args["bounces"].as<uint32_t>();
-        if (args["samples"]) editor.m_LightmapBakeSettings.SamplesPerTexel = args["samples"].as<uint32_t>();
-        if (args["use_gpu"]) editor.m_LightmapUseGpu = args["use_gpu"].as<bool>();
-
-        const auto jobId = editor.m_AutomationJobs.RecordCompleted("lightmap_bake", "Lightmap Bake Configuration",
-            Object({
-                {"atlas_resolution", Number(editor.m_LightmapBakeSettings.AtlasResolution)},
-                {"bounces", Number(editor.m_LightmapBakeSettings.Bounces)},
-                {"samples", Number(editor.m_LightmapBakeSettings.SamplesPerTexel)},
-                {"use_gpu", editor.m_LightmapUseGpu ? "true" : "false"}
-            }), "Lightmap bake parameters updated.");
-        return Object({{"job_id", Quote(jobId)}, {"atlas_resolution", Number(editor.m_LightmapBakeSettings.AtlasResolution)}});
+        Require(editor.m_SceneState == EditorLayer::SceneState::Edit && !editor.m_AutomationTransaction.Active,
+            "EDIT_MODE_REQUIRED", "Finish the current transaction and stop Play before baking.");
+        auto settings = editor.m_LightmapBakeSettings;
+        if (args["resolution"]) settings.AtlasResolution = args["resolution"].as<uint32_t>();
+        if (args["bounces"]) settings.Bounces = args["bounces"].as<uint32_t>();
+        if (args["samples"]) settings.SamplesPerTexel = args["samples"].as<uint32_t>();
+        Require(settings.AtlasResolution >= 32 && settings.AtlasResolution <= 2048 && settings.Bounces <= 4
+            && settings.SamplesPerTexel >= 1 && settings.SamplesPerTexel <= 256,
+            "INVALID_ARGUMENT", "Invalid lightmap resolution, bounce count or sample count.");
+        const bool gpu = args["use_gpu"] ? args["use_gpu"].as<bool>() : editor.m_LightmapUseGpu;
+        for (const auto& job : editor.m_AutomationJobs.List("running"))
+            Require(job.Type != "lightmap_bake", "EDITOR_BUSY", "Wait for the active lightmap bake.");
+        const auto epoch = editor.m_AutomationSceneEpoch;
+        const auto state = editor.m_SceneHistory.GetCurrentStateId();
+        const auto* source = editor.m_ActiveScene.get();
+        auto bake = std::make_shared<AsyncLightmapBakeJob>();
+        Require(bake->Start(*editor.m_ActiveScene, epoch, settings, gpu, false),
+            "BAKE_FAILED", "Could not start a lightmap bake.");
+        const auto jobId = editor.m_AutomationJobs.RegisterPolledJob("lightmap_bake", "Bake Lightmaps",
+            [&editor, bake, source, state](AutomationJobContext& ctx, std::string& result, std::string& err) {
+                LightmapBakeResult baked;
+                bool matched = false;
+                GpuBakeDiagnostics diag;
+                if (!bake->PollCompleted(editor.m_AutomationSceneEpoch, baked, matched, &diag)) {
+                    ctx.SetProgress(bake->GetProgress(), bake->GetStage());
+                    return false;
+                }
+                if (!matched || editor.m_ActiveScene.get() != source || editor.m_SceneHistory.GetCurrentStateId() != state
+                    || editor.m_SceneState != EditorLayer::SceneState::Edit || editor.m_AutomationTransaction.Active) {
+                    err = "Scene changed during lightmap bake. Result discarded.";
+                } else if (!baked.Succeeded || baked.Canceled) {
+                    err = baked.Error.empty() ? "Lightmap bake did not complete." : baked.Error;
+                } else {
+                    const auto applied = LightmapBaker::ApplyBakeResultToScene(*editor.m_ActiveScene, baked);
+                    result = Object({{"atlas_resolution", Number(baked.Settings.AtlasResolution)},
+                        {"pages", Number(baked.Pages.size())}, {"applied", Number(applied)},
+                        {"samples", Number(baked.Settings.SamplesPerTexel)}, {"bounces", Number(baked.Settings.Bounces)}});
+                    if (applied > 0) editor.CommitImmediateSceneTransaction("Bake Lightmaps");
+                    editor.m_LastGpuBakeDiag = std::move(diag);
+                    editor.m_LastLightmapBake = std::move(baked);
+                    ctx.Log("Applied lightmap bake to the active scene.");
+                }
+                return true;
+            }, [bake] { bake->RequestCancel(); });
+        return Object({{"job_id", Quote(jobId)}, {"atlas_resolution", Number(settings.AtlasResolution)}});
     }
 
     // ==================== UI ====================

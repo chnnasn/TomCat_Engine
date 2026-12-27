@@ -45,7 +45,7 @@ Authenticated `GET /health` returns status. `POST /call` receives JSON:
 
 Use `Authorization: Bearer <token>`. IDs/uint64 values are decimal strings. The
 response is `{"ok":true,"data":...}` or `{"ok":false,"error":{"code":...,"message":...}}`.
-The protocol envelope is version 1; the workflow extension advertises version 1.
+The protocol envelope is version 1; the workflow extension advertises version 2 since TomCat 1.1.0.
 [AutomationTools.json](AutomationTools.json) lists argument schemas and read-only
 annotations. `request_id`/`scene_version` in these client schemas are lifted to the
 wire envelope by the companion client, not included in `arguments`.
@@ -204,6 +204,21 @@ engine's normal rules. A successful text write is not proof of valid code or ass
 content: compile/validate and inspect diagnostics. Provider-owned components remain
 subject to advertised writable capabilities. Published module commands execute
 their own native code, as they do from the Editor menu.
+
+## Workflow v2 examples
+
+- After `asset_import` on a model, call `asset_validate` with the returned handle to
+  finish lazy imports. Pick a `SkeletalClip` from `sub_assets` for montage segments.
+  A mesh handle only identifies the parent model.
+- `input_player_assign` creates or updates a scene PlayerInput for the given slot.
+  It selects the first map containing a binding for the requested scheme. Multiple
+  owners of the same slot are ambiguous and rejected. Save the scene to persist it.
+- `rendering_bake_lightmap` starts a native bake. Use `job_get_progress` and then
+  `job_get_result` to inspect the atlas pages and applied instances. Changes to the
+  scene revision invalidate pending results. Cancel an active bake with `job_cancel`.
+- `audio_sound_graph_edit` accepts `add_node` with a kind and optional decimal
+  string ID, and `add_edge` with from_node, from_port, to_node, to_port and kind.
+  The graph is validated before writing. Preview voices are scoped to automation.
 
 ## Regression
 

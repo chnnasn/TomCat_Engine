@@ -43,6 +43,16 @@ namespace {
     using namespace AutomationDetail;
     using namespace AutomationJson;
 
+    std::string SubAssetsJson(AssetHandle handle) {
+        std::vector<std::string> children;
+        if (const auto* meta = AssetManager::Get().GetRegistry().GetMetadata(handle)) {
+            for (const auto& sub : meta->SubAssets)
+                children.push_back(Object({{"handle", Quote(std::to_string(uint64_t(sub.Handle)))},
+                    {"type", Quote(AssetTypeToString(sub.Type))}, {"name", Quote(sub.Name)}}));
+        }
+        return Array(children);
+    }
+
     std::string LowerStr(std::string s) {
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return s;
@@ -844,9 +854,10 @@ std::string EditorLayer::DispatchAutomationTool(const std::string& tool, const Y
     }
 
     if (tool == "asset_validate") {
-        const auto result = AssetManager::Get().LoadImportedArtifact(AssetHandle(Id(args, "handle")));
+        const auto handle = AssetHandle(Id(args, "handle"));
+        const auto result = AssetManager::Get().LoadImportedArtifact(handle);
         Require(result.Succeeded(), "IMPORT_FAILED", result.Error);
-        return Object({{"valid", "true"}});
+        return Object({{"valid", "true"}, {"sub_assets", SubAssetsJson(handle)}});
     }
 
     if (tool == "runtime_get_ui") {
@@ -1312,6 +1323,8 @@ std::string EditorLayer::DispatchAutomationTool(const std::string& tool, const Y
         }
         const auto handle = AssetManager::Get().ImportAsset(path);
         Require(uint64_t(handle) != 0, "IMPORT_FAILED", "Could not register asset.");
+        if (tool == "asset_import")
+            return Object({{"handle", Quote(std::to_string(uint64_t(handle)))}, {"sub_assets", SubAssetsJson(handle)}});
         return Object({{"handle", Quote(std::to_string(uint64_t(handle)))}});
     }
 

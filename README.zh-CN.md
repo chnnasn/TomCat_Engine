@@ -17,7 +17,7 @@ TomCat 是一款用 C++20 开发的开源 2D / 3D 游戏引擎。用 Hub 创建�
 
 ## 当前分支的作用
 
-`main` 汇集桌面引擎、编辑器、Hub、Player 和实验性 [Web 目标](Web/README.zh-CN.md)。[版本定义](TomCat/src/TomCat/Core/Version.h)中的产品版本为 **1.0.0**。本页说明当前源码，使用已发布二进制时请核对[对应标签](https://github.com/chnnasn/TomCat_Engine/releases/tag/v1.0.0)及配套 Player 模板。
+`main` 汇集桌面引擎、编辑器、Hub、Player 和实验性 [Web 目标](Web/README.zh-CN.md)。[版本定义](TomCat/src/TomCat/Core/Version.h)中的产品版本为 **1.1.0**。本页说明当前源码，使用已发布二进制时请核对[对应标签](https://github.com/chnnasn/TomCat_Engine/releases/tag/v1.1.0)及配套 Player 模板。
 
 [项目状态](docs/PROJECT_STATUS.zh-CN.md)记录平台支持和验收范围，[项目演进](docs/PROJECT_HISTORY.zh-CN.md)保留分支合并与发布历史。
 
@@ -169,7 +169,7 @@ Jolt 刚体在重力作用下落地、相互碰撞、翻滚并形成堆叠。
 - **独立 Player 与 CLI**：按 Handle 寻址且无作者路径的 `.tcpak` **v9**（逐条目 SHA-256）、独立运行程序、启动视频与 `--render-diag`/`--screenshot`/`--test-arg`、版本化 PlayerSettings/BootManifest、win-x64 / linux-x64 Player Template、私有 .NET Runtime，以及 `TomCatCLI` 的 `cook`、`build`、`pak --inspect`、`fix-scene` 与 `--asset-report`
 - **Hub 项目管理器**：项目创建与发现、基于产品身份扫描 Editor 安装、版本选择、按准确可执行文件路径启动和用户级最近项目状态
 - **性能分析**：可视化 CPU 时间线、异步 GPU 帧计时、绘制统计、进程内存和资源分配估算；详见 [Profiler 与 C# 断点流程](docs/DEBUGGING_AND_PROFILING.md)
-- **回归测试**：统一 Release 入口覆盖托管 ABI/生命周期、**17 个原生回归程序**（含 OpenGL RHI、Renderer3D、`Editor3DRegression`、`Physics3DRegression`）、应用构建、Player 模板、C# Player 启动、CoinRunner、模块发布与 205 项 Editor 原生自动化框架；Vulkan 验证层/多窗口和 Web 浏览器测试有独立入口
+- **回归测试**：统一 Release 入口覆盖托管 ABI/生命周期、**17 个原生回归程序**（含 OpenGL RHI、Renderer3D、`Editor3DRegression`、`Physics3DRegression`）、应用构建、Player 模板、C# Player 启动、CoinRunner、模块发布与编辑器原生自动化工作流；Vulkan 验证层/多窗口和 Web 浏览器测试有独立入口
 
 ## 当前范围
 
@@ -378,7 +378,7 @@ Authoring 播放读取验证后的 DDC 产物，Cooked Player 读取验证后的
 
 | 类别 | 当前版本 |
 | --- | --- |
-| 产品 | 1.0.0 |
+| 产品 | 1.1.0 |
 | Project / Scene / Prefab | v4 / v11 / v1 |
 | TCPAK / Player Template / Save | v9 / v2 / v1 |
 | Native API / Managed API / Module ABI | v1 / v7 / v2 |

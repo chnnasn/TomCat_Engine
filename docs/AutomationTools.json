@@ -5665,7 +5665,7 @@
   },
   {
     "name": "input_player_assign",
-    "description": "Inspect or configure player input slot metadata and device scheme overrides in a .tcinput asset.",
+    "description": "Assign an imported input asset to a PlayerInput slot, selecting a map with bindings for the requested scheme.",
     "inputSchema": {
       "type": "object",
       "properties": {

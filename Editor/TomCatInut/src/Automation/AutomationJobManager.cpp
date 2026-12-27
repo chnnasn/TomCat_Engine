@@ -261,6 +261,7 @@ void AutomationJobManager::Tick()
             job->FinishedAt = std::chrono::steady_clock::now();
             job->HasFinished = true;
             job->PollFn = nullptr;
+            job->CancelFn = nullptr;
             if (job->CancelFlag->load(std::memory_order_relaxed))
             {
                 job->Status = AutomationJobStatus::Cancelled;
@@ -303,7 +304,7 @@ bool AutomationJobManager::Cancel(const std::string& jobId, std::string& outErro
         }
         if (job->CancelFlag)
             job->CancelFlag->store(true, std::memory_order_relaxed);
-        cancelFn = job->CancelFn;
+        cancelFn = std::move(job->CancelFn);
         if (!job->Future.valid())
         {
             job->Status = AutomationJobStatus::Cancelled;

@@ -17,7 +17,7 @@ TomCat is an open-source C++20 engine for 2D and 3D games. Create a project in t
 
 ## Current Branch Purpose
 
-`main` integrates the desktop engine, Editor, Hub, Player and experimental [Web target](Web/README.md). The [product version](TomCat/src/TomCat/Core/Version.h) is **1.0.0**. This page describes the source tree. For packaged tools, check the [release tag](https://github.com/chnnasn/TomCat_Engine/releases/tag/v1.0.0) and use its matching Player template.
+`main` integrates the desktop engine, Editor, Hub, Player and experimental [Web target](Web/README.md). The [product version](TomCat/src/TomCat/Core/Version.h) is **1.1.0**. This page describes the source tree. For packaged tools, check the [release tag](https://github.com/chnnasn/TomCat_Engine/releases/tag/v1.1.0) and use its matching Player template.
 
 [Project status](docs/PROJECT_STATUS.zh-CN.md) documents platform coverage and acceptance criteria. [Project history](docs/PROJECT_HISTORY.zh-CN.md) tracks branch integration and releases.
 
@@ -169,7 +169,7 @@ Watch the block land, then operate Pause, Step and Stop.
 - **Standalone Player & CLI**: path-free `.tcpak` **v9** packages with per-entry SHA-256, independent non-Editor executable, startup video & `--render-diag`/`--screenshot`/`--test-arg`, versioned PlayerSettings/BootManifest, hashed win-x64 and linux-x64 Player Templates, bundled private .NET runtime, plus `TomCatCLI` `cook`, `build`, `pak --inspect`, `fix-scene`, and `--asset-report`
 - **Hub**: project creation and discovery, identity-based Editor installation scanning and version selection, exact executable-path launching, and per-user recent-project state
 - **Performance tools**: visual CPU timeline, asynchronous GPU frame timing, draw statistics, process memory and tracked resource estimates; see [profiling and C# debugger setup](docs/DEBUGGING_AND_PROFILING.md)
-- **Regression coverage**: one Release entry point for managed ABI/lifecycle, **17 native regression executables** (including OpenGL RHI, Renderer3D, `Editor3DRegression`, `Physics3DRegression`), application builds, Player templates, C# Player startup, CoinRunner, module publishing and 85-tool Editor automation; separate Vulkan validation/multi-viewport and Web browser suites
+- **Regression coverage**: one Release entry point for managed ABI/lifecycle, **17 native regression executables** (including OpenGL RHI, Renderer3D, `Editor3DRegression`, `Physics3DRegression`), application builds, Player templates, C# Player startup, CoinRunner, module publishing and Editor automation workflows; separate Vulkan validation/multi-viewport and Web browser suites
 
 ## Current Scope
 
@@ -390,7 +390,7 @@ Authoring audio playback uses validated imported DDC artifacts; cooked Players r
 
 | Category | Current version |
 | --- | --- |
-| Product | 1.0.0 |
+| Product | 1.1.0 |
 | Project / Scene / Prefab | v4 / v11 / v1 |
 | TCPAK / Player Template / Save | v9 / v2 / v1 |
 | Native API / Managed API / Module ABI | v1 / v7 / v2 |
